@@ -8,9 +8,7 @@ use servo_agent_sdk::{
     SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, TurnId, TurnReason,
 };
 
-use servo_agent_sdk::{
-    ChildSpec, EventStream, ModelInfo, Result, SessionHandle, Spawned, TurnOutcome,
-};
+use servo_agent_sdk::{ChildSpec, EventStream, ModelInfo, Result, Spawned, TurnOutcome};
 use tokio::sync::{mpsc, oneshot};
 
 use tokio_util::sync::CancellationToken;

@@ -11,9 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem,
-    PluginAdmin, Result, SessionDriver, SessionHandle, SessionManager, SessionOps, SessionRef,
-    SessionSurfaces, Sessions, SlashCommand, ThemeAdmin, WorktreeAdmin,
+    CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem, Result, SessionHandle,
+    SessionManager, SlashCommand,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -240,6 +239,11 @@ impl WorktreeCommand {
             services.print("This repository has no main checkout to remove a worktree from");
             return Ok(());
         };
+        let Some(worktrees) = services.worktrees() else {
+            return Err(Error::Invalid(
+                "This surface cannot remove worktrees".to_owned(),
+            ));
+        };
         let manager = services.manager();
         let mut removable = Vec::new();
         for entry in entries
@@ -367,7 +371,7 @@ impl WorktreeCommand {
             services.print("Nothing was removed");
             return Ok(());
         }
-        let removed = manager.remove_worktree(&entry.path).await?;
+        let removed = worktrees.remove_worktree(&entry.path).await?;
         let mut said = format!("Removed `{}`", self.shown(&removed.path));
         match (
             &removed.branch,

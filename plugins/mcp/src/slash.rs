@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, SettingEdit, SlashCommand,
+    ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionHandle, SettingEdit,
+    SlashCommand,
 };
 
 use crate::admin::{self, Row, RowStatus, ToolInfo};
@@ -329,8 +329,8 @@ impl McpSlash {
                 self.ls(services).await
             }
             "tools" => self.tools(rest, services).await,
-            "add" => self.add(rest, services),
-            "rm" | "remove" | "delete" => self.remove(rest, services),
+            "add" => self.add(rest, services).await,
+            "rm" | "remove" | "delete" => self.remove(rest, services).await,
             "login" => self.login(rest, services).await,
             other => Err(McpError::usage(
                 format!("`{other}` is not a form of `/mcp`"),
@@ -359,11 +359,14 @@ impl McpSlash {
     }
 
     /// Add a server to config, to take effect when the session reloads.
-    fn add(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
+    async fn add(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
         let (def, scope) = parse_add(rest)?.build()?;
         self.ensure_unchanged(&def.name)?;
         let edit = admin::add_edit(&self.resolved, &def, scope)?;
-        let report = services.manager().edit_plugin_setting(&edit)?;
+        let plugins = services.plugins().ok_or_else(|| {
+            Error::Invalid("This surface cannot change plugin settings".to_owned())
+        })?;
+        let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&def.name);
         services.print(&format!(
             "Added MCP server `{}` to `{}`; it applies after `/reload`",
@@ -375,11 +378,18 @@ impl McpSlash {
 
     /// Remove a server from config, to stop when the session reloads, and forget its
     /// login when that was its last definition.
-    fn remove(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
+    async fn remove(
+        &self,
+        rest: &[String],
+        services: &dyn FrontendServices,
+    ) -> StdResult<(), Fail> {
         let (name, scope) = parse_remove(rest)?;
         self.ensure_unchanged(&name)?;
         let edit = admin::remove_edit(&self.resolved, &name, scope)?;
-        let report = services.manager().edit_plugin_setting(&edit)?;
+        let plugins = services.plugins().ok_or_else(|| {
+            Error::Invalid("This surface cannot change plugin settings".to_owned())
+        })?;
+        let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&name);
         let forgot = forget_removed_login(&self.resolved, &edit, &self.secrets)?;
         let mut text = format!(

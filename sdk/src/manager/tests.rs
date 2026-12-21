@@ -1,6 +1,5 @@
 use super::*;
-use crate::admin::SettingChange;
-use crate::plugin::ConfigScope;
+use crate::Error;
 use async_trait::async_trait;
 
 #[test]
@@ -38,100 +37,12 @@ impl Sessions for Bare {
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: ForkOpts) -> Result<Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for Bare {}
-
-impl PluginAdmin for Bare {}
-
-impl ConfigAdmin for Bare {}
-
-impl ThemeAdmin for Bare {}
-
-#[async_trait]
-impl WorktreeAdmin for Bare {}
-
-fn edit(scope: ConfigScope, change: SettingChange) -> SettingEdit {
-    SettingEdit {
-        plugin: "mcp".to_owned(),
-        path: vec!["servers".to_owned(), "github".to_owned()],
-        change,
-        scope,
-        file: None,
-    }
-}
-
-/// A manager that does not override the edit has no way to write a file, so it
-/// refuses rather than reporting a change it did not make.
-#[test]
-fn a_manager_that_does_not_edit_settings_refuses_every_edit() {
-    let manager = Bare;
-    for scope in [ConfigScope::User, ConfigScope::Project] {
-        for change in [
-            SettingChange::Set(serde_json::json!({ "command": "gh-mcp" })),
-            SettingChange::Remove,
-        ] {
-            let error = manager
-                .edit_plugin_setting(&edit(scope, change))
-                .expect_err("the default writes nothing");
-            assert!(
-                matches!(&error, Error::Invalid(message)
-                        if message == "this manager cannot change plugin settings"),
-                "{scope:?}: {error}"
-            );
-        }
-    }
-}
-
-/// A manager with no themes directory still offers every built-in, in order,
-/// and resolves each by name; it never invents a theme for an unknown one.
-#[test]
-fn a_manager_with_no_themes_directory_offers_only_the_built_ins() {
-    let manager = Bare;
-    let list = manager.themes().expect("the built-ins are always there");
-    let names: Vec<&str> = list
-        .entries
-        .iter()
-        .map(|entry| entry.name.as_str())
-        .collect();
-    assert_eq!(names, Theme::BUILTIN);
-    assert!(
-        list.entries
-            .iter()
-            .all(|entry| entry.path.is_none() && entry.error.is_none())
-    );
-    assert_eq!(list.overridden_by, None);
-    for name in Theme::BUILTIN {
-        assert_eq!(manager.theme(name).expect(name).name(), name);
-    }
-    let error = manager.theme("solarized").expect_err("nothing is made up");
-    assert!(
-        matches!(&error, Error::Invalid(message) if message.contains("`solarized`")),
-        "{error}"
-    );
-}
-
-#[test]
-fn a_manager_without_config_access_refuses_every_config_operation() {
-    let manager = Bare;
-    let refused = |result: Result<()>, word: &str| match result {
-        Err(Error::Invalid(message)) => assert!(message.contains(word), "{message}"),
-        other => panic!("expected a refusal, got {other:?}"),
-    };
-    refused(manager.config_list().map(drop), "cannot read config");
-    refused(
-        manager.config_get("model.default").map(drop),
-        "cannot read config",
-    );
-    refused(
-        manager.config_set("model.default", "a/b").map(drop),
-        "cannot change config",
-    );
-    refused(
-        manager.config_unset("model.default").map(drop),
-        "cannot change config",
-    );
-}
 
 #[test]
 fn a_fork_asks_for_the_latest_finished_turn_unless_told_otherwise() {
@@ -143,18 +54,6 @@ fn a_fork_asks_for_the_latest_finished_turn_unless_told_otherwise() {
         }
     );
     assert_eq!(ForkOpts::new("01ABC").at(3).turn, Some(3));
-}
-
-#[tokio::test]
-async fn a_manager_with_no_store_refuses_to_fork() {
-    let error = Bare
-        .fork(ForkOpts::new("01ABC"))
-        .await
-        .expect_err("nothing to fork in");
-    assert!(
-        matches!(&error, Error::Invalid(message) if message.contains("cannot fork")),
-        "{error:?}"
-    );
 }
 
 #[test]
@@ -180,15 +79,10 @@ fn create_options_start_on_the_automatic_worktree_choice() {
 }
 
 #[tokio::test]
-async fn a_manager_without_worktrees_knows_no_holder_and_removes_nothing() {
+async fn a_manager_without_holders_knows_no_holder() {
     let manager = Bare;
     let id = SessionId::new("01J00000000000000000000000");
     assert_eq!(manager.holder(&id).await.expect("holder"), None);
-    let refused = manager
-        .remove_worktree(Path::new("/w"))
-        .await
-        .expect_err("unsupported");
-    assert!(refused.to_string().contains("cannot remove worktrees"));
 }
 
 #[test]

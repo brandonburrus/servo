@@ -9,13 +9,13 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, ConfigAdmin, EndReason, Error,
-    EventStream, FrontendServices, HookPoint, ModelInfo, PickItem, PluginAdmin, RegisteredHook,
-    Result, SessionCtx, SessionDriver, SessionEndHook, SessionEndInput, SessionHandle, SessionId,
-    SessionInfo, SessionManager, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces,
-    Sessions, Sha256Hex, Spawned, ThemeAdmin, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
-    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId, TurnOutcome, TurnStartHook,
-    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, WorktreeAdmin,
+    BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
+    FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
+    SessionDriver, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionInfo,
+    SessionManager, SessionOps, SessionRef, SessionSnapshot, Sha256Hex, Spawned, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId,
+    TurnOutcome, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput,
 };
 
 use crate::git::testing::repository;

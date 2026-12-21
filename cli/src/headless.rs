@@ -13,9 +13,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::TurnReason;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Placed,
-    PluginAdmin, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionManager,
-    SessionOps, SessionRef, SessionSurfaces, Sessions, ThemeAdmin, WorktreeAdmin,
+    CreateOpts, EndReason, Error, Frontend, FrontendHost, FrontendStart, Opened, Placed, Result,
+    ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
 };
 use tokio::task::JoinHandle;
 
@@ -36,7 +35,8 @@ impl Frontend for Headless {
         "headless"
     }
 
-    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
+    async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8> {
+        let manager = host.manager();
         let here = here()?;
         let opened = open(manager.as_ref(), &start, &here).await?;
         for warning in &opened.warnings {

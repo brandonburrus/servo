@@ -27,6 +27,7 @@ pub struct SessionInfo {
 
 impl SessionInfo {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         session_id: SessionId,
         cwd: String,

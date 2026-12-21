@@ -105,7 +105,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
         }
     }
     for executor in contributions.executors() {
-        if let Some(index) = row_for(&mut rows, &executor.plugin()) {
+        if let Some(index) = row_for(&mut rows, executor.plugin()) {
             rows[index]
                 .contributions
                 .executors
@@ -113,7 +113,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
         }
     }
     for provider in contributions.providers() {
-        if let Some(index) = row_for(&mut rows, &provider.plugin()) {
+        if let Some(index) = row_for(&mut rows, provider.plugin()) {
             rows[index]
                 .contributions
                 .providers
@@ -121,7 +121,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
         }
     }
     for policy in contributions.context_policies() {
-        if let Some(index) = row_for(&mut rows, &policy.plugin()) {
+        if let Some(index) = row_for(&mut rows, policy.plugin()) {
             rows[index]
                 .contributions
                 .context_policies
@@ -129,7 +129,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
         }
     }
     for external in contributions.external_commands() {
-        if let Some(index) = row_for(&mut rows, &external.plugin()) {
+        if let Some(index) = row_for(&mut rows, external.plugin()) {
             rows[index]
                 .contributions
                 .external_commands

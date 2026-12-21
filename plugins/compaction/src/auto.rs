@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContextInfo, FaultPolicy, ModelRef, Result, SessionCtx, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    ContextInfo, FaultPolicy, ModelRef, Result, SessionCtx, SessionHandle, TurnStartAnswer,
+    TurnStartHook, TurnStartInput,
 };
 
 use crate::compact::{Outcome, compact};

@@ -14,8 +14,8 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ContextEdit, ContextInfo, EditContextPolicy, Error, Message, ModelDelta, PromptEnv,
-    RegisteredHook, Result, SessionCtx, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, Usage,
+    RegisteredHook, Result, SessionCtx, SessionHandle, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, Usage,
 };
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;

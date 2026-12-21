@@ -40,8 +40,8 @@ use std::sync::Arc;
 
 use servo_agent_core::ProjectConfigPolicy;
 use servo_agent_sdk::{
-    ConfigAdmin, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionManager, SessionSurfaces,
-    Sessions, ThemeAdmin, WorktreeAdmin,
+    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionManager,
+    WorktreeAdmin,
 };
 
 use args::{Command, Fail, InspectArgs, McpArgs, PluginArgs, SandboxArgs, SessionArgs};
@@ -364,13 +364,21 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
-    let manager: Arc<dyn SessionManager> = Arc::new(manager::Manager::with_startup(
+    let assembled = Arc::new(manager::Manager::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,
         question,
         Some(chosen.id.clone()),
     ));
-    match runtime.block_on(chosen.frontend.run(manager, start)) {
+    let manager: Arc<dyn SessionManager> = assembled.clone();
+    let config: Arc<dyn ConfigAdmin> = assembled.clone();
+    let plugins: Arc<dyn PluginAdmin> = assembled.clone();
+    let worktrees: Arc<dyn WorktreeAdmin> = assembled;
+    let host = FrontendHost::new(manager)
+        .with_config(config)
+        .with_plugins(plugins)
+        .with_worktrees(worktrees);
+    match runtime.block_on(chosen.frontend.run(host, start)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }

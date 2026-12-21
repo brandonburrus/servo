@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::admin::{
     ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
-    ThemeEntry, ThemeList,
+    ThemeList,
 };
 use crate::frontend::{
     CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
@@ -20,7 +20,7 @@ use crate::frontend::{
 use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
-use crate::{EndReason, Error, Result};
+use crate::{EndReason, Result};
 use async_trait::async_trait;
 
 /// A session that was opened, and anything worth saying about how.
@@ -439,13 +439,7 @@ pub trait Sessions: Send + Sync + 'static {
     /// be forked. A source another session started, a turn its log does not hold,
     /// and a turn that has not finished are refused.
     ///
-    /// The default refuses, for a manager that has no store to fork in.
-    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
-        let _ = opts;
-        Err(Error::Invalid(
-            "this manager cannot fork sessions".to_owned(),
-        ))
-    }
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     /// The question the frontend must ask before opening a session, if any.
     fn startup_question(&self) -> Option<StartupQuestion> {
         None
@@ -519,138 +513,64 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     }
 }
 
+#[async_trait]
 pub trait PluginAdmin: Send + Sync + 'static {
     /// Every plugin this build links, with its state and contributions.
-    ///
-    /// A frontend lists plugins through its manager rather than loading config
-    /// itself, so the CLI, the terminal surface, and any other surface read the
-    /// same rows and ask the same questions before a change is written.
-    fn plugins(&self) -> Result<Vec<PluginListing>> {
-        Err(Error::Invalid(
-            "this manager cannot list plugins".to_owned(),
-        ))
-    }
+    async fn plugins(&self) -> Result<Vec<PluginListing>>;
     /// Enable or disable one installed plugin for the user config and report the
     /// rebuilt contributions.
-    ///
-    /// A refusal for the active frontend, a required plugin, or a provider,
-    /// executor, or context policy the running session uses leaves the file
-    /// untouched.
-    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle> {
-        let _ = (name, enabled);
-        Err(Error::Invalid(
-            "this manager cannot change plugins".to_owned(),
-        ))
-    }
+    async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
     /// Enable or disable one plugin for a specific session, using that
     /// session's selected provider, executor, and context policy for runtime
     /// refusals.
-    fn set_plugin_enabled_for_session(
+    async fn set_plugin_enabled_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
         name: &str,
         enabled: bool,
-    ) -> Result<PluginToggle> {
-        let _ = session;
-        self.set_plugin_enabled(name, enabled)
-    }
+    ) -> Result<PluginToggle>;
     /// Change one plugin's settings in the user's config, or in the trusted project's.
-    ///
-    /// The file is edited in place with its comments and formatting kept. A project
-    /// edit is refused for a project that is not trusted, and for a file the
-    /// session's configuration does not read. The change reaches a session on its
-    /// next reload.
-    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport> {
-        let _ = edit;
-        Err(Error::Invalid(
-            "this manager cannot change plugin settings".to_owned(),
-        ))
-    }
+    async fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
 }
 
-pub trait ConfigAdmin: Send + Sync + 'static {
+#[async_trait]
+pub trait ThemeAdmin: Send + Sync + 'static {
+    /// The themes a person can select: the built-ins, and the files in the user
+    /// themes directory.
+    async fn themes(&self) -> Result<ThemeList>;
+    /// The theme called `name`, read from its file when it is a user theme.
+    async fn theme(&self, name: &str) -> Result<Theme>;
+}
+
+#[async_trait]
+pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
     /// Every leaf the user config file holds, sorted by key.
-    ///
-    /// The user file only: project files, the environment, and `-c` are not
-    /// shown, because this is what a `set` or `unset` would change.
-    fn config_list(&self) -> Result<Vec<ConfigEntry>> {
-        Err(Error::Invalid("this manager cannot read config".to_owned()))
-    }
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>>;
     /// The value the user config file holds at `key`, or `None` when it sets
     /// nothing there. A key this build does not read is refused.
-    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
-        let _ = key;
-        Err(Error::Invalid("this manager cannot read config".to_owned()))
-    }
+    async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
     /// Set `key` in the user config to `value`: JSON when it parses as JSON,
-    /// otherwise the text itself as a string. The candidate file is validated
-    /// before it is written, and a refusal leaves the file untouched.
-    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
-        let _ = (key, value);
-        Err(Error::Invalid(
-            "this manager cannot change config".to_owned(),
-        ))
-    }
+    /// otherwise the text itself as a string.
+    async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;
     /// Remove `key` from the user config, validated like
-    /// [`SessionManager::config_set`].
-    fn config_unset(&self, key: &str) -> Result<ConfigChange> {
-        let _ = key;
-        Err(Error::Invalid(
-            "this manager cannot change config".to_owned(),
-        ))
-    }
-    /// [`SessionManager::config_set`] for a running session, so that turning a
+    /// [`ConfigAdmin::config_set`].
+    async fn config_unset(&self, key: &str) -> Result<ConfigChange>;
+    /// [`ConfigAdmin::config_set`] for a running session, so that turning a
     /// plugin off through `<id>.disabled` is refused for what this session is
-    /// using, as [`SessionManager::set_plugin_enabled_for_session`] refuses it.
-    /// Any other key is the plain write.
-    fn config_set_for_session(
+    /// using, as [`PluginAdmin::set_plugin_enabled_for_session`] refuses it.
+    async fn config_set_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
         key: &str,
         value: &str,
-    ) -> Result<ConfigChange> {
-        let _ = session;
-        self.config_set(key, value)
-    }
-    /// [`SessionManager::config_unset`] for a running session; see
-    /// [`SessionManager::config_set_for_session`].
-    fn config_unset_for_session(
+    ) -> Result<ConfigChange>;
+    /// [`ConfigAdmin::config_unset`] for a running session; see
+    /// [`ConfigAdmin::config_set_for_session`].
+    async fn config_unset_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
         key: &str,
-    ) -> Result<ConfigChange> {
-        let _ = session;
-        self.config_unset(key)
-    }
-}
-
-pub trait ThemeAdmin: Send + Sync + 'static {
-    /// The themes a person can select: the built-ins, and the files in the user
-    /// themes directory.
-    ///
-    /// The default knows only the built-ins, for a manager with no themes
-    /// directory to read.
-    fn themes(&self) -> Result<ThemeList> {
-        Ok(ThemeList {
-            entries: Theme::BUILTIN
-                .iter()
-                .map(|name| ThemeEntry {
-                    name: (*name).to_owned(),
-                    path: None,
-                    error: None,
-                })
-                .collect(),
-            overridden_by: None,
-        })
-    }
-    /// The theme called `name`, read from its file when it is a user theme.
-    ///
-    /// A name that no built-in or file carries is refused rather than replaced by
-    /// a default, and so is a file that does not load. The default knows only the
-    /// built-ins.
-    fn theme(&self, name: &str) -> Result<Theme> {
-        Theme::builtin(name).ok_or_else(|| Error::Invalid(format!("no theme is named `{name}`")))
-    }
+    ) -> Result<ConfigChange>;
 }
 
 #[async_trait]
@@ -660,26 +580,14 @@ pub trait WorktreeAdmin: Send + Sync + 'static {
     /// A worktree a live session holds, one with uncommitted changes, and one
     /// another tool created are refused. The branch it had checked out is
     /// deleted only when git agrees it is merged.
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
-        let _ = path;
-        Err(Error::Invalid(
-            "this manager cannot remove worktrees".to_owned(),
-        ))
-    }
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
 }
 
-/// Facade for frontends: lifecycle plus every optional capability.
+/// Facade for frontends: opening, listing, and closing sessions and their surfaces.
 #[async_trait]
-pub trait SessionManager:
-    Sessions + SessionSurfaces + PluginAdmin + ConfigAdmin + ThemeAdmin + WorktreeAdmin
-{
-}
+pub trait SessionManager: Sessions + SessionSurfaces {}
 
-impl<
-    T: Sessions + SessionSurfaces + PluginAdmin + ConfigAdmin + ThemeAdmin + WorktreeAdmin + ?Sized,
-> SessionManager for T
-{
-}
+impl<T: Sessions + SessionSurfaces + ?Sized> SessionManager for T {}
 
 #[cfg(test)]
 mod tests;

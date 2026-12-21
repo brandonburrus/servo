@@ -15,9 +15,7 @@ use servo_agent_core::{
     RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings, fold,
     render,
 };
-use servo_agent_sdk::{
-    Delivery, EndReason, Error, SessionDriver, SessionHandle, SessionOps, SessionRef,
-};
+use servo_agent_sdk::{Delivery, EndReason, Error, SessionHandle, SessionRef};
 use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
 use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 

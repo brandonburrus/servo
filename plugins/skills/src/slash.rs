@@ -4,10 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
-    Error, FrontendServices, Result, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    SlashCommand,
-};
+use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand};
 
 use crate::catalog::Skill;
 use crate::command;

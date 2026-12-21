@@ -4,9 +4,8 @@ use std::sync::Mutex;
 
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, EventStream, ModelInfo, PickItem, PluginAdmin,
-    SessionManager, SessionSnapshot, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnId,
-    TurnOutcome, WorktreeAdmin,
+    ChildSpec, CommandDoc, EventStream, ModelInfo, PickItem, SessionManager, SessionSnapshot,
+    Spawned, TurnId, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 

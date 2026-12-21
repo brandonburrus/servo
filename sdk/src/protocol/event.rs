@@ -275,6 +275,7 @@ impl Event {
     derive(schemars::JsonSchema),
     schemars(with = "Event")
 )]
+#[allow(clippy::large_enum_variant)]
 #[non_exhaustive]
 pub enum Logged {
     /// A record whose type this build knows.

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, SessionManager,
-    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome, WorktreeAdmin,
+    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
@@ -359,18 +359,12 @@ impl Sessions for NoManager {
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for NoManager {}
-
-impl PluginAdmin for NoManager {}
-
-impl ConfigAdmin for NoManager {}
-
-impl ThemeAdmin for NoManager {}
-
-#[async_trait]
-impl WorktreeAdmin for NoManager {}
 
 /// A manager that hands back what a test told it to, and remembers what it
 /// was asked for: which directory a session was started in, and which one was
@@ -540,15 +534,6 @@ impl Sessions for Manager {
 
 impl SessionSurfaces for Manager {}
 
-impl PluginAdmin for Manager {}
-
-impl ConfigAdmin for Manager {}
-
-impl ThemeAdmin for Manager {}
-
-#[async_trait]
-impl WorktreeAdmin for Manager {}
-
 /// One stored session, as the list sees it.
 fn meta(id: &str, title: Option<&str>) -> SessionMeta {
     SessionMeta::new(
@@ -571,6 +556,8 @@ fn meta(id: &str, title: Option<&str>) -> SessionMeta {
 /// A surface that only remembers what it was told.
 struct Said {
     manager: Arc<dyn SessionManager>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    plugins: Option<Arc<dyn PluginAdmin>>,
     pick: Option<usize>,
     said: Mutex<Vec<String>>,
     warned: Mutex<Vec<String>>,
@@ -588,6 +575,8 @@ impl Said {
     fn over(manager: Arc<dyn SessionManager>) -> Self {
         Self {
             manager,
+            config: None,
+            plugins: None,
             pick: None,
             said: Mutex::new(Vec::new()),
             warned: Mutex::new(Vec::new()),
@@ -596,6 +585,18 @@ impl Said {
             quit: Mutex::new(false),
             replaced: Mutex::new(None),
         }
+    }
+
+    fn config(manager: Arc<ConfigManager>) -> Self {
+        let mut said = Self::over(manager.clone());
+        said.config = Some(manager);
+        said
+    }
+
+    fn plugins(manager: Arc<PluginManager>) -> Self {
+        let mut said = Self::over(manager.clone());
+        said.plugins = Some(manager);
+        said
     }
 
     /// The same surface, with the person taking row `at` of whatever it is
@@ -675,6 +676,14 @@ impl FrontendServices for Said {
 
     fn manager(&self) -> Arc<dyn SessionManager> {
         self.manager.clone()
+    }
+
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        self.config.clone()
+    }
+
+    fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        self.plugins.clone()
     }
 
     async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
@@ -2350,16 +2359,20 @@ impl Sessions for PluginManager {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for PluginManager {}
 
+#[async_trait]
 impl PluginAdmin for PluginManager {
-    fn plugins(&self) -> Result<Vec<PluginListing>> {
+    async fn plugins(&self) -> Result<Vec<PluginListing>> {
         Ok(self.rows.clone())
     }
 
-    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle> {
+    async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle> {
         let mut row = self
             .rows
             .iter()
@@ -2374,14 +2387,25 @@ impl PluginAdmin for PluginManager {
             changed: true,
         })
     }
+
+    async fn set_plugin_enabled_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<PluginToggle> {
+        self.set_plugin_enabled(name, enabled).await
+    }
+
+    async fn edit_plugin_setting(
+        &self,
+        _: &servo_agent_sdk::SettingEdit,
+    ) -> Result<servo_agent_sdk::SettingEditReport> {
+        Err(Error::Invalid(
+            "this manager cannot edit plugin settings".into(),
+        ))
+    }
 }
-
-impl ConfigAdmin for PluginManager {}
-
-impl ThemeAdmin for PluginManager {}
-
-#[async_trait]
-impl WorktreeAdmin for PluginManager {}
 
 fn plugin_row(id: &str, enabled: bool, contributions: PluginContributionsListing) -> PluginListing {
     PluginListing {
@@ -2478,7 +2502,7 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
             plugin_row("beta", false, PluginContributionsListing::default()),
         ],
     });
-    let surface = Said::over(manager);
+    let surface = Said::plugins(manager);
     let commands = builtins();
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     plugin
@@ -2628,34 +2652,47 @@ impl Sessions for ConfigManager {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for ConfigManager {}
 
-impl PluginAdmin for ConfigManager {}
+#[async_trait]
+impl ThemeAdmin for ConfigManager {
+    async fn themes(&self) -> Result<ThemeList> {
+        Err(Error::Invalid("this manager has no themes".into()))
+    }
 
+    async fn theme(&self, name: &str) -> Result<Theme> {
+        Err(Error::Invalid(format!("no theme is named `{name}`")))
+    }
+}
+
+#[async_trait]
 impl ConfigAdmin for ConfigManager {
-    fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>> {
         self.record(ConfigCall::List)?;
         Ok(self.entries.clone())
     }
 
-    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+    async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
         self.record(ConfigCall::Get(key.to_owned()))?;
         Ok(self.value.clone())
     }
 
-    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
+    async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
         self.record(ConfigCall::PlainSet(key.to_owned(), value.to_owned()))?;
         Ok(self.changed(key))
     }
 
-    fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+    async fn config_unset(&self, key: &str) -> Result<ConfigChange> {
         self.record(ConfigCall::PlainUnset(key.to_owned()))?;
         Ok(self.changed(key))
     }
 
-    fn config_set_for_session(
+    async fn config_set_for_session(
         &self,
         _: &Arc<dyn SessionHandle>,
         key: &str,
@@ -2665,7 +2702,7 @@ impl ConfigAdmin for ConfigManager {
         Ok(self.changed(key))
     }
 
-    fn config_unset_for_session(
+    async fn config_unset_for_session(
         &self,
         _: &Arc<dyn SessionHandle>,
         key: &str,
@@ -2674,11 +2711,6 @@ impl ConfigAdmin for ConfigManager {
         Ok(self.changed(key))
     }
 }
-
-impl ThemeAdmin for ConfigManager {}
-
-#[async_trait]
-impl WorktreeAdmin for ConfigManager {}
 
 /// A write that changed the user config at its usual path.
 fn written(apply: ConfigApply) -> ConfigChange {
@@ -2732,7 +2764,7 @@ async fn config_lists_each_key_the_user_config_sets_with_its_value() {
         ],
         ..ConfigManager::new()
     });
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -2761,7 +2793,7 @@ async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
         entries: vec![entry("model.default", serde_json::json!("a/b"))],
         ..ConfigManager::new()
     });
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -2786,7 +2818,7 @@ async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
 /// manager's words, and no listing is drawn in its place.
 #[tokio::test]
 async fn config_list_surfaces_a_user_config_that_cannot_be_read() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         refusal: Some("the user config is not valid JSON".to_owned()),
         ..ConfigManager::new()
     }));
@@ -2811,7 +2843,7 @@ async fn config_list_surfaces_a_user_config_that_cannot_be_read() {
 /// as a table with no rows. No path is known from a listing, so none is named.
 #[tokio::test]
 async fn config_list_of_a_user_config_that_sets_nothing_says_so() {
-    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let surface = Said::config(Arc::new(ConfigManager::new()));
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -2830,7 +2862,7 @@ async fn config_list_of_a_user_config_that_sets_nothing_says_so() {
 /// that holds one does not split the row into a third column.
 #[tokio::test]
 async fn config_list_keeps_a_pipe_in_a_value_inside_its_cell() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         entries: vec![entry("tui.separator", serde_json::json!("a|b"))],
         ..ConfigManager::new()
     }));
@@ -2876,7 +2908,7 @@ async fn config_get_says_a_string_value_without_its_quotes() {
         value: Some(serde_json::json!("a/b")),
         ..ConfigManager::new()
     });
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -2899,7 +2931,7 @@ async fn config_get_says_a_string_value_without_its_quotes() {
 /// number reads the way it would be typed back to `set`.
 #[tokio::test]
 async fn config_get_says_any_other_value_as_compact_json() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         value: Some(serde_json::json!({"strip": ["A", "B"], "on": true})),
         ..ConfigManager::new()
     }));
@@ -2921,7 +2953,7 @@ async fn config_get_says_any_other_value_as_compact_json() {
 /// than shown as `null`: the merged config may still give it a value.
 #[tokio::test]
 async fn config_get_of_a_key_the_user_config_does_not_set_says_so() {
-    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let surface = Said::config(Arc::new(ConfigManager::new()));
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -2940,7 +2972,7 @@ async fn config_get_of_a_key_the_user_config_does_not_set_says_so() {
 /// know, is the command's failure in the manager's words.
 #[tokio::test]
 async fn config_get_surfaces_the_managers_refusal() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
         ..ConfigManager::new()
     }));
@@ -2966,7 +2998,7 @@ async fn config_get_surfaces_the_managers_refusal() {
 #[tokio::test]
 async fn config_set_hands_the_manager_the_key_and_the_rest_of_the_line() {
     let manager = Arc::new(ConfigManager::new());
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -2989,7 +3021,7 @@ async fn config_set_hands_the_manager_the_key_and_the_rest_of_the_line() {
 #[tokio::test]
 async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
     let manager = Arc::new(ConfigManager::new());
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -3016,7 +3048,7 @@ async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
 /// command itself never reloads the session.
 #[tokio::test]
 async fn a_set_that_applies_after_reload_says_to_run_reload() {
-    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let surface = Said::config(Arc::new(ConfigManager::new()));
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -3042,7 +3074,7 @@ async fn a_set_that_applies_after_reload_says_to_run_reload() {
 /// open one, rather than offering a `/reload` that would not pick it up.
 #[tokio::test]
 async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         change: written(ConfigApply::NextSession),
         ..ConfigManager::new()
     }));
@@ -3069,7 +3101,7 @@ async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
 /// A change read once per process says that only a restart picks it up.
 #[tokio::test]
 async fn a_set_that_applies_after_a_restart_says_to_restart() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         change: written(ConfigApply::Restart),
         ..ConfigManager::new()
     }));
@@ -3097,7 +3129,7 @@ async fn a_set_that_applies_after_a_restart_says_to_restart() {
 /// and offers no step to pick up a change that did not happen.
 #[tokio::test]
 async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         change: ConfigChange {
             changed: false,
             ..written(ConfigApply::Reload)
@@ -3122,7 +3154,7 @@ async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
 /// reported rather than naming one it does not have.
 #[tokio::test]
 async fn a_set_with_no_reported_path_says_none_was_reported() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         change: ConfigChange {
             config_path: None,
             ..written(ConfigApply::Reload)
@@ -3148,7 +3180,7 @@ async fn a_set_with_no_reported_path_says_none_was_reported() {
 /// manager's words, and nothing is reported as written.
 #[tokio::test]
 async fn config_set_surfaces_a_value_the_manager_refuses() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         refusal: Some("`sandbox.mode` must be a string; the file was not changed".to_owned()),
         ..ConfigManager::new()
     }));
@@ -3174,7 +3206,7 @@ async fn config_set_surfaces_a_value_the_manager_refuses() {
 #[tokio::test]
 async fn config_unset_removes_the_key_and_says_when_that_applies() {
     let manager = Arc::new(ConfigManager::new());
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -3203,7 +3235,7 @@ async fn config_unset_removes_the_key_and_says_when_that_applies() {
 /// report says the key was not set rather than offering a step to apply it.
 #[tokio::test]
 async fn config_unset_of_a_key_that_was_not_set_says_so() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         change: ConfigChange {
             changed: false,
             ..written(ConfigApply::NextSession)
@@ -3228,7 +3260,7 @@ async fn config_unset_of_a_key_that_was_not_set_says_so() {
 /// manager's words, and nothing is reported as written.
 #[tokio::test]
 async fn config_unset_surfaces_a_removal_the_manager_refuses() {
-    let surface = Said::over(Arc::new(ConfigManager {
+    let surface = Said::config(Arc::new(ConfigManager {
         refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
         ..ConfigManager::new()
     }));
@@ -3254,7 +3286,7 @@ async fn config_unset_surfaces_a_removal_the_manager_refuses() {
 #[tokio::test]
 async fn config_set_writes_while_a_turn_is_running() {
     let manager = Arc::new(ConfigManager::new());
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -3282,7 +3314,7 @@ async fn config_set_writes_while_a_turn_is_running() {
 #[tokio::test]
 async fn config_refuses_a_line_it_cannot_read_with_its_usage() {
     let manager = Arc::new(ConfigManager::new());
-    let surface = Said::over(manager.clone());
+    let surface = Said::config(manager.clone());
     let commands = builtins();
     let config = named(&commands, "config").expect("`/config` is a command");
 
@@ -3326,7 +3358,7 @@ async fn plugin_list_prints_what_plugin_ls_prints() {
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     let mut said = Vec::new();
     for args in ["", "ls", "list"] {
-        let surface = Said::over(manager.clone());
+        let surface = Said::plugins(manager.clone());
         plugin
             .run(args, &surface, Fake::ready())
             .await
@@ -3354,7 +3386,7 @@ fn help_names_list_on_each_command_that_lists() {
 
 #[tokio::test]
 async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
-    let surface = Said::over(Arc::new(PluginManager { rows: Vec::new() }));
+    let surface = Said::plugins(Arc::new(PluginManager { rows: Vec::new() }));
     let commands = builtins();
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     let error = plugin
@@ -3439,14 +3471,40 @@ impl Sessions for ThemeManager {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for ThemeManager {}
 
-impl PluginAdmin for ThemeManager {}
-
+#[async_trait]
 impl ConfigAdmin for ThemeManager {
-    fn config_set_for_session(
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        Err(Error::Invalid("this manager cannot read config".into()))
+    }
+
+    async fn config_get(&self, _: &str) -> Result<Option<serde_json::Value>> {
+        Err(Error::Invalid("this manager cannot read config".into()))
+    }
+
+    async fn config_set(&self, _: &str, _: &str) -> Result<ConfigChange> {
+        Err(Error::Invalid("this manager cannot change config".into()))
+    }
+
+    async fn config_unset(&self, _: &str) -> Result<ConfigChange> {
+        Err(Error::Invalid("this manager cannot change config".into()))
+    }
+
+    async fn config_unset_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        _: &str,
+    ) -> Result<ConfigChange> {
+        Err(Error::Invalid("this manager cannot change config".into()))
+    }
+
+    async fn config_set_for_session(
         &self,
         _: &Arc<dyn SessionHandle>,
         key: &str,
@@ -3463,12 +3521,13 @@ impl ConfigAdmin for ThemeManager {
     }
 }
 
+#[async_trait]
 impl ThemeAdmin for ThemeManager {
-    fn themes(&self) -> Result<ThemeList> {
+    async fn themes(&self) -> Result<ThemeList> {
         Ok(self.list.clone())
     }
 
-    fn theme(&self, name: &str) -> Result<Theme> {
+    async fn theme(&self, name: &str) -> Result<Theme> {
         match Theme::builtin(name) {
             Some(theme) => Ok(theme),
             None if self.list.entries.iter().any(|entry| entry.name == name) => Ok(Theme::dark()
@@ -3478,9 +3537,6 @@ impl ThemeAdmin for ThemeManager {
         }
     }
 }
-
-#[async_trait]
-impl WorktreeAdmin for ThemeManager {}
 
 /// A surface that draws in a theme: it remembers the name of every theme it
 /// was handed, in order, and when asked to choose it moves the cursor over the
@@ -3591,6 +3647,10 @@ impl FrontendServices for Themed {
 
     fn manager(&self) -> Arc<dyn SessionManager> {
         self.manager.clone()
+    }
+
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        Some(self.manager.clone())
     }
 
     async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {

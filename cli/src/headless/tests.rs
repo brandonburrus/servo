@@ -7,7 +7,7 @@ use servo_agent_sdk::{
     ChildSpec, EventStream, ListFilter, Listing, ModelInfo, SessionId, SessionSnapshot, Spawned,
     StoppedBy, TurnId, TurnOutcome,
 };
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 use tokio::sync::Notify;
 
 use super::*;
@@ -317,18 +317,12 @@ impl Sessions for LocalManager {
         }
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for LocalManager {}
-
-impl PluginAdmin for LocalManager {}
-
-impl ConfigAdmin for LocalManager {}
-
-impl ThemeAdmin for LocalManager {}
-
-#[async_trait]
-impl WorktreeAdmin for LocalManager {}
 
 /// A start with a task to run and nothing else asked for.
 fn start(task: &str) -> FrontendStart {
@@ -357,7 +351,7 @@ async fn a_turn_that_could_not_be_sent_is_closed_as_an_error_and_exits_one() {
     // surface finding out that the session it opened cannot be asked.
     let manager = Arc::new(LocalManager::new());
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run whose turn could not be sent still reports its own failure");
     assert_eq!(code, 1);
@@ -376,7 +370,7 @@ async fn a_session_that_could_not_be_waited_on_is_read_out_and_closed_as_an_erro
             .refusing_wait("the log went missing"),
     );
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run whose wait failed reports its own failure");
     assert_eq!(code, 1);
@@ -396,7 +390,7 @@ async fn a_close_that_failed_exits_one_over_a_turn_that_succeeded() {
     );
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run whose close failed reports its own failure");
     ending.await.expect("the turn the run waited for was ended");
@@ -420,7 +414,7 @@ async fn a_close_that_failed_after_an_interrupt_still_exits_three() {
     );
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run whose close failed reports its own failure");
     ending.await.expect("the turn the run waited for was ended");
@@ -443,7 +437,7 @@ async fn a_session_moved_into_a_worktree_runs_the_task_there() {
     );
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run");
     ending.await.expect("the turn the run waited for was ended");
@@ -470,7 +464,7 @@ async fn a_session_that_could_not_be_placed_fails_without_a_turn() {
     );
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run that reports its own failure");
     ending.abort();
@@ -530,7 +524,7 @@ async fn exit_of(turn: LocalTurn) -> u8 {
     let manager = Arc::new(LocalManager::new().scripting([turn]));
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run that finished reports its own code");
     ending.await.expect("the turn the run waited for was ended");
@@ -590,7 +584,7 @@ async fn a_turn_the_budget_stopped_exits_four_and_closes_completed() {
     ]));
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a stopped run reports its own code");
     ending.await.expect("the turn the run waited for was ended");
@@ -621,7 +615,7 @@ async fn a_close_that_failed_over_a_budget_stop_still_exits_four() {
     );
     let ending = ending_the_first_turn(Arc::clone(&manager));
     let code = Headless
-        .run(manager.clone(), start("hello"))
+        .run(FrontendHost::new(manager.clone()), start("hello"))
         .await
         .expect("a run whose close failed reports its own failure");
     ending.await.expect("the turn the run waited for was ended");

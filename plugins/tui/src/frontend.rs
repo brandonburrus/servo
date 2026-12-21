@@ -22,10 +22,9 @@ use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices,
-    FrontendStart, Opened, Placed, PluginAdmin, PromptAdornment, Result, ResumeOpts, SessionDriver,
-    SessionHandle, SessionManager, SessionOps, SessionRef, SessionSurfaces, Sessions,
-    SlashCommandEntry, StartupQuestion, StreamItem, ThemeAdmin, TurnOutcome, WorktreeAdmin,
+    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
+    FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionHandle,
+    SessionManager, SlashCommandEntry, StartupQuestion, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -92,7 +91,8 @@ impl Frontend for Interactive {
         let _ = self.adornments.set(adornments);
     }
 
-    async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
+    async fn run(&self, host: FrontendHost, mut start: FrontendStart) -> Result<u8> {
+        let manager = host.manager();
         // Build the syntax set off the UI task while the session opens, so the
         // first fenced block in a reply does not pay for it on a frame's path.
         let _warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
@@ -108,7 +108,7 @@ impl Frontend for Interactive {
         if let Some(question) = manager.startup_question() {
             let Some((accept, kept)) = self
                 .startup(
-                    Arc::clone(&manager),
+                    host.clone(),
                     &start,
                     question,
                     &keymap,
@@ -160,7 +160,7 @@ impl Frontend for Interactive {
         let mut kept = opened;
         match self
             .attend(
-                Arc::clone(&manager),
+                host,
                 start,
                 warnings,
                 &mut kept,
@@ -208,7 +208,7 @@ impl Interactive {
     /// is opened. `true` takes the first choice; Esc and Ctrl-C decline.
     async fn startup(
         &self,
-        manager: Arc<dyn SessionManager>,
+        host: FrontendHost,
         start: &FrontendStart,
         question: StartupQuestion,
         keymap: &Arc<Keymap>,
@@ -228,7 +228,7 @@ impl Interactive {
             None,
             Vec::new(),
             Vec::new(),
-            manager,
+            host,
             Arc::clone(&signals),
         );
         let Some(accept) = shared.startup().await? else {
@@ -249,13 +249,14 @@ impl Interactive {
     #[allow(clippy::too_many_arguments)]
     async fn attend(
         &self,
-        manager: Arc<dyn SessionManager>,
+        host: FrontendHost,
         start: FrontendStart,
         warnings: Vec<String>,
         session: &mut Arc<dyn SessionHandle>,
         handoff: Handoff,
         signals: Arc<Signals>,
     ) -> Result<u8> {
+        let manager = host.manager();
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
         // needs: the title belongs to the session, not to the directory `servo`
@@ -315,7 +316,7 @@ impl Interactive {
             keys,
             handoff.commands,
             handoff.prompt_adornments,
-            Arc::clone(&manager),
+            host,
             Arc::clone(&signals),
         );
         // The replay was folded before the surface existed, so the first frame

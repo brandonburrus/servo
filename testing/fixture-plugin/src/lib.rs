@@ -19,8 +19,7 @@ use servo_agent_sdk::{
     ChildSpec, Command, CommandIo, CommandSpec, ContextPolicy, Error, Executor, ExecutorContext,
     ExecutorFactory, ExecutorInfo, FrontendServices, Invocation, Manifest, ModelDelta,
     ModelRequest, Plugin, PluginConfig, PromptContribution, Provider, ProviderEndpoint,
-    ProviderFactory, Registry, Result, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    SessionSnapshot, SlashCommand, WireRequest,
+    ProviderFactory, Registry, Result, SessionHandle, SessionSnapshot, SlashCommand, WireRequest,
 };
 use tokio::io::AsyncWriteExt;
 

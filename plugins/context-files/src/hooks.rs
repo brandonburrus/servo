@@ -25,10 +25,6 @@ use crate::paths;
 use crate::prompt::load_all;
 use crate::rules::{Mode, Rule};
 
-/// After every plugin that rewrites a command, so the command read is the one that runs.
-
-/// Before the secrets redactor (100).
-
 /// What one command's attachments may add up to, in per-file limits. One path can
 /// match many rule files and one command can name many directories, and the
 /// per-file cap alone would let their sum fill the context window.

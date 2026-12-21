@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionDriver,
-    SessionHandle, SessionOps, SessionRef, Summary, pinned_ids, removed_ids, summaries,
+    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionHandle,
+    Summary, pinned_ids, removed_ids, summaries,
 };
 
 /// What the summarizer child is told it is.
@@ -223,8 +223,8 @@ pub(crate) mod fake {
     use async_trait::async_trait;
     use servo_agent_sdk::{
         ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo, MsgId,
-        Result, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
-        Spawned, TurnId, TurnOutcome,
+        Result, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, TurnId,
+        TurnOutcome,
     };
 
     /// What the summarizer does when it is started.

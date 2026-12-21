@@ -379,6 +379,7 @@ pub struct ModelRequest {
 
 impl ModelRequest {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         system_prompt: String,
         messages: Vec<Message>,

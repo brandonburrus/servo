@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 
 use crate::Result;
-use crate::manager::{ResumeTarget, SessionManager};
+use crate::manager::{ConfigAdmin, PluginAdmin, ResumeTarget, SessionManager, WorktreeAdmin};
 use crate::palette::{Role, Theme};
 use crate::session::SessionHandle;
 
@@ -298,6 +298,83 @@ pub trait PromptAdornment: Send + Sync {
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>>;
 }
 
+/// The session lifecycle and optional capabilities a host hands a frontend.
+#[derive(Clone)]
+pub struct FrontendHost {
+    manager: Arc<dyn SessionManager>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    plugins: Option<Arc<dyn PluginAdmin>>,
+    worktrees: Option<Arc<dyn WorktreeAdmin>>,
+}
+
+impl fmt::Debug for FrontendHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrontendHost")
+            .field("config", &self.config.is_some())
+            .field("plugins", &self.plugins.is_some())
+            .field("worktrees", &self.worktrees.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FrontendHost {
+    /// A host with session lifecycle and no optional capabilities.
+    #[must_use]
+    pub fn new(manager: Arc<dyn SessionManager>) -> Self {
+        Self {
+            manager,
+            config: None,
+            plugins: None,
+            worktrees: None,
+        }
+    }
+
+    /// Add config and theme administration.
+    #[must_use]
+    pub fn with_config(mut self, config: Arc<dyn ConfigAdmin>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    /// Add plugin administration.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<dyn PluginAdmin>) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
+    /// Add worktree administration.
+    #[must_use]
+    pub fn with_worktrees(mut self, worktrees: Arc<dyn WorktreeAdmin>) -> Self {
+        self.worktrees = Some(worktrees);
+        self
+    }
+
+    /// The session lifecycle.
+    #[must_use]
+    pub fn manager(&self) -> Arc<dyn SessionManager> {
+        Arc::clone(&self.manager)
+    }
+
+    /// Config and theme administration, when this host has it.
+    #[must_use]
+    pub fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        self.config.clone()
+    }
+
+    /// Plugin administration, when this host has it.
+    #[must_use]
+    pub fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        self.plugins.clone()
+    }
+
+    /// Worktree administration, when this host has it.
+    #[must_use]
+    pub fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        self.worktrees.clone()
+    }
+}
+
 /// A surface that shows a session and takes input for it.
 #[async_trait]
 pub trait Frontend: Send + Sync + 'static {
@@ -328,7 +405,7 @@ pub trait Frontend: Send + Sync + 'static {
     /// A frontend owns the process for the length of this call: it sets up its
     /// terminal, drives the session, and puts everything back before returning,
     /// including on a panic.
-    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
+    async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
 /// One row of a picker a slash command asks the frontend to show.
@@ -668,6 +745,21 @@ pub trait FrontendServices: Send + Sync {
 
     /// The manager, for opening, listing, and closing sessions.
     fn manager(&self) -> Arc<dyn SessionManager>;
+
+    /// Config and theme administration, when the surface is backed by a host that has it.
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        None
+    }
+
+    /// Plugin administration, when the surface is backed by a host that has it.
+    fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        None
+    }
+
+    /// Worktree administration, when the surface is backed by a host that has it.
+    fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        None
+    }
 
     /// Show a different session from now on.
     async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()>;

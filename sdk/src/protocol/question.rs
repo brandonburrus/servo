@@ -161,6 +161,7 @@ pub struct QuestionRecord {
 
 impl QuestionRecord {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         question_id: QuestionId,
         call_id: CallId,

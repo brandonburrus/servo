@@ -32,8 +32,7 @@ use servo_agent_sdk::{
     Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION,
 };
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionDriver, SessionHandle,
-    SessionOps, SessionRef,
+    Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionHandle,
 };
 use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};

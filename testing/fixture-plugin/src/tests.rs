@@ -7,9 +7,9 @@ use std::sync::{Arc as Shared, Mutex};
 use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
-    API_VERSION, CommandDoc, ConfigAdmin, Contributions, CreateOpts, EndReason, Error, EventStream,
-    ListFilter, ModelInfo, PickItem, PluginAdmin, ResumeOpts, SessionManager, SessionSurfaces,
-    Sessions, Spawned, ThemeAdmin, TurnOutcome, WorktreeAdmin,
+    API_VERSION, CommandDoc, Contributions, CreateOpts, EndReason, Error, EventStream, ListFilter,
+    ModelInfo, PickItem, ResumeOpts, SessionManager, SessionSurfaces, Sessions, Spawned,
+    TurnOutcome,
 };
 
 use super::*;
@@ -267,18 +267,12 @@ impl Sessions for NoManager {
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for NoManager {}
-
-impl PluginAdmin for NoManager {}
-
-impl ConfigAdmin for NoManager {}
-
-impl ThemeAdmin for NoManager {}
-
-#[async_trait]
-impl WorktreeAdmin for NoManager {}
 
 /// A surface that only records what it was told, so the marker a slash
 /// command prints can be read back.

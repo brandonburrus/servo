@@ -4,9 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, Error, EventStream, ModelInfo, PickItem, PluginAdmin,
-    SessionId, SessionManager, SessionSnapshot, SessionSurfaces, Sessions, Spawned, ThemeAdmin,
-    TurnId, TurnOutcome, WorktreeAdmin,
+    ChildSpec, CommandDoc, Error, EventStream, ModelInfo, PickItem, SessionId, SessionManager,
+    SessionSnapshot, Spawned, TurnId, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 

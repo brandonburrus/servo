@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, ChildSpec, Error, EventStream,
-    ModelInfo, Result, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, TurnId, TurnOutcome,
+    ModelInfo, Result, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned,
+    TurnId, TurnOutcome,
 };
 
 use super::*;

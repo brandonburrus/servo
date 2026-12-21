@@ -21,10 +21,9 @@ use servo_agent_sdk::{
     SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
 };
 use servo_agent_sdk::{
-    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing,
-    ModelInfo, Opened, PluginAdmin, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionManager, SessionSurfaces, Sessions, Spawned, StreamItem, ThemeAdmin, TurnOutcome,
-    WorktreeAdmin,
+    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
+    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionSurfaces, Sessions, Spawned,
+    StreamItem, TurnOutcome,
 };
 use tokio::sync::{Notify, broadcast};
 
@@ -1074,18 +1073,12 @@ impl Sessions for FakeManager {
         found.settle();
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for FakeManager {}
-
-impl PluginAdmin for FakeManager {}
-
-impl ConfigAdmin for FakeManager {}
-
-impl ThemeAdmin for FakeManager {}
-
-#[async_trait]
-impl WorktreeAdmin for FakeManager {}
 
 /// The sequence number an item carries, if it is a committed event.
 fn sequence(item: &StreamItem) -> Option<u64> {

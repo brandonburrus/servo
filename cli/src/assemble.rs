@@ -26,8 +26,8 @@ use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionDriver,
-    SessionHandle, SessionOps, SessionRef, SlashCommandEntry,
+    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle,
+    SlashCommandEntry,
 };
 
 use crate::app;

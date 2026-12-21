@@ -67,6 +67,7 @@ pub struct SessionMeta {
 
 impl SessionMeta {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: SessionId,
         cwd: String,

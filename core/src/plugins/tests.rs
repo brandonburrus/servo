@@ -2,10 +2,9 @@ use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
-    API_VERSION, Command, CommandIo, CommandSpec, ConfigAdmin, Error, Frontend, FrontendServices,
-    FrontendStart, Invocation, MIN_API_VERSION, PluginAdmin, PromptContribution, Redaction,
-    Redactor, SecretEntry, SecretStore, SecretValue, SessionDriver, SessionHandle, SessionManager,
-    SessionOps, SessionRef, SessionSurfaces, Sessions, SlashCommand, ThemeAdmin, WorktreeAdmin,
+    API_VERSION, Command, CommandIo, CommandSpec, Error, Frontend, FrontendHost, FrontendServices,
+    FrontendStart, Invocation, MIN_API_VERSION, PromptContribution, Redaction, Redactor,
+    SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand,
 };
 
 use super::*;
@@ -323,7 +322,7 @@ impl Frontend for Surface {
         self.id
     }
 
-    async fn run(&self, _manager: Arc<dyn SessionManager>, _start: FrontendStart) -> Result<u8> {
+    async fn run(&self, _host: FrontendHost, _start: FrontendStart) -> Result<u8> {
         Ok(0)
     }
 }

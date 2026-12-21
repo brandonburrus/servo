@@ -596,7 +596,7 @@ fn check_executors(contributions: &Contributions) -> std::result::Result<(), Plu
                 "disable one of the plugins that registers it, or remove the duplicate",
             ));
         }
-        seen.push((id, &registered.plugin()));
+        seen.push((id, registered.plugin()));
     }
     Ok(())
 }
@@ -615,13 +615,13 @@ fn check_providers(contributions: &Contributions) -> std::result::Result<(), Plu
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(id, _)| *id == api) {
-            let (first, second) = (*first, &registered.plugin());
+            let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
                 format!("the `{first}` and `{second}` plugins both register provider api `{api}`"),
                 "only one provider factory can serve an api id; rename or disable one",
             ));
         }
-        seen.push((api, &registered.plugin()));
+        seen.push((api, registered.plugin()));
     }
     Ok(())
 }
@@ -641,13 +641,13 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
-            let (first, second) = (*first, &registered.plugin());
+            let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
                 format!("the `{first}` and `{second}` plugins both register context policy `{id}`"),
                 "only one context policy can own an id; rename or disable one",
             ));
         }
-        seen.push((id, &registered.plugin()));
+        seen.push((id, registered.plugin()));
     }
 
     let wraps_of = |id: &str| -> Option<(&str, Option<&str>)> {
@@ -773,7 +773,7 @@ fn check_external_commands(
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(name, _)| *name == spec.name) {
-            let (first, second) = (*first, &registered.plugin());
+            let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
                 format!(
                     "the `{first}` and `{second}` plugins both register a command named `{}`",
@@ -824,7 +824,7 @@ fn check_external_commands(
                 "a command name is how the model reaches it, so it has to be unique; rename one",
             ));
         }
-        check_env_allowlist(&registered.plugin(), "external command", spec)?;
+        check_env_allowlist(registered.plugin(), "external command", spec)?;
         let path = &registered.item().program;
         if !path.is_absolute() {
             return Err(PluginError::new(
@@ -856,7 +856,7 @@ fn check_external_commands(
                 ),
             ));
         }
-        seen.push((spec.name.as_str(), &registered.plugin()));
+        seen.push((spec.name.as_str(), registered.plugin()));
     }
     Ok(())
 }

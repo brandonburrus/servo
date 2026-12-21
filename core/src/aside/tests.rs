@@ -8,7 +8,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
     CallId, ChildSpec, Event, FinishReason, ModelDelta, ModelRequest, PromptEnv, Provider,
-    SessionDriver, SessionHandle, SessionOps, SessionRef, ToolDefinition, Usage, WireRequest,
+    SessionHandle, ToolDefinition, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Message};
 use tokio::sync::Notify;

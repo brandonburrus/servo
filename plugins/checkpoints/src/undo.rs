@@ -9,10 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
-    Error, FrontendServices, PickItem, Result, SessionDriver, SessionHandle, SessionOps,
-    SessionRef, SlashCommand,
-};
+use servo_agent_sdk::{Error, FrontendServices, PickItem, Result, SessionHandle, SlashCommand};
 
 use crate::git::Refusal;
 use crate::hooks::{OUTSIDE_LABEL, checkout_root};

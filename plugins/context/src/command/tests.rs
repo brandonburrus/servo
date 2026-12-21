@@ -7,8 +7,8 @@ use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
     ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned,
-    TurnId, TurnOutcome,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, TurnId,
+    TurnOutcome,
 };
 use tokio::io::AsyncWrite;
 

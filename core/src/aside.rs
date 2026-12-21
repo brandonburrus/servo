@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BlobRef, ContextPolicy, Error, Event, EventPayload, ExecChild, Executor, ExecutorInfo,
-    Provider, Result, SessionDriver, SessionHandle, SessionOps, SessionRef, SpawnSpec,
+    Provider, Result, SessionHandle, SpawnSpec,
 };
 
 use crate::actor::start;

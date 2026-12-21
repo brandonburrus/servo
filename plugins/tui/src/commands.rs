@@ -12,11 +12,9 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts,
-    FrontendServices, ListFilter, NetworkGrant, PickItem, PluginAdmin, PluginApply,
-    PluginContributionsListing, PluginListing, PluginToggle, ReasoningInfo, ReloadReport, Result,
-    ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionManager, SessionMeta,
-    SessionOps, SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, ThemeAdmin,
-    ThemeList, TurnReason, WorktreeAdmin,
+    FrontendServices, ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing,
+    PluginListing, PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget,
+    SessionHandle, SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -1458,20 +1456,28 @@ impl SlashCommand for Plugin {
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let words: Vec<&str> = args.split_whitespace().collect();
-        let manager = services.manager();
+        let Some(plugins) = services.plugins() else {
+            return Err(Error::Invalid(
+                "This surface cannot manage plugins".to_owned(),
+            ));
+        };
         match words.as_slice() {
             [] | ["ls" | "list"] => {
-                let rows = manager.plugins()?;
+                let rows = plugins.plugins().await?;
                 services.print(&plugins_markdown(&rows));
                 Ok(())
             }
             ["enable", name] => {
-                let toggle = manager.set_plugin_enabled_for_session(&_session, name, true)?;
+                let toggle = plugins
+                    .set_plugin_enabled_for_session(&_session, name, true)
+                    .await?;
                 services.print(&toggle_markdown(&toggle));
                 Ok(())
             }
             ["disable", name] => {
-                let toggle = manager.set_plugin_enabled_for_session(&_session, name, false)?;
+                let toggle = plugins
+                    .set_plugin_enabled_for_session(&_session, name, false)
+                    .await?;
                 services.print(&toggle_markdown(&toggle));
                 Ok(())
             }
@@ -1659,18 +1665,22 @@ impl SlashCommand for Config {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let manager = services.manager();
+        let Some(config) = services.config() else {
+            return Err(Error::Invalid(
+                "This surface cannot manage configuration".to_owned(),
+            ));
+        };
         let (verb, rest) = first_word(args);
         let (key, value) = first_word(rest);
         match (verb, key, value) {
             ("" | "ls" | "list", "", "") => {
-                let entries = manager.config_list()?;
+                let entries = config.config_list().await?;
                 services.print(&config_markdown(&entries));
             }
             ("get", key, "") if !key.is_empty() => {
                 // A string reads as the text it is; anything else as the JSON
                 // `set` would take back.
-                services.print(&match manager.config_get(key)? {
+                services.print(&match config.config_get(key).await? {
                     Some(serde_json::Value::String(text)) => format!("`{key}` is set to `{text}`"),
                     Some(value) => format!("`{key}` is set to `{value}`"),
                     None => format!("The user config does not set `{key}`"),
@@ -1679,11 +1689,11 @@ impl SlashCommand for Config {
             ("set", key, value) if !value.is_empty() => {
                 // For this session, so `<plugin>.disabled` is refused for what
                 // the session is using, as `/plugin` refuses it.
-                let change = manager.config_set_for_session(&session, key, value)?;
+                let change = config.config_set_for_session(&session, key, value).await?;
                 services.print(&change_markdown(&change, "Set", "already holds that value"));
             }
             ("unset", key, "") if !key.is_empty() => {
-                let change = manager.config_unset_for_session(&session, key)?;
+                let change = config.config_unset_for_session(&session, key).await?;
                 services.print(&change_markdown(&change, "Removed", "was not set"));
             }
             _ => {
@@ -1786,14 +1796,20 @@ impl SlashCommand for Themes {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let manager = services.manager();
-        let list = manager.themes()?;
+        let Some(config) = services.config() else {
+            return Err(Error::Invalid(
+                "This surface cannot change the theme".to_owned(),
+            ));
+        };
+        let list = config.themes().await?;
         match args.trim() {
-            "" => choose_theme(services, &*manager, &session, &list).await,
+            "" => choose_theme(services, &*config, &session, &list).await,
             name => {
-                services.print(&match adopt(services, &*manager, &session, &list, name) {
-                    Ok(said) | Err(said) => said,
-                });
+                services.print(
+                    &match adopt(services, &*config, &session, &list, name).await {
+                        Ok(said) | Err(said) => said,
+                    },
+                );
                 Ok(())
             }
         }
@@ -1804,11 +1820,20 @@ impl SlashCommand for Themes {
 /// reaches it and settles on one only when it is taken.
 async fn choose_theme(
     services: &dyn FrontendServices,
-    manager: &dyn SessionManager,
+    config: &dyn ConfigAdmin,
     session: &Arc<dyn SessionHandle>,
     list: &ThemeList,
 ) -> Result<()> {
     let original = services.theme();
+    let mut loaded: Vec<Option<Theme>> = Vec::with_capacity(list.entries.len());
+    for entry in &list.entries {
+        let theme = if entry.error.is_none() {
+            config.theme(&entry.name).await.ok()
+        } else {
+            None
+        };
+        loaded.push(theme);
+    }
     let items = list
         .entries
         .iter()
@@ -1835,11 +1860,11 @@ async fn choose_theme(
     // A row that cannot be used shows the theme in use rather than leaving the
     // last one the cursor passed over on the screen.
     let preview = |row: usize| {
-        let shown = match list.entries.get(row) {
-            Some(entry) if entry.error.is_none() => manager.theme(&entry.name).ok(),
-            _ => None,
-        };
-        let _ = services.set_theme(shown.unwrap_or_else(|| original.clone()));
+        let shown = loaded
+            .get(row)
+            .and_then(Clone::clone)
+            .unwrap_or_else(|| original.clone());
+        let _ = services.set_theme(shown);
     };
     let row = match services
         .pick_previewing("Theme", items, start, &preview)
@@ -1863,7 +1888,7 @@ async fn choose_theme(
         services.print(&unusable(&entry.name, error));
         return Ok(());
     }
-    match adopt(services, manager, session, list, &entry.name) {
+    match adopt(services, config, session, list, &entry.name).await {
         Ok(said) => services.print(&said),
         Err(said) => {
             let _ = services.set_theme(original);
@@ -1875,19 +1900,20 @@ async fn choose_theme(
 
 /// Save `name` as the theme and draw in it, giving back what to say: the
 /// confirmation, or why nothing changed.
-fn adopt(
+async fn adopt(
     services: &dyn FrontendServices,
-    manager: &dyn SessionManager,
+    config: &dyn ConfigAdmin,
     session: &Arc<dyn SessionHandle>,
     list: &ThemeList,
     name: &str,
 ) -> std::result::Result<String, String> {
-    let theme = usable(manager, list, name)?;
+    let theme = usable(config, list, name).await?;
     // Written as a JSON string, because a name made of digits would otherwise be
     // read as a number.
     let value = serde_json::Value::String(name.to_owned()).to_string();
-    manager
+    config
         .config_set_for_session(session, "theme", &value)
+        .await
         .map_err(|error| format!("The theme could not be saved: {error}"))?;
     services
         .set_theme(theme)
@@ -1908,8 +1934,8 @@ fn unusable(name: &str, error: &str) -> String {
 }
 
 /// The theme `name` names, or the words for why it cannot be used.
-fn usable(
-    manager: &dyn SessionManager,
+async fn usable(
+    config: &dyn ConfigAdmin,
     list: &ThemeList,
     name: &str,
 ) -> std::result::Result<Theme, String> {
@@ -1927,8 +1953,9 @@ fn usable(
     if let Some(error) = &entry.error {
         return Err(unusable(name, error));
     }
-    manager
+    config
         .theme(name)
+        .await
         .map_err(|error| format!("The theme `{name}` could not be loaded: {error}"))
 }
 

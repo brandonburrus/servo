@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ContextEdit, FaultPolicy, HookPhase, HookPoint, ModelRef, RegisteredHook, SessionDriver,
-    SessionHandle, SessionId, SessionOps, SessionRef, SessionView, TurnId, TurnStartAnswer, Usage,
+    ContextEdit, FaultPolicy, HookPhase, HookPoint, ModelRef, RegisteredHook, SessionHandle,
+    SessionId, SessionView, TurnId, TurnStartAnswer, Usage,
 };
 
 use super::*;

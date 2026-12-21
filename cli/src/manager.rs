@@ -18,9 +18,8 @@ use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened,
     Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo,
-    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionManager, SessionOps,
-    SessionRef, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
-    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 
 use crate::app;
@@ -853,13 +852,14 @@ impl SessionSurfaces for Manager {
     }
 }
 
+#[async_trait]
 impl PluginAdmin for Manager {
-    fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+    async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
         let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy()).map_err(failed)?;
         Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
     }
 
-    fn set_plugin_enabled(
+    async fn set_plugin_enabled(
         &self,
         name: &str,
         enabled: bool,
@@ -867,7 +867,7 @@ impl PluginAdmin for Manager {
         self.toggle_plugin(None, name, enabled)
     }
 
-    fn set_plugin_enabled_for_session(
+    async fn set_plugin_enabled_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
         name: &str,
@@ -876,7 +876,7 @@ impl PluginAdmin for Manager {
         self.toggle_plugin(Some(session), name, enabled)
     }
 
-    fn edit_plugin_setting(
+    async fn edit_plugin_setting(
         &self,
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
@@ -886,28 +886,29 @@ impl PluginAdmin for Manager {
     }
 }
 
+#[async_trait]
 impl ConfigAdmin for Manager {
-    fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
+    async fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
         let sources = self.config_sources().map_err(failed)?;
         config::entries(&sources).map_err(failed)
     }
 
-    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+    async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
         let sources = self.config_sources().map_err(failed)?;
         config::get(&sources, key).map_err(failed)
     }
 
-    fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
+    async fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
         self.write_config(None, |sources, toggle| {
             config::set(sources, key, value, toggle)
         })
     }
 
-    fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
+    async fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
         self.write_config(None, |sources, toggle| config::unset(sources, key, toggle))
     }
 
-    fn config_set_for_session(
+    async fn config_set_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
         key: &str,
@@ -918,7 +919,7 @@ impl ConfigAdmin for Manager {
         })
     }
 
-    fn config_unset_for_session(
+    async fn config_unset_for_session(
         &self,
         session: &Arc<dyn SessionHandle>,
         key: &str,
@@ -929,13 +930,14 @@ impl ConfigAdmin for Manager {
     }
 }
 
+#[async_trait]
 impl ThemeAdmin for Manager {
-    fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
+    async fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
         let sources = self.config_sources().map_err(failed)?;
         Ok(servo_agent_core::list_themes(&sources))
     }
 
-    fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
+    async fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
         let sources = self.config_sources().map_err(failed)?;
         servo_agent_core::load_theme(&sources, name).map_err(|error| failed(error.into()))
     }

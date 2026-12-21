@@ -1,5 +1,7 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_sdk::{
+    SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions, WorktreeAdmin,
+};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
@@ -165,15 +167,12 @@ impl Sessions for Manager {
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         Ok(self.held.get(id.as_str()).copied())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for Manager {}
-
-impl PluginAdmin for Manager {}
-
-impl ConfigAdmin for Manager {}
-
-impl ThemeAdmin for Manager {}
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
@@ -244,6 +243,9 @@ impl FrontendServices for Said {
     }
     fn manager(&self) -> Arc<dyn SessionManager> {
         Arc::clone(&self.manager) as Arc<dyn SessionManager>
+    }
+    fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        Some(Arc::clone(&self.manager) as Arc<dyn WorktreeAdmin>)
     }
     async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
         self.switched.lock().unwrap().push(session.id());

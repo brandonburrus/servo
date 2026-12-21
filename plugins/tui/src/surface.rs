@@ -22,9 +22,9 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendServices, PickItem, PluginAdmin,
-    PromptAdornment, Result, SessionDriver, SessionHandle, SessionManager, SessionOps, SessionRef,
-    SessionSurfaces, Sessions, SlashCommandEntry, StreamItem, ThemeAdmin, WorktreeAdmin,
+    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
+    PluginAdmin, PromptAdornment, Result, SessionHandle, SessionManager, SlashCommandEntry,
+    StreamItem, WorktreeAdmin,
 };
 
 use crate::app::{App, Block};
@@ -122,7 +122,7 @@ pub(crate) struct Shared {
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: CommandLevel,
-    manager: Arc<dyn SessionManager>,
+    host: FrontendHost,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
@@ -145,7 +145,7 @@ impl Shared {
         keys: Option<EventStream>,
         commands: Vec<Arc<SlashCommandEntry>>,
         adornments: Vec<Arc<dyn PromptAdornment>>,
-        manager: Arc<dyn SessionManager>,
+        host: FrontendHost,
         signals: Arc<Signals>,
     ) -> Self {
         let level = app.commands;
@@ -158,7 +158,7 @@ impl Shared {
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
             level,
-            manager,
+            host,
             switched: Mutex::new(None),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
@@ -235,7 +235,7 @@ impl Shared {
             None,
             Vec::new(),
             Vec::new(),
-            manager,
+            FrontendHost::new(manager),
             Arc::new(Signals::none()),
         )
     }
@@ -815,7 +815,19 @@ impl FrontendServices for Shared {
     }
 
     fn manager(&self) -> Arc<dyn SessionManager> {
-        Arc::clone(&self.manager)
+        self.host.manager()
+    }
+
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        self.host.config()
+    }
+
+    fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        self.host.plugins()
+    }
+
+    fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        self.host.worktrees()
     }
 
     async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {

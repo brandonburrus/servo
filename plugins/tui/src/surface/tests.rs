@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use super::*;
 use crate::history::History;
 use crate::keymap::Key;
+use servo_agent_sdk::{SessionSurfaces, Sessions};
 
 #[test]
 fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
@@ -281,18 +282,12 @@ impl Sessions for NoSessions {
     ) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for NoSessions {}
-
-impl PluginAdmin for NoSessions {}
-
-impl ConfigAdmin for NoSessions {}
-
-impl ThemeAdmin for NoSessions {}
-
-#[async_trait]
-impl WorktreeAdmin for NoSessions {}
 
 fn surface() -> Shared {
     let app = App::new("a/model".to_owned(), History::at(None));

@@ -1,7 +1,7 @@
 use super::*;
 use async_trait::async_trait;
 use servo_agent_sdk::SlashCommand;
-use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
 /// A command that panics is a line in the transcript, not an unwind through
 /// the loop that closes the session: the surface is still there to say so.
@@ -49,8 +49,6 @@ fn only_escape_and_ctrl_c_cancel_a_command() {
         "a key going up is not a press"
     );
 }
-
-/// Flags that the future holding it was dropped.
 
 fn entry<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
     Arc::new(SlashCommandEntry::ordinary(Arc::new(command)))
@@ -699,6 +697,9 @@ impl Sessions for Where {
             .pop_front()
             .unwrap_or(Ok(Placed::Kept { note: None }))
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for Where {
@@ -719,15 +720,6 @@ impl SessionSurfaces for Where {
             .clone()
     }
 }
-
-impl PluginAdmin for Where {}
-
-impl ConfigAdmin for Where {}
-
-impl ThemeAdmin for Where {}
-
-#[async_trait]
-impl WorktreeAdmin for Where {}
 
 /// The manager's answer that the session was rebuilt as `session`, in a new
 /// worktree, with `note` to show and `warnings` to say.

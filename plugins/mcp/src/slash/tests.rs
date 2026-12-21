@@ -460,10 +460,10 @@ fn no_tools_list_as_nothing() {
 use std::path::PathBuf;
 
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, EventStream, ListFilter, Listing,
-    ModelInfo, Opened, PickItem, PluginAdmin, ResumeOpts, SessionId, SessionManager,
-    SessionSnapshot, SessionSurfaces, Sessions, SettingChange, SettingEdit, SettingEditReport,
-    Spawned, ThemeAdmin, TurnId, TurnOutcome, WorktreeAdmin,
+    ChildSpec, CommandDoc, CreateOpts, EndReason, EventStream, ListFilter, Listing, ModelInfo,
+    Opened, PickItem, PluginAdmin, ResumeOpts, SessionId, SessionManager, SessionSnapshot,
+    SessionSurfaces, Sessions, SettingChange, SettingEdit, SettingEditReport, Spawned, TurnId,
+    TurnOutcome,
 };
 
 use crate::testing::{self, Fake, Step};
@@ -503,12 +503,33 @@ impl Sessions for Edits {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
 }
 
 impl SessionSurfaces for Edits {}
 
+#[async_trait]
 impl PluginAdmin for Edits {
-    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport> {
+    async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+        Err(Error::Other("this manager lists no plugins".into()))
+    }
+
+    async fn set_plugin_enabled(&self, _: &str, _: bool) -> Result<servo_agent_sdk::PluginToggle> {
+        Err(Error::Other("this manager toggles no plugins".into()))
+    }
+
+    async fn set_plugin_enabled_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        _: &str,
+        _: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        Err(Error::Other("this manager toggles no plugins".into()))
+    }
+
+    async fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport> {
         if let Some(refusal) = self.refusal {
             return Err(Error::Invalid(refusal.to_owned()));
         }
@@ -527,13 +548,6 @@ impl PluginAdmin for Edits {
         })
     }
 }
-
-impl ConfigAdmin for Edits {}
-
-impl ThemeAdmin for Edits {}
-
-#[async_trait]
-impl WorktreeAdmin for Edits {}
 
 /// The surface a command prints into, with the manager it reaches.
 struct Said {
@@ -577,6 +591,10 @@ impl FrontendServices for Said {
 
     fn manager(&self) -> Arc<dyn SessionManager> {
         self.manager.clone()
+    }
+
+    fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        Some(self.manager.clone())
     }
 
     async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
