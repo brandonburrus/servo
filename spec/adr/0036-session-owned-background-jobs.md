@@ -67,7 +67,7 @@ unverified settlement reported as unverified. Core turns each wake event into a
 developer turn describing the statuses and pointing at `job list` and `job logs`:
 the canonical log gains a `developer.message` carrying a `WakeTrigger`, the model
 reads it as a developer-role message rather than user input, and a terminal surface
-shows it as an activation note (`↩ Servo activated from N background job(s)
+shows it as an activation note (`↵ Servo activated from N background job(s)
 completing`). A wake waits behind a running turn, starts a turn when the session
 is idle, and is dropped when the listener clears or the session ends. `wait` remains on the
 host service and SDK as a blocking read for callers that need one.

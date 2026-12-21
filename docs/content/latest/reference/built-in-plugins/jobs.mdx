@@ -50,7 +50,7 @@ bookkeeping on top of the host's service:
 - `job wake` arms a non-blocking watch on running jobs. When the selected jobs
   settle, the host wakes the session with a developer message that reports their
   final statuses so the model can read their logs and continue, and the terminal
-  shows a blue `↩` activation note (`Servo activated from N background job(s)
+  shows a primary cyan `↵` activation note (`Servo activated from N background job(s)
   completing`) in italic dim text instead of a user message. Unverified jobs
   cannot be woken on, and an already stopped job prints its final status instead
   of arming a watch.

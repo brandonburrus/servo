@@ -400,7 +400,7 @@ is a glyph.
 | `◆` | your turn — green sent, orange queued, red when it did not run |
 | `!` | a problem: `ALERT` when it stopped what was asked, `WARN` when the surface carried on |
 | `~` | a remark: the machine saying what it did to itself |
-| `↩` | an activation note: the harness woke itself from a background event |
+| `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
@@ -677,7 +677,7 @@ inferred from the words, and the two never trade places.
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
 | `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped. True, and not news. |
-| `↩` | activation note | `STEER` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn, and keeps the blue `STEER` tone because it is not the person's line. |
+| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `!` | warning | `WARN` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close. |
 
