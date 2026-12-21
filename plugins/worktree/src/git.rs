@@ -7,8 +7,11 @@
 
 use std::fmt;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// The prefix of every branch Servo creates for a worktree.
 pub const BRANCH_PREFIX: &str = "servo/";
@@ -21,6 +24,12 @@ const RANDOM_NAME_TRIES: usize = 8;
 
 /// How many lowercase hex characters follow the two drawn words.
 const SUFFIX_LEN: usize = 3;
+
+/// How long one git invocation may run before it is killed.
+const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How often a running git process is checked against [`GIT_TIMEOUT`].
+const GIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Adjectives a drawn name's first word is chosen from. Exactly 64 words, the
 /// same count as [`NOUNS`], so a byte mod the list length picks with no bias:
@@ -332,6 +341,64 @@ pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
     })
 }
 
+enum RunOutcome {
+    Completed(Output),
+    TimedOut,
+}
+
+/// Run `command` with piped output until it exits or `timeout` passes.
+///
+/// Reading both pipes on their own threads keeps a chatty command from
+/// filling a pipe buffer and waiting for a reader that is itself waiting for
+/// the command to exit. A timeout kills the process and reports it instead of
+/// blocking; the reader threads end with the pipes.
+fn run_command(command: &mut Command, timeout: Duration) -> std::io::Result<RunOutcome> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdout = child.stdout.take().expect("stdout was piped");
+    let mut stderr = child.stderr.take().expect("stderr was piped");
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(RunOutcome::TimedOut);
+                }
+                thread::sleep((deadline - now).min(GIT_POLL_INTERVAL));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(RunOutcome::Completed(Output {
+        status,
+        stdout,
+        stderr,
+    }))
+}
+
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
 /// inner one is git's own refusal, by the first line it wrote.
 ///
@@ -339,7 +406,8 @@ pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
 /// removed, so the directory alone decides which repository is meant, and the
 /// locale is fixed so the messages read back are the ones these parsers expect.
 fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -350,15 +418,23 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal>
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_NAMESPACE")
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let output = match run_command(&mut command, GIT_TIMEOUT) {
+        Ok(RunOutcome::Completed(output)) => output,
+        Ok(RunOutcome::TimedOut) => {
+            return Err(Refusal::hinted(
+                "git did not finish in time",
+                "a git lock or a slow filesystem may be holding it; check the repository and try again",
+            ));
+        }
+        Err(error) => {
+            return Err(if error.kind() == std::io::ErrorKind::NotFound {
                 Refusal::hinted("git is not installed", "install git and put it on `PATH`")
             } else {
                 Refusal::new(format!("could not run git: {error}"))
-            }
-        })?;
+            });
+        }
+    };
     if output.status.success() {
         return Ok(Ok(String::from_utf8_lossy(&output.stdout).into_owned()));
     }
@@ -495,7 +571,9 @@ pub fn add(
     let target = path.to_string_lossy().into_owned();
     git(
         source,
-        &["worktree", "add", "--quiet", "-b", &branch, &target, &base],
+        &[
+            "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
+        ],
     )?;
     Ok(Created {
         path: fs::canonicalize(&path).unwrap_or(path),
@@ -529,6 +607,7 @@ fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
             "show-ref",
             "--verify",
             "--quiet",
+            "--",
             &format!("refs/heads/{branch}"),
         ],
     )
@@ -652,6 +731,8 @@ fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
             "rev-parse",
             "--abbrev-ref",
             "--symbolic-full-name",
+            "--verify",
+            "--end-of-options",
             &format!("{branch}@{{u}}"),
         ],
     )?
@@ -675,6 +756,7 @@ pub fn unmerged(main: &Path, branch: &str) -> Result<Vec<String>, Refusal> {
             "log",
             "--oneline",
             "--no-decorate",
+            "--end-of-options",
             branch,
             &format!("^{base}"),
             "--",
@@ -695,7 +777,15 @@ pub fn unmerged(main: &Path, branch: &str) -> Result<Vec<String>, Refusal> {
 pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, Refusal> {
     Ok(git(
         main,
-        &["log", "--oneline", "--no-decorate", commit, "^HEAD", "--"],
+        &[
+            "log",
+            "--oneline",
+            "--no-decorate",
+            "--end-of-options",
+            commit,
+            "^HEAD",
+            "--",
+        ],
     )?
     .lines()
     .map(str::to_owned)
@@ -709,7 +799,7 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
 ///
 /// git refused.
 pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
-    git(main, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
+    git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
 }
 
 /// Delete `branch` with `git branch -d`, which refuses a branch with commits
@@ -719,7 +809,7 @@ pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
 ///
 /// git could not be run at all.
 pub fn delete_branch(main: &Path, branch: &str) -> Result<Option<String>, Refusal> {
-    Ok(run_git(main, &["branch", "-d", branch])?.err())
+    Ok(run_git(main, &["branch", "-d", "--", branch])?.err())
 }
 
 /// What [`switch`] settled on.
@@ -781,7 +871,7 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
         ));
     }
     let created = if branch_exists(dir, name)? {
-        git(dir, &["switch", "--quiet", name])?;
+        git(dir, &["switch", "--quiet", "--", name])?;
         false
     } else if git_ok(
         dir,
@@ -789,16 +879,23 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
             "show-ref",
             "--verify",
             "--quiet",
+            "--",
             &format!("refs/remotes/origin/{name}"),
         ],
     )? {
         git(
             dir,
-            &["switch", "--quiet", "--track", &format!("origin/{name}")],
+            &[
+                "switch",
+                "--quiet",
+                "--track",
+                "--",
+                &format!("origin/{name}"),
+            ],
         )?;
         true
     } else {
-        git(dir, &["switch", "--quiet", "-c", name])?;
+        git(dir, &["switch", "--quiet", "-c", name, "--"])?;
         true
     };
     Ok(Switched {
@@ -1250,6 +1347,76 @@ mod tests {
 
         let same = switch(&repo, "brand-new").expect("switch");
         assert!(same.unchanged);
+    }
+
+    #[test]
+    fn option_like_ref_names_are_revisions_not_git_options() {
+        let (_temp, repo, _root) = tree();
+        commit(&repo, "x.txt", "x\n", "on an option-like branch");
+        let sha = run(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+        let branch = "--output=servo-injection-branch";
+        let branch_output = Path::new("servo-injection-branch");
+        let commit = "--output=servo-injection-commit";
+        let commit_output = Path::new("servo-injection-commit");
+        run(
+            &repo,
+            &["update-ref", &format!("refs/heads/{branch}"), &sha],
+        );
+        run(&repo, &["reset", "--hard", "HEAD~1"]);
+
+        let commits = unmerged(&repo, branch).expect("unmerged");
+        assert_eq!(commits.len(), 1, "{commits:?}");
+        assert!(commits[0].ends_with("on an option-like branch"));
+        assert!(!branch_output.exists(), "the ref name was run as --output");
+        assert!(
+            unreachable_from_main(&repo, commit).is_err(),
+            "a commit argument is a revision, not an option"
+        );
+        assert!(!commit_output.exists(), "the commit was run as --output");
+    }
+
+    #[test]
+    fn a_branch_named_like_an_option_is_still_deleted() {
+        let (_temp, repo, _root) = tree();
+        run(&repo, &["update-ref", "refs/heads/--help", "HEAD"]);
+        assert_eq!(delete_branch(&repo, "--help").unwrap(), None);
+        assert!(
+            !git_ok(
+                &repo,
+                &["show-ref", "--verify", "--quiet", "--", "refs/heads/--help"]
+            )
+            .unwrap(),
+            "the branch named like an option was left behind"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_command_that_does_not_finish_times_out() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec sleep 30"]);
+        let started = Instant::now();
+        let outcome = run_command(&mut command, Duration::from_millis(100)).expect("spawn");
+        assert!(matches!(outcome, RunOutcome::TimedOut));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the timeout waited for the command instead of killing it"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_output_larger_than_a_pipe_buffer_is_read_without_deadlock() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "yes x | head -c 200000"]);
+        let RunOutcome::Completed(output) =
+            run_command(&mut command, Duration::from_secs(5)).expect("spawn")
+        else {
+            panic!("a command that writes and finishes timed out");
+        };
+        assert!(output.status.success(), "{:?}", output.status);
+        assert_eq!(output.stdout.len(), 200_000);
+        assert!(output.stderr.is_empty());
     }
 
     #[test]
