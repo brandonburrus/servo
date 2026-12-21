@@ -34,7 +34,7 @@ pub(crate) enum GuardFailureKind {
     /// No exclusive path could be created in the guard directory.
     Reserve(std::io::Error),
     /// The executor could not write its group into the reserved path.
-    Record(Error),
+    Record(Box<Error>),
 }
 
 /// A guard that could not be established, naming the path it tried.
@@ -122,7 +122,7 @@ impl Supervisor {
             discard_unrecorded(&mut child).await;
             return Err(GuardFailure {
                 path,
-                kind: GuardFailureKind::Record(error),
+                kind: GuardFailureKind::Record(Box::new(error)),
             });
         }
         Ok(Self {

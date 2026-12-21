@@ -744,7 +744,7 @@ impl Shell {
 fn unrecorded(failure: GuardFailure) -> ShellError {
     let error = match failure.kind {
         GuardFailureKind::Reserve(error) => Error::Process(error.to_string()),
-        GuardFailureKind::Record(error) => error,
+        GuardFailureKind::Record(error) => *error,
     };
     ShellError::NoProcessRecord {
         path: failure.path,
