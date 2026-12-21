@@ -1244,15 +1244,15 @@ mod tests {
             approval(&format!(
                 r#"{{"root":"{root}","plugin":"mcp","entry":"bad\nname","definition_sha256":"{hash}"}}"#
             )),
-            format!(
-                r#"{{"version":2,"trusted":[{valid_root}],"approvals":[{},{}]}}"#,
-                format!(
+            {
+                let known = format!(
                     r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
-                ),
-                format!(
+                );
+                let stale = format!(
                     r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{digest}"}}"#
-                )
-            ),
+                );
+                format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":[{known},{stale}]}}"#)
+            },
             format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":{{}}}}"#),
         ];
         for case in cases {

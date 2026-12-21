@@ -1528,7 +1528,7 @@ mod tests {
         let host = HostContext::new()
             .with_project("/repo", true)
             .with_approval(approval.clone());
-        assert_eq!(host.approvals(), &[approval.clone()]);
+        assert_eq!(host.approvals(), std::slice::from_ref(&approval));
         assert!(host.approves("mcp", "github", &hash));
         assert!(!host.approves("mcp", "github", &other));
         assert!(!host.approves("mcp", "other", &hash));
