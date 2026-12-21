@@ -15,8 +15,11 @@ subset rule, and baseline procedure are in
 The harness is implemented: the Harbor installed-agent adapter installs the
 musl `servo` binary in each task container, runs
 `servo run --no-stream --json -`, and writes an atomic JSON report. The fixed
-task subset is committed. The first baseline has not been recorded, so there
-are no numbers yet; recording it is `S173` and remains an owner step.
+10-task subset and the three-task smoke subset are committed. CI builds and
+uploads the musl binary and runs the smoke subset on a weekly schedule and on
+manual dispatch. Recording the first live 10-task baseline is still `S173` and
+needs a frontier-model run; the compare command and workflow artifacts are in
+place for it.
 
 ## The subset
 
@@ -69,6 +72,16 @@ or missing credentials) and `1` for a Harbor or report-write failure. Set
 `OPENAI_BASE_URL` or `OPENAI_API_BASE` to use a custom endpoint; an API key is
 still required.
 
+## Comparing runs
+
+`uv run python -m servo_bench compare --base baseline.json --candidate latest.json`
+reports per-task status, cost, and wall-time changes and fails with exit code
+`1` on a regression: a lost pass, a new infrastructure error, a lower pass
+rate, or per-task cost or wall time more than 20% above the baseline
+(`--max-cost-increase` and `--max-wall-increase` override the thresholds). A
+report that cannot be read or does not match schema version 1, model, or task
+set exits `2`.
+
 ## Report
 
 `results/latest.json` is schema version 1. It records the model, fixed pricing,
@@ -89,8 +102,7 @@ one entry per task in `tasks.txt` order, and totals:
   million output tokens; `input_tokens` includes cached tokens.
 
 Reports and Harbor job directories are written under `results/` and are
-gitignored. Numbers worth keeping go into a note next to the decision they
-justified, not into the repository as artifacts.
+gitignored, except for a baseline kept for comparison.
 
 ## Development
 

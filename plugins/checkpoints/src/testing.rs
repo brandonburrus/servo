@@ -267,12 +267,7 @@ impl Project {
     pub(crate) async fn interrupted_call(&self, description: &str, change: impl FnOnce(&Project)) {
         let ctx = self.ctx();
         let mut call = BashCall {
-            args: BashArgs {
-                command: "x".to_owned(),
-                description: description.to_owned(),
-                dir: None,
-                timeout: None,
-            },
+            args: BashArgs::new("x".to_owned(), description.to_owned(), None, None),
             call_id: CallId::from("interrupted"),
         };
         for hook in self.at(HookPoint::ToolBefore) {
@@ -352,12 +347,7 @@ impl Project {
             format!("call_{calls}")
         };
         let mut call = BashCall {
-            args: BashArgs {
-                command: command.to_owned(),
-                description: description.to_owned(),
-                dir: None,
-                timeout: None,
-            },
+            args: BashArgs::new(command.to_owned(), description.to_owned(), None, None),
             call_id: CallId::from(id.as_str()),
         };
         for hook in self.at(HookPoint::ToolBefore) {
@@ -366,20 +356,20 @@ impl Project {
                 .expect("hook");
         }
         change(self);
-        let mut output = BashOutput {
-            call_id: CallId::from(id.as_str()),
-            exit_code: Some(0),
-            signal: None,
-            timed_out: false,
-            interrupted: false,
-            duration_ms: 1,
-            text: String::new(),
-            truncated: false,
-            output_path: None,
-            output_bytes: 0,
-            output_lines: 0,
-            binary: false,
-        };
+        let mut output = BashOutput::new(
+            CallId::from(id.as_str()),
+            Some(0),
+            None,
+            false,
+            false,
+            1,
+            String::new(),
+            false,
+            None,
+            0,
+            0,
+            false,
+        );
         for hook in self.at(HookPoint::ToolAfter) {
             hook.call(
                 &mut HookEvent::ToolAfter {
@@ -396,17 +386,17 @@ impl Project {
     /// End the session.
     pub(crate) async fn end(&self) {
         let ctx = self.ctx();
-        let info = SessionInfo {
-            session_id: SessionId::from("sess_1"),
-            cwd: self.root.display().to_string(),
-            model: "test".to_owned(),
-            provider: "test".to_owned(),
-            api: "chat_completions".to_owned(),
-            executor: "none".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("0"),
-            reasoning_effort: None,
-        };
+        let info = SessionInfo::new(
+            SessionId::from("sess_1"),
+            self.root.display().to_string(),
+            "test".to_owned(),
+            "test".to_owned(),
+            "chat_completions".to_owned(),
+            "none".to_owned(),
+            "0.0.0".to_owned(),
+            Sha256Hex::new("0"),
+            None,
+        );
         for hook in self.at(HookPoint::SessionEnd) {
             hook.call(
                 &mut HookEvent::SessionEnd {

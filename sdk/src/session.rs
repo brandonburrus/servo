@@ -40,7 +40,10 @@ pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 /// a child cannot run a command it was not told about. A name the session does not
 /// host is ignored rather than an error: a filter is a wish, and the session it is
 /// handed to is the one that knows what it hosts.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum CommandFilter {
     /// Every command the session hosts.
     #[default]
@@ -67,7 +70,10 @@ impl CommandFilter {
 ///
 /// A role is the config's own: `model.summarizer` is the model for summarizing,
 /// and falls back to the default role when the config does not set one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ModelRole {
     /// The model the spawning session asks.
     #[default]
@@ -89,6 +95,7 @@ impl ModelRole {
 
 /// What a plugin asks for when it starts a session of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChildSpec {
     /// The first thing the child is told. It is sent as one turn.
     pub task: String,
@@ -569,6 +576,7 @@ impl std::fmt::Debug for ReloadReport {
 
 /// One item from a [`SessionHandle`]'s event stream.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum StreamItem {
     /// A committed or transient event, in the order the session wrote it.
     Event {
@@ -601,6 +609,7 @@ pub type EventStream = BoxStream<'static, StreamItem>;
 
 /// Where [`SessionHandle::steer`] put an input.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Delivery {
     /// Into the running turn, which carries the id named here. It is committed at
     /// the turn's next round boundary and does not start a turn of its own. A turn
@@ -691,6 +700,7 @@ pub struct ModelInfo {
 /// How the child's first turn ended, which says whether its reply can be trusted
 /// to be all of what it meant to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReplyEnd {
     /// The model finished its answer.
     Complete,
@@ -731,238 +741,4 @@ impl fmt::Debug for dyn SessionHandle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A handle that can only say what the caller built it with: where its
-    /// session is, and which plugin's hooks, if any, have been turned off.
-    struct Rooted(Option<PathBuf>, Option<&'static str>);
-
-    #[async_trait]
-    impl SessionHandle for Rooted {
-        fn id(&self) -> SessionId {
-            SessionId::from("sess_1")
-        }
-        fn depth(&self) -> u8 {
-            0
-        }
-        fn dir(&self) -> Option<PathBuf> {
-            self.0.clone()
-        }
-        fn hooks_active(&self, plugin: &str) -> bool {
-            self.1 != Some(plugin)
-        }
-        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
-            Err(crate::Error::Invalid("not here".to_owned()))
-        }
-        async fn ask(&self, _task: &str) -> Result<String> {
-            Err(crate::Error::Invalid("not here".to_owned()))
-        }
-        async fn send(&self, _input: &str) -> Result<TurnId> {
-            Err(crate::Error::Invalid("not here".to_owned()))
-        }
-        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-            Err(crate::Error::Invalid("not here".to_owned()))
-        }
-        async fn snapshot(&self) -> Result<SessionSnapshot> {
-            Ok(SessionSnapshot::default())
-        }
-        async fn interrupt(&self) -> Result<()> {
-            Ok(())
-        }
-        async fn wait_idle(&self) -> Result<TurnOutcome> {
-            Err(crate::Error::Invalid("no turn".to_owned()))
-        }
-        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
-            Err(crate::Error::Invalid("not here".to_owned()))
-        }
-    }
-
-    #[test]
-    fn a_plugins_directory_is_named_under_the_session_directory() {
-        let handle = Rooted(Some(PathBuf::from("/s/sessions/01J")), None);
-        assert_eq!(
-            handle.plugin_dir("checkpoints"),
-            Some(PathBuf::from("/s/sessions/01J/plugins/checkpoints"))
-        );
-        assert_eq!(
-            handle.plugin_dir("other"),
-            Some(PathBuf::from("/s/sessions/01J/plugins/other")),
-            "each plugin has its own"
-        );
-    }
-
-    #[test]
-    fn a_handle_that_cannot_name_its_directory_names_no_plugin_directory() {
-        assert_eq!(Rooted(None, None).dir(), None);
-        assert_eq!(Rooted(None, None).plugin_dir("checkpoints"), None);
-    }
-
-    #[test]
-    fn a_handle_that_does_not_say_has_its_plugins_hooks_running() {
-        let handle = Rooted(None, None);
-        assert!(handle.hooks_active("checkpoints"));
-        assert!(handle.hooks_active("anything"));
-    }
-
-    #[test]
-    fn a_handle_can_say_one_plugins_hooks_are_off_and_no_other() {
-        let handle = Rooted(None, Some("checkpoints"));
-        assert!(!handle.hooks_active("checkpoints"));
-        assert!(handle.hooks_active("jobs"));
-    }
-
-    #[tokio::test]
-    async fn a_handle_has_no_pending_question_to_resolve() {
-        let error = Rooted(None, None)
-            .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("cannot resolve question q_1"));
-    }
-
-    #[test]
-    fn reasoning_info_defaults_to_no_effort_and_no_levels() {
-        let info = ReasoningInfo::default();
-        assert_eq!(info.effort, None);
-        assert!(info.supported.is_empty());
-    }
-
-    #[test]
-    fn all_lets_every_command_through() {
-        assert!(CommandFilter::All.allows("hello"));
-    }
-
-    #[test]
-    fn only_names_the_commands_it_lets_through() {
-        let filter = CommandFilter::Only(vec!["hello".to_owned()]);
-        assert!(filter.allows("hello"));
-        assert!(!filter.allows("job"));
-    }
-
-    #[test]
-    fn except_names_the_commands_it_holds_back() {
-        let filter = CommandFilter::Except(vec!["job".to_owned()]);
-        assert!(!filter.allows("job"));
-        assert!(filter.allows("hello"));
-    }
-
-    #[test]
-    fn a_child_spec_asks_the_default_role_until_told_otherwise() {
-        let spec = ChildSpec::new("summarize this");
-        assert_eq!(spec.model_role, ModelRole::Default);
-        let summarizer = spec.with_model_role(ModelRole::Summarizer);
-        assert_eq!(summarizer.model_role, ModelRole::Summarizer);
-        assert_eq!(summarizer.model, None, "a role is not a named model");
-    }
-
-    #[test]
-    fn a_child_spec_offers_tools_until_told_not_to() {
-        let spec = ChildSpec::new("read this");
-        assert!(!spec.no_tools);
-        let bare = spec.without_tools();
-        assert!(bare.no_tools);
-        assert_eq!(
-            bare.commands,
-            CommandFilter::All,
-            "the filter is a separate wish"
-        );
-    }
-
-    /// A handle that implements only what the trait requires, which is how a
-    /// command's `CurrentSession`, a child's handle, and most test stubs read.
-    struct Bare;
-
-    #[async_trait]
-    impl SessionHandle for Bare {
-        fn id(&self) -> SessionId {
-            SessionId::from("bare")
-        }
-        fn depth(&self) -> u8 {
-            0
-        }
-        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
-            Err(crate::Error::Other("no children".to_owned()))
-        }
-        async fn ask(&self, _task: &str) -> Result<String> {
-            Err(crate::Error::Other("no asking".to_owned()))
-        }
-        async fn send(&self, _input: &str) -> Result<TurnId> {
-            Err(crate::Error::Other("no sending".to_owned()))
-        }
-        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-            Err(crate::Error::Other("no events".to_owned()))
-        }
-        async fn snapshot(&self) -> Result<SessionSnapshot> {
-            Err(crate::Error::Other("no snapshot".to_owned()))
-        }
-        async fn interrupt(&self) -> Result<()> {
-            Ok(())
-        }
-        async fn wait_idle(&self) -> Result<TurnOutcome> {
-            Err(crate::Error::Other("no turn".to_owned()))
-        }
-        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
-            Err(crate::Error::Other("no models".to_owned()))
-        }
-    }
-
-    /// Running a command for a person is a frontend's call, so a handle that does
-    /// not drive a session says so instead of running anything: this is what keeps
-    /// a command's own handle, and a child's, from reaching it.
-    #[tokio::test]
-    async fn a_handle_that_does_not_drive_a_session_refuses_to_run_a_persons_command() {
-        let refused = Bare
-            .run_shell("echo hi")
-            .await
-            .expect_err("the default runs nothing");
-        assert!(
-            matches!(&refused, crate::Error::Other(message) if message.contains("cannot run a shell command")),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
-    fn a_turn_outcome_names_no_plugin_until_told_one_stopped_it() {
-        let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Completed, "done");
-        assert_eq!(outcome.turn_id, TurnId::from("turn_1"));
-        assert_eq!(outcome.reason, TurnReason::Completed);
-        assert_eq!(outcome.text, "done");
-        assert_eq!(outcome.stopped_by, None);
-    }
-
-    #[test]
-    fn a_turn_outcome_says_which_plugin_stopped_it_and_why() {
-        let stopped_by = StoppedBy {
-            plugin: "budgeting".to_owned(),
-            reason: "budget reached: 2 of 2 requests".to_owned(),
-        };
-        let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Stopped, "")
-            .with_stopped_by(stopped_by.clone());
-        assert_eq!(outcome.reason, TurnReason::Stopped);
-        assert_eq!(outcome.stopped_by, Some(stopped_by));
-    }
-
-    #[test]
-    fn a_child_spec_starts_with_every_command_and_the_default_depth() {
-        let spec = ChildSpec::new("look at the tests");
-        assert_eq!(spec.commands, CommandFilter::All);
-        assert_eq!(spec.cwd, None);
-        assert_eq!(spec.max_depth, DEFAULT_MAX_DEPTH);
-        assert_eq!(spec.system_prompt, None);
-        assert_eq!(spec.model, None);
-    }
-
-    /// A handle that never said it can fork answers with a refusal that says so,
-    /// rather than with a copy of itself that would write where it must not.
-    #[tokio::test]
-    async fn a_handle_that_cannot_fork_says_so() {
-        let Err(error) = Bare.ephemeral_fork().await else {
-            panic!("the default refuses");
-        };
-        assert!(
-            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot be forked")),
-            "{error}"
-        );
-    }
-}
+mod tests;

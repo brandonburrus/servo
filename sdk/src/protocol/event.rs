@@ -39,6 +39,7 @@ id_type! {
 /// Hex-encoded sha256. A stored hash must keep verifying, so this is only ever
 /// derived from the bytes themselves.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct Sha256Hex(String);
 
@@ -63,6 +64,7 @@ impl std::fmt::Display for Sha256Hex {
 /// Content address of a blob. The store writes each blob once, under its own
 /// hash, so a reference resolves for as long as the session directory exists.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct BlobRef(String);
 
@@ -85,14 +87,25 @@ impl std::fmt::Display for BlobRef {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct PluginRef {
     pub id: String,
     pub version: String,
 }
 
+impl PluginRef {
+    #[must_use]
+    pub fn new(id: String, version: String) -> Self {
+        Self { id, version }
+    }
+}
+
 /// Why a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum TurnReason {
     Completed,
     Interrupted,
@@ -103,7 +116,9 @@ pub enum TurnReason {
 
 /// How a child session came to exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ChildKind {
     /// A plugin started it with a task of its own.
     Child,
@@ -116,7 +131,9 @@ pub enum ChildKind {
 /// The log is never rewritten: an edit is its own record, and the view a policy
 /// builds from the log changes while the stored messages stay as they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ContextOp {
     /// Leave the messages out of the view.
     Drop,
@@ -143,7 +160,9 @@ impl ContextOp {
 
 /// What opening a session did with a process group a dead process left behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ReapOutcome {
     /// The group was proven to be the one the record named, and was killed.
     Stopped,
@@ -154,14 +173,24 @@ pub enum ReapOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct StoppedBy {
     pub plugin: String,
     pub reason: String,
 }
 
+impl StoppedBy {
+    #[must_use]
+    pub fn new(plugin: String, reason: String) -> Self {
+        Self { plugin, reason }
+    }
+}
+
 /// The class of a model-endpoint failure. The spec does not enumerate these, so
 /// it is an open string: a new class must not break stored logs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct ErrorKind(String);
 
@@ -194,6 +223,8 @@ impl ErrorKind {
 /// `seq` is present exactly when the event was committed to the log, so a
 /// transient delta carries neither `seq` nor `ts`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct Event {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
@@ -233,8 +264,150 @@ impl Event {
     }
 }
 
+/// One record read from a session log.
+///
+/// A type this build does not know is kept whole as [`Logged::Unknown`] rather
+/// than dropped or reported as corruption: readers skip it and a fork copies
+/// its bytes, so an older build never destroys a newer build's data.
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(with = "Event")
+)]
+#[non_exhaustive]
+pub enum Logged {
+    /// A record whose type this build knows.
+    Known(Event),
+    /// A record whose type this build does not know.
+    Unknown {
+        /// The committed sequence number, when the line carries one.
+        seq: Option<u64>,
+        /// The timestamp, when the line carries one.
+        ts: Option<String>,
+        /// The event type tag the newer build wrote.
+        r#type: String,
+        /// The payload object exactly as written, without `seq` or `ts`.
+        raw: Box<serde_json::value::RawValue>,
+    },
+}
+
+impl PartialEq for Logged {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Known(left), Self::Known(right)) => left == right,
+            (
+                Self::Unknown {
+                    seq: left_seq,
+                    ts: left_ts,
+                    r#type: left_type,
+                    raw: left_raw,
+                },
+                Self::Unknown {
+                    seq: right_seq,
+                    ts: right_ts,
+                    r#type: right_type,
+                    raw: right_raw,
+                },
+            ) => {
+                left_seq == right_seq
+                    && left_ts == right_ts
+                    && left_type == right_type
+                    && left_raw.get() == right_raw.get()
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Logged {
+    /// Parse one complete log line, keeping an unknown record's payload intact.
+    ///
+    /// # Errors
+    ///
+    /// The line is not JSON, has no string `type`, or is a known record this
+    /// build cannot decode.
+    pub fn parse_line(line: &[u8]) -> Result<Self, serde_json::Error> {
+        let value: Value = serde_json::from_slice(line)?;
+        let tag = value
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| serde::de::Error::missing_field("type"))?
+            .to_owned();
+        let normalized = if tag == "warning" {
+            "session.warning"
+        } else {
+            tag.as_str()
+        };
+        if KNOWN_EVENT_TYPES.contains(&normalized) {
+            return serde_json::from_value::<Event>(value).map(Logged::Known);
+        }
+        let seq = value.get("seq").and_then(Value::as_u64);
+        let ts = value.get("ts").and_then(Value::as_str).map(str::to_owned);
+        let mut payload = value;
+        if let Some(object) = payload.as_object_mut() {
+            object.remove("seq");
+            object.remove("ts");
+        }
+        let raw = serde_json::value::to_raw_value(&payload)?;
+        Ok(Self::Unknown {
+            seq,
+            ts,
+            r#type: tag,
+            raw,
+        })
+    }
+
+    /// The committed sequence number, when the record has one.
+    #[must_use]
+    pub fn seq(&self) -> Option<u64> {
+        match self {
+            Self::Known(event) => event.seq,
+            Self::Unknown { seq, .. } => *seq,
+        }
+    }
+
+    /// The timestamp, when the record has one.
+    #[must_use]
+    pub fn ts(&self) -> Option<&str> {
+        match self {
+            Self::Known(event) => event.ts.as_deref(),
+            Self::Unknown { ts, .. } => ts.as_deref(),
+        }
+    }
+
+    /// The event type tag.
+    #[must_use]
+    pub fn event_type(&self) -> &str {
+        match self {
+            Self::Known(event) => event.payload.event_type(),
+            Self::Unknown { r#type, .. } => r#type,
+        }
+    }
+
+    /// Turn the record into the event vocabulary, preserving an unknown
+    /// payload in [`EventPayload::Unknown`].
+    #[must_use]
+    pub fn into_event(self) -> Event {
+        match self {
+            Self::Known(event) => event,
+            Self::Unknown {
+                seq,
+                ts,
+                r#type,
+                raw,
+            } => Event {
+                seq,
+                ts,
+                payload: EventPayload::Unknown { r#type, raw },
+            },
+        }
+    }
+}
+
 /// What a `session.created` record says about the log that holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LogSchema {
     /// The event schema version the writer used.
     pub version: u32,
@@ -248,6 +421,12 @@ pub struct LogSchema {
 /// the event for the transcript, which says why the harness spoke without
 /// repeating the model-facing prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(with = "BTreeMap<String, Value>")
+)]
+#[non_exhaustive]
 pub enum WakeTrigger {
     /// The requested background jobs settled.
     BackgroundJobs {
@@ -359,7 +538,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 1;
+pub const EVENT_SCHEMA_VERSION: u32 = 2;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -392,6 +571,7 @@ macro_rules! event_payload {
         /// deliberately absent: the range of an enum should be the states the program can
         /// reach.
         #[derive(Clone, Debug)]
+        #[non_exhaustive]
         pub enum EventPayload {
             $(
                 $(#[$variant_doc])*
@@ -412,6 +592,7 @@ macro_rules! event_payload {
         }
 
         #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(tag = "type")]
         enum KnownEventPayload {
             $(
@@ -490,12 +671,36 @@ macro_rules! event_payload {
             where
                 D: serde::Deserializer<'de>,
             {
-                let value = Value::deserialize(deserializer)?;
+                let mut value = Value::deserialize(deserializer)?;
                 let tag = value
                     .get("type")
                     .and_then(Value::as_str)
                     .ok_or_else(|| serde::de::Error::missing_field("type"))?
                     .to_owned();
+                // Schema v1 wrote the warning record under the undotted `warning`
+                // tag. Upgrade it on read; v2 writes `session.warning`.
+                if tag == "warning" {
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("type".to_owned(), Value::String("session.warning".to_owned()));
+                    }
+                    return serde_json::from_value::<KnownEventPayload>(value)
+                        .map(Into::into)
+                        .map_err(serde::de::Error::custom);
+                }
+                // Schema v1 spelled the child spec's tool opt-out as `tools: false`.
+                // Upgrade the spec object to the typed `no_tools` spelling.
+                if tag == "child.spawned" {
+                    if let Some(spec) = value
+                        .get_mut("spec")
+                        .and_then(Value::as_object_mut)
+                    {
+                        if let Some(tools) = spec.remove("tools") {
+                            if tools.as_bool() == Some(false) {
+                                spec.insert("no_tools".to_owned(), Value::Bool(true));
+                            }
+                        }
+                    }
+                }
                 if KNOWN_EVENT_TYPES.contains(&tag.as_str()) {
                     return serde_json::from_value::<KnownEventPayload>(value)
                         .map(Into::into)
@@ -520,6 +725,21 @@ macro_rules! event_payload {
                     )*
                     Self::Unknown { r#type, .. } => r#type,
                 }
+            }
+        }
+
+        #[cfg(feature = "schema")]
+        impl schemars::JsonSchema for EventPayload {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                std::borrow::Cow::Borrowed("EventPayload")
+            }
+
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                KnownEventPayload::json_schema(generator)
             }
         }
     };
@@ -759,12 +979,10 @@ event_payload! {
         finish_reason: FinishReason,
         usage: Usage,
         latency_ms: u64,
-        /// Legacy wire key for the blob holding Servo's parsed reply.
-        ///
-        /// The blob is Servo's decoded reply shape, not provider wire bytes;
-        /// the key stays `raw_blob` for compatibility with existing logs and
-        /// readers.
-        raw_blob: BlobRef,
+        /// The blob holding Servo's decoded reply shape. Schema v1 wrote this
+        /// key as `raw_blob`; the alias keeps those logs readable.
+        @serde(alias = "raw_blob")
+        reply_blob: BlobRef,
         interrupted: bool,
     },
     ModelError("model.error") {
@@ -791,23 +1009,11 @@ event_payload! {
     },
     ToolFinished("tool.finished") {
         call_id: CallId,
-        @serde(default, skip_serializing_if = "Option::is_none")
-        exit_code: Option<i32>,
-        /// POSIX signal number when the command was killed.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        signal: Option<i32>,
-        timed_out: bool,
-        interrupted: bool,
+        @serde(flatten)
+        outcome: ExecOutcome,
         shell_reset: bool,
         @serde(default, skip_serializing_if = "Option::is_none")
         cwd: Option<String>,
-        duration_ms: u64,
-        output_inline: String,
-        @serde(default, skip_serializing_if = "Option::is_none")
-        output_path: Option<String>,
-        output_bytes: u64,
-        output_lines: u64,
-        binary: bool,
     },
     /// A `bash` call a hook refused. It stands in for the `tool.finished` the
     /// call never earned, so the transcript pairs the call with a result and the
@@ -844,20 +1050,8 @@ event_payload! {
         msg_id: MsgId,
         /// The command as it was recorded, after redaction.
         command: String,
-        @serde(default, skip_serializing_if = "Option::is_none")
-        exit_code: Option<i32>,
-        /// POSIX signal number when the command was killed.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        signal: Option<i32>,
-        timed_out: bool,
-        interrupted: bool,
-        duration_ms: u64,
-        output_inline: String,
-        @serde(default, skip_serializing_if = "Option::is_none")
-        output_path: Option<String>,
-        output_bytes: u64,
-        output_lines: u64,
-        binary: bool,
+        @serde(flatten)
+        outcome: ExecOutcome,
     },
     /// A plugin's hook raised, panicked, ran past its timeout, or answered
     /// something its point cannot honour, so how it answered cannot be trusted.
@@ -874,8 +1068,9 @@ event_payload! {
     ChildSpawned("child.spawned") {
         child_id: SessionId,
         kind: ChildKind,
-        /// The spec it was started with, as the plugin wrote it.
-        spec: Value,
+        /// The spec it was started with, typed so readers do not parse an
+        /// unvalidated JSON value.
+        spec: ChildSpawnSpec,
     },
     /// A change to the model's view of the transcript, applied by the context
     /// policy both live and when the log is read back.
@@ -883,11 +1078,8 @@ event_payload! {
     /// The ids name logged messages. A tool result has none: it is edited with
     /// the assistant message that made its call.
     ContextEdit("context.edit") {
-        op: ContextOp,
-        msg_ids: Vec<MsgId>,
-        /// The summary, for `summarize` and for nothing else.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        text: Option<String>,
+        @serde(flatten)
+        edit: crate::protocol::ContextEdit,
     },
     TurnFinished("turn.finished") {
         turn_id: TurnId,
@@ -934,8 +1126,7 @@ event_payload! {
     ApprovalRequested("approval.requested") {
         approval_id: ApprovalId,
         call_id: CallId,
-        /// What is being asked, e.g. `sandbox.escalation`.
-        kind: String,
+        /// What is being asked, typed rather than an open string.
         detail: Escalation,
     },
     /// The decision on one request.
@@ -961,7 +1152,7 @@ event_payload! {
         question_id: QuestionId,
         outcome: QuestionOutcome,
     },
-    Warning("warning") {
+    Warning("session.warning") {
         code: String,
         message: String,
     },
@@ -974,9 +1165,201 @@ event_payload! {
     },
 }
 
+/// How a command ended, shared by `tool.finished` and `shell.finished`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ExecOutcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// POSIX signal number when the command was killed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+    pub interrupted: bool,
+    pub duration_ms: u64,
+    pub output_inline: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
+    pub output_bytes: u64,
+    pub output_lines: u64,
+    pub binary: bool,
+}
+
+impl ExecOutcome {
+    #[must_use]
+    pub fn new(duration_ms: u64, output_inline: impl Into<String>) -> Self {
+        Self {
+            exit_code: None,
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms,
+            output_inline: output_inline.into(),
+            output_path: None,
+            output_bytes: 0,
+            output_lines: 0,
+            binary: false,
+        }
+    }
+
+    #[must_use]
+    pub fn with_exit_code(mut self, exit_code: Option<i32>) -> Self {
+        self.exit_code = exit_code;
+        self
+    }
+
+    #[must_use]
+    pub fn with_signal(mut self, signal: Option<i32>) -> Self {
+        self.signal = signal;
+        self
+    }
+
+    #[must_use]
+    pub fn with_timed_out(mut self, timed_out: bool) -> Self {
+        self.timed_out = timed_out;
+        self
+    }
+
+    #[must_use]
+    pub fn with_interrupted(mut self, interrupted: bool) -> Self {
+        self.interrupted = interrupted;
+        self
+    }
+
+    #[must_use]
+    pub fn with_output_path(mut self, output_path: Option<String>) -> Self {
+        self.output_path = output_path;
+        self
+    }
+
+    #[must_use]
+    pub fn with_output_bytes(mut self, output_bytes: u64) -> Self {
+        self.output_bytes = output_bytes;
+        self
+    }
+
+    #[must_use]
+    pub fn with_output_lines(mut self, output_lines: u64) -> Self {
+        self.output_lines = output_lines;
+        self
+    }
+
+    #[must_use]
+    pub fn with_binary(mut self, binary: bool) -> Self {
+        self.binary = binary;
+        self
+    }
+}
+
+fn default_max_depth() -> u8 {
+    crate::DEFAULT_MAX_DEPTH
+}
+
+/// The spec a child was started with, as recorded in `child.spawned`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ChildSpawnSpec {
+    #[serde(default)]
+    pub task: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_role: Option<crate::ModelRole>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_tools: bool,
+    #[serde(default)]
+    pub commands: crate::CommandFilter,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default = "default_max_depth")]
+    pub max_depth: u8,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl ChildSpawnSpec {
+    #[must_use]
+    pub fn new(task: impl Into<String>) -> Self {
+        Self {
+            task: task.into(),
+            system_prompt: None,
+            model: None,
+            model_role: None,
+            no_tools: false,
+            commands: crate::CommandFilter::All,
+            granted: None,
+            cwd: None,
+            max_depth: crate::DEFAULT_MAX_DEPTH,
+        }
+    }
+
+    #[must_use]
+    pub fn with_granted(mut self, granted: Vec<String>) -> Self {
+        self.granted = Some(granted);
+        self
+    }
+
+    #[must_use]
+    pub fn with_system_prompt(mut self, system_prompt: impl Into<String>) -> Self {
+        self.system_prompt = Some(system_prompt.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_model_role(mut self, model_role: crate::ModelRole) -> Self {
+        self.model_role = Some(model_role);
+        self
+    }
+
+    #[must_use]
+    pub fn without_tools(mut self) -> Self {
+        self.no_tools = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_commands(mut self, commands: crate::CommandFilter) -> Self {
+        self.commands = commands;
+        self
+    }
+
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: impl Into<String>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_depth(mut self, max_depth: u8) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    #[must_use]
+    pub fn no_tools(&self) -> bool {
+        self.no_tools
+    }
+}
+
 /// One fragment of a streamed tool call. Providers send the name and arguments
 /// as deltas, so every field but the index is optional.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ToolCallDelta {
     pub index: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -987,868 +1370,22 @@ pub struct ToolCallDelta {
     pub arguments: Option<String>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn warning() -> EventPayload {
-        EventPayload::Warning {
-            code: "truncated".to_owned(),
-            message: "reply hit the token limit".to_owned(),
+impl ToolCallDelta {
+    #[must_use]
+    pub fn new(
+        index: u32,
+        id: Option<CallId>,
+        name: Option<String>,
+        arguments: Option<String>,
+    ) -> Self {
+        Self {
+            index,
+            id,
+            name,
+            arguments,
         }
-    }
-
-    /// The log is one flat object per line: `seq` and `ts` sit beside the
-    /// fields, not under a nested payload.
-    #[test]
-    fn committed_events_are_flat_lines() {
-        let event = Event::committed(7, "2026-12-09T10:00:00.000Z", warning());
-        let json = serde_json::to_value(&event).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "seq": 7,
-                "ts": "2026-12-09T10:00:00.000Z",
-                "type": "warning",
-                "code": "truncated",
-                "message": "reply hit the token limit"
-            })
-        );
-        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
-    }
-
-    /// The spec names types with dots; `snake_case` would silently produce
-    /// `user_message` and break every existing log.
-    #[test]
-    fn type_names_are_dotted() {
-        let payload = EventPayload::UserMessage {
-            msg_id: MsgId::from("msg_1"),
-            content: vec![ContentPart::Text {
-                text: "hello".to_owned(),
-            }],
-            steered: false,
-        };
-        let line = serde_json::to_string(&Event::committed(1, "2026-12-09T10:00:00.000Z", payload))
-            .unwrap();
-        assert_eq!(
-            line,
-            r#"{"seq":1,"ts":"2026-12-09T10:00:00.000Z","type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#
-        );
-    }
-
-    /// A message that opened its turn writes exactly the line it always did, so
-    /// a log from before steering reads back unchanged.
-    #[test]
-    fn a_user_message_that_opened_its_turn_is_not_steered() {
-        let line = r#"{"type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#;
-        let EventPayload::UserMessage { steered, .. } = serde_json::from_str(line).unwrap() else {
-            panic!("a user message");
-        };
-        assert!(!steered, "an absent flag is a message that opened a turn");
-    }
-
-    #[test]
-    fn a_developer_message_round_trips_as_its_own_event() {
-        let payload = EventPayload::DeveloperMessage {
-            msg_id: MsgId::from("msg_2"),
-            content: "a job settled".to_owned(),
-            trigger: None,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "developer.message",
-                "msg_id": "msg_2",
-                "content": "a job settled"
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn a_wake_trigger_round_trips_and_is_absent_when_none() {
-        let payload = EventPayload::DeveloperMessage {
-            msg_id: MsgId::from("msg_3"),
-            content: "the job settled".to_owned(),
-            trigger: Some(WakeTrigger::BackgroundJobs { count: 2 }),
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(
-            json["trigger"],
-            serde_json::json!({"kind": "background_jobs", "count": 2})
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-        let plain = EventPayload::DeveloperMessage {
-            msg_id: MsgId::from("msg_4"),
-            content: "not a wake".to_owned(),
-            trigger: None,
-        };
-        let json = serde_json::to_value(&plain).unwrap();
-        assert!(json.get("trigger").is_none());
-    }
-
-    #[test]
-    fn a_background_jobs_wake_trigger_keeps_its_wire_shape() {
-        let trigger = WakeTrigger::BackgroundJobs { count: 2 };
-        assert_eq!(
-            serde_json::to_string(&trigger).unwrap(),
-            r#"{"kind":"background_jobs","count":2}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<WakeTrigger>(r#"{"kind":"background_jobs","count":2}"#).unwrap(),
-            trigger
-        );
-        assert_eq!(
-            serde_json::from_str::<WakeTrigger>(
-                r#"{"kind":"background_jobs","count":2,"from_a_newer_build":true}"#
-            )
-            .unwrap(),
-            trigger,
-            "extra fields on a known trigger stay ignored as before"
-        );
-    }
-
-    #[test]
-    fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
-        let raw =
-            r#"{"kind":"future_trigger","zeta":1,"alpha":{"nested":[true,"x"]},"label":"new"}"#;
-        let trigger =
-            serde_json::from_str::<WakeTrigger>(raw).expect("unknown trigger is readable");
-        let WakeTrigger::Unknown {
-            ref kind,
-            ref fields,
-        } = trigger
-        else {
-            panic!("an unknown kind does not become a known trigger");
-        };
-        assert_eq!(kind, "future_trigger");
-        assert_eq!(fields.get("label"), Some(&Value::String("new".to_owned())));
-        assert_eq!(fields.get("zeta"), Some(&Value::from(1)));
-        assert_eq!(
-            fields.get("alpha"),
-            Some(&serde_json::json!({"nested": [true, "x"]}))
-        );
-        let rewritten = serde_json::to_string(&trigger).unwrap();
-        assert_eq!(
-            rewritten,
-            r#"{"kind":"future_trigger","alpha":{"nested":[true,"x"]},"label":"new","zeta":1}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<WakeTrigger>(&rewritten).unwrap(),
-            trigger
-        );
-        assert_eq!(
-            serde_json::to_string(&trigger).unwrap(),
-            rewritten,
-            "rewriting an unknown trigger is deterministic"
-        );
-
-        let payload = EventPayload::DeveloperMessage {
-            msg_id: MsgId::from("msg_5"),
-            content: "a newer trigger spoke".to_owned(),
-            trigger: Some(trigger),
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(
-            json["trigger"],
-            serde_json::json!({
-                "kind": "future_trigger",
-                "alpha": {"nested": [true, "x"]},
-                "label": "new",
-                "zeta": 1
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn an_unknown_wake_trigger_may_carry_no_extra_fields() {
-        let trigger = serde_json::from_str::<WakeTrigger>(r#"{"kind":"bare_future"}"#).unwrap();
-        assert_eq!(
-            trigger,
-            WakeTrigger::Unknown {
-                kind: "bare_future".to_owned(),
-                fields: BTreeMap::new(),
-            }
-        );
-        assert_eq!(
-            serde_json::to_string(&trigger).unwrap(),
-            r#"{"kind":"bare_future"}"#
-        );
-    }
-
-    #[test]
-    fn a_wake_trigger_without_a_valid_kind_or_count_is_refused() {
-        for raw in [
-            r#"{"count":2}"#,
-            r#"{"kind":4}"#,
-            r#"{"kind":null}"#,
-            r#"{"kind":"background_jobs"}"#,
-            r#"{"kind":"background_jobs","count":"two"}"#,
-            r#"{"kind":"background_jobs","count":-1}"#,
-        ] {
-            assert!(
-                serde_json::from_str::<WakeTrigger>(raw).is_err(),
-                "{raw} is not a valid wake trigger"
-            );
-        }
-    }
-
-    /// The flag is written only when set, and survives a round trip.
-    #[test]
-    fn a_steered_user_message_says_so_and_round_trips() {
-        let payload = EventPayload::UserMessage {
-            msg_id: MsgId::from("msg_2"),
-            content: vec![ContentPart::Text {
-                text: "use the v2 api".to_owned(),
-            }],
-            steered: true,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["steered"], true);
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    /// An edit is a flat `context.edit` line whose op is lower-case, and a `drop`
-    /// carries no text: an absent field must not appear as `null`.
-    #[test]
-    fn a_context_edit_is_a_flat_dotted_line() {
-        let drop = EventPayload::ContextEdit {
-            op: ContextOp::Drop,
-            msg_ids: vec![MsgId::from("msg_1"), MsgId::from("msg_3")],
-            text: None,
-        };
-        let json = serde_json::to_value(&drop).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "context.edit", "op": "drop", "msg_ids": ["msg_1", "msg_3"]})
-        );
-        assert_eq!(serde_json::from_value::<EventPayload>(json).unwrap(), drop);
-
-        let summarize = EventPayload::ContextEdit {
-            op: ContextOp::Summarize,
-            msg_ids: vec![MsgId::from("msg_1")],
-            text: Some("the build was fixed".to_owned()),
-        };
-        let json = serde_json::to_value(&summarize).unwrap();
-        assert_eq!(json["op"], "summarize");
-        assert_eq!(json["text"], "the build was fixed");
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            summarize
-        );
-    }
-
-    /// A reader must refuse an op it does not know rather than guess what the
-    /// edit meant: the view is derived from these lines.
-    #[test]
-    fn an_unknown_context_op_is_not_read() {
-        let line = serde_json::json!({"type": "context.edit", "op": "shuffle", "msg_ids": []});
-        assert!(serde_json::from_value::<EventPayload>(line).is_err());
-    }
-
-    /// Transient events are broadcast only, so they carry no `seq`.
-    #[test]
-    fn transient_events_omit_seq_and_ts() {
-        assert!(!Event::transient(warning()).is_committed());
-        let json = serde_json::to_value(Event::transient(warning())).unwrap();
-        assert!(json.get("seq").is_none());
-        assert!(json.get("ts").is_none());
-    }
-
-    #[test]
-    fn optional_fields_are_omitted() {
-        let payload = EventPayload::ModelRetry {
-            req_id: ReqId::from("req_1"),
-            attempt: 1,
-            error_kind: ErrorKind::new(ErrorKind::CONNECT),
-            status: None,
-            retry_in_ms: 1000,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert!(json.get("status").is_none());
-        assert_eq!(json["type"], "model.retry");
-        assert_eq!(json["error_kind"], "connect");
-    }
-
-    /// Reasoning is its own field rather than more `text`: a surface that draws
-    /// one and not the other has to be able to tell them apart.
-    #[test]
-    fn a_delta_of_thought_carries_no_text() {
-        let payload = EventPayload::ModelDelta {
-            req_id: ReqId::from("req_1"),
-            reasoning: Some("weighing it".to_owned()),
-            text: None,
-            tool_call_delta: None,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["reasoning"], "weighing it");
-        assert!(json.get("text").is_none());
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    /// A reply that thought says so and says how long the wait was; one that did
-    /// not carries neither field, so an endpoint that never reasons reads as it
-    /// always did.
-    #[test]
-    fn a_reply_records_its_reasoning_and_the_wait_for_it() {
-        let payload = EventPayload::ModelResponse {
-            req_id: ReqId::from("req_1"),
-            msg_id: MsgId::from("msg_1"),
-            reasoning: Some("counting".to_owned()),
-            text: "done".to_owned(),
-            tool_calls: Vec::new(),
-            finish_reason: FinishReason::new(FinishReason::STOP),
-            usage: Usage::default(),
-            latency_ms: 900,
-            thought_ms: Some(6400),
-            raw_blob: BlobRef::new("sha256:raw"),
-            interrupted: false,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["reasoning"], "counting");
-        assert_eq!(json["thought_ms"], 6400);
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-
-        let quiet = EventPayload::ModelResponse {
-            req_id: ReqId::from("req_1"),
-            msg_id: MsgId::from("msg_1"),
-            reasoning: None,
-            text: "done".to_owned(),
-            tool_calls: Vec::new(),
-            finish_reason: FinishReason::new(FinishReason::STOP),
-            usage: Usage::default(),
-            latency_ms: 900,
-            thought_ms: None,
-            raw_blob: BlobRef::new("sha256:raw"),
-            interrupted: false,
-        };
-        let json = serde_json::to_value(&quiet).unwrap();
-        assert!(json.get("reasoning").is_none());
-        assert!(json.get("thought_ms").is_none());
-    }
-
-    /// The two outcomes are not the same shape: a stopped group has nothing to
-    /// explain, and an unverified one does.
-    #[test]
-    fn a_reaped_command_round_trips() {
-        let stopped = EventPayload::CommandReaped {
-            pid: 4711,
-            outcome: ReapOutcome::Stopped,
-            reason: None,
-            session_id: None,
-        };
-        let json = serde_json::to_value(&stopped).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "command.reaped", "pid": 4711, "outcome": "stopped"})
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            stopped
-        );
-
-        let unverified = EventPayload::CommandReaped {
-            pid: 4711,
-            outcome: ReapOutcome::Unverified,
-            reason: Some("the group started 3600s away from the record".to_owned()),
-            session_id: None,
-        };
-        let json = serde_json::to_value(&unverified).unwrap();
-        assert_eq!(json["type"], "command.reaped");
-        assert_eq!(json["outcome"], "unverified");
-        assert!(
-            json["reason"].as_str().unwrap().contains("3600s"),
-            "the reason is part of the record"
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            unverified
-        );
-    }
-
-    /// A resumed session that settles a descendant's group records whose it was,
-    /// and the id survives a write and a read of the log.
-    #[test]
-    fn a_reaped_descendants_command_names_its_session() {
-        let json = serde_json::json!({
-            "type": "command.reaped",
-            "pid": 4711,
-            "outcome": "stopped",
-            "session_id": "ses_child"
-        });
-        let payload: EventPayload = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(
-            serde_json::to_value(&payload).unwrap(),
-            json,
-            "the session the group belonged to is part of the record"
-        );
-    }
-
-    /// Logs written before the field existed hold records without it. They must
-    /// still read, and reading then writing one must not add a key, so a log
-    /// rewritten by a newer reader is the log an older one wrote.
-    #[test]
-    fn a_reaped_record_without_a_session_reads_and_writes_back_unchanged() {
-        for old in [
-            r#"{"type":"command.reaped","pid":4711,"outcome":"stopped"}"#,
-            r#"{"type":"command.reaped","pid":4711,"outcome":"unverified","reason":"gone"}"#,
-        ] {
-            let payload: EventPayload = serde_json::from_str(old).unwrap();
-            assert_eq!(serde_json::to_string(&payload).unwrap(), old);
-        }
-        let explicit_null: EventPayload = serde_json::from_str(
-            r#"{"type":"command.reaped","pid":4711,"outcome":"stopped","session_id":null}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            serde_json::to_string(&explicit_null).unwrap(),
-            r#"{"type":"command.reaped","pid":4711,"outcome":"stopped"}"#,
-            "a null reads as absent and is not written back"
-        );
-    }
-
-    /// An id is a string: a record that names the session some other way is
-    /// refused rather than read as the session's own command.
-    #[test]
-    fn a_reaped_record_with_a_session_that_is_not_an_id_is_refused() {
-        let wrong = r#"{"type":"command.reaped","pid":4711,"outcome":"stopped","session_id":7}"#;
-        assert!(serde_json::from_str::<EventPayload>(wrong).is_err());
-    }
-
-    /// A resume before anything was recovered, and without a model override, is
-    /// the common shape: the two optional fields must not appear as `null`.
-    #[test]
-    fn a_resume_event_round_trips() {
-        let payload = EventPayload::SessionResumed {
-            schema_version: EVENT_SCHEMA_VERSION,
-            recovered_events: 12,
-            dropped_bytes: 0,
-            servo_version: "0.1.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("abc"),
-            system_prompt_blob: BlobRef::new("sha256:abc"),
-            model: None,
-            provider: None,
-            reasoning_effort: None,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["type"], "session.resumed");
-        assert_eq!(json["schema_version"], EVENT_SCHEMA_VERSION);
-        assert!(json.get("model").is_none());
-        assert!(json.get("provider").is_none());
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-
-        // A record written before `session.resumed` carried the version reads
-        // as the only schema this build knows.
-        let mut legacy = serde_json::to_value(&payload).unwrap();
-        legacy.as_object_mut().unwrap().remove("schema_version");
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(legacy).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn reasoning_effort_events_round_trip_and_omit_when_unset() {
-        let changed = EventPayload::ReasoningChanged {
-            reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
-        };
-        let json = serde_json::to_value(&changed).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "reasoning.changed", "reasoning_effort": "high"})
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            changed
-        );
-        let cleared = EventPayload::ReasoningChanged {
-            reasoning_effort: None,
-        };
-        let json = serde_json::to_value(&cleared).unwrap();
-        assert_eq!(json, serde_json::json!({"type": "reasoning.changed"}));
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            cleared
-        );
-    }
-
-    #[test]
-    fn resume_records_an_effort_override_and_model_request_records_effort() {
-        let resume = EventPayload::SessionResumed {
-            schema_version: EVENT_SCHEMA_VERSION,
-            recovered_events: 0,
-            dropped_bytes: 0,
-            servo_version: "0.1.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("abc"),
-            system_prompt_blob: BlobRef::new("sha256:abc"),
-            model: None,
-            provider: None,
-            reasoning_effort: Some(ReasoningEffort::parse("low").unwrap()),
-        };
-        let json = serde_json::to_value(&resume).unwrap();
-        assert_eq!(json["reasoning_effort"], "low");
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            resume
-        );
-
-        let request = EventPayload::ModelRequest {
-            turn_id: TurnId::from("turn_1"),
-            req_id: ReqId::from("req_1"),
-            attempt: 1,
-            provider: "local".to_owned(),
-            api: "chat_completions".to_owned(),
-            encoder_version: 4,
-            model: "gpt-5".to_owned(),
-            reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
-            message_ids: Vec::new(),
-            messages_blob: None,
-            tools_blob: None,
-            params: Map::new(),
-            system_prompt_sha256: Sha256Hex::new("abc"),
-            body_sha256: Sha256Hex::new("def"),
-            body_len: 12,
-            cache_markers: false,
-        };
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["reasoning_effort"], "high");
-        // Off is absent, so a log written before the field existed reads back the
-        // same and its recorded fingerprint still verifies.
-        assert!(json.get("cache_markers").is_none(), "{json}");
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json.clone()).unwrap(),
-            request
-        );
-        let mut marked = json;
-        marked["cache_markers"] = true.into();
-        let EventPayload::ModelRequest { cache_markers, .. } =
-            serde_json::from_value::<EventPayload>(marked).unwrap()
-        else {
-            panic!("a request reads back as a request");
-        };
-        assert!(cache_markers);
-    }
-
-    /// `-m` on a resume has to be readable from the log, or a reader cannot tell
-    /// which model produced the turns that follow.
-    #[test]
-    fn a_resume_event_keeps_the_model_override() {
-        let payload = EventPayload::SessionResumed {
-            schema_version: EVENT_SCHEMA_VERSION,
-            recovered_events: 3,
-            dropped_bytes: 17,
-            servo_version: "0.1.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("abc"),
-            system_prompt_blob: BlobRef::new("sha256:abc"),
-            model: Some("gpt-5".to_owned()),
-            provider: Some("local".to_owned()),
-            reasoning_effort: None,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["model"], "gpt-5");
-        assert_eq!(json["dropped_bytes"], 17);
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    /// A switch names all three parts, because the model alone does not say which
-    /// endpoint served it or which encoder wrote the bytes.
-    #[test]
-    fn a_model_change_round_trips() {
-        let payload = EventPayload::ModelChanged {
-            provider: "local".to_owned(),
-            model: "gpt-5".to_owned(),
-            api: "chat_completions".to_owned(),
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["type"], "model.changed");
-        assert_eq!(json["model"], "gpt-5");
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    /// A rename is one flat line, and the only field is the name.
-    #[test]
-    fn a_rename_is_a_flat_dotted_line() {
-        let payload = EventPayload::SessionRenamed {
-            title: "fix the parser".to_owned(),
-            generated: false,
-        };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "session.renamed", "title": "fix the parser"})
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-        let missing = serde_json::json!({"type": "session.renamed"});
-        assert!(serde_json::from_value::<EventPayload>(missing).is_err());
-
-        let generated = EventPayload::SessionRenamed {
-            title: "Fix the parser".to_owned(),
-            generated: true,
-        };
-        let json = serde_json::to_value(&generated).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "session.renamed", "title": "Fix the parser", "generated": true})
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            generated
-        );
-    }
-
-    #[test]
-    fn ids_are_transparent_strings() {
-        assert_eq!(
-            serde_json::to_value(CallId::from("call_1")).unwrap(),
-            serde_json::json!("call_1")
-        );
-        assert_eq!(CallId::from("call_1").as_str(), "call_1");
-    }
-
-    /// A command a person ran is three flat dotted lines: its start, its live
-    /// output, and its end. The end is the `tool.finished` fields plus the message
-    /// it became and the command itself, and an absent exit code or signal is
-    /// omitted rather than written as `null`.
-    #[test]
-    fn a_persons_command_is_flat_dotted_lines_that_round_trip() {
-        let started = EventPayload::ShellStarted {
-            shell_id: CallId::from("shell_3"),
-            command: "ls -la".to_owned(),
-            timeout_s: 120,
-        };
-        let json = serde_json::to_value(&started).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "shell.started",
-                "shell_id": "shell_3",
-                "command": "ls -la",
-                "timeout_s": 120,
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            started
-        );
-
-        let output = EventPayload::ShellOutput {
-            shell_id: CallId::from("shell_3"),
-            data: "total 0\n".to_owned(),
-        };
-        let json = serde_json::to_value(&output).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "shell.output", "shell_id": "shell_3", "data": "total 0\n"})
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            output
-        );
-
-        let finished = EventPayload::ShellFinished {
-            shell_id: CallId::from("shell_3"),
-            msg_id: MsgId::from("msg_4"),
-            command: "ls -la".to_owned(),
-            exit_code: Some(0),
-            signal: None,
-            timed_out: false,
-            interrupted: false,
-            duration_ms: 12,
-            output_inline: "total 0\n".to_owned(),
-            output_path: None,
-            output_bytes: 8,
-            output_lines: 1,
-            binary: false,
-        };
-        let json = serde_json::to_value(&finished).unwrap();
-        assert_eq!(json["type"], "shell.finished");
-        assert_eq!(json["msg_id"], "msg_4");
-        assert_eq!(json["command"], "ls -la");
-        assert!(json.get("signal").is_none(), "an absent signal is omitted");
-        assert!(json.get("output_path").is_none());
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            finished
-        );
-    }
-
-    /// A result with every optional field set reads back whole, so a command a
-    /// signal killed and a spilled output survive a resume.
-    #[test]
-    fn a_persons_command_that_was_killed_keeps_its_signal_and_spill() {
-        let finished = EventPayload::ShellFinished {
-            shell_id: CallId::from("shell_9"),
-            msg_id: MsgId::from("msg_10"),
-            command: "sleep 99".to_owned(),
-            exit_code: None,
-            signal: Some(15),
-            timed_out: true,
-            interrupted: false,
-            duration_ms: 30_000,
-            output_inline: "[output omitted]".to_owned(),
-            output_path: Some("/s/outputs/bash-2.txt".to_owned()),
-            output_bytes: 900_000,
-            output_lines: 20_000,
-            binary: false,
-        };
-        let json = serde_json::to_value(&finished).unwrap();
-        assert_eq!(json["signal"], 15);
-        assert_eq!(json["output_path"], "/s/outputs/bash-2.txt");
-        assert!(json.get("exit_code").is_none());
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            finished
-        );
-    }
-
-    /// Events a newer build wrote must survive a read and a write instead of
-    /// turning the line into a corrupt record or dropping fields.
-    #[test]
-    fn an_unknown_event_type_keeps_its_payload_verbatim() {
-        let line = r#"{"seq":4,"ts":"2026-08-01T00:00:00Z","type":"future.happened","detail":{"b":2,"a":1}}"#;
-        let event: Event = serde_json::from_str(line).unwrap();
-        let EventPayload::Unknown { r#type, raw } = &event.payload else {
-            panic!("expected an unknown payload");
-        };
-        assert_eq!(r#type, "future.happened");
-        assert_eq!(
-            serde_json::from_str::<Value>(raw.get()).unwrap(),
-            serde_json::json!({"type": "future.happened", "detail": {"b": 2, "a": 1}})
-        );
-        let written = serde_json::to_string(&event).unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&written).unwrap(),
-            serde_json::json!({
-                "seq": 4,
-                "ts": "2026-08-01T00:00:00Z",
-                "type": "future.happened",
-                "detail": {"b": 2, "a": 1},
-            })
-        );
-        assert_eq!(serde_json::from_str::<Event>(&written).unwrap(), event);
-    }
-
-    #[test]
-    fn the_header_names_the_schema_and_writer_of_a_log() {
-        let line = br#"{"seq":1,"ts":"2026-09-01T10:00:00Z","type":"session.created","schema_version":2,"servo_version":"9.9.9"}"#;
-        assert_eq!(
-            log_schema(line).unwrap(),
-            Some(LogSchema {
-                version: 2,
-                written_by: Some("9.9.9".to_owned()),
-            })
-        );
-        let without_writer = br#"{"type":"session.created","schema_version":1}"#;
-        assert_eq!(
-            log_schema(without_writer).unwrap(),
-            Some(LogSchema {
-                version: 1,
-                written_by: None,
-            })
-        );
-    }
-
-    #[test]
-    fn a_record_mentioning_session_created_is_not_a_header() {
-        let line = br#"{"seq":2,"type":"user.message","msg_id":"m1","content":[{"type":"text","text":"session.created"}],"steered":false}"#;
-        assert_eq!(log_schema(line).unwrap(), None);
-        let malformed_header = br#"{"type":"session.created","schema_version":"two"}"#;
-        assert_eq!(log_schema(malformed_header).unwrap(), None);
-    }
-
-    /// A known tag with the wrong shape is still corrupt: the fallback is only
-    /// for a type this build does not know.
-    #[test]
-    fn a_known_type_still_validates_its_fields() {
-        let line = r#"{"type":"session.renamed","title":7}"#;
-        assert!(serde_json::from_str::<EventPayload>(line).is_err());
-    }
-
-    /// The message a result became is how the model's view of it is edited, so a
-    /// result with no `msg_id` is a corrupt line, not a message with a missing id.
-    #[test]
-    fn a_persons_command_result_without_its_message_id_is_not_read() {
-        let line = serde_json::json!({
-            "type": "shell.finished", "shell_id": "shell_1", "command": "true",
-            "timed_out": false, "interrupted": false, "duration_ms": 1,
-            "output_inline": "", "output_bytes": 0, "output_lines": 0, "binary": false,
-        });
-        assert!(serde_json::from_value::<EventPayload>(line).is_err());
-    }
-
-    /// A hosted invocation nests in the tool call's log: `call_id` when a bash
-    /// call ran the shim, absent when no bash call hosted the invocation.
-    #[test]
-    fn a_command_invocation_records_where_it_came_from() {
-        let hosted = EventPayload::CommandInvoked {
-            call_id: Some(CallId::from("call_1")),
-            invocation_id: InvocationId::from("inv_1"),
-            name: "hello".to_owned(),
-            argv: vec!["world".to_owned()],
-        };
-        assert_eq!(
-            serde_json::to_value(&hosted).unwrap(),
-            serde_json::json!({
-                "type": "command.invoked",
-                "call_id": "call_1",
-                "invocation_id": "inv_1",
-                "name": "hello",
-                "argv": ["world"],
-            })
-        );
-        let solo = EventPayload::CommandInvoked {
-            call_id: None,
-            invocation_id: InvocationId::from("inv_1"),
-            name: "hello".to_owned(),
-            argv: Vec::new(),
-        };
-        assert_eq!(
-            serde_json::to_value(&solo).unwrap()["call_id"],
-            serde_json::Value::Null
-        );
-
-        let finished = EventPayload::CommandFinished {
-            invocation_id: InvocationId::from("inv_1"),
-            exit_code: 2,
-            duration_ms: 7,
-        };
-        let json = serde_json::to_value(&finished).unwrap();
-        assert_eq!(json["type"], "command.finished");
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            finished
-        );
     }
 }
+
+#[cfg(test)]
+mod tests;

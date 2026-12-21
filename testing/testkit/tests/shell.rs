@@ -395,10 +395,14 @@ async fn an_interrupt_stops_the_command_and_the_session_is_idle_again() {
     let results = rig.results();
     let [
         EventPayload::ShellFinished {
-            interrupted,
-            timed_out,
-            duration_ms,
-            output_inline,
+            outcome:
+                servo_agent_sdk::protocol::ExecOutcome {
+                    interrupted,
+                    timed_out,
+                    duration_ms,
+                    output_inline,
+                    ..
+                },
             ..
         },
     ] = results.as_slice()
@@ -469,7 +473,10 @@ async fn closing_the_session_stops_a_running_command() {
     assert!(matches!(
         rig.results().as_slice(),
         [EventPayload::ShellFinished {
-            interrupted: true,
+            outcome: servo_agent_sdk::protocol::ExecOutcome {
+                interrupted: true,
+                ..
+            },
             ..
         }]
     ));
@@ -614,8 +621,12 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
     let EventPayload::ShellFinished {
         shell_id,
         msg_id,
-        interrupted,
-        output_inline,
+        outcome:
+            servo_agent_sdk::protocol::ExecOutcome {
+                interrupted,
+                output_inline,
+                ..
+            },
         ..
     } = &written[0].payload
     else {

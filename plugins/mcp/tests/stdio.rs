@@ -188,17 +188,17 @@ impl Harness {
             .map(|registered| registered.hook())
             .find(|hook| hook.point() == point)
             .expect("the hook is registered");
-        let info = SessionInfo {
-            session_id: SessionId::from("sess_1"),
-            cwd: cwd.display().to_string(),
-            model: "model".to_owned(),
-            provider: "provider".to_owned(),
-            api: "api".to_owned(),
-            executor: "executor".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("00"),
-            reasoning_effort: None,
-        };
+        let info = SessionInfo::new(
+            SessionId::from("sess_1"),
+            cwd.display().to_string(),
+            "model".to_owned(),
+            "provider".to_owned(),
+            "api".to_owned(),
+            "executor".to_owned(),
+            "0.0.0".to_owned(),
+            Sha256Hex::new("00"),
+            None,
+        );
         let state = SessionState::new();
         let ctx = state.ctx(&SessionId::from("sess_1"), cwd, "mcp");
         let mut event = match point {

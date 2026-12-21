@@ -14,7 +14,9 @@ use crate::protocol::SessionId;
 /// This is a convenience for a listing, not a lock: a process that dies mid-turn
 /// leaves `active` behind, and opening the session is what corrects it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SessionStatus {
     /// A turn is in flight.
     Active,
@@ -28,6 +30,8 @@ pub enum SessionStatus {
 
 /// One session, as `meta.json` records it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct SessionMeta {
     pub id: SessionId,
     /// The directory the session was started in; `session resume` with no id
@@ -61,12 +65,49 @@ pub struct SessionMeta {
     pub servo_version: String,
 }
 
+impl SessionMeta {
+    #[must_use]
+    pub fn new(
+        id: SessionId,
+        cwd: String,
+        title: Option<String>,
+        created_at: String,
+        updated_at: String,
+        model: String,
+        provider: String,
+        api: String,
+        parent_id: Option<SessionId>,
+        depth: u8,
+        forked_from: Option<ForkedFrom>,
+        status: SessionStatus,
+        servo_version: String,
+    ) -> Self {
+        Self {
+            id,
+            cwd,
+            title,
+            created_at,
+            updated_at,
+            model,
+            provider,
+            api,
+            parent_id,
+            depth,
+            forked_from,
+            status,
+            servo_version,
+        }
+    }
+}
+
 /// Where a fork was cut from: the session it copied and the turn it ends on.
 ///
 /// The fork holds its own copy of everything before the cut, so this is lineage
 /// to show a person, not a reference a resume follows: a fork whose source is
 /// gone still resumes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ForkedFrom {
     /// The session the fork was copied from.
     pub session_id: SessionId,
@@ -74,4 +115,15 @@ pub struct ForkedFrom {
     pub turn: u32,
     /// The `seq` of the last record copied from the source.
     pub seq: u64,
+}
+
+impl ForkedFrom {
+    #[must_use]
+    pub fn new(session_id: SessionId, turn: u32, seq: u64) -> Self {
+        Self {
+            session_id,
+            turn,
+            seq,
+        }
+    }
 }

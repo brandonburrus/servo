@@ -1,0 +1,574 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir(dir.path().join(".git")).expect("git dir");
+    dir
+}
+
+fn store(root: &std::path::Path) -> TrustStore {
+    TrustStore::at(root.join("home/trust.json"))
+}
+
+fn canonical(path: &std::path::Path) -> ProjectRoot {
+    ProjectRoot::resolve(path).expect("canonical root")
+}
+
+fn content(path: &std::path::Path) -> ProjectContent {
+    ProjectContent::resolve(path).expect("project content")
+}
+
+#[test]
+fn a_subdirectory_resolves_to_the_repository_root() {
+    let dir = repo();
+    let nested = dir.path().join("a/b");
+    fs::create_dir_all(&nested).expect("nested");
+    assert_eq!(canonical(&nested), canonical(dir.path()));
+}
+
+#[test]
+fn a_worktree_git_file_resolves_to_its_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join(".git"), "gitdir: elsewhere\n").expect("git file");
+    let nested = dir.path().join("src");
+    fs::create_dir(&nested).expect("nested");
+    assert_eq!(canonical(&nested), canonical(dir.path()));
+}
+
+#[test]
+fn a_directory_without_git_is_its_own_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    assert_eq!(canonical(dir.path()), canonical(dir.path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_alias_shares_the_canonical_root() {
+    use std::os::unix::fs::symlink;
+
+    let dir = repo();
+    let alias = tempfile::tempdir().expect("alias parent");
+    let link = alias.path().join("project");
+    symlink(dir.path(), &link).expect("symlink");
+    assert_eq!(canonical(&link), canonical(dir.path()));
+}
+
+#[test]
+fn separate_clones_have_separate_roots() {
+    let one = repo();
+    let two = repo();
+    assert_ne!(canonical(one.path()), canonical(two.path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_path_is_refused() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let bad =
+        std::path::PathBuf::from(OsString::from_vec(vec![b'/', b'b', b'a', b'd', b'/', 0xff]));
+    let error = ProjectRoot::from_canonical(&bad).expect_err("non-utf8 is refused");
+    assert!(error.problem().contains("UTF-8"), "{error}");
+}
+
+#[test]
+fn a_missing_store_trusts_nothing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    assert_eq!(store.roots().expect("roots"), Vec::<ProjectRoot>::new());
+    assert!(!store.status(&content(dir.path())).expect("status"));
+}
+
+#[test]
+fn grant_status_and_revoke_round_trip() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let content = content(project.path());
+    let root = content.root().clone();
+    let store = store(dir.path());
+
+    assert!(!store.status(&content).expect("before"));
+    assert!(store.grant(&content).expect("grant"));
+    assert!(store.status(&content).expect("after"));
+    assert!(!store.grant(&content).expect("idempotent grant"));
+    assert!(store.revoke(&root).expect("revoke"));
+    assert!(!store.status(&content).expect("revoked"));
+    assert!(!store.revoke(&root).expect("idempotent revoke"));
+}
+
+#[test]
+fn the_store_keeps_roots_sorted_and_writes_version_two() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let one = repo();
+    let two = repo();
+    let a = content(one.path());
+    let b = content(two.path());
+    let (low, high) = if a.root() < b.root() {
+        (a.clone(), b.clone())
+    } else {
+        (b.clone(), a.clone())
+    };
+    let store = store(dir.path());
+    store.grant(&high).expect("grant high");
+    store.grant(&low).expect("grant low");
+    store.grant(&high).expect("dedup");
+
+    let text = fs::read_to_string(store.path()).expect("store file");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value["version"], 2);
+    let trusted = value["trusted"].as_array().expect("array");
+    assert_eq!(trusted.len(), 2);
+    let low_root = low.root().as_path().to_str().expect("utf8");
+    let high_root = high.root().as_path().to_str().expect("utf8");
+    assert_eq!(trusted[0]["root"], low_root);
+    assert_eq!(trusted[0]["content_sha256"], low.digest().as_str());
+    assert_eq!(trusted[1]["root"], high_root);
+    assert_eq!(trusted[1]["content_sha256"], high.digest().as_str());
+}
+
+#[test]
+fn changing_project_config_or_a_skill_invalidates_trust() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::write(
+        project.path().join(".servo.json"),
+        r#"{"ui":{"theme":"a"}}"#,
+    )
+    .expect("config");
+    let before = content(project.path());
+    store.grant(&before).expect("grant");
+    assert!(store.status(&content(project.path())).expect("status"));
+
+    fs::write(
+        project.path().join(".servo.json"),
+        r#"{"ui":{"theme":"b"}}"#,
+    )
+    .expect("config");
+    let changed = content(project.path());
+    assert_ne!(before.digest(), changed.digest());
+    assert!(!store.status(&changed).expect("changed status"));
+    assert!(store.grant(&changed).expect("regrant"));
+    assert!(store.status(&changed).expect("regranted status"));
+
+    fs::create_dir_all(project.path().join(".servo/skills/demo")).expect("skill dir");
+    fs::write(
+        project.path().join(".servo/skills/demo/SKILL.md"),
+        "---\nname: demo\n---\n",
+    )
+    .expect("skill");
+    let with_skill = content(project.path());
+    assert_ne!(changed.digest(), with_skill.digest());
+    assert!(!store.status(&with_skill).expect("skill status"));
+}
+
+#[test]
+fn identical_content_in_a_different_root_hashes_the_same() {
+    let one = repo();
+    let two = repo();
+    fs::write(one.path().join(".servo.json"), r#"{"ui":{}}"#).expect("config");
+    fs::write(two.path().join(".servo.json"), r#"{"ui":{}}"#).expect("config");
+    assert_eq!(content(one.path()).digest(), content(two.path()).digest());
+    fs::write(two.path().join("other.txt"), "ignored").expect("other");
+    assert_eq!(content(one.path()).digest(), content(two.path()).digest());
+}
+
+#[test]
+fn a_version_one_store_grants_nothing_and_is_not_upgraded() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    let text = format!(
+        r#"{{"version":1,"trusted_roots":["{}"]}}"#,
+        project.path().display()
+    );
+    fs::write(store.path(), &text).expect("write");
+    assert!(!store.status(&content(project.path())).expect("v1 status"));
+    assert!(store.roots().expect("v1 roots").is_empty());
+    assert_eq!(fs::read_to_string(store.path()).expect("unchanged"), text);
+
+    store.grant(&content(project.path())).expect("grant");
+    assert!(store.status(&content(project.path())).expect("v2 status"));
+    let upgraded = fs::read_to_string(store.path()).expect("upgraded");
+    assert!(upgraded.contains(r#""version": 2"#), "{upgraded}");
+    assert!(!upgraded.contains("trusted_roots"), "{upgraded}");
+}
+
+#[test]
+fn malformed_version_two_entries_fail_closed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    let root = project.path().display().to_string();
+    let cases = [
+        format!(r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"ABC"}}]}}"#),
+        format!(
+            r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"{}","extra":1}}]}}"#,
+            "0".repeat(64)
+        ),
+        format!(
+            r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"{}"}},{{"root":"{root}","content_sha256":"{}"}}]}}"#,
+            "0".repeat(64),
+            "1".repeat(64)
+        ),
+        format!(
+            r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"{}"}}]}}"#,
+            "A".repeat(64)
+        ),
+    ];
+    for case in cases {
+        fs::write(store.path(), &case).expect("write");
+        assert!(store.status(&content(project.path())).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn approvals_require_trust_bound_content_and_clean_up_on_revoke() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let content = content(project.path());
+    let root = content.root().clone();
+    let store = store(dir.path());
+    let definition = Sha256Hex::new("a".repeat(64));
+
+    let error = store
+        .approve(&content, "mcp", "github", &definition)
+        .expect_err("untrusted project refuses approval");
+    assert!(error.hint().contains("servo trust grant"), "{error}");
+    assert!(store.approvals(&content).expect("list").is_empty());
+
+    store.grant(&content).expect("grant");
+    assert!(
+        store
+            .approve(&content, "mcp", "github", &definition)
+            .expect("approve")
+    );
+    assert!(
+        !store
+            .approve(&content, "mcp", "github", &definition)
+            .expect("idempotent")
+    );
+    store
+        .approve(&content, "mcp", "docs", &definition)
+        .expect("approve second");
+    let approvals = store.approvals(&content).expect("list");
+    assert_eq!(approvals.len(), 2);
+    assert_eq!(approvals[0].root(), &root);
+    assert_eq!(approvals[0].plugin(), "mcp");
+    assert_eq!(approvals[0].entry(), "docs");
+    assert_eq!(approvals[0].definition_sha256(), &definition);
+    assert_eq!(approvals[1].entry(), "github");
+
+    let text = fs::read_to_string(store.path()).expect("store");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value["version"], 2);
+    assert_eq!(value["approvals"].as_array().expect("approvals").len(), 2);
+
+    assert!(store.unapprove(&root, "mcp", "docs").expect("unapprove"));
+    assert!(!store.unapprove(&root, "mcp", "docs").expect("idempotent"));
+    assert_eq!(store.approvals(&content).expect("list").len(), 1);
+
+    assert!(store.revoke(&root).expect("revoke"));
+    assert!(store.approvals(&content).expect("list").is_empty());
+    let text = fs::read_to_string(store.path()).expect("store");
+    assert!(!text.contains("approvals"), "{text}");
+}
+
+#[test]
+fn an_approval_survives_regrant_only_for_its_exact_definition() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    let first = content(project.path());
+    let unchanged = Sha256Hex::new("a".repeat(64));
+    store.grant(&first).expect("grant");
+    store
+        .approve(&first, "mcp", "github", &unchanged)
+        .expect("approve");
+
+    fs::write(project.path().join(".servo.json"), "{}").expect("change project config");
+    let second = content(project.path());
+    assert_ne!(first.digest(), second.digest());
+    assert!(!store.status(&second).expect("status"));
+    assert!(store.approvals(&second).expect("list").is_empty());
+    assert!(store.approve(&second, "mcp", "github", &unchanged).is_err());
+
+    store.grant(&second).expect("regrant");
+    assert_eq!(
+        store.approvals(&second).expect("list")[0].definition_sha256(),
+        &unchanged
+    );
+}
+
+#[test]
+fn malformed_approvals_fail_closed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    let root = project.path().display().to_string();
+    let digest = "0".repeat(64);
+    let hash = "a".repeat(64);
+    let valid_root = format!(r#"{{"root":"{root}","content_sha256":"{digest}"}}"#);
+    let approval = |fields: &str| {
+        format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":[{fields}]}}"#)
+    };
+    let cases = [
+        approval(&format!(
+            r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{hash}","extra":1}}"#
+        )),
+        approval(&format!(
+            r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{}"}}"#,
+            "A".repeat(64)
+        )),
+        approval(&format!(
+            r#"{{"root":"relative","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
+        )),
+        approval(&format!(
+            r#"{{"root":"/other/root","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
+        )),
+        approval(&format!(
+            r#"{{"root":"{root}","plugin":"","entry":"s","definition_sha256":"{hash}"}}"#
+        )),
+        approval(&format!(
+            r#"{{"root":"{root}","plugin":"mcp","entry":" ","definition_sha256":"{hash}"}}"#
+        )),
+        approval(&format!(
+            r#"{{"root":"{root}","plugin":"mcp","entry":"bad\nname","definition_sha256":"{hash}"}}"#
+        )),
+        {
+            let known = format!(
+                r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
+            );
+            let stale = format!(
+                r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{digest}"}}"#
+            );
+            format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":[{known},{stale}]}}"#)
+        },
+        format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":{{}}}}"#),
+    ];
+    for case in cases {
+        fs::write(store.path(), &case).expect("write");
+        assert!(store.approvals(&content(project.path())).is_err(), "{case}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_store_is_user_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    store.grant(&content(project.path())).expect("grant");
+
+    let file = fs::metadata(store.path())
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(file, 0o600);
+    let parent = store.path().parent().expect("parent");
+    let dir_mode = fs::metadata(parent).expect("metadata").permissions().mode() & 0o777;
+    assert_eq!(dir_mode, 0o700);
+}
+
+#[test]
+fn malformed_json_fails_closed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    fs::write(store.path(), "{ not json").expect("write");
+    assert!(store.status(&content(dir.path())).is_err());
+    assert!(store.grant(&content(dir.path())).is_err());
+}
+
+#[test]
+fn a_newer_store_version_fails_closed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    fs::write(store.path(), r#"{"version":3,"trusted":[]}"#).expect("write");
+    let error = store.roots().expect_err("newer version refused");
+    assert!(error.problem().contains("version"), "{error}");
+}
+
+#[test]
+fn unknown_store_fields_are_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    fs::write(store.path(), r#"{"version":2,"trusted":[],"extra":true}"#).expect("write");
+    assert!(store.roots().is_err());
+    fs::write(
+        store.path(),
+        r#"{"version":1,"trusted_roots":[],"extra":true}"#,
+    )
+    .expect("write");
+    assert!(store.roots().is_err());
+}
+
+#[test]
+fn relative_stored_roots_are_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    let digest = "0".repeat(64);
+    fs::write(
+        store.path(),
+        format!(
+            r#"{{"version":2,"trusted":[{{"root":"relative/path","content_sha256":"{digest}"}}]}}"#
+        ),
+    )
+    .expect("write");
+    assert!(store.roots().is_err());
+    fs::write(
+        store.path(),
+        r#"{"version":1,"trusted_roots":["relative/path"]}"#,
+    )
+    .expect("write");
+    assert!(store.roots().is_err());
+}
+
+#[test]
+fn an_unreadable_store_fails_closed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    fs::create_dir_all(store.path()).expect("directory at trust path");
+    assert!(store.status(&content(dir.path())).is_err());
+}
+
+#[test]
+fn concurrent_grants_do_not_lose_roots() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let projects: Vec<tempfile::TempDir> = (0..12).map(|_| repo()).collect();
+    let contents: Vec<ProjectContent> = projects
+        .iter()
+        .map(|project| content(project.path()))
+        .collect();
+    let mut expected: Vec<ProjectRoot> = contents
+        .iter()
+        .map(|content| content.root().clone())
+        .collect();
+    expected.sort();
+    let barrier = std::sync::Arc::new(Barrier::new(contents.len()));
+    let failures = std::sync::Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = contents
+        .into_iter()
+        .map(|content| {
+            let store = store.clone();
+            let barrier = barrier.clone();
+            let failures = failures.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                if store.grant(&content).is_err() {
+                    failures.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("join");
+    }
+    assert_eq!(failures.load(Ordering::SeqCst), 0);
+    assert_eq!(store.roots().expect("roots"), expected);
+    let files: Vec<_> = fs::read_dir(store.path().parent().expect("parent"))
+        .expect("read dir")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert!(
+        files
+            .iter()
+            .all(|name| name != "trust.json.tmp" && !name.to_string_lossy().contains(".tmp")),
+        "temporary files remain: {files:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_project_files_and_cycles_are_fingerprinted_without_looping() {
+    use std::os::unix::fs::symlink;
+
+    let project = repo();
+    let outside = tempfile::tempdir().expect("outside");
+    let secret = outside.path().join("outside.json");
+    fs::write(&secret, r#"{"ui":{}}"#).expect("outside config");
+    symlink(&secret, project.path().join(".servo.json")).expect("file link");
+    symlink(project.path(), project.path().join("loop")).expect("directory loop");
+    let before = content(project.path());
+    fs::write(&secret, r#"{"ui":{"theme":"changed"}}"#).expect("change");
+    let after = content(project.path());
+    assert_ne!(before.digest(), after.digest());
+}
+
+#[test]
+fn git_internal_skill_files_are_ignored() {
+    let project = repo();
+    let before = content(project.path());
+    fs::write(project.path().join(".git/SKILL.md"), "changed").expect("write");
+    assert_eq!(content(project.path()).digest(), before.digest());
+}
+
+#[test]
+fn the_store_path_follows_servo_home_and_home() {
+    let mut env = BTreeMap::new();
+    env.insert("SERVO_HOME".to_owned(), "/tmp/servo-home".to_owned());
+    env.insert("HOME".to_owned(), "/tmp/home".to_owned());
+    assert_eq!(
+        TrustStore::for_env(&env).expect("store").path(),
+        std::path::Path::new("/tmp/servo-home/trust.json")
+    );
+    env.remove("SERVO_HOME");
+    assert_eq!(
+        TrustStore::for_env(&env).expect("store").path(),
+        std::path::Path::new("/tmp/home/.servo/trust.json")
+    );
+    env.clear();
+    assert!(TrustStore::for_env(&env).is_err());
+}
+
+#[test]
+fn project_trust_reports_and_guards_registration() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    let content = content(project.path());
+    let root = content.root().clone();
+
+    let untrusted = ProjectTrust::resolve(project.path(), &store).expect("untrusted");
+    assert!(!untrusted.is_trusted());
+    assert_eq!(untrusted.root(), &root);
+    assert_eq!(untrusted.content(), &content);
+    let error = untrusted
+        .authorize_registration("project commands")
+        .expect_err("untrusted registration refused");
+    assert!(error.problem().contains("project commands"), "{error}");
+    assert!(error.hint().contains("servo trust grant"), "{error}");
+
+    store.grant(&content).expect("grant");
+    let trusted = ProjectTrust::resolve(project.path(), &store).expect("trusted");
+    assert!(trusted.is_trusted());
+    trusted
+        .authorize_registration("project commands")
+        .expect("trusted registration allowed");
+}
+
+#[test]
+fn a_malformed_store_fails_a_trust_decision_closed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    fs::write(store.path(), "nonsense").expect("write");
+    assert!(ProjectTrust::resolve(project.path(), &store).is_err());
+}

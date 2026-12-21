@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ContentPart",
+  "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "text"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What the person called it, usually the file name. Absent in a log\nwritten before attachments shipped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "image"
+        }
+      },
+      "required": [
+        "type",
+        "media_type",
+        "blob"
+      ]
+    },
+    {
+      "description": "A document the model reads whole, such as a PDF.",
+      "type": "object",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the endpoint is told and a surface shows.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "document"
+        }
+      },
+      "required": [
+        "type",
+        "media_type",
+        "blob",
+        "name"
+      ]
+    }
+  ],
+  "$defs": {
+    "BlobRef": {
+      "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
+      "type": "string"
+    }
+  }
+}

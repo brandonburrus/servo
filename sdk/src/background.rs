@@ -18,6 +18,7 @@ pub const DEFAULT_BACKGROUND_LOG_CAP: u64 = 50 * 1024 * 1024;
 
 /// How a background job ended, or that it is still running.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BackgroundState {
     /// The process group has not been observed to exit.
     Running,
@@ -81,6 +82,7 @@ pub struct BackgroundUnverified {
 
 /// Which running background jobs a wake request waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BackgroundWake {
     /// Wait until every job that is running when the request is made settles.
     All,

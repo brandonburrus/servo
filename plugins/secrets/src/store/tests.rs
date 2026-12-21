@@ -1,0 +1,567 @@
+use std::sync::Arc;
+
+use servo_agent_sdk::SecretValue;
+use tempfile::tempdir;
+
+use super::*;
+use crate::backend::MemoryBackend;
+
+fn store() -> (tempfile::TempDir, KeychainStore) {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("secrets-index.json");
+    let store = KeychainStore::new(Arc::new(MemoryBackend::new()), path);
+    (dir, store)
+}
+
+fn names(store: &KeychainStore) -> Vec<String> {
+    store
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect()
+}
+
+#[test]
+fn names_are_normalized_with_one_prefix() {
+    assert_eq!(
+        normalize_name("provider/openai").unwrap(),
+        "provider/openai"
+    );
+    assert_eq!(
+        normalize_name("servo-agent/provider/openai").unwrap(),
+        "provider/openai"
+    );
+    assert!(normalize_name("servo-agent/servo-agent/provider/openai").is_err());
+    assert!(normalize_name("").is_err());
+    assert!(normalize_name("has\nnewline").is_err());
+    assert!(normalize_name("has space").is_err());
+    assert!(normalize_name(&"a".repeat(201)).is_err());
+    let error = normalize_name("sk-live-secret value").unwrap_err();
+    assert!(!error.to_string().contains("sk-live-secret"), "{error}");
+    assert_eq!(
+        account_for("provider/openai"),
+        "servo-agent/provider/openai"
+    );
+}
+
+#[test]
+fn set_get_remove_and_list_round_trip() {
+    let (_dir, store) = store();
+    assert_eq!(store.get("provider/openai").unwrap(), None);
+    store
+        .set("provider/openai", &SecretValue::new("sk-secret-value"))
+        .unwrap();
+    assert_eq!(
+        store.get("servo-agent/provider/openai").unwrap(),
+        Some(SecretValue::new("sk-secret-value"))
+    );
+    assert_eq!(names(&store), vec!["provider/openai".to_owned()]);
+    assert!(store.remove("provider/openai").unwrap());
+    assert!(!store.remove("provider/openai").unwrap());
+    assert_eq!(store.get("provider/openai").unwrap(), None);
+    assert!(names(&store).is_empty());
+}
+
+#[test]
+fn list_reports_when_each_secret_was_last_written() {
+    let (_dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("sk-secret-value"))
+        .unwrap();
+    let entries = store.list().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "provider/openai");
+    let updated = entries[0].updated_at.as_deref().expect("timestamp");
+    assert!(updated.parse::<jiff::Timestamp>().is_ok(), "{updated}");
+}
+
+#[test]
+fn overwriting_a_secret_updates_its_timestamp() {
+    let (_dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("one"))
+        .unwrap();
+    let mut index = store.read_index().unwrap();
+    index.insert(
+        "provider/openai".to_owned(),
+        Some("2020-01-01T00:00:00.000Z".to_owned()),
+    );
+    store.write_index(&index).unwrap();
+
+    store
+        .set("provider/openai", &SecretValue::new("two"))
+        .unwrap();
+    let entries = store.list().unwrap();
+    let updated = entries[0].updated_at.as_deref().expect("timestamp");
+    assert_ne!(updated, "2020-01-01T00:00:00.000Z");
+    let old = "2020-01-01T00:00:00.000Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap();
+    assert!(updated.parse::<jiff::Timestamp>().unwrap() > old);
+}
+
+#[test]
+fn a_legacy_name_array_reads_as_unrecorded_update_times() {
+    let (dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("sk-secret-value"))
+        .unwrap();
+    fs::write(
+        dir.path().join("secrets-index.json"),
+        r#"["provider/openai"]"#,
+    )
+    .unwrap();
+    let entries = store.list().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "provider/openai");
+    assert_eq!(entries[0].updated_at, None);
+
+    store
+        .set("provider/anthropic", &SecretValue::new("two"))
+        .unwrap();
+    let entries = store.list().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].name, "provider/anthropic");
+    assert!(entries[0].updated_at.is_some());
+    assert_eq!(entries[1].name, "provider/openai");
+    assert_eq!(entries[1].updated_at, None);
+}
+
+#[test]
+fn an_index_with_an_unreadable_update_time_is_rejected() {
+    let (dir, store) = store();
+    fs::write(
+        dir.path().join("secrets-index.json"),
+        r#"{"provider/openai":"yesterday"}"#,
+    )
+    .unwrap();
+    let error = store.list().unwrap_err().to_string();
+    assert!(error.contains("not a valid secret index"), "{error}");
+}
+
+#[test]
+fn list_trusts_the_index_and_a_get_prunes_an_absent_entry() {
+    let dir = tempdir().unwrap();
+    let backend = Arc::new(CountingBackend {
+        inner: MemoryBackend::new(),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let store = KeychainStore::new(
+        Arc::clone(&backend) as Arc<dyn SecretBackend>,
+        dir.path().join("secrets-index.json"),
+    );
+    let mut index = Index::new();
+    index.insert("a".to_owned(), None);
+    index.insert("b".to_owned(), None);
+    store.write_index(&index).unwrap();
+
+    assert_eq!(names(&store), vec!["a".to_owned(), "b".to_owned()]);
+    assert_eq!(backend.gets.load(Ordering::SeqCst), 0);
+    assert_eq!(store.read_index().unwrap().len(), 2);
+
+    assert_eq!(store.get("b").unwrap(), None);
+    assert_eq!(backend.gets.load(Ordering::SeqCst), 1);
+    assert_eq!(names(&store), vec!["a".to_owned()]);
+    assert_eq!(
+        store.read_index().unwrap().len(),
+        1,
+        "a get that confirms absence prunes the entry it read"
+    );
+}
+
+#[test]
+fn values_are_validated_without_echoing_them() {
+    let (_dir, store) = store();
+    let error = store
+        .set("provider/openai", &SecretValue::new("TOPSECRET\nVALUE"))
+        .expect_err("control characters are rejected");
+    let message = error.to_string();
+    assert!(message.contains("control character"), "{message}");
+    assert!(!message.contains("TOPSECRET"), "{message}");
+    assert!(store.set("provider/openai", &SecretValue::new("")).is_err());
+}
+
+#[test]
+fn index_never_contains_values() {
+    let (dir, store) = store();
+    store
+        .set(
+            "provider/openai",
+            &SecretValue::new("sk-index-must-not-hold-me"),
+        )
+        .unwrap();
+    let text = fs::read_to_string(dir.path().join("secrets-index.json")).unwrap();
+    assert!(text.contains("\"provider/openai\":\""));
+    assert!(!text.contains("sk-index-must-not-hold-me"));
+}
+
+#[test]
+fn index_path_is_user_scoped_not_servo_home_scoped() {
+    let home = Path::new("/home/u");
+    assert_eq!(
+        index_path_for_home(Some(home.as_os_str())).unwrap(),
+        home.join(".servo").join(INDEX_FILE)
+    );
+    let error = index_path_for_home(None).unwrap_err().to_string();
+    assert!(error.contains("user home directory is not set"), "{error}");
+    assert!(!error.contains("SERVO_HOME"), "{error}");
+}
+
+#[test]
+fn invalid_index_is_rejected_before_the_keychain_changes() {
+    let (dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("old"))
+        .unwrap();
+    fs::write(dir.path().join("secrets-index.json"), "not json").unwrap();
+
+    let error = store
+        .set("provider/anthropic", &SecretValue::new("new"))
+        .unwrap_err();
+    assert!(error.to_string().contains("not valid JSON"), "{error}");
+    assert!(
+        store
+            .backend()
+            .unwrap()
+            .get("servo-agent/provider/anthropic")
+            .unwrap()
+            .is_none()
+    );
+
+    let error = store.remove("provider/openai").unwrap_err();
+    assert!(error.to_string().contains("not valid JSON"), "{error}");
+    assert!(
+        store
+            .backend()
+            .unwrap()
+            .get("servo-agent/provider/openai")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn set_rolls_back_the_keychain_when_the_index_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().unwrap();
+    let backend: Arc<dyn SecretBackend> = Arc::new(MemoryBackend::new());
+    let store = KeychainStore::new(Arc::clone(&backend), dir.path().join("secrets-index.json"));
+    store
+        .set("provider/openai", &SecretValue::new("old"))
+        .unwrap();
+    let original = fs::metadata(dir.path()).unwrap().permissions();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+    assert!(
+        store
+            .set("provider/openai", &SecretValue::new("new"))
+            .is_err()
+    );
+    assert!(
+        store
+            .set("provider/anthropic", &SecretValue::new("new"))
+            .is_err()
+    );
+
+    fs::set_permissions(dir.path(), original).unwrap();
+    assert_eq!(
+        store.get("provider/openai").unwrap(),
+        Some(SecretValue::new("old"))
+    );
+    assert_eq!(store.get("provider/anthropic").unwrap(), None);
+    assert_eq!(
+        store.known_values(),
+        vec!["old".to_owned()],
+        "failed writes do not change the lazy cache"
+    );
+}
+
+#[test]
+fn concurrent_sets_keep_every_name_in_the_index() {
+    use std::sync::Barrier;
+
+    let dir = tempdir().unwrap();
+    let index_path = dir.path().join("secrets-index.json");
+    let backend: Arc<dyn SecretBackend> = Arc::new(MemoryBackend::new());
+    let barrier = Arc::new(Barrier::new(8));
+    let mut workers = Vec::new();
+    for worker in 0..8 {
+        let store = KeychainStore::new(Arc::clone(&backend), index_path.clone());
+        let barrier = Arc::clone(&barrier);
+        workers.push(std::thread::spawn(move || {
+            barrier.wait();
+            for item in 0..5 {
+                store
+                    .set(
+                        &format!("provider/k{worker}-{item}"),
+                        &SecretValue::new("value"),
+                    )
+                    .unwrap();
+            }
+        }));
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
+
+    let store = KeychainStore::new(Arc::clone(&backend), index_path);
+    assert_eq!(store.read_index().unwrap().len(), 40);
+    assert_eq!(store.list().unwrap().len(), 40);
+    let leftovers: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".tmp-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[derive(Debug)]
+struct CountingBackend {
+    inner: MemoryBackend,
+    gets: std::sync::atomic::AtomicUsize,
+}
+
+impl SecretBackend for CountingBackend {
+    fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+        self.gets.fetch_add(1, Ordering::SeqCst);
+        self.inner.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+        self.inner.set(account, value)
+    }
+
+    fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+        self.inner.remove(account)
+    }
+}
+
+#[derive(Debug)]
+struct FlakyBackend {
+    inner: MemoryBackend,
+    fail: std::sync::atomic::AtomicBool,
+    gets: std::sync::atomic::AtomicUsize,
+}
+
+impl SecretBackend for FlakyBackend {
+    fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+        self.gets.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(KeyringError::NoStorageAccess(Box::new(
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+            )));
+        }
+        self.inner.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+        self.inner.set(account, value)
+    }
+
+    fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+        self.inner.remove(account)
+    }
+}
+
+#[test]
+fn a_failed_get_neither_caches_a_new_value_nor_erases_a_cached_one() {
+    let dir = tempdir().unwrap();
+    let backend = Arc::new(FlakyBackend {
+        inner: MemoryBackend::new(),
+        fail: std::sync::atomic::AtomicBool::new(false),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+    });
+    backend.inner.set("servo-agent/a", "value-a").unwrap();
+    backend.inner.set("servo-agent/b", "value-b").unwrap();
+    let store = KeychainStore::new(
+        Arc::clone(&backend) as Arc<dyn SecretBackend>,
+        dir.path().join("secrets-index.json"),
+    );
+    let mut index = Index::new();
+    index.insert("a".to_owned(), None);
+    index.insert("b".to_owned(), None);
+    store.write_index(&index).unwrap();
+
+    assert_eq!(store.get("a").unwrap(), Some(SecretValue::new("value-a")));
+    assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
+
+    backend.fail.store(true, Ordering::SeqCst);
+    assert!(store.get("a").is_err());
+    assert_eq!(
+        store.known_values(),
+        vec!["value-a".to_owned()],
+        "a failed read keeps an earlier resolved value"
+    );
+    assert!(store.get("b").is_err());
+    assert_eq!(
+        store.known_values(),
+        vec!["value-a".to_owned()],
+        "a failed read does not cache the unread value"
+    );
+    assert_eq!(
+        store.read_index().unwrap().len(),
+        2,
+        "a failed read does not prune the index"
+    );
+}
+
+#[derive(Debug)]
+struct UndecodableBackend {
+    inner: MemoryBackend,
+}
+
+impl SecretBackend for UndecodableBackend {
+    fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+        if account == "servo-agent/provider/bad" {
+            return Err(KeyringError::BadEncoding(vec![0xff]));
+        }
+        self.inner.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+        self.inner.set(account, value)
+    }
+
+    fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+        self.inner.remove(account)
+    }
+}
+
+#[test]
+fn list_retains_and_remove_clears_an_undecodable_entry() {
+    let dir = tempdir().unwrap();
+    let backend = Arc::new(UndecodableBackend {
+        inner: MemoryBackend::new(),
+    });
+    let store = KeychainStore::new(
+        Arc::clone(&backend) as Arc<dyn SecretBackend>,
+        dir.path().join("secrets-index.json"),
+    );
+    backend
+        .inner
+        .set("servo-agent/provider/bad", "not-utf8")
+        .unwrap();
+    let mut index = Index::new();
+    index.insert("provider/bad".to_owned(), None);
+    store.write_index(&index).unwrap();
+
+    let listed = store.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "provider/bad");
+    assert!(store.read_index().unwrap().contains_key("provider/bad"));
+
+    assert!(store.remove("provider/bad").unwrap());
+    assert!(
+        backend
+            .inner
+            .get("servo-agent/provider/bad")
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_index().unwrap().is_empty());
+    assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn known_values_contains_only_values_resolved_by_this_process() {
+    let dir = tempdir().unwrap();
+    let backend = Arc::new(CountingBackend {
+        inner: MemoryBackend::new(),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+    });
+    backend.inner.set("servo-agent/a", "value-a").unwrap();
+    backend.inner.set("servo-agent/b", "value-b").unwrap();
+    let store = KeychainStore::new(
+        Arc::clone(&backend) as Arc<dyn SecretBackend>,
+        dir.path().join("secrets-index.json"),
+    );
+    let mut index = Index::new();
+    index.insert("a".to_owned(), None);
+    index.insert("b".to_owned(), None);
+    store.write_index(&index).unwrap();
+
+    assert!(store.known_values().is_empty());
+    assert_eq!(backend.gets.load(Ordering::SeqCst), 0);
+
+    assert_eq!(store.get("a").unwrap(), Some(SecretValue::new("value-a")));
+    assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
+    assert_eq!(backend.gets.load(Ordering::SeqCst), 1);
+    assert_eq!(names(&store), vec!["a".to_owned(), "b".to_owned()]);
+    assert_eq!(
+        backend.gets.load(Ordering::SeqCst),
+        1,
+        "listing and redaction do not read the unread entry"
+    );
+
+    assert_eq!(store.get("b").unwrap(), Some(SecretValue::new("value-b")));
+    assert_eq!(
+        store.known_values(),
+        vec!["value-a".to_owned(), "value-b".to_owned()]
+    );
+    assert_eq!(backend.gets.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn successful_writes_and_removes_update_the_lazy_cache() {
+    let (_dir, store) = store();
+    store.set("a", &SecretValue::new("one")).unwrap();
+    assert_eq!(store.known_values(), vec!["one".to_owned()]);
+    store.set("a", &SecretValue::new("two")).unwrap();
+    assert_eq!(store.known_values(), vec!["two".to_owned()]);
+    assert!(store.remove("a").unwrap());
+    assert!(store.known_values().is_empty());
+}
+
+#[test]
+fn known_values_degrades_when_the_backend_denies_access() {
+    let dir = tempdir().unwrap();
+    let store = KeychainStore::new(
+        Arc::new(crate::backend::DeniedBackend),
+        dir.path().join("secrets-index.json"),
+    );
+    // Index a name without requiring the backend to be reachable, then
+    // confirm exact-value redaction degrades instead of failing the turn.
+    let mut index = Index::new();
+    index.insert("provider/openai".to_owned(), None);
+    store.write_index(&index).unwrap();
+
+    assert!(store.known_values().is_empty());
+    let error = store
+        .get("provider/openai")
+        .expect_err("a direct read reports the denied keychain");
+    assert!(
+        error
+            .to_string()
+            .contains("locked or access was not allowed"),
+        "{error}"
+    );
+}
+
+#[test]
+fn known_values_and_list_do_not_open_the_backend_for_an_indexed_secret() {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("secrets-index.json"),
+        r#"{"provider/openai":null}"#,
+    )
+    .unwrap();
+    let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&opens);
+    let store = KeychainStore::lazy(
+        move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Err(Error::Secret {
+                problem: "the keychain must not be opened by known values or listing".to_owned(),
+                hint: "remove this test backend".to_owned(),
+            })
+        },
+        Some(dir.path().join("secrets-index.json")),
+    );
+
+    assert!(store.known_values().is_empty());
+    assert_eq!(names(&store), vec!["provider/openai".to_owned()]);
+    assert_eq!(opens.load(Ordering::SeqCst), 0);
+}

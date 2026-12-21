@@ -149,15 +149,15 @@ mod golden {
 
     #[test]
     fn an_unknown_encoder_version_is_unsupported() {
-        let request = ModelRequest {
-            system_prompt: String::new(),
-            messages: Vec::new(),
-            tools: Vec::new(),
-            params: Map::new(),
-            reasoning_effort: None,
-            cache_markers: false,
-            media: Media::default(),
-        };
+        let request = ModelRequest::new(
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            Map::new(),
+            None,
+            false,
+            Media::default(),
+        );
         let unknown = super::ENCODER_VERSION + 1;
         assert!(matches!(
             encode_body_at(unknown, "m", &Map::new(), &request),

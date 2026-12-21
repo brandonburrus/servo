@@ -477,8 +477,12 @@ async fn an_interrupt_during_a_tool_before_hook_still_stops_the_call() {
         .find_map(|payload| match payload {
             EventPayload::ToolFinished {
                 call_id,
-                exit_code,
-                interrupted,
+                outcome:
+                    servo_agent_sdk::protocol::ExecOutcome {
+                        exit_code,
+                        interrupted,
+                        ..
+                    },
                 ..
             } => Some((call_id, exit_code, interrupted)),
             _ => None,
@@ -714,9 +718,15 @@ async fn a_tool_after_hook_rewrites_the_output_the_model_reads() {
     );
     assert!(
         sink.payloads().iter().any(|payload| matches!(
-            payload,
-            EventPayload::ToolFinished { output_inline, .. } if output_inline == "hi (redacted)"
-        )),
+                    payload,
+                    EventPayload::ToolFinished {
+            outcome: servo_agent_sdk::protocol::ExecOutcome {
+            output_inline,
+            ..
+        },
+            ..
+        } if output_inline == "hi (redacted)"
+                )),
         "the record carries the rewritten output"
     );
 }

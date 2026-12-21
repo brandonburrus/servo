@@ -5,13 +5,123 @@ use std::fmt;
 /// The major version of `servo-agent-sdk` a plugin is written against.
 ///
 /// A plugin states this in its [`Manifest`] and the host refuses a mismatch at
-/// startup. The trait signatures *are* the contract, so a plugin built against
-/// another major was compiled against different ones; the alternative to refusing
-/// it is a build that links and then contributes something the host reads wrong.
-pub const API_VERSION: u32 = 1;
+/// startup. The trait signatures and wire types *are* the contract, so a plugin
+/// built against another major was compiled against different ones; the
+/// alternative to refusing it is a build that links and then contributes
+/// something the host reads wrong.
+///
+/// This is the SDK-owned authority for plugin compatibility: the host compares
+/// a manifest against [`negotiate_api_version`], never against a copy of this
+/// number kept in another crate.
+pub const API_VERSION: u32 = 2;
+
+/// The oldest `servo-agent-sdk` major this host still accepts.
+///
+/// Schema v2 made breaking wire and contract changes, so API 1 is refused until
+/// a compatibility shim exists. Negotiation still checks the range rather than
+/// only equality, so a future major may keep the previous major compatible by
+/// lowering this floor without changing call sites.
+pub const MIN_API_VERSION: u32 = 2;
+
+/// Why a plugin's declared SDK major is incompatible with this host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ApiVersionError {
+    /// The plugin targets a major this host no longer accepts.
+    PluginTooOld {
+        /// The major the plugin declared.
+        plugin: u32,
+        /// The oldest major this host accepts.
+        min: u32,
+    },
+    /// The plugin targets a major newer than this host implements.
+    PluginTooNew {
+        /// The major the plugin declared.
+        plugin: u32,
+        /// The major this host implements.
+        host: u32,
+    },
+}
+
+impl ApiVersionError {
+    /// One-line problem statement naming the plugin and both versions.
+    #[must_use]
+    pub fn problem(&self, plugin_id: &str) -> String {
+        match self {
+            Self::PluginTooOld { plugin, min } => format!(
+                "the `{plugin_id}` plugin targets servo-agent-sdk {plugin}, but this servo requires at least {min}"
+            ),
+            Self::PluginTooNew { plugin, host } => format!(
+                "the `{plugin_id}` plugin targets servo-agent-sdk {plugin}, newer than this servo's {host}"
+            ),
+        }
+    }
+
+    /// What the person can do about the mismatch.
+    #[must_use]
+    pub const fn hint(&self) -> &'static str {
+        match self {
+            Self::PluginTooOld { min, .. } => match *min {
+                2 => "rebuild the plugin against servo-agent-sdk 2",
+                _ => "rebuild the plugin against the servo-agent-sdk this servo ships",
+            },
+            Self::PluginTooNew { .. } => {
+                "upgrade servo or rebuild the plugin against the servo-agent-sdk this servo ships"
+            }
+        }
+    }
+
+    /// The plugin major the mismatch was about.
+    #[must_use]
+    pub const fn plugin(&self) -> u32 {
+        match self {
+            Self::PluginTooOld { plugin, .. } | Self::PluginTooNew { plugin, .. } => *plugin,
+        }
+    }
+}
+
+impl fmt::Display for ApiVersionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PluginTooOld { plugin, min } => write!(
+                f,
+                "servo-agent-sdk {plugin} is older than the minimum supported {min}"
+            ),
+            Self::PluginTooNew { plugin, host } => write!(
+                f,
+                "servo-agent-sdk {plugin} is newer than this host's {host}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ApiVersionError {}
+
+/// Whether a plugin declaring `plugin` was built against a compatible SDK major.
+///
+/// # Errors
+///
+/// Returns the specific direction of mismatch: a plugin older than
+/// [`MIN_API_VERSION`] or newer than [`API_VERSION`].
+pub fn negotiate_api_version(plugin: u32) -> Result<(), ApiVersionError> {
+    if plugin < MIN_API_VERSION {
+        return Err(ApiVersionError::PluginTooOld {
+            plugin,
+            min: MIN_API_VERSION,
+        });
+    }
+    if plugin > API_VERSION {
+        return Err(ApiVersionError::PluginTooNew {
+            plugin,
+            host: API_VERSION,
+        });
+    }
+    Ok(())
+}
 
 /// A plugin's identity, and the priority its contributions run at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Manifest {
     /// Unique id, `^[a-z][a-z0-9-]{1,31}$`. It is the top-level config key (`<id>`),
     /// the name the log uses, and the tag on every contribution the plugin adds.
@@ -19,8 +129,8 @@ pub struct Manifest {
     /// The plugin's own version, semver. Recorded in `session.created` so a stored
     /// session names the build it ran on.
     pub version: &'static str,
-    /// The `servo-agent-sdk` major this plugin was built against; must equal
-    /// [`API_VERSION`].
+    /// The `servo-agent-sdk` major this plugin was built against; checked with
+    /// [`negotiate_api_version`].
     pub api_version: u32,
     /// One line, for `servo plugin ls`.
     pub description: &'static str,
@@ -38,6 +148,7 @@ pub struct Manifest {
 
 /// How a project layer may change one setting declared by a plugin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NarrowCheck {
     /// A numeric cap. A project may leave it unset, lower it, or add one where
     /// the owner left none; it may not raise it or remove it.
@@ -50,6 +161,7 @@ pub enum NarrowCheck {
 /// One setting's narrowing check, named by its dotted path inside the plugin's
 /// config block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NarrowRule {
     /// Dotted path below the plugin id, for example `limits.requests`.
     pub key: &'static str,
@@ -93,6 +205,16 @@ impl Manifest {
             hook_timeout_s: None,
             narrow: &[],
         }
+    }
+
+    /// Whether this manifest targets an SDK major this build accepts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiVersionError`] when the declared major is outside the
+    /// supported range.
+    pub fn compatibility(&self) -> Result<(), ApiVersionError> {
+        negotiate_api_version(self.api_version)
     }
 
     /// The same manifest, with hooks that get `seconds` before the host gives up
@@ -145,76 +267,4 @@ impl fmt::Display for Manifest {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_manifest_targets_this_api() {
-        let manifest = Manifest::new("jobs", "0.0.0", "background jobs");
-        assert_eq!(manifest.api_version, API_VERSION);
-        assert_eq!(manifest.priority, 0, "the default orders nothing");
-    }
-
-    #[test]
-    fn a_manifest_declares_no_hook_timeout_unless_asked_to() {
-        let plain = Manifest::new("jobs", "0.0.0", "background jobs");
-        assert_eq!(plain.hook_timeout_s, None, "the host default applies");
-
-        let slow = plain.with_hook_timeout_s(120);
-        assert_eq!(slow.hook_timeout_s, Some(120));
-        assert_eq!(slow.id, "jobs", "the rest is untouched");
-    }
-
-    #[test]
-    fn a_manifest_declares_no_narrowing_unless_asked_to() {
-        let plain = Manifest::new("jobs", "0.0.0", "background jobs");
-        assert!(plain.narrow.is_empty());
-        const RULES: &[NarrowRule] = &[NarrowRule::limit("limits.requests")];
-        let narrowed = plain.with_narrow(RULES);
-        assert!(std::ptr::eq(narrowed.narrow, RULES));
-        assert_eq!(narrowed.narrow[0].key, "limits.requests");
-        assert_eq!(narrowed.narrow[0].check, NarrowCheck::Limit);
-        assert_eq!(
-            NarrowRule::default_on("guard").check,
-            NarrowCheck::DefaultOn
-        );
-    }
-
-    #[test]
-    fn ids_are_lower_case_config_keys() {
-        for good in [
-            "core",
-            "jobs",
-            "context_files",
-            "a1",
-            "abcdefghijklmnopqrstuvwxyz_12345",
-        ] {
-            assert!(Manifest::is_valid_id(good), "{good} should be usable");
-        }
-        for bad in [
-            "",
-            "a",
-            "Core",
-            "agents-md",
-            "_jobs",
-            "1jobs",
-            "jobs_",
-            "jobs__md",
-            "jobs md",
-            "abcdefghijklmnopqrstuvwxyz_123456",
-        ] {
-            assert!(!Manifest::is_valid_id(bad), "{bad} should be refused");
-        }
-    }
-
-    #[test]
-    fn the_longest_valid_id_is_thirty_two_characters() {
-        assert!(Manifest::is_valid_id(&"a".repeat(32)));
-        assert!(!Manifest::is_valid_id(&"a".repeat(33)));
-    }
-
-    #[test]
-    fn display_names_the_version_with_the_id() {
-        assert_eq!(Manifest::new("core", "1.2.3", "").to_string(), "core 1.2.3");
-    }
-}
+mod tests;

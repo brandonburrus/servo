@@ -81,7 +81,10 @@ pub use manager::{
     CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
     ResumeTarget, SessionManager, StartupAnswer, StartupQuestion, WorktreeChoice, WorktreeRemoved,
 };
-pub use manifest::{API_VERSION, Manifest, NarrowCheck, NarrowRule};
+pub use manifest::{
+    API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
+    negotiate_api_version,
+};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DROPPED_FILE,

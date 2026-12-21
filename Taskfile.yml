@@ -212,6 +212,12 @@ tasks:
     cmds:
       - cargo bench --workspace --locked
 
+  bench:tui:
+    desc: 'Measure TUI startup, keypress, and idle RSS (task bench:tui -- --json FILE --baseline FILE)'
+    cmds:
+      - cargo build --workspace --profile dist --locked
+      - python3 scripts/tui-bench.py --binary target/dist/servo {{.CLI_ARGS}}
+
   deny:
     desc: Check advisories, licenses, and dependency sources
     cmds:
@@ -233,9 +239,15 @@ tasks:
     cmds:
       - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
 
+  schema:check:
+    desc: Verify the wire JSON Schema snapshot matches the SDK protocol types
+    cmds:
+      - cargo test -p servo-agent-sdk --features schema --test schema_snapshot --locked
+
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
+      - task: schema:check
       - cargo check -p servo-agent --no-default-features --locked
       - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
       - python3 -m unittest discover -s scripts/tests

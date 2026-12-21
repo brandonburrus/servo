@@ -1,0 +1,567 @@
+use super::*;
+use servo_agent_sdk::Hook;
+
+fn ids() -> Vec<&'static str> {
+    builtins()
+        .iter()
+        .map(|plugin| plugin.manifest().id)
+        .collect()
+}
+
+#[test]
+fn every_builtin_has_a_usable_unique_id() {
+    let ids = ids();
+    for id in &ids {
+        assert!(Manifest::is_valid_id(id), "`{id}` is not a usable id");
+    }
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), ids.len(), "ids are unique: {ids:?}");
+}
+
+#[test]
+fn the_required_ids_are_what_the_build_installs() {
+    for id in REQUIRED {
+        assert!(ids().contains(id), "`{id}` is required but not installed");
+    }
+}
+
+/// The worktree plugin is linked like the other shipped plugins, so its
+/// settings are validated and its slash commands registered in every build.
+#[test]
+fn the_build_links_the_worktree_plugin() {
+    assert!(
+        ids().contains(&servo_agent_plugin_worktree::ID),
+        "{:?}",
+        ids()
+    );
+}
+
+/// The checkpoints plugin is linked like the other shipped plugins, so `/undo`
+/// exists and its settings are validated in every build, and it loads right
+/// after the worktree plugin whose checkouts it snapshots.
+#[test]
+fn the_build_links_the_checkpoints_plugin_after_the_worktree_plugin() {
+    let ids = ids();
+    let worktree = ids
+        .iter()
+        .position(|id| *id == servo_agent_plugin_worktree::ID)
+        .expect("worktree is linked");
+    assert_eq!(
+        ids.get(worktree + 1),
+        Some(&servo_agent_plugin_checkpoints::ID),
+        "{ids:?}"
+    );
+}
+
+/// The jobs plugin is linked like the other shipped plugins, so the `job`
+/// command and `/jobs` exist in every build and `jobs.disabled` works.
+#[test]
+fn the_build_links_the_jobs_plugin() {
+    assert!(ids().contains(&servo_agent_plugin_jobs::ID), "{:?}", ids());
+}
+
+/// The side-question plugin is linked like the other shipped plugins, so
+/// `/btw` exists in every build and `servo plugin` can switch it off.
+#[test]
+fn the_build_links_the_btw_plugin() {
+    assert!(ids().contains(&servo_agent_plugin_btw::ID), "{:?}", ids());
+}
+
+#[test]
+fn the_static_list_leads_with_core() {
+    assert_eq!(ids().first(), Some(&"core"), "core sets the prompt base");
+}
+
+/// A frontend is chosen from what the build links, so a surface that is not
+/// linked is reported missing rather than silently replaced.
+#[test]
+fn the_build_selects_the_surfaces_it_links() {
+    let set = loaded(&PluginSettings::default());
+    let headless = surface("headless", &set).expect("the headless frontend is what this build has");
+    assert_eq!(headless.frontend.id(), "headless");
+    let tui = surface("tui", &set).expect("this build links the terminal surface");
+    assert_eq!(tui.frontend.id(), "tui");
+}
+
+/// A turned-off surface is absent from the loaded set, so the plugin behind it
+/// is asked of the static list and named instead of the surface reading missing.
+#[test]
+fn the_plugin_behind_a_turned_off_surface_is_still_named() {
+    let settings = PluginSettings::from([(
+        "tui".to_owned(),
+        serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
+    )]);
+    let set = PluginSet::load(&builtins(), &settings, REQUIRED, "servo").expect("the build loads");
+    assert!(
+        surface("tui", &set).is_none(),
+        "a turned-off plugin registers no surface to start"
+    );
+    assert_eq!(
+        owner("tui").expect("the build loads"),
+        Some("tui"),
+        "the plugin that would register it is named"
+    );
+    assert_eq!(
+        owner("nothing"),
+        Ok(None),
+        "an id no plugin registers is a surface this build does not link"
+    );
+}
+
+/// A disabled plugin registers nothing, so nothing it contributed is reachable
+/// through the surface either: a command that is off is off everywhere.
+#[test]
+fn a_disabled_plugin_contributes_no_commands_to_a_surface() {
+    let on = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
+    assert!(
+        on.commands.iter().any(|command| command.name() == "model"),
+        "the terminal surface brings `/model`"
+    );
+    let off = PluginSettings::from([(
+        "tui".to_owned(),
+        serde_json::json!({ "disabled": true })
+            .as_object()
+            .cloned()
+            .expect("a settings object"),
+    )]);
+    assert!(
+        surface("tui", &loaded(&off)).is_none(),
+        "a disabled surface registers nothing and cannot be started"
+    );
+}
+
+fn loaded(settings: &PluginSettings) -> PluginSet {
+    PluginSet::load(&builtins(), settings, REQUIRED, "servo").expect("the build loads")
+}
+
+fn rows_of(settings: &PluginSettings) -> Vec<Row> {
+    rows(&loaded(settings))
+}
+
+fn row<'a>(rows: &'a [Row], id: &str) -> &'a Row {
+    rows.iter()
+        .find(|row| row.id == id)
+        .unwrap_or_else(|| panic!("`{id}` is not listed: {:?}", ids()))
+}
+
+/// Attribution is the whole point of the listing: a contribution belongs to
+/// the plugin that registered it, not to whichever plugin happened to load
+/// first.
+#[test]
+fn a_plugin_lists_its_own_contributions() {
+    let rows = rows_of(&PluginSettings::default());
+    let core = row(&rows, "core");
+    assert!(core.enabled);
+    assert!(core.required);
+    assert_eq!(core.state(), "on (required)");
+    assert_eq!(core.prompts, [("base".to_owned(), 0)]);
+    assert_eq!(core.commands, ["ask-user"]);
+
+    let headless = row(&rows, "headless");
+    assert!(
+        headless.commands.is_empty() && headless.hooks.is_empty() && headless.prompts.is_empty(),
+        "a plugin that registers nothing still gets a row"
+    );
+}
+
+#[test]
+fn the_table_says_which_column_is_empty() {
+    let text = render_table(&rows_of(&PluginSettings::default()));
+    assert_eq!(
+        text.lines()
+            .next()
+            .expect("a header")
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        [
+            "ID",
+            "VERSION",
+            "STATE",
+            "COMMANDS",
+            "HOOKS",
+            "PROMPTS",
+            "SLASH",
+            "ADORNMENTS",
+            "FRONTENDS",
+            "STORES",
+            "REDACTORS",
+            "PROVIDERS",
+            "EXECUTORS",
+            "POLICIES",
+            "EXTERNAL",
+            "DESCRIPTION"
+        ]
+    );
+    assert!(text.ends_with('\n'), "one row per line: {text}");
+    let headless = text
+        .lines()
+        .find(|line| line.starts_with("headless"))
+        .expect("headless is listed");
+    assert_eq!(
+        headless.split_whitespace().take(6).collect::<Vec<_>>(),
+        [
+            "headless",
+            env!("CARGO_PKG_VERSION"),
+            "on",
+            "(required)",
+            "-",
+            "-"
+        ],
+        "a column with nothing in it reads as `-`"
+    );
+}
+
+/// The cells of `id`'s line under the STORES and REDACTORS headers.
+fn store_cells(rows: &[Row], id: &str) -> (String, String) {
+    let text = render_table(rows);
+    let header = text.lines().next().expect("a header");
+    let line = text
+        .lines()
+        .find(|line| line.starts_with(id))
+        .expect("the plugin is listed");
+    let cell = |name: &str| {
+        let at = header
+            .find(name)
+            .unwrap_or_else(|| panic!("no {name}: {header}"));
+        line[at..]
+            .split("  ")
+            .next()
+            .expect("a cell")
+            .trim()
+            .to_owned()
+    };
+    (cell("STORES"), cell("REDACTORS"))
+}
+
+#[test]
+fn the_table_shows_the_secret_store_and_redactor_a_plugin_contributes() {
+    let rows = rows_of(&PluginSettings::default());
+    let secrets = row(&rows, "secrets");
+    assert!(!secrets.secret_stores.is_empty() && !secrets.redactors.is_empty());
+    assert_eq!(
+        store_cells(&rows, "secrets"),
+        (
+            secrets.secret_stores.join(", "),
+            secrets.redactors.join(", ")
+        )
+    );
+}
+
+#[test]
+fn the_table_shows_no_store_or_redactor_for_a_plugin_without_one() {
+    let none = ("-".to_owned(), "-".to_owned());
+    assert_eq!(
+        store_cells(&rows_of(&PluginSettings::default()), "core"),
+        none
+    );
+    let off = PluginSettings::from([(
+        "secrets".to_owned(),
+        serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
+    )]);
+    assert_eq!(store_cells(&rows_of(&off), "secrets"), none);
+}
+
+#[test]
+fn the_json_line_carries_what_a_script_needs() {
+    let line = row(&rows_of(&PluginSettings::default()), "core").json();
+    let value: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
+    assert_eq!(value["id"], "core");
+    assert_eq!(value["enabled"], true);
+    assert_eq!(value["required"], true);
+    assert_eq!(value["commands"], serde_json::json!(["ask-user"]));
+    assert_eq!(
+        value["prompts"],
+        serde_json::json!([{ "id": "base", "order": 0 }])
+    );
+}
+
+/// A plugin the settings turned off contributes nothing, so the only place it
+/// can still be named is the installed list. Naming it is the difference
+/// between "turn jobs back on" and "this build has no jobs".
+#[test]
+fn a_disabled_plugin_is_listed_with_nothing_under_it() {
+    let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
+    let settings = PluginSettings::from([(
+        "hooked".to_owned(),
+        serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
+    )]);
+    let set = PluginSet::load(&plugins, &settings, &["core"], "servo").expect("the list loads");
+    let rows = rows(&set);
+    let hooked = row(&rows, "hooked");
+    assert!(!hooked.enabled);
+    assert_eq!(hooked.state(), "off");
+    assert!(hooked.hooks.is_empty(), "{hooked:?}");
+}
+
+/// A plugin that registers a hook and nothing else, so the hook column has
+/// something in it and the priority is not the default one.
+struct Hooked;
+
+impl Plugin for Hooked {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("hooked", "1.2.3", "Registers one hook")
+    }
+
+    fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+        registry.hook(Arc::new(First));
+        Ok(())
+    }
+}
+
+struct First;
+
+#[async_trait::async_trait]
+impl Hook for First {
+    fn point(&self) -> servo_agent_sdk::HookPoint {
+        servo_agent_sdk::HookPoint::ToolBefore
+    }
+
+    fn priority(&self) -> i32 {
+        -5
+    }
+
+    async fn call(
+        &self,
+        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> Result<servo_agent_sdk::HookOutcome> {
+        Ok(servo_agent_sdk::HookOutcome::Continue)
+    }
+}
+
+/// A hook is attributed to its plugin like a command is, and the listing
+/// carries the priority: a point name alone cannot say where in the chain the
+/// hook runs.
+#[test]
+fn a_plugin_is_listed_with_the_hooks_it_registered() {
+    let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
+    let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
+        .expect("the list loads");
+    let rows = rows(&set);
+    let hooked = row(&rows, "hooked");
+    assert_eq!(hooked.hooks, [("tool_before".to_owned(), -5)]);
+    assert!(
+        row(&rows, "core").hooks.is_empty(),
+        "a hook belongs to the plugin that registered it"
+    );
+
+    let text = render_table(&rows);
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("hooked"))
+        .expect("hooked is listed");
+    assert!(
+        line.split_whitespace().any(|cell| cell == "tool_before"),
+        "the hook reads in its own column: {line}"
+    );
+
+    let line = hooked.json();
+    let value: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
+    assert_eq!(
+        value["hooks"],
+        serde_json::json!([{ "point": "tool_before", "priority": -5 }])
+    );
+}
+
+/// A plugin's commands are attributed to it, in registration order.
+#[test]
+fn a_plugin_is_listed_with_the_commands_it_registered() {
+    use async_trait::async_trait;
+    use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation};
+
+    struct First;
+
+    #[async_trait]
+    impl Command for First {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("first", "First", "first")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            Ok(0)
+        }
+    }
+
+    struct Second;
+
+    #[async_trait]
+    impl Command for Second {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("second", "Second", "second")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            Ok(0)
+        }
+    }
+
+    struct Commands;
+
+    impl Plugin for Commands {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("commands", "1.2.3", "Registers two commands")
+        }
+
+        fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+            registry.command(Arc::new(First));
+            registry.command(Arc::new(Second));
+            Ok(())
+        }
+    }
+
+    let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Commands)];
+    let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
+        .expect("the list loads");
+    let rows = rows(&set);
+    let commands = row(&rows, "commands");
+    assert!(!commands.required, "the plugin is optional");
+    assert_eq!(commands.commands, ["first", "second"]);
+}
+
+#[test]
+fn a_listing_row_json_carries_every_contribution_kind() {
+    let listing = PluginListing {
+        id: "alpha".to_owned(),
+        version: "1.2.3".to_owned(),
+        description: "test plugin".to_owned(),
+        enabled: true,
+        required: false,
+        owns_frontend: false,
+        contributions: servo_agent_sdk::PluginContributionsListing {
+            commands: vec!["run".to_owned()],
+            hooks: vec![servo_agent_sdk::HookListing {
+                point: "session.start".to_owned(),
+                priority: 3,
+            }],
+            prompts: vec![servo_agent_sdk::PluginPromptListing {
+                id: "block".to_owned(),
+                order: 10,
+            }],
+            frontends: vec!["tui".to_owned()],
+            slash_commands: vec!["thing".to_owned()],
+            prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
+                id: "jobs".to_owned(),
+                slot: servo_agent_sdk::PromptAdornmentSlot::AboveRight,
+                order: 5,
+            }],
+            secret_stores: vec!["store".to_owned()],
+            redactors: vec!["redactor".to_owned()],
+            executors: vec!["mode".to_owned()],
+            providers: vec!["api".to_owned()],
+            context_policies: vec!["policy".to_owned()],
+            external_commands: vec!["ext".to_owned()],
+        },
+    };
+    let row = Row::from(listing.clone());
+    let value: serde_json::Value = serde_json::from_str(&row.json()).expect("a JSON object");
+    assert_eq!(value["id"], "alpha");
+    assert_eq!(value["enabled"], true);
+    assert_eq!(value["required"], false);
+    assert_eq!(value["commands"], serde_json::json!(["run"]));
+    assert_eq!(
+        value["hooks"],
+        serde_json::json!([{"point": "session.start", "priority": 3}])
+    );
+    assert_eq!(
+        value["prompts"],
+        serde_json::json!([{"id": "block", "order": 10}])
+    );
+    assert_eq!(value["slash_commands"], serde_json::json!(["thing"]));
+    assert_eq!(
+        value["prompt_adornments"],
+        serde_json::json!([{"id": "jobs", "slot": "above-right", "order": 5}])
+    );
+    assert_eq!(value["frontends"], serde_json::json!(["tui"]));
+    assert_eq!(value["secret_stores"], serde_json::json!(["store"]));
+    assert_eq!(value["redactors"], serde_json::json!(["redactor"]));
+    assert_eq!(value["executors"], serde_json::json!(["mode"]));
+    assert_eq!(value["providers"], serde_json::json!(["api"]));
+    assert_eq!(value["context_policies"], serde_json::json!(["policy"]));
+    assert_eq!(value["external_commands"], serde_json::json!(["ext"]));
+}
+
+#[test]
+fn a_toggle_reports_what_changed_where_and_when_it_applies() {
+    let listing = PluginListing {
+        id: "alpha".to_owned(),
+        version: "1.2.3".to_owned(),
+        description: "test".to_owned(),
+        enabled: false,
+        required: false,
+        owns_frontend: false,
+        contributions: servo_agent_sdk::PluginContributionsListing::default(),
+    };
+    let toggle = PluginToggle {
+        plugin: listing,
+        config_path: Some("/home/me/.servo/config.json".to_owned()),
+        changed: true,
+        apply: servo_agent_sdk::PluginApply::Reload,
+    };
+    let text = render_toggle(&toggle, false);
+    assert!(text.contains("disabled `alpha`"), "{text}");
+    assert!(text.contains("/home/me/.servo/config.json"), "{text}");
+    assert!(text.contains("after /reload"), "{text}");
+    assert!(text.contains("ID"), "the resulting row is printed: {text}");
+
+    let unchanged = PluginToggle {
+        changed: false,
+        ..toggle.clone()
+    };
+    let text = render_toggle(&unchanged, false);
+    assert!(text.contains("already disabled"), "{text}");
+    assert!(!text.contains("ID"), "no row is repeated: {text}");
+    let text = render_toggle(
+        &PluginToggle {
+            plugin: PluginListing {
+                enabled: true,
+                ..unchanged.plugin.clone()
+            },
+            changed: false,
+            ..unchanged
+        },
+        true,
+    );
+    assert!(text.contains("already enabled"), "{text}");
+
+    let json: serde_json::Value =
+        serde_json::from_str(&toggle_json(&toggle)).expect("one JSON object");
+    assert_eq!(json["id"], "alpha");
+    assert_eq!(json["changed"], true);
+    assert_eq!(json["apply"], "after /reload");
+    assert_eq!(json["config_path"], "/home/me/.servo/config.json");
+}
+
+#[test]
+fn listing_works_without_selection_validation_but_set_rejects_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+            &path,
+            r#"{"model":{"default":"local/gpt"},"providers":{"local":{"api":"unknown_api","base_url":"http://x"}},"sandbox":{"mode":"none"}}"#,
+        )
+        .expect("write");
+    let sources = Sources::new(dir.path()).with_user_config(&path);
+    let setup = servo_agent_core::load_prompt_config(&sources).expect("structural config loads");
+    let set = load_unvalidated(&setup, &sources).expect("listing needs no runtime validation");
+    assert!(
+        admin::listing(&set, REQUIRED)
+            .iter()
+            .any(|row| row.id == "core")
+    );
+    let error = load_set(&setup, &sources, true).expect_err("unknown provider api is rejected");
+    assert!(error.problem().contains("unknown_api"), "{error}");
+    let error = validate_candidate(&sources, "tui", false).expect_err("candidate is invalid too");
+    assert!(error.problem().contains("unknown_api"), "{error}");
+
+    std::fs::write(
+            &path,
+            r#"{"model":{"default":"local/gpt"},"providers":{"local":{"api":"chat_completions","base_url":"http://x","api_key_env":"K"}},"sandbox":{"mode":"none"}}"#,
+        )
+        .expect("write");
+    let setup = servo_agent_core::load_prompt_config(&sources).expect("loads");
+    load_set(&setup, &sources, true).expect("registered ids validate");
+    validate_candidate(&sources, "tui", false).expect("disabling tui keeps the build valid");
+    validate_candidate(&sources, "tui", true).expect("enabling tui is valid");
+}

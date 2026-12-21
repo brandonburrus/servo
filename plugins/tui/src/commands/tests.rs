@@ -1,0 +1,3831 @@
+use std::sync::Mutex;
+
+use futures::StreamExt as _;
+use servo_agent_sdk::{
+    ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
+};
+use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
+
+use super::*;
+use crate::surface::named;
+use servo_agent_sdk::{ApprovalPolicy, Capabilities, Escalation};
+
+/// A session that is either mid-turn forever or idle the moment it is asked,
+/// and that records the model each switch asked for.
+///
+/// Busy is "`wait_idle` is pending", which is the question `running` asks and
+/// the one a startup hook turn answers the same way: the turn has started as
+/// far as the session is concerned, whether or not `turn.started` is logged.
+#[derive(Debug)]
+struct Fake {
+    busy: bool,
+    current: Option<(String, String)>,
+    refuse: bool,
+    switches: Mutex<Vec<String>>,
+    posture: Option<servo_agent_sdk::SandboxPosture>,
+    reload_error: bool,
+    reasoning: Mutex<ReasoningInfo>,
+    refuse_reasoning: bool,
+    efforts: Mutex<Vec<Option<String>>>,
+    /// Whether a turn has finished, which is what a fork needs.
+    finished: bool,
+    /// The names the session was given.
+    renames: Mutex<Vec<String>>,
+}
+
+impl Fake {
+    fn ready() -> Arc<Self> {
+        Arc::new(Self {
+            busy: false,
+            current: None,
+            refuse: false,
+            switches: Mutex::new(Vec::new()),
+            posture: None,
+            reload_error: false,
+            reasoning: Mutex::new(ReasoningInfo::default()),
+            refuse_reasoning: false,
+            efforts: Mutex::new(Vec::new()),
+            finished: false,
+            renames: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// An idle session that would ask a model and has sent no turn yet,
+    /// which is what `/model` with nothing after it reports.
+    fn showing(provider: &str, model: &str) -> Arc<Self> {
+        Arc::new(Self {
+            busy: false,
+            current: Some((provider.to_owned(), model.to_owned())),
+            refuse: false,
+            switches: Mutex::new(Vec::new()),
+            posture: None,
+            reload_error: false,
+            reasoning: Mutex::new(ReasoningInfo::default()),
+            refuse_reasoning: false,
+            efforts: Mutex::new(Vec::new()),
+            finished: false,
+            renames: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// An idle session with a turn behind it, so there is something to fork.
+    fn worked() -> Arc<Self> {
+        Arc::new(Self {
+            busy: false,
+            current: None,
+            refuse: false,
+            switches: Mutex::new(Vec::new()),
+            posture: None,
+            reload_error: false,
+            reasoning: Mutex::new(ReasoningInfo::default()),
+            refuse_reasoning: false,
+            efforts: Mutex::new(Vec::new()),
+            finished: true,
+            renames: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn mid_turn() -> Arc<Self> {
+        Arc::new(Self {
+            busy: true,
+            current: None,
+            refuse: false,
+            switches: Mutex::new(Vec::new()),
+            posture: None,
+            reload_error: false,
+            reasoning: Mutex::new(ReasoningInfo::default()),
+            refuse_reasoning: false,
+            efforts: Mutex::new(Vec::new()),
+            finished: false,
+            renames: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// A session that will not take a model, for a reason that is nothing to
+    /// do with the name it was given.
+    fn refusing() -> Arc<Self> {
+        Arc::new(Self {
+            busy: false,
+            current: None,
+            refuse: true,
+            switches: Mutex::new(Vec::new()),
+            posture: None,
+            reload_error: false,
+            reasoning: Mutex::new(ReasoningInfo::default()),
+            refuse_reasoning: false,
+            efforts: Mutex::new(Vec::new()),
+            finished: false,
+            renames: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn postured(posture: servo_agent_sdk::SandboxPosture) -> Arc<Self> {
+        let mut session = Self::ready();
+        Arc::get_mut(&mut session).expect("unique fake").posture = Some(posture);
+        session
+    }
+
+    fn reload_failing() -> Arc<Self> {
+        let session = Self::ready();
+        let mut session = Arc::try_unwrap(session).expect("unique fake");
+        session.reload_error = true;
+        Arc::new(session)
+    }
+
+    /// An idle session whose model offers `supported` and asks for `effort`
+    /// when one is given.
+    fn effort(effort: Option<&str>, supported: &[&str]) -> Arc<Self> {
+        Arc::new(Self {
+            busy: false,
+            current: None,
+            refuse: false,
+            switches: Mutex::new(Vec::new()),
+            posture: None,
+            reasoning: Mutex::new(ReasoningInfo {
+                effort: effort.map(str::to_owned),
+                supported: supported.iter().map(|level| (*level).to_owned()).collect(),
+            }),
+            refuse_reasoning: false,
+            efforts: Mutex::new(Vec::new()),
+            finished: false,
+            renames: Mutex::new(Vec::new()),
+            reload_error: false,
+        })
+    }
+
+    /// A session whose log will not take `reasoning.changed`.
+    fn refusing_effort(supported: &[&str]) -> Arc<Self> {
+        let mut fake = Self::effort(None, supported);
+        let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+        this.refuse_reasoning = true;
+        fake
+    }
+
+    fn switches(&self) -> Vec<String> {
+        self.switches
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn efforts(&self) -> Vec<Option<String>> {
+        self.efforts
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn renames(&self) -> Vec<String> {
+        self.renames
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl SessionHandle for Fake {
+    fn id(&self) -> SessionId {
+        SessionId::new("fake")
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+        Err(Error::Other("this session starts no children".into()))
+    }
+
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(Error::Other("this session takes no tasks".into()))
+    }
+
+    async fn send(&self, _input: &str) -> Result<TurnId> {
+        Err(Error::Other("this session takes no input".into()))
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Ok(futures::stream::empty().boxed())
+    }
+
+    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+        self.posture.clone()
+    }
+
+    // A session that will not take a model is one whose log will not take a
+    // record, so it refuses a name for the same reason.
+    async fn rename(&self, title: &str) -> Result<()> {
+        if self.refuse {
+            return Err(Error::Other("the session log could not be written".into()));
+        }
+        self.renames
+            .lock()
+            .expect("the record is not poisoned")
+            .push(title.to_owned());
+        Ok(())
+    }
+
+    fn model(&self) -> String {
+        self.current
+            .as_ref()
+            .map_or_else(String::new, |(provider, model)| {
+                format!("{provider}/{model}")
+            })
+    }
+
+    // A session that has been opened and has not sent a turn, which is the
+    // state every surface opens in: it has committed no `session.created`
+    // yet, so the log names no model. What it would ask is still a fact.
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        let mut snapshot = SessionSnapshot::default();
+        if self.finished {
+            snapshot.turns.push(servo_agent_sdk::TurnRecord::new(
+                TurnId::new("turn_1"),
+                Some(TurnReason::Completed),
+            ));
+        }
+        Ok(snapshot)
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        if self.busy {
+            return std::future::pending().await;
+        }
+        Ok(TurnOutcome::new(
+            TurnId::new("turn"),
+            TurnReason::Completed,
+            "",
+        ))
+    }
+
+    fn reasoning(&self) -> ReasoningInfo {
+        self.reasoning
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
+        let mut info = self.reasoning.lock().expect("the record is not poisoned");
+        self.efforts
+            .lock()
+            .expect("the record is not poisoned")
+            .push(effort.map(str::to_owned));
+        if self.refuse_reasoning {
+            return Err(Error::Other("the log refused `reasoning.changed`".into()));
+        }
+        if let Some(level) = effort {
+            if !info.supported.iter().any(|supported| supported == level) {
+                return Err(Error::Invalid(format!(
+                    "`{level}` is not a reasoning effort this model supports"
+                )));
+            }
+            info.effort = Some(level.to_owned());
+        } else {
+            info.effort = None;
+        }
+        Ok(info.clone())
+    }
+
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
+        self.switches
+            .lock()
+            .expect("the record is not poisoned")
+            .push(spec.to_owned());
+        if self.refuse {
+            return Err(Error::Other("the log refused `model.changed`".into()));
+        }
+        Ok(ModelInfo {
+            provider: "fake".into(),
+            model: spec.to_owned(),
+            api: "fake".into(),
+        })
+    }
+
+    async fn reload(&self) -> Result<ReloadReport> {
+        if self.reload_error {
+            return Err(Error::Other("the config could not be read".into()));
+        }
+        let hash = "a".repeat(64);
+        Ok(ReloadReport {
+            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new(hash.clone()),
+            system_prompt_blob: servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+            plugins: vec![servo_agent_sdk::PluginRef::new(
+                "core".into(),
+                "1.0.0".into(),
+            )],
+            slash_commands: builtins(),
+            prompt_adornments: Vec::new(),
+            warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
+        })
+    }
+}
+
+/// A manager nothing here reaches: `/model` with a name asks the session.
+struct NoManager;
+
+#[async_trait]
+impl SessionManager for NoManager {
+    async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager opens nothing".into()))
+    }
+
+    async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager resumes nothing".into()))
+    }
+
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
+        Ok(servo_agent_sdk::Listing::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// A manager that hands back what a test told it to, and remembers what it
+/// was asked for: which directory a session was started in, and which one was
+/// asked to come back.
+struct Manager {
+    opened: Mutex<Option<Answer>>,
+    listing: Mutex<servo_agent_sdk::Listing>,
+    created: Mutex<Vec<CreateOpts>>,
+    resumed: Mutex<Vec<ResumeTarget>>,
+    models: Vec<String>,
+    forked: Mutex<Vec<ForkOpts>>,
+    /// What a fork answers with when it fails; `None` forks.
+    fork_fails: Option<String>,
+}
+
+/// What a manager's next call hands back.
+enum Answer {
+    Opens(Arc<dyn SessionHandle>, Vec<String>),
+    Fails(Error),
+}
+
+impl Manager {
+    /// A manager that opens the session `Fake` stands for, saying `warnings`
+    /// about it on the way.
+    fn opening(warnings: &[&str]) -> Self {
+        Self {
+            opened: Mutex::new(Some(Answer::Opens(
+                Fake::ready(),
+                warnings.iter().map(|said| (*said).to_owned()).collect(),
+            ))),
+            ..Self::empty()
+        }
+    }
+
+    /// A manager whose every call fails the same way.
+    fn failing(error: Error) -> Self {
+        Self {
+            opened: Mutex::new(Some(Answer::Fails(error))),
+            ..Self::empty()
+        }
+    }
+
+    /// A manager that has `entries` stored in this directory.
+    fn listing(entries: Vec<SessionMeta>, warnings: &[&str]) -> Self {
+        Self {
+            opened: Mutex::new(Some(Answer::Opens(Fake::ready(), Vec::new()))),
+            listing: Mutex::new(servo_agent_sdk::Listing {
+                entries,
+                warnings: warnings.iter().map(|said| (*said).to_owned()).collect(),
+            }),
+            ..Self::empty()
+        }
+    }
+
+    /// A manager with nothing stored, nothing to offer, and no session it
+    /// will open.
+    fn empty() -> Self {
+        Self {
+            opened: Mutex::new(Some(Answer::Fails(Error::Other(
+                "this manager opens nothing".into(),
+            )))),
+            listing: Mutex::new(servo_agent_sdk::Listing::default()),
+            created: Mutex::new(Vec::new()),
+            resumed: Mutex::new(Vec::new()),
+            models: Vec::new(),
+            forked: Mutex::new(Vec::new()),
+            fork_fails: None,
+        }
+    }
+
+    fn forked(&self) -> Vec<ForkOpts> {
+        self.forked
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn created(&self) -> Vec<CreateOpts> {
+        self.created
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn resumed(&self) -> Vec<ResumeTarget> {
+        self.resumed
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    /// Take the answer this manager was built with, which is spent by the
+    /// first call that asks for it.
+    fn answer(&self) -> Result<servo_agent_sdk::Opened> {
+        match self
+            .opened
+            .lock()
+            .expect("the record is not poisoned")
+            .take()
+        {
+            Some(Answer::Opens(session, warnings)) => {
+                Ok(servo_agent_sdk::Opened { session, warnings })
+            }
+            Some(Answer::Fails(error)) => Err(error),
+            None => Err(Error::Other("this manager was asked twice".into())),
+        }
+    }
+}
+
+#[async_trait]
+impl SessionManager for Manager {
+    async fn create(&self, opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+        self.created
+            .lock()
+            .expect("the record is not poisoned")
+            .push(opts);
+        self.answer()
+    }
+
+    async fn resume(&self, opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+        self.resumed
+            .lock()
+            .expect("the record is not poisoned")
+            .push(opts.target);
+        self.answer()
+    }
+
+    async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
+        let listing = self.listing.lock().expect("the record is not poisoned");
+        Ok(servo_agent_sdk::Listing {
+            entries: listing.entries.clone(),
+            warnings: listing.warnings.clone(),
+        })
+    }
+
+    fn models(&self) -> Vec<String> {
+        self.models.clone()
+    }
+
+    async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        self.forked
+            .lock()
+            .expect("the record is not poisoned")
+            .push(opts.clone());
+        if let Some(error) = &self.fork_fails {
+            return Err(Error::Other(error.clone()));
+        }
+        Ok(servo_agent_sdk::Forked {
+            id: SessionId::new("forked"),
+            from: servo_agent_sdk::ForkedFrom::new(
+                SessionId::new(opts.source),
+                opts.turn.unwrap_or(2),
+                9,
+            ),
+            reason: if opts.turn == Some(1) {
+                TurnReason::Interrupted
+            } else {
+                TurnReason::Completed
+            },
+        })
+    }
+
+    async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// One stored session, as the list sees it.
+fn meta(id: &str, title: Option<&str>) -> SessionMeta {
+    SessionMeta::new(
+        SessionId::new(id),
+        "/work".to_owned(),
+        title.map(ToOwned::to_owned),
+        "1970-01-01T00:00:00.000Z".to_owned(),
+        "1970-01-01T00:00:00.000Z".to_owned(),
+        "a/model".to_owned(),
+        "a".to_owned(),
+        "test".to_owned(),
+        None,
+        0,
+        None,
+        servo_agent_sdk::SessionStatus::Idle,
+        "0.1.0".to_owned(),
+    )
+}
+
+/// A surface that only remembers what it was told.
+struct Said {
+    manager: Arc<dyn SessionManager>,
+    pick: Option<usize>,
+    said: Mutex<Vec<String>>,
+    warned: Mutex<Vec<String>>,
+    asked: Mutex<Vec<Vec<PickItem>>>,
+    switched: Mutex<Vec<String>>,
+    quit: Mutex<bool>,
+    replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
+}
+
+impl Said {
+    fn new() -> Self {
+        Self::over(Arc::new(NoManager))
+    }
+
+    fn over(manager: Arc<dyn SessionManager>) -> Self {
+        Self {
+            manager,
+            pick: None,
+            said: Mutex::new(Vec::new()),
+            warned: Mutex::new(Vec::new()),
+            asked: Mutex::new(Vec::new()),
+            switched: Mutex::new(Vec::new()),
+            quit: Mutex::new(false),
+            replaced: Mutex::new(None),
+        }
+    }
+
+    /// The same surface, with the person taking row `at` of whatever it is
+    /// asked to choose between.
+    fn picking(mut self, at: usize) -> Self {
+        self.pick = Some(at);
+        self
+    }
+
+    fn said(&self) -> Vec<String> {
+        self.said
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn warned(&self) -> Vec<String> {
+        self.warned
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn asked(&self) -> Vec<Vec<PickItem>> {
+        self.asked
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn switched(&self) -> Vec<String> {
+        self.switched
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn quit(&self) -> bool {
+        *self.quit.lock().expect("the record is not poisoned")
+    }
+
+    fn replaced(&self) -> Option<Vec<Arc<dyn SlashCommand>>> {
+        self.replaced
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl FrontendServices for Said {
+    fn print(&self, markdown: &str) {
+        self.said
+            .lock()
+            .expect("the record is not poisoned")
+            .push(markdown.to_owned());
+    }
+
+    fn warn(&self, message: &str) {
+        self.warned
+            .lock()
+            .expect("the record is not poisoned")
+            .push(message.to_owned());
+    }
+
+    async fn ask(&self, _question: &str) -> Result<String> {
+        Ok(String::new())
+    }
+
+    async fn pick(&self, _title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        self.asked
+            .lock()
+            .expect("the record is not poisoned")
+            .push(items);
+        Ok(self.pick)
+    }
+
+    fn manager(&self) -> Arc<dyn SessionManager> {
+        self.manager.clone()
+    }
+
+    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
+        self.switched
+            .lock()
+            .expect("the record is not poisoned")
+            .push(session.id().to_string());
+        Ok(())
+    }
+
+    fn slash_docs(&self) -> Vec<CommandDoc> {
+        crate::surface::listed(&builtins())
+    }
+
+    fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+        *self.replaced.lock().expect("the record is not poisoned") = Some(commands);
+    }
+
+    fn quit(&self) {
+        *self.quit.lock().expect("the record is not poisoned") = true;
+    }
+}
+
+/// Every spelling this surface contributes is listed, so `/help` and the
+/// routing are one list read twice — and what can be typed can be asked about.
+#[test]
+fn what_help_lists_is_what_can_be_asked_for() {
+    let docs = crate::surface::listed(&builtins());
+    let said = listing(docs.clone(), None);
+    for doc in &docs {
+        assert!(
+            said.contains(&format!("`{}`", cell(&doc.spelled()))),
+            "{} is not listed: {said}",
+            doc.spelled()
+        );
+        assert!(
+            !explained(&docs, &doc.name).contains("There is no command"),
+            "/{} explains itself",
+            doc.name
+        );
+        for alias in &doc.aliases {
+            assert!(
+                said.contains(&format!("`/{alias}`")),
+                "`/{alias}` is not listed: {said}"
+            );
+            assert_eq!(
+                explained(&docs, alias),
+                explained(&docs, &doc.name),
+                "`/{alias}` is another way to say /{}",
+                doc.name
+            );
+        }
+    }
+}
+
+/// An alias is a spelling of its command, not a command of its own: it is named
+/// once, at the end of that command's description, and never counted as a row.
+#[test]
+fn an_alias_is_named_at_the_end_of_its_commands_line() {
+    let commands = builtins();
+    let said = listing(crate::surface::listed(&commands), None);
+    let quit = said
+        .lines()
+        .find(|line| line.contains("`/quit`"))
+        .expect("the surface can be left");
+    assert!(
+        quit.ends_with("| Leave the surface (alias: `/exit`, `/q`) |"),
+        "the alias comes last: {quit}"
+    );
+    assert_eq!(
+        said.lines().filter(|line| line.contains("`/exit`")).count(),
+        1,
+        "one line names `/exit`: {said}"
+    );
+    assert_eq!(
+        said.lines().filter(|line| line.starts_with("| `")).count(),
+        commands.len(),
+        "one row per command: {said}"
+    );
+}
+
+/// `/help` is a table with no headers: two columns, a gap between them, and
+/// nothing above the first command. The first column is the command as it is
+/// typed, arguments included, so the list says what each one takes.
+#[test]
+fn help_is_a_table_without_headers() {
+    let commands = builtins();
+    let said = listing(crate::surface::listed(&commands), None);
+    let rows: Vec<&str> = said.lines().take(3).collect();
+    assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
+    assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
+    assert!(rows[2].starts_with("| `/new` | "), "{:?}", rows[2]);
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("| `/resume [session-id]` | ")),
+        "the row says what the command takes: {said}"
+    );
+    assert!(
+        !said.contains(" — "),
+        "a cell is the description, not an em dash: {said}"
+    );
+    assert!(
+        !said.contains("not sent to the model"),
+        "the table is the list and nothing after it: {said}"
+    );
+}
+
+fn doc(name: &str, usage: &str, summary: &str) -> CommandDoc {
+    CommandDoc::new(name, summary).with_usage(usage)
+}
+
+fn skill(name: &str, usage: &str, summary: &str) -> CommandDoc {
+    doc(name, usage, summary).with_kind(Some("Skill".to_owned()))
+}
+
+fn rendered_rows(said: &str, width: usize) -> Vec<String> {
+    let palette = servo_agent_sdk::palette::Palette::new(
+        servo_agent_sdk::palette::Theme::dark(),
+        true,
+        false,
+    );
+    crate::markdown::render(said, width, crate::markdown::Chrome::new(&palette))
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        })
+        .collect()
+}
+
+/// A `|` in a command's usage is part of the first cell, not the border
+/// between cells: a command can spell its choices with them.
+#[test]
+fn help_keeps_a_pipe_in_usage_inside_its_cell() {
+    let said = listing(vec![doc("mode", "[fast | slow]", "Pick how it runs")], None);
+    let rows = rendered_rows(&said, 160);
+    let row = rows
+        .iter()
+        .find(|row| row.contains("/mode"))
+        .expect("a /mode row");
+    assert!(
+        row.contains("/mode [fast | slow]"),
+        "the usage stays whole in one cell: {rows:#?}"
+    );
+    assert!(
+        row.contains("Pick how it runs"),
+        "the summary stays in the other: {rows:#?}"
+    );
+}
+
+/// `/plugin` says it takes a command, and `/help plugin` says which.
+#[test]
+fn help_says_plugin_takes_a_command_and_explains_which() {
+    let commands = builtins();
+    let docs = crate::surface::listed(&commands);
+    let said = listing(docs.clone(), None);
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("| `/plugin [command]` | ")),
+        "{said}"
+    );
+    assert!(!said.contains("enable <name>"), "{said}");
+    let explained = explained(&docs, "plugin");
+    assert!(
+        explained.starts_with("**`/plugin [command]`**"),
+        "{explained}"
+    );
+    assert!(explained.contains("`enable` and `disable`"), "{explained}");
+}
+
+/// Every command is one line of the table at any width a description can be
+/// cut to, so a long description gives up its end instead of a second row.
+#[test]
+fn a_long_description_is_cut_to_keep_its_row_on_one_line() {
+    let long = "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all";
+    let mut docs = crate::surface::listed(&builtins());
+    docs.push(skill("analyze-data", "[file]", long));
+    docs.push(skill("audit-architecture", "", long));
+    for width in [200, 120, 100, 80, 60] {
+        let said = listing(docs.clone(), Some(width));
+        let rows = rendered_rows(&said, width - MARK);
+        // Every row of either table is one line: a command wrapping onto a
+        // second line would be a second row drawn between the same borders.
+        let drawn = rows.iter().filter(|row| row.contains('│')).count();
+        assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
+        assert!(
+            rows.iter().all(|row| list::cells(row) < width),
+            "at {width} cells: {rows:#?}"
+        );
+        let cut = rows
+            .iter()
+            .find(|row| row.contains("/audit-architecture"))
+            .expect("a row for it");
+        assert!(cut.contains("This skill"), "at {width}: {cut}");
+        assert!(
+            !cut.contains("[Skill]"),
+            "the table says what they are: {cut}"
+        );
+    }
+    let narrow = listing(docs.clone(), Some(100));
+    assert!(
+        narrow.contains("…"),
+        "a description that does not fit is cut: {narrow}"
+    );
+    let wide = listing(docs, Some(400));
+    assert!(
+        wide.contains("in any format at all"),
+        "one that fits is whole: {wide}"
+    );
+}
+
+/// Commands of a kind are not mixed in with the ones a build ships: they follow
+/// them in a table of their own under the kind's name, and the table does not
+/// repeat the kind in every description.
+#[test]
+fn commands_of_a_kind_are_listed_in_a_table_of_their_own() {
+    let mut docs = crate::surface::listed(&builtins());
+    docs.push(skill("review", "[pr]", "Reviews a pull request"));
+    docs.push(skill("deploy", "", "Ships it"));
+    let said = listing(docs, None);
+    let (shipped, skills) = said
+        .split_once("\n**Skills**\n\n")
+        .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
+    assert!(shipped.contains("`/effort [level]`"), "{shipped}");
+    assert!(!shipped.contains("`/plugin"), "{shipped}");
+    assert!(
+        !shipped.contains("/review") && !shipped.contains("/deploy"),
+        "{shipped}"
+    );
+    assert!(
+            skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
+            "a table with no headers, in the order they were registered: {skills}"
+        );
+    assert!(!said.contains("[Skill]"), "{said}");
+    assert_eq!(said.matches("**Skills**").count(), 1);
+}
+
+/// Each kind gets its own table, in the order the kinds first appear, and a
+/// build with no commands of a kind has no heading for it.
+#[test]
+fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
+    let mut docs = vec![doc("quit", "", "Leave")];
+    assert!(
+        !listing(docs.clone(), None).contains("**"),
+        "no kind, no heading"
+    );
+    let mut macro_doc = skill("record", "", "Records keys");
+    macro_doc.kind = Some("Macro".to_owned());
+    docs.push(skill("review", "", "Reviews"));
+    docs.push(macro_doc);
+    docs.push(skill("deploy", "", "Ships it"));
+    let said = listing(docs, None);
+    let skills = said.find("**Skills**").expect("a Skills table");
+    let macros = said.find("**Macros**").expect("a Macros table");
+    assert!(skills < macros, "{said}");
+    let between = &said[skills..macros];
+    assert!(
+        between.contains("/review") && between.contains("/deploy"),
+        "{said}"
+    );
+    assert!(!between.contains("/record"), "{said}");
+}
+
+/// Each table is cut to the room its own first column leaves: a long name in
+/// one does not take room from the other's descriptions.
+#[test]
+fn each_table_is_measured_on_its_own() {
+    let said = listing(
+        vec![
+            doc(
+                "quit",
+                "",
+                "Leave the surface and all of the things in it for good",
+            ),
+            skill(
+                "a-skill-with-a-very-long-name-indeed",
+                "",
+                "Leave the surface and all of the things in it for good",
+            ),
+        ],
+        Some(70),
+    );
+    let row = |name: &str| {
+        said.lines()
+            .find(|line| line.contains(name))
+            .expect("a row")
+            .to_owned()
+    };
+    assert!(
+        row("/quit").contains("for good"),
+        "the short table has room: {said}"
+    );
+    assert!(
+        row("a-skill-with").contains('…'),
+        "the long one is cut: {said}"
+    );
+}
+
+/// A command's alias note is kept whole while the description can be cut to
+/// make room for it, and given up before the row wraps when it cannot.
+#[test]
+fn a_cut_keeps_the_alias_note_until_it_would_leave_nothing_to_read() {
+    let mut quit = doc(
+        "quit",
+        "",
+        "Leave the surface and all of the things in it for good",
+    );
+    quit.aliases = vec!["exit".to_owned(), "q".to_owned()];
+    let kept = listing(vec![quit.clone()], Some(60));
+    assert!(
+        kept.lines()
+            .any(|line| line.contains("…") && line.ends_with("(alias: `/exit`, `/q`) |")),
+        "{kept}"
+    );
+    let dropped = listing(vec![quit.clone()], Some(40));
+    let row = dropped.lines().last().expect("a row");
+    assert!(row.contains('…') && !row.contains("alias"), "{dropped}");
+    assert_eq!(rendered_rows(&dropped, 40 - MARK).len(), 3, "{dropped}");
+    let whole = listing(vec![doc("q", "", "Leave")], Some(60));
+    assert!(whole.contains("| Leave |"), "{whole}");
+}
+
+/// With the commands taking nearly the whole width there is nothing to cut a
+/// description to, and the table is left to wrap it.
+#[test]
+fn a_terminal_with_no_room_to_cut_to_cuts_nothing() {
+    let docs = vec![doc(
+        "quit",
+        "",
+        "Leave the surface and all of the things in it",
+    )];
+    let said = listing(docs, Some(18));
+    assert!(
+        said.contains("Leave the surface and all of the things in it"),
+        "{said}"
+    );
+    let unknown = listing(
+        vec![doc(
+            "quit",
+            "",
+            "Leave the surface and all of the things in it",
+        )],
+        None,
+    );
+    assert!(!unknown.contains('…'), "{unknown}");
+}
+
+/// `/help <name>` answers for the name it is given, an alias or a spelling with
+/// the slash still on it, and says so plainly when the name is not one this
+/// build has.
+#[test]
+fn help_of_a_command_is_that_commands_own_answer() {
+    let docs = crate::surface::listed(&builtins());
+    let said = explained(&docs, "resume");
+    assert!(said.starts_with("**`/resume [session-id]`**"), "{said}");
+    assert!(
+        said.contains("newest first"),
+        "the detail says what the list is: {said}"
+    );
+    assert_eq!(
+        explained(&docs, "/resume"),
+        said,
+        "the slash is the prompt's, not the name's"
+    );
+    let quit = explained(&docs, "q");
+    assert!(
+        quit.starts_with("**`/quit`**"),
+        "the heading is the name the command is typed by: {quit}"
+    );
+    assert!(quit.contains("Other spellings: `/exit`, `/q`"), "{quit}");
+    assert_eq!(
+        explained(&docs, "nope"),
+        "There is no command named `/nope`; `/help` lists the ones this build has"
+    );
+}
+
+/// `/help <name>` is a question about one command, not a listing: the answer
+/// starts with the way that command is typed and does not repeat the table.
+#[tokio::test]
+async fn help_takes_a_command_name_and_answers_for_it() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "help").expect("`/help` is a command");
+    command
+        .run("resume", &surface, Fake::ready())
+        .await
+        .expect("asking about a command is not an error");
+
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "one answer: {said:?}");
+    assert!(
+        said[0].starts_with("**`/resume [session-id]`**"),
+        "{:?}",
+        said[0]
+    );
+    assert!(
+        !said[0].contains("| `"),
+        "the answer is not the table: {:?}",
+        said[0]
+    );
+}
+
+/// The rows a reader's eye walks in the order a session is used: starting
+/// one, coming back to one, the model it asks, this list, and leaving. A
+/// command no built-in owns keeps its registered place after them.
+#[test]
+fn help_lists_the_commands_in_the_order_a_session_uses_them() {
+    let commands = builtins();
+    let said = listing(crate::surface::listed(&commands), None);
+    let named: Vec<&str> = said
+        .lines()
+        .skip(2)
+        .filter_map(|row| row.split('`').nth(1))
+        .map(|spelled| spelled.split_whitespace().next().unwrap_or(spelled))
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            "/new",
+            "/resume",
+            "/fork",
+            "/rename",
+            "/copy",
+            "/model",
+            "/effort",
+            "/plugin",
+            "/permissions",
+            "/sandbox",
+            "/theme",
+            "/keybinds",
+            "/config",
+            "/changelog",
+            "/reload",
+            "/help",
+            "/quit"
+        ]
+    );
+}
+
+/// The embedded notes are what a reader gets, under the version line the
+/// host reported, so a binary can say what changed without network access.
+#[tokio::test]
+async fn changelog_prints_the_embedded_notes_for_the_running_version() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let info = BuildInfo::new()
+        .with_version_line("0.9.0 (aarch64-apple-darwin)")
+        .with_changelog("## [0.9.0] - 2026-12-20\n\n### Added\n\n- Something new\n");
+    let commands = builtins_with(Some(info));
+    let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+    changelog
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("the embedded changelog is shown");
+
+    assert_eq!(surface.warned(), Vec::<String>::new());
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("# Changelog for Servo 0.9.0 (aarch64-apple-darwin)"),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains("## [0.9.0] - 2026-12-20"), "{}", said[0]);
+    assert!(said[0].contains("- Something new"), "{}", said[0]);
+}
+
+/// A build with no snapshot says it has none instead of printing an empty
+/// view, and names the running version so the gap is actionable.
+#[tokio::test]
+async fn changelog_without_an_embedded_snapshot_warns_explicitly() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let info = BuildInfo::new().with_version_line("0.9.0 (aarch64-apple-darwin)");
+    let commands = builtins_with(Some(info));
+    let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+    changelog
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("a missing snapshot is reported, not an error");
+
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+    let warned = surface.warned();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("No changelog is installed for Servo 0.9.0 (aarch64-apple-darwin)"),
+        "{}",
+        warned[0]
+    );
+}
+
+/// A host that supplied no build facts is named as the reason, not guessed
+/// at from whatever version this crate happens to be compiled as.
+#[tokio::test]
+async fn changelog_without_build_information_warns_explicitly() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let commands = builtins();
+    let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+    changelog
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("missing build information is reported, not an error");
+
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+    let warned = surface.warned();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("did not provide build information"),
+        "{}",
+        warned[0]
+    );
+}
+
+/// `/changelog` reads the installed notes and takes nothing else.
+#[tokio::test]
+async fn changelog_refuses_arguments() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let commands = builtins();
+    let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+    let error = changelog
+        .run("extra", &surface, Fake::ready())
+        .await
+        .expect_err("arguments are refused");
+
+    assert!(error.to_string().contains("takes no arguments"), "{error}");
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+    assert!(surface.warned().is_empty(), "{:?}", surface.warned());
+}
+
+/// `/sandbox` reports the posture the session was handed, including the
+/// network allowlist and paths, and never changes anything.
+#[tokio::test]
+async fn sandbox_reports_the_sessions_posture() {
+    let policy = servo_agent_sdk::NetworkPolicy {
+        mode: servo_agent_sdk::NetworkMode::Allowlist,
+        allow: vec![
+            servo_agent_sdk::HostPort::parse("example.com:443").expect("rule"),
+            servo_agent_sdk::HostPort::parse("shadowed.test:443").expect("rule"),
+        ],
+        deny: vec![
+            servo_agent_sdk::HostPort::parse("*.blocked.test").expect("rule"),
+            servo_agent_sdk::HostPort::parse("shadowed.test").expect("rule"),
+        ],
+    };
+    let posture = servo_agent_sdk::SandboxPosture::new(
+        "macos".to_owned(),
+        true,
+        true,
+        "macOS seatbelt: workspace, session, and temp writes only".to_owned(),
+        Some(std::path::PathBuf::from("/work")),
+        vec![std::path::PathBuf::from("/work")],
+        vec![std::path::PathBuf::from("/home/me/.ssh")],
+        policy,
+        Some("127.0.0.1:4321".to_owned()),
+        true,
+        0,
+    );
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "sandbox").expect("`/sandbox` is a command");
+    command
+        .run("", &surface, Fake::postured(posture))
+        .await
+        .expect("reporting posture is not an error");
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("| Executor | `macos` |"), "{:?}", said[0]);
+    assert!(said[0].contains("macOS seatbelt"), "{:?}", said[0]);
+    assert!(said[0].contains("`allowlist`"), "{:?}", said[0]);
+    assert!(said[0].contains("`example.com:443`"), "{:?}", said[0]);
+    let allow_row = said[0]
+        .lines()
+        .find(|line| line.starts_with("| Allow |"))
+        .expect("an allow row");
+    assert!(!allow_row.contains("shadowed.test"), "{allow_row}");
+    assert!(said[0].contains("`*.blocked.test`"), "{:?}", said[0]);
+    assert!(said[0].contains("`/home/me/.ssh`"), "{:?}", said[0]);
+    assert!(said[0].contains("127.0.0.1:4321"), "{:?}", said[0]);
+    assert!(
+        said[0].contains("Hosted commands") || said[0].contains("hosted"),
+        "{:?}",
+        said[0]
+    );
+}
+
+fn record(
+    decision: ApprovalDecision,
+    by: ApprovalBy,
+    grant: Option<Capabilities>,
+) -> ApprovalRecord {
+    ApprovalRecord::new(
+        "apr_1".into(),
+        "call_1".into(),
+        Escalation::new(Some(1), Vec::new(), grant),
+        Some((decision, by)),
+    )
+}
+
+#[test]
+fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
+    use std::path::PathBuf;
+
+    let report = ApprovalReport {
+        asks: true,
+        headless: ApprovalPolicy::Never,
+        roots: vec![PathBuf::from("/opt/out")],
+        hosts: vec!["example.test".to_owned()],
+    };
+    let grant = Some(Capabilities::new(
+        vec!["/opt/out".to_owned()],
+        Some(NetworkGrant::Open),
+    ));
+
+    let said = permissions_markdown(
+        report,
+        &[
+            record(ApprovalDecision::AllowOnce, ApprovalBy::User, grant.clone()),
+            record(ApprovalDecision::AllowUnsandboxed, ApprovalBy::User, None),
+            record(ApprovalDecision::Deny, ApprovalBy::Policy, grant),
+        ],
+    );
+
+    assert!(said.contains("| A refused command asks | you |"), "{said}");
+    assert!(said.contains("| Headless policy | `never` |"), "{said}");
+    assert!(
+        said.contains("| Headless write roots | `/opt/out` |"),
+        "{said}"
+    );
+    assert!(
+        said.contains("| Headless hosts | `example.test` |"),
+        "{said}"
+    );
+    assert!(
+        said.contains("| Granted by you, one run | write `/opt/out`, network access |"),
+        "{said}"
+    );
+    assert!(
+        said.contains("| Granted by you, one run | no sandbox |"),
+        "{said}"
+    );
+    assert_eq!(said.matches("Granted by").count(), 2, "{said}");
+}
+
+#[test]
+fn permissions_with_nothing_granted_says_so() {
+    let report = ApprovalReport {
+        asks: false,
+        headless: ApprovalPolicy::Always,
+        roots: Vec::new(),
+        hosts: Vec::new(),
+    };
+
+    let said = permissions_markdown(report, &[]);
+
+    assert!(said.contains("the headless policy"), "{said}");
+    assert!(said.contains("| Headless write roots | none |"), "{said}");
+    assert!(said.contains("| Headless hosts | none |"), "{said}");
+    assert!(
+        said.contains("| Granted this session | nothing |"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn permissions_takes_only_ls_or_list_and_says_when_there_is_no_policy() {
+    let commands = builtins();
+    let command = named(&commands, "permissions").expect("`/permissions` is a command");
+    for (args, expected) in [
+        ("grant", "takes nothing, `ls`, or `list`"),
+        ("ls", "no approval policy"),
+        ("list", "no approval policy"),
+    ] {
+        let surface = Said::new();
+        command
+            .run(args, &surface, Fake::ready())
+            .await
+            .expect("not an error");
+        assert!(surface.said()[0].contains(expected), "{args}");
+    }
+}
+
+#[test]
+fn the_posture_names_how_many_escalations_were_granted() {
+    let posture = servo_agent_sdk::SandboxPosture::new(
+        "macos".to_owned(),
+        true,
+        true,
+        String::new(),
+        None,
+        Vec::new(),
+        Vec::new(),
+        servo_agent_sdk::NetworkPolicy::default(),
+        None,
+        true,
+        0,
+    );
+
+    assert!(
+        posture_markdown(&posture, 2).contains("| Escalations granted | 2 (see `/permissions`) |")
+    );
+    assert!(!posture_markdown(&posture, 0).contains("Escalations"));
+}
+
+/// A session that was never handed a posture says so rather than inventing one.
+#[tokio::test]
+async fn sandbox_without_a_posture_says_so() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "sandbox").expect("`/sandbox` is a command");
+    command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("a missing posture is not an error");
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("no sandbox posture"), "{:?}", said[0]);
+}
+
+/// An alias is a second way to reach the same command, not a second command:
+/// `/quit` leaves from either name.
+#[test]
+fn an_alias_reaches_the_command_it_aliases() {
+    let commands = builtins();
+    let quit = named(&commands, "quit").expect("the surface can be left");
+    let exit = named(&commands, "exit").expect("`/exit` is the same command");
+    let q = named(&commands, "q").expect("`/q` is the same command");
+    assert_eq!(quit.name(), exit.name());
+    assert_eq!(quit.name(), q.name());
+    assert!(named(&commands, "nothing").is_none());
+}
+
+/// A session's last change reads as a time on the day it happened, a day within
+/// the year, and a dated day once the year is the thing that tells it apart.
+#[test]
+fn a_session_is_dated_by_how_long_ago_it_moved() {
+    let today = days(2026, 3, 4);
+    assert_eq!(days(1970, 1, 1), 0, "the day count is from the epoch");
+    assert_eq!(when_at("2026-03-04T14:02:33.123Z", today), "14:02");
+    assert_eq!(when_at("2026-02-26T09:00:00.000Z", today), "Feb 26");
+    assert_eq!(when_at("2024-02-26T09:00:00.000Z", today), "Feb 26 2024");
+    assert_eq!(when_at("not a stamp", today), "not a stamp");
+    // Last year is last year however few days ago it was, and the same month a
+    // year ago is still this year's day.
+    assert_eq!(when_at("2025-12-31T23:00:00.000Z", today), "Dec 31 2025");
+    let later = days(2026, 1, 2);
+    assert_eq!(when_at("2025-12-31T23:00:00.000Z", later), "Dec 31 2025");
+    assert_eq!(when_at("2026-01-01T08:00:00.000Z", later), "Jan 1");
+}
+
+/// Switching the model is asked of the session, and asked of it only when it
+/// has nothing in flight: `set_model` between turns is the one that does not
+/// wait for the turn, so a command running mid-turn says why instead of
+/// freezing the screen until the reply is done.
+#[tokio::test]
+async fn asking_for_a_model_waits_for_the_turn_to_end() {
+    let busy = Fake::mid_turn();
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "model").expect("`/model` is a command");
+    command
+        .run("gpt-5", &surface, busy.clone())
+        .await
+        .expect("a busy session is not an error");
+
+    assert!(
+        busy.switches().is_empty(),
+        "the session was asked mid-turn: {:?}",
+        busy.switches()
+    );
+    assert!(
+        surface
+            .said()
+            .iter()
+            .any(|said| said.contains("running a turn")),
+        "the surface did not say why: {:?}",
+        surface.said()
+    );
+}
+
+/// Asked for nothing, `/model` answers instead of prompting: which model a
+/// session runs is a fact about it, and the place to read that fact is not a
+/// menu that changes it. It is the session's fact and not the log's, so a
+/// session that has sent no turn yet still names the model it would ask.
+#[tokio::test]
+async fn a_bare_model_command_says_which_model_is_set() {
+    let idle = Fake::showing("anthropic", "claude-sonnet-5");
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "model").expect("`/model` is a command");
+    command
+        .run("", &surface, idle.clone())
+        .await
+        .expect("reading the model is not an error");
+
+    assert_eq!(
+        idle.switches(),
+        Vec::<String>::new(),
+        "reading does not switch"
+    );
+    assert_eq!(
+        surface.said(),
+        vec!["Model is currently set to `anthropic/claude-sonnet-5`".to_owned()]
+    );
+}
+
+/// A session that cannot say which model it would ask says that, rather than
+/// naming an empty one.
+#[tokio::test]
+async fn a_bare_model_command_with_nothing_to_name_says_so() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "model").expect("`/model` is a command");
+    command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("a fresh session is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["No model is known for this session".to_owned()]
+    );
+}
+
+/// An idle session is asked for the model the command was given, and the
+/// surface says which one it ended up on.
+#[tokio::test]
+async fn an_idle_session_is_switched_to_the_model_it_was_told() {
+    let idle = Fake::ready();
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "model").expect("`/model` is a command");
+    command
+        .run("gpt-5", &surface, idle.clone())
+        .await
+        .expect("switching an idle session is not an error");
+
+    assert_eq!(idle.switches(), vec!["gpt-5".to_owned()]);
+    assert!(
+        surface.said().iter().any(|said| said.contains("`gpt-5`")),
+        "the surface did not say what it switched to: {:?}",
+        surface.said()
+    );
+}
+
+/// A stamp the store did not write in the one form it writes is shown as it
+/// was written rather than guessed at, so a row never says a date it made up.
+#[test]
+fn a_stamp_that_is_not_a_date_is_shown_as_it_was_written() {
+    let today = days(2026, 3, 4);
+    assert_eq!(
+        when_at("2026-03T14:02:00.000Z", today),
+        "2026-03T14:02:00.000Z",
+        "a day with no date in it"
+    );
+    assert_eq!(
+        when_at("abcd-03-04T14:02:00.000Z", today),
+        "abcd-03-04T14:02:00.000Z",
+        "a year that is not a number"
+    );
+    assert_eq!(
+        when_at("2026-13-04T14:02:00.000Z", today),
+        "2026-13-04T14:02:00.000Z",
+        "a month that is not a month"
+    );
+    assert_eq!(
+        when_at("2026-00-04T14:02:00.000Z", today),
+        "2026-00-04T14:02:00.000Z",
+        "a month before the first one"
+    );
+}
+
+/// A row is read against this machine's clock, which is the only clock the
+/// surface has: a session from before it is older than the year it is shown
+/// in, and the id beside it is the one `--resume` takes.
+#[test]
+fn a_row_is_read_against_this_machines_clock() {
+    assert_eq!(when("1970-01-01T00:00:00.000Z"), "Jan 1 1970");
+    assert_eq!(when("not a stamp"), "not a stamp");
+    assert!(today() > 0, "the clock was not read");
+}
+
+/// `/new` starts a session in the directory the surface is in, says what went
+/// wrong starting it, and shows it in place of the one on screen.
+#[tokio::test]
+async fn a_new_session_starts_here_and_is_shown() {
+    let manager = Arc::new(Manager::opening(&["no startup hook was run"]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "new").expect("`/new` is a command");
+
+    command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("a new session is not an error");
+
+    let created = manager.created();
+    assert_eq!(created.len(), 1, "one session was asked for");
+    assert_eq!(
+        created[0].cwd.as_deref(),
+        Some(here().expect("a working directory").as_path()),
+        "the session works where the surface was started"
+    );
+    assert_eq!(created[0].model, None, "it starts on the usual model");
+    assert_eq!(
+        surface.switched(),
+        vec!["fake".to_owned()],
+        "the surface shows the session it started"
+    );
+    assert_eq!(
+        surface.warned(),
+        vec!["no startup hook was run".to_owned()],
+        "what went wrong starting it is warned of before it is shown"
+    );
+    assert!(
+        surface.said().is_empty(),
+        "a warning is not printed as the Markdown of a command's output: {:?}",
+        surface.said()
+    );
+}
+
+/// `/clear` is `/new` under the name a person reaches for to start over: the
+/// session that held the conversation is kept and named, so clearing the screen
+/// never costs one. A session that never ran a turn has nothing to come back to.
+#[tokio::test]
+async fn clearing_starts_a_new_session_and_names_the_one_it_leaves() {
+    let commands = builtins();
+    let clear = named(&commands, "clear").expect("`/clear` is a command");
+    assert_eq!(clear.name(), "new", "the same command under another name");
+
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    clear
+        .run("", &surface, Fake::worked())
+        .await
+        .expect("a clear is not an error");
+    assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+    assert_eq!(
+        surface.said(),
+        vec!["The previous session is `fake`; `/resume fake` opens it again.".to_owned()]
+    );
+
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    clear
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("a clear is not an error");
+    assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+    assert!(
+        surface.said().is_empty(),
+        "a session that ran nothing is not worth naming: {:?}",
+        surface.said()
+    );
+}
+
+/// `/copy` takes the number of a reply and nothing else, and says what is wrong
+/// with anything it will not copy rather than copying nothing.
+#[tokio::test]
+async fn copying_with_nothing_to_copy_or_a_bad_number_says_so() {
+    let commands = builtins();
+    let copy = named(&commands, "copy").expect("`/copy` is a command");
+    let surface = Said::new();
+    for bad in ["0", "-1", "two", "1 2", "1.5"] {
+        let error = copy
+            .run(bad, &surface, Fake::ready())
+            .await
+            .expect_err("a number that names no reply");
+        assert!(
+            format!("{error}").contains("counting back from the newest"),
+            "`{bad}`: {error}"
+        );
+    }
+    let error = copy
+        .run("", &surface, Fake::ready())
+        .await
+        .expect_err("a session with nothing said");
+    assert!(
+        format!("{error}").contains("there is no reply to copy yet"),
+        "{error}"
+    );
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+}
+
+/// `/fork` copies this session at its latest finished turn, opens the copy,
+/// and shows it, saying how to come back to the source.
+#[tokio::test]
+async fn a_fork_is_made_opened_and_shown() {
+    let manager = Arc::new(Manager::opening(&["a plugin had something to say"]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+
+    command
+        .run("", &surface, Fake::worked())
+        .await
+        .expect("a fork is not an error");
+
+    assert_eq!(manager.forked(), vec![ForkOpts::new("fake")]);
+    assert_eq!(
+        manager.resumed(),
+        vec![ResumeTarget::Id("forked".to_owned())],
+        "the fork is what is opened"
+    );
+    assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+    assert_eq!(
+        surface.warned(),
+        vec!["a plugin had something to say".to_owned()],
+        "what the fork's session warned of is a warning"
+    );
+    assert_eq!(
+        surface.said(),
+        vec![
+            "Forked `fake` at turn 2 into `forked`; `/resume fake` goes back to the source"
+                .to_owned(),
+        ]
+    );
+}
+
+/// `/rename` names the session with what follows it, trimmed, and says so.
+#[tokio::test]
+async fn a_session_is_renamed_with_the_words_after_the_command() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::ready();
+
+    command
+        .run("  parser rewrite ", &surface, session.clone())
+        .await
+        .expect("a rename is not an error");
+
+    assert_eq!(session.renames(), vec!["parser rewrite".to_owned()]);
+    assert_eq!(
+        surface.said(),
+        vec!["The session is now named `parser rewrite`".to_owned()]
+    );
+    assert!(surface.switched().is_empty(), "a rename keeps the session");
+}
+
+/// A name is a record, not a turn: it does not wait for the one that runs.
+#[tokio::test]
+async fn a_session_is_renamed_while_a_turn_is_running() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::mid_turn();
+
+    command
+        .run("mid turn", &surface, session.clone())
+        .await
+        .expect("a rename is not an error");
+
+    assert_eq!(session.renames(), vec!["mid turn".to_owned()]);
+}
+
+/// Nothing after the command is a usage line, and nothing is renamed.
+#[tokio::test]
+async fn rename_with_no_name_says_how_it_is_used() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::ready();
+
+    for args in ["", "   "] {
+        command
+            .run(args, &surface, session.clone())
+            .await
+            .expect("a missing name is not an error");
+    }
+
+    assert!(session.renames().is_empty());
+    assert_eq!(
+        surface.said(),
+        vec!["`/rename` takes the name to give this session: `/rename <name>`".to_owned(); 2]
+    );
+}
+
+/// A refusal is the person's to hear, with the reason the session gave.
+#[tokio::test]
+async fn a_name_the_session_refuses_is_reported_with_its_reason() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+
+    command
+        .run("a name", &surface, Fake::refusing())
+        .await
+        .expect("a refusal is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["The session could not be renamed: the session log could not be written".to_owned()]
+    );
+}
+
+/// A turn named on the line is the turn the fork ends on, and a turn that
+/// did not simply complete is said to have ended the way it did.
+#[tokio::test]
+async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+
+    command
+        .run(" 1 ", &surface, Fake::worked())
+        .await
+        .expect("a fork is not an error");
+
+    assert_eq!(manager.forked(), vec![ForkOpts::new("fake").at(1)]);
+    assert_eq!(
+            surface.said(),
+            vec![
+                "Forked `fake` at turn 1 (interrupted) into `forked`; `/resume fake` goes back to the source"
+                    .to_owned()
+            ]
+        );
+}
+
+/// What `/fork` cannot do is said in the transcript, and nothing is forked or
+/// switched to: a line that is not a turn, a session in the middle of one, and
+/// a session with no finished turn.
+#[tokio::test]
+async fn a_fork_that_cannot_be_made_here_says_why() {
+    let commands = builtins();
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+    let usage = "`/fork` takes a turn counted from 1, or nothing for the latest finished turn";
+    let cases: [(&str, Arc<Fake>, &str); 4] = [
+        ("two", Fake::worked(), usage),
+        ("0", Fake::worked(), usage),
+        (
+            "",
+            Fake::mid_turn(),
+            "This session is running a turn; interrupt it with Esc, then fork",
+        ),
+        (
+            "",
+            Fake::ready(),
+            "This session has no finished turn to fork",
+        ),
+    ];
+    for (args, session, said) in cases {
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        command
+            .run(args, &surface, session)
+            .await
+            .expect("a refusal is not an error");
+        assert_eq!(surface.said(), vec![said.to_owned()], "{args:?}");
+        assert!(manager.forked().is_empty(), "{args:?}");
+        assert!(surface.switched().is_empty(), "{args:?}");
+    }
+}
+
+/// A refused fork is the command's error, and a fork the manager made but
+/// could not open is still named, so it is not lost behind the failure.
+#[tokio::test]
+async fn a_fork_the_store_refuses_or_cannot_open_is_reported() {
+    let commands = builtins();
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+
+    let refusing = Arc::new(Manager {
+        fork_fails: Some("cannot fork fake: turn 3 has not finished".to_owned()),
+        ..Manager::empty()
+    });
+    let surface = Said::over(refusing.clone());
+    let error = command
+        .run("3", &surface, Fake::worked())
+        .await
+        .expect_err("a refused fork is an error");
+    assert!(
+        format!("{error}").contains("turn 3 has not finished"),
+        "{error}"
+    );
+    assert!(refusing.resumed().is_empty());
+    assert!(surface.switched().is_empty());
+
+    let unopened = Arc::new(Manager::failing(Error::Other("the disk is full".into())));
+    let surface = Said::over(unopened.clone());
+    command
+        .run("", &surface, Fake::worked())
+        .await
+        .expect("the fork was made");
+    assert_eq!(
+        surface.said(),
+        vec![
+            "Forked `fake` at turn 2 into `forked`, but it could not be opened: the disk is full"
+                .to_owned()
+        ]
+    );
+    assert!(surface.switched().is_empty());
+}
+
+/// A working directory that is gone fails the resume that follows the fork, and
+/// by then the fork is stored with nothing said about it: it is read first, so
+/// nothing is made. The test changes the process's directory, which is only its
+/// own because the suite runs each test in a process of its own.
+#[tokio::test]
+async fn a_working_directory_that_is_gone_makes_no_fork() {
+    let gone = std::env::temp_dir().join(format!("servo-fork-cwd-{}", std::process::id()));
+    std::fs::create_dir_all(&gone).expect("a directory");
+    std::env::set_current_dir(&gone).expect("move into it");
+    std::fs::remove_dir(&gone).expect("remove it");
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+
+    let result = command.run("", &surface, Fake::worked()).await;
+
+    assert!(result.is_err(), "the command reports it cannot start");
+    assert!(manager.forked().is_empty(), "no fork was made");
+    assert!(manager.resumed().is_empty());
+}
+
+/// A long title is cut apart from the mark, so a fork of a session with a long
+/// title still says it is one in the room an 80-column picker gives a label.
+#[test]
+fn a_long_title_is_cut_before_the_fork_mark_and_not_through_it() {
+    let long = "write the whole parser again from the grammar up, lazily, in one pass";
+    let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some(long));
+    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(
+        SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        1,
+        10,
+    ));
+
+    let label = pick_label(&fork);
+
+    assert!(label.ends_with(" (forked)"), "{label}");
+    assert!(
+        label.contains('…'),
+        "the title gave up its own end: {label}"
+    );
+    assert!(crate::list::cells(&label) <= 48, "{label}");
+
+    let source = pick_label(&meta("01ARZ3NDEKTSV4RRFFQ69G5FAV", Some(long)));
+    assert_eq!(
+        source, long,
+        "a session that is not a fork keeps its whole title"
+    );
+    assert_eq!(
+        pick_label(&meta("a", None)),
+        "Untitled session",
+        "and one with no title is still named"
+    );
+}
+
+/// A short title is not cut, and the mark follows it.
+#[test]
+fn a_short_title_keeps_all_of_itself_before_the_fork_mark() {
+    let mut fork = meta("a", Some("a title"));
+    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(SessionId::new("b"), 1, 1));
+    assert_eq!(pick_label(&fork), "a title (forked)");
+}
+
+#[test]
+fn a_fork_is_listed_as_forked() {
+    let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some("a title"));
+    fork.forked_from = Some(servo_agent_sdk::ForkedFrom::new(
+        SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        4,
+        30,
+    ));
+    assert_eq!(lineage(&fork).as_deref(), Some("(forked)"));
+    assert_eq!(lineage(&meta("a", None)), None);
+    assert_eq!(ended(TurnReason::Error), " (ended in an error)");
+    assert_eq!(ended(TurnReason::Stopped), " (stopped by a plugin)");
+}
+
+/// A session that could not be started is the person's to hear: nothing is
+/// switched to, and the failure is the command's.
+#[tokio::test]
+async fn a_new_session_that_could_not_start_says_so() {
+    let manager = Arc::new(Manager::failing(Error::Other("the disk is full".into())));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "new").expect("`/new` is a command");
+
+    let error = command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect_err("a session that did not start is an error");
+    assert!(format!("{error}").contains("the disk is full"), "{error}");
+    assert!(
+        surface.switched().is_empty(),
+        "the surface stayed on the session it had: {:?}",
+        surface.switched()
+    );
+}
+
+/// Resuming in a directory that never ran a session says there is nothing to
+/// resume rather than opening an empty list.
+#[tokio::test]
+async fn resuming_a_directory_with_no_session_says_so() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("nothing to resume is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["There is no session in this directory to resume".to_owned()]
+    );
+    assert!(
+        surface.asked().is_empty(),
+        "nobody was asked to choose between nothing: {:?}",
+        surface.asked()
+    );
+}
+
+/// The list is what the person chooses between: every session in this
+/// directory, named by its title or by what it is, with the time it last moved
+/// and the id the row stands for beside it.
+#[tokio::test]
+async fn a_resumed_session_is_the_row_that_was_picked() {
+    let manager = Arc::new(Manager::listing(
+        vec![
+            meta("a1b2c3d4", Some("a session with a title")),
+            meta("e5f6a7b8", None),
+        ],
+        &["one session could not be read"],
+    ));
+    let surface = Said::over(manager.clone()).picking(1);
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("a session this directory ran");
+
+    assert_eq!(
+        surface.warned(),
+        vec!["one session could not be read".to_owned()],
+        "a session the walk had to leave out is named before the list"
+    );
+    let asked = surface.asked();
+    assert_eq!(asked.len(), 1, "one list was shown");
+    assert_eq!(
+        asked[0]
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect::<Vec<_>>(),
+        ["a session with a title", "Untitled session",],
+        "a session that was never titled is named by what it is"
+    );
+    assert_eq!(
+        asked[0][0].trailing.as_deref(),
+        Some("a1b2c3d4"),
+        "the id the row stands for is on it"
+    );
+    let detail = asked[0][0].detail.clone().expect("a second line");
+    assert!(
+        detail.ends_with(" · a/model"),
+        "the time it last moved and its model: {detail}"
+    );
+    assert_eq!(
+        manager.resumed(),
+        vec![ResumeTarget::Id("e5f6a7b8".to_owned())],
+        "the row that was picked is the one that comes back"
+    );
+    assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+}
+
+/// Backing out of the list resumes nothing, and a pick that is no longer a row
+/// is the same nothing rather than an error.
+#[tokio::test]
+async fn a_list_that_was_backed_out_of_resumes_nothing() {
+    let manager = Arc::new(Manager::listing(
+        vec![meta("a1b2c3d4", Some("a session"))],
+        &[],
+    ));
+    let backed_out = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+    command
+        .run("", &backed_out, Fake::ready())
+        .await
+        .expect("backing out is not an error");
+    assert!(manager.resumed().is_empty(), "no session came back");
+    assert!(backed_out.switched().is_empty());
+
+    let stale = Said::over(manager.clone()).picking(9);
+    command
+        .run("", &stale, Fake::ready())
+        .await
+        .expect("a row that is gone is not an error");
+    assert!(manager.resumed().is_empty(), "the pick named no session");
+    assert!(stale.switched().is_empty());
+}
+
+/// A session another process is writing is not opened, and the person is told
+/// which process to go back to instead of the surface leaving over it.
+#[tokio::test]
+async fn a_session_another_process_holds_is_said_rather_than_left_over() {
+    let manager = Arc::new(Manager::failing(Error::Locked(
+        "held by servo (4242) in another terminal".into(),
+    )));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    command
+        .run("a1b2c3d4", &surface, Fake::ready())
+        .await
+        .expect("a locked session is said, not raised");
+
+    assert_eq!(
+        manager.resumed(),
+        vec![ResumeTarget::Id("a1b2c3d4".to_owned())],
+        "the id on the line is the one asked for"
+    );
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "one line was said: {said:?}");
+    assert!(said[0].contains("4242"), "it names the process: {said:?}");
+    assert!(surface.switched().is_empty());
+}
+
+/// Any other reason a session cannot be opened is the command's failure, which
+/// is what the loop turns into a failure row.
+#[tokio::test]
+async fn a_session_that_could_not_be_opened_is_an_error() {
+    let manager = Arc::new(Manager::failing(Error::Other("the log is corrupt".into())));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    let error = command
+        .run("a1b2c3d4", &surface, Fake::ready())
+        .await
+        .expect_err("a session that did not open is an error");
+    assert!(format!("{error}").contains("the log is corrupt"), "{error}");
+    assert!(surface.switched().is_empty());
+}
+
+/// A bare `/model` answers rather than offering a menu: the model in use is a
+/// fact about the session, and the command that changes it is the one given a
+/// name. A session that will not take a model says why instead of the surface
+/// claiming it did.
+#[tokio::test]
+async fn a_model_that_was_not_taken_is_said_rather_than_claimed() {
+    let refusing = Fake::refusing();
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "model").expect("`/model` is a command");
+    command
+        .run("a/one", &surface, refusing.clone())
+        .await
+        .expect("a session that will not switch is not an error");
+    assert_eq!(refusing.switches(), vec!["a/one".to_owned()]);
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "one line was said: {said:?}");
+    assert!(
+        said[0].contains("could not be switched to `a/one`"),
+        "it names what was asked for: {said:?}"
+    );
+    assert!(
+        said[0].contains("model.changed"),
+        "it quotes the reason the session gave: {said:?}"
+    );
+}
+
+/// A bare `/effort` reports the level the next turn asks for and the levels
+/// the model offers, so the person can choose without guessing.
+#[tokio::test]
+async fn a_bare_effort_command_says_the_level_and_the_levels() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "effort").expect("`/effort` is a command");
+    command
+        .run("", &surface, Fake::effort(Some("high"), &["low", "high"]))
+        .await
+        .expect("reporting effort is not an error");
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "one line was said: {said:?}");
+    assert!(
+        said[0].contains("currently set to `high`"),
+        "it names the level in effect: {said:?}"
+    );
+    assert!(
+        said[0].contains("`low`, `high`"),
+        "it names every level the model supports: {said:?}"
+    );
+}
+
+/// A model with no levels and no level in force says so plainly instead of
+/// printing an empty list.
+#[tokio::test]
+async fn a_bare_effort_command_with_no_levels_says_so() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "effort").expect("`/effort` is a command");
+    command
+        .run("", &surface, Fake::effort(None, &[]))
+        .await
+        .expect("reporting effort is not an error");
+    assert_eq!(
+        surface.said(),
+        vec!["No reasoning effort is set. This model declares no reasoning levels".to_owned()]
+    );
+}
+
+/// Naming a supported level changes what the session asks for, and the
+/// confirmation is the level in effect rather than a claim of the request.
+#[tokio::test]
+async fn a_supported_effort_is_set_and_reported() {
+    let session = Fake::effort(None, &["low", "medium", "high"]);
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "effort").expect("`/effort` is a command");
+    command
+        .run("medium", &surface, session.clone())
+        .await
+        .expect("a supported level is not an error");
+    assert_eq!(session.efforts(), vec![Some("medium".to_owned())]);
+    assert_eq!(session.reasoning().effort.as_deref(), Some("medium"));
+    assert_eq!(
+        surface.said(),
+        vec!["The reasoning effort is now `medium`".to_owned()]
+    );
+}
+
+/// A level the model does not offer is refused, says why, and leaves the
+/// session's effort alone; the alias is the same command.
+#[tokio::test]
+async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
+    let session = Fake::effort(Some("low"), &["low", "high"]);
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "thinking").expect("`/thinking` is an alias");
+    command
+        .run("max", &surface, session.clone())
+        .await
+        .expect("a refusal is said, not raised");
+    assert_eq!(session.efforts(), vec![Some("max".to_owned())]);
+    assert_eq!(
+        session.reasoning().effort.as_deref(),
+        Some("low"),
+        "the session stayed on the level it had"
+    );
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "one line was said: {said:?}");
+    assert!(
+        said[0].contains("could not be set to `max`"),
+        "it names what was asked for: {said:?}"
+    );
+    assert!(
+        said[0].contains("not a reasoning effort this model supports"),
+        "it quotes the reason the session gave: {said:?}"
+    );
+}
+
+/// A turn in flight refuses `/effort` before asking the session, telling the
+/// person to interrupt first instead of changing the level under the turn.
+#[tokio::test]
+async fn changing_effort_waits_for_the_turn_to_end() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "effort").expect("`/effort` is a command");
+    let busy = Fake::mid_turn();
+    command
+        .run("high", &surface, busy.clone())
+        .await
+        .expect("a running turn is said, not raised");
+    assert_eq!(
+            surface.said(),
+            vec![
+                "This session is running a turn; interrupt it with Esc, then change the reasoning effort"
+                    .to_owned()
+            ]
+        );
+    assert!(
+        busy.efforts().is_empty(),
+        "the running session was not asked"
+    );
+}
+
+/// A bare `/effort` only reads state, so a turn in flight can still be
+/// answered without waiting for it to end.
+#[tokio::test]
+async fn a_bare_effort_command_answers_while_a_turn_is_running() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "effort").expect("`/effort` is a command");
+    command
+        .run("", &surface, Fake::mid_turn())
+        .await
+        .expect("reading effort is not an error");
+    assert_eq!(
+        surface.said(),
+        vec!["No reasoning effort is set. This model declares no reasoning levels".to_owned()]
+    );
+}
+
+/// A session whose log will not take the change says why instead of the
+/// surface claiming the level moved.
+#[tokio::test]
+async fn an_effort_the_session_will_not_take_is_said_rather_than_claimed() {
+    let session = Fake::refusing_effort(&["low", "high"]);
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "effort").expect("`/effort` is a command");
+    command
+        .run("high", &surface, session.clone())
+        .await
+        .expect("a session that will not change is not an error");
+    assert_eq!(session.efforts(), vec![Some("high".to_owned())]);
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "one line was said: {said:?}");
+    assert!(
+        said[0].contains("could not be set to `high`"),
+        "it names what was asked for: {said:?}"
+    );
+    assert!(
+        said[0].contains("reasoning.changed"),
+        "it quotes the reason the session gave: {said:?}"
+    );
+}
+
+/// Leaving is the surface's own command: the session is closed by the loop, so
+/// all `/quit` does is ask the surface to go.
+#[tokio::test]
+async fn quitting_leaves_the_surface() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "quit").expect("`/quit` is a command");
+    command
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("leaving is not an error");
+    assert!(surface.quit(), "the surface was not asked to leave");
+}
+
+/// A probe of no duration is how a command tells a running turn from an idle
+/// session without waiting for either.
+#[tokio::test]
+async fn a_running_turn_is_told_apart_from_an_idle_session() {
+    assert!(running(&*Fake::mid_turn()).await, "a turn is in flight");
+    assert!(!running(&*Fake::ready()).await, "nothing is in flight");
+}
+
+struct PluginManager {
+    rows: Vec<PluginListing>,
+}
+
+#[async_trait]
+impl SessionManager for PluginManager {
+    async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager opens nothing".into()))
+    }
+
+    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager resumes nothing".into()))
+    }
+
+    async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+        Ok(servo_agent_sdk::Listing::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        Ok(())
+    }
+
+    fn plugins(&self) -> Result<Vec<PluginListing>> {
+        Ok(self.rows.clone())
+    }
+
+    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle> {
+        let mut row = self
+            .rows
+            .iter()
+            .find(|row| row.id == name)
+            .cloned()
+            .ok_or_else(|| Error::Invalid(format!("no plugin named `{name}`")))?;
+        row.enabled = enabled;
+        Ok(PluginToggle {
+            apply: row.apply(),
+            plugin: row,
+            config_path: Some("/home/me/.servo/config.json".into()),
+            changed: true,
+        })
+    }
+}
+
+fn plugin_row(id: &str, enabled: bool, contributions: PluginContributionsListing) -> PluginListing {
+    PluginListing {
+        id: id.to_owned(),
+        version: "1.2.3".to_owned(),
+        description: "a test plugin".to_owned(),
+        enabled,
+        required: false,
+        owns_frontend: false,
+        contributions,
+    }
+}
+
+#[tokio::test]
+async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
+    let surface = Said::new();
+    let commands = builtins();
+    let reload = named(&commands, "reload").expect("`/reload` is a command");
+    reload
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("the reload succeeds");
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("**Reloaded**"), "{}", said[0]);
+    assert!(said[0].contains("sha256:aaaaaaaaaaaa"), "{}", said[0]);
+    assert!(said[0].contains("`core` 1.0.0"), "{}", said[0]);
+    assert!(said[0].contains("`/reload`"), "{}", said[0]);
+    assert!(
+        said[0].ends_with("**Warnings**\n\n- the sandbox executor changed from `macos` to `none`"),
+        "{}",
+        said[0]
+    );
+    assert!(
+        surface
+            .replaced()
+            .is_some_and(|commands| commands.iter().any(|command| command.name() == "reload")),
+        "the refreshed command list is installed"
+    );
+}
+
+#[tokio::test]
+async fn reload_reports_a_failure_and_keeps_the_session_and_rejects_arguments() {
+    let surface = Said::new();
+    let commands = builtins();
+    let reload = named(&commands, "reload").expect("`/reload` is a command");
+    let error = reload
+        .run("", &surface, Fake::reload_failing())
+        .await
+        .expect_err("the refresh failed");
+    assert!(error.to_string().contains("reload failed"), "{error}");
+    assert!(
+        error.to_string().contains("kept its previous prompt"),
+        "{error}"
+    );
+    assert!(surface.said().is_empty());
+    assert!(surface.replaced().is_none());
+    let error = reload
+        .run("everything", &surface, Fake::ready())
+        .await
+        .expect_err("arguments are refused");
+    assert!(error.to_string().contains("takes no arguments"), "{error}");
+}
+
+#[tokio::test]
+async fn plugin_lists_contributions_and_toggles_through_the_manager() {
+    let contributions = PluginContributionsListing {
+        commands: vec!["run".into()],
+        hooks: vec![servo_agent_sdk::HookListing {
+            point: "session.start".into(),
+            priority: 0,
+        }],
+        prompts: vec![servo_agent_sdk::PluginPromptListing {
+            id: "base".into(),
+            order: 0,
+        }],
+        slash_commands: vec!["slash".into()],
+        prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
+            id: "banner".into(),
+            slot: servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
+            order: 0,
+        }],
+        frontends: vec!["tui".into()],
+        secret_stores: vec!["store".into()],
+        redactors: vec!["redactor".into()],
+        executors: vec!["mode".into()],
+        providers: vec!["api".into()],
+        context_policies: vec!["policy".into()],
+        external_commands: vec!["ext".into()],
+    };
+    let manager = Arc::new(PluginManager {
+        rows: vec![
+            plugin_row("alpha", true, contributions.clone()),
+            plugin_row("beta", false, PluginContributionsListing::default()),
+        ],
+    });
+    let surface = Said::over(manager);
+    let commands = builtins();
+    let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+    plugin
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("the listing runs");
+    let said = surface.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("| Plugin | State | Contributions | Applies |"),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains("`alpha` 1.2.3 | enabled |"), "{}", said[0]);
+    assert!(said[0].contains("commands: `run`"), "{}", said[0]);
+    assert!(
+        said[0].contains("hooks: `session.start` (0)"),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains("prompts: `base` (0)"), "{}", said[0]);
+    assert!(said[0].contains("slash: `slash`"), "{}", said[0]);
+    assert!(said[0].contains("frontends: `tui`"), "{}", said[0]);
+    assert!(said[0].contains("secret stores: `store`"), "{}", said[0]);
+    assert!(said[0].contains("redactors: `redactor`"), "{}", said[0]);
+    assert!(said[0].contains("executors: `mode`"), "{}", said[0]);
+    assert!(said[0].contains("providers: `api`"), "{}", said[0]);
+    assert!(
+        said[0].contains("context policies: `policy`"),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains("external: `ext`"), "{}", said[0]);
+    assert!(said[0].contains("next session"), "{}", said[0]);
+    assert!(
+        said[0].contains("`beta` 1.2.3 | disabled | -"),
+        "{}",
+        said[0]
+    );
+
+    plugin
+        .run("disable alpha", &surface, Fake::ready())
+        .await
+        .expect("the disable runs");
+    let said = surface.said();
+    assert!(said[1].contains("**Plugin `alpha`**"), "{}", said[1]);
+    assert!(said[1].contains("disabled"), "{}", said[1]);
+    assert!(
+        said[1].contains("Config: wrote `/home/me/.servo/config.json`"),
+        "{}",
+        said[1]
+    );
+    assert!(said[1].contains("next session"), "{}", said[1]);
+
+    plugin
+        .run("enable beta", &surface, Fake::ready())
+        .await
+        .expect("the enable runs");
+    let said = surface.said();
+    assert!(said[2].contains("enabled"), "{}", said[2]);
+    assert!(said[2].contains("Run `/reload`"), "{}", said[2]);
+}
+
+/// A manager over a user config: it lists `entries`, answers a `get` with
+/// `value`, answers every write with `change` under the key it was given, or
+/// refuses every config call with `refusal`; either way it remembers the call.
+struct ConfigManager {
+    entries: Vec<ConfigEntry>,
+    value: Option<serde_json::Value>,
+    change: ConfigChange,
+    refusal: Option<String>,
+    calls: Mutex<Vec<ConfigCall>>,
+}
+
+/// One config call a manager was asked to make, with what it was handed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ConfigCall {
+    List,
+    Get(String),
+    /// A write made for the running session, which is what `/config` must make:
+    /// `<plugin>.disabled` is refused for what that session is using.
+    Set(String, String),
+    Unset(String),
+    /// A write that names no session, which the surface must never make.
+    PlainSet(String, String),
+    PlainUnset(String),
+}
+
+impl ConfigManager {
+    /// A user config that sets nothing, where a write changes the file and
+    /// applies after `/reload`.
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            value: None,
+            change: written(ConfigApply::Reload),
+            refusal: None,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<ConfigCall> {
+        self.calls
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    /// Remember `call`, then refuse it when this manager refuses everything.
+    fn record(&self, call: ConfigCall) -> Result<()> {
+        self.calls
+            .lock()
+            .expect("the record is not poisoned")
+            .push(call);
+        match &self.refusal {
+            Some(refusal) => Err(Error::Invalid(refusal.clone())),
+            None => Ok(()),
+        }
+    }
+
+    fn changed(&self, key: &str) -> ConfigChange {
+        ConfigChange {
+            key: key.to_owned(),
+            ..self.change.clone()
+        }
+    }
+}
+
+#[async_trait]
+impl SessionManager for ConfigManager {
+    async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager opens nothing".into()))
+    }
+
+    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager resumes nothing".into()))
+    }
+
+    async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+        Ok(servo_agent_sdk::Listing::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        Ok(())
+    }
+
+    fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        self.record(ConfigCall::List)?;
+        Ok(self.entries.clone())
+    }
+
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        self.record(ConfigCall::Get(key.to_owned()))?;
+        Ok(self.value.clone())
+    }
+
+    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
+        self.record(ConfigCall::PlainSet(key.to_owned(), value.to_owned()))?;
+        Ok(self.changed(key))
+    }
+
+    fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+        self.record(ConfigCall::PlainUnset(key.to_owned()))?;
+        Ok(self.changed(key))
+    }
+
+    fn config_set_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        self.record(ConfigCall::Set(key.to_owned(), value.to_owned()))?;
+        Ok(self.changed(key))
+    }
+
+    fn config_unset_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<ConfigChange> {
+        self.record(ConfigCall::Unset(key.to_owned()))?;
+        Ok(self.changed(key))
+    }
+}
+
+/// A write that changed the user config at its usual path.
+fn written(apply: ConfigApply) -> ConfigChange {
+    ConfigChange {
+        key: String::new(),
+        config_path: Some("/home/me/.servo/config.json".to_owned()),
+        changed: true,
+        apply,
+    }
+}
+
+fn entry(key: &str, value: serde_json::Value) -> ConfigEntry {
+    ConfigEntry {
+        key: key.to_owned(),
+        value,
+    }
+}
+
+/// `/help config` says how the command is typed, that it touches the user
+/// config file and no other, that a refused write leaves the file alone, and
+/// that it says when a change applies instead of applying it.
+#[test]
+fn help_for_config_names_the_one_file_it_writes_and_when_a_change_applies() {
+    let docs = crate::surface::listed(&builtins());
+    let said = explained(&docs, "config");
+    assert!(said.starts_with("**`/config [command]`**"), "{said}");
+    for promised in [
+        "`~/.servo/config.json`",
+        "`$SERVO_CONFIG`",
+        "never a project `.servo.json`",
+        "validated first and refused without touching the file",
+        "never applies it to the running session",
+        "a quoted key segment holding a space is split",
+    ] {
+        assert!(said.contains(promised), "{promised}: {said}");
+    }
+}
+
+/// `/config` with nothing after it lists every leaf the user config file
+/// sets: the key as it is typed and the value as compact JSON, both as code.
+#[tokio::test]
+async fn config_lists_each_key_the_user_config_sets_with_its_value() {
+    let manager = Arc::new(ConfigManager {
+        entries: vec![
+            entry("model.default", serde_json::json!("a/b")),
+            entry("bash.env_strip", serde_json::json!(["A", "B"])),
+            entry(
+                r#"providers.o.models."gpt-4.1".context_window"#,
+                serde_json::json!(1000),
+            ),
+        ],
+        ..ConfigManager::new()
+    });
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("the listing runs");
+
+    assert_eq!(
+        surface.said(),
+        vec![
+            "| Key | Value |\n| - | - |\n\
+                 | `model.default` | `\"a/b\"` |\n\
+                 | `bash.env_strip` | `[\"A\",\"B\"]` |\n\
+                 | `providers.o.models.\"gpt-4.1\".context_window` | `1000` |\n"
+                .to_owned()
+        ]
+    );
+    assert_eq!(manager.calls(), vec![ConfigCall::List]);
+}
+
+/// `ls` and `list` are other ways to ask for the same listing.
+#[tokio::test]
+async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
+    let manager = Arc::new(ConfigManager {
+        entries: vec![entry("model.default", serde_json::json!("a/b"))],
+        ..ConfigManager::new()
+    });
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    for args in ["", "ls", "  list  "] {
+        config
+            .run(args, &surface, Fake::ready())
+            .await
+            .unwrap_or_else(|error| panic!("`/config {args}` lists: {error}"));
+    }
+
+    let said = surface.said();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert_eq!(said[1], said[0], "`ls` is the bare listing");
+    assert_eq!(said[2], said[0], "`list` is the bare listing");
+    assert_eq!(
+        manager.calls(),
+        vec![ConfigCall::List, ConfigCall::List, ConfigCall::List]
+    );
+}
+
+/// A user config that cannot be read is the command's failure, said in the
+/// manager's words, and no listing is drawn in its place.
+#[tokio::test]
+async fn config_list_surfaces_a_user_config_that_cannot_be_read() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        refusal: Some("the user config is not valid JSON".to_owned()),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    let error = config
+        .run("ls", &surface, Fake::ready())
+        .await
+        .expect_err("an unreadable config is an error");
+
+    assert!(
+        error
+            .to_string()
+            .contains("the user config is not valid JSON"),
+        "{error}"
+    );
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+}
+
+/// A user config that sets nothing is said in a sentence rather than drawn
+/// as a table with no rows. No path is known from a listing, so none is named.
+#[tokio::test]
+async fn config_list_of_a_user_config_that_sets_nothing_says_so() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("an empty listing is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["The user config sets nothing".to_owned()]
+    );
+}
+
+/// A `|` in a value is part of its cell, not the border after it, so a value
+/// that holds one does not split the row into a third column.
+#[tokio::test]
+async fn config_list_keeps_a_pipe_in_a_value_inside_its_cell() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        entries: vec![entry("tui.separator", serde_json::json!("a|b"))],
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("", &surface, Fake::ready())
+        .await
+        .expect("the listing runs");
+
+    let palette = servo_agent_sdk::palette::Palette::new(
+        servo_agent_sdk::palette::Theme::dark(),
+        true,
+        false,
+    );
+    let said = surface.said();
+    let lines = crate::markdown::render(&said[0], 160, crate::markdown::Chrome::new(&palette));
+    let rows: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        })
+        .collect();
+    let row = rows
+        .iter()
+        .find(|row| row.contains("tui.separator"))
+        .expect("a row for the key");
+    assert!(
+        row.contains("\"a|b\""),
+        "the value stays whole in its cell: {rows:#?}"
+    );
+}
+
+/// `get` says the value the user config holds at a key, a string as the text
+/// it is rather than with JSON's quotes around it.
+#[tokio::test]
+async fn config_get_says_a_string_value_without_its_quotes() {
+    let manager = Arc::new(ConfigManager {
+        value: Some(serde_json::json!("a/b")),
+        ..ConfigManager::new()
+    });
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("get model.default", &surface, Fake::ready())
+        .await
+        .expect("reading a key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["`model.default` is set to `a/b`".to_owned()]
+    );
+    assert_eq!(
+        manager.calls(),
+        vec![ConfigCall::Get("model.default".to_owned())]
+    );
+}
+
+/// Any value that is not a string is said as compact JSON, so a list or a
+/// number reads the way it would be typed back to `set`.
+#[tokio::test]
+async fn config_get_says_any_other_value_as_compact_json() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        value: Some(serde_json::json!({"strip": ["A", "B"], "on": true})),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("get bash", &surface, Fake::ready())
+        .await
+        .expect("reading a key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["`bash` is set to `{\"on\":true,\"strip\":[\"A\",\"B\"]}`".to_owned()]
+    );
+}
+
+/// A key the user config file does not set is said to be unset there rather
+/// than shown as `null`: the merged config may still give it a value.
+#[tokio::test]
+async fn config_get_of_a_key_the_user_config_does_not_set_says_so() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("get model.default", &surface, Fake::ready())
+        .await
+        .expect("an unset key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["The user config does not set `model.default`".to_owned()]
+    );
+}
+
+/// A key the manager refuses to read, such as one this build does not
+/// know, is the command's failure in the manager's words.
+#[tokio::test]
+async fn config_get_surfaces_the_managers_refusal() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    let error = config
+        .run("get nope.key", &surface, Fake::ready())
+        .await
+        .expect_err("an unknown key is refused");
+
+    assert!(
+        error
+            .to_string()
+            .contains("`nope.key` is not a config key this build reads"),
+        "{error}"
+    );
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+}
+
+/// `set` takes the key as the first word after it and the value as the rest
+/// of the line, so JSON with spaces in it reaches the manager whole.
+#[tokio::test]
+async fn config_set_hands_the_manager_the_key_and_the_rest_of_the_line() {
+    let manager = Arc::new(ConfigManager::new());
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run(r#"set bash.env_strip ["A", "B"]"#, &surface, Fake::ready())
+        .await
+        .expect("setting a key is not an error");
+
+    assert_eq!(
+        manager.calls(),
+        vec![ConfigCall::Set(
+            "bash.env_strip".to_owned(),
+            r#"["A", "B"]"#.to_owned()
+        )]
+    );
+}
+
+/// The spaces around the key and the value are the line's, not the value's,
+/// while the spaces inside the value are kept as they were typed.
+#[tokio::test]
+async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
+    let manager = Arc::new(ConfigManager::new());
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run(
+            "  set   model.default    a   spaced  value   ",
+            &surface,
+            Fake::ready(),
+        )
+        .await
+        .expect("setting a key is not an error");
+
+    assert_eq!(
+        manager.calls(),
+        vec![ConfigCall::Set(
+            "model.default".to_owned(),
+            "a   spaced  value".to_owned()
+        )]
+    );
+}
+
+/// A write says which file it wrote and when the change applies, and a
+/// change a running session picks up on `/reload` says to run it: the
+/// command itself never reloads the session.
+#[tokio::test]
+async fn a_set_that_applies_after_reload_says_to_run_reload() {
+    let surface = Said::over(Arc::new(ConfigManager::new()));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("set model.default a/b", &surface, Fake::ready())
+        .await
+        .expect("setting a key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec![
+            "**Set `model.default`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: after /reload\n\
+                 \nRun `/reload` to pick it up in this session."
+                .to_owned()
+        ]
+    );
+    assert!(surface.replaced().is_none(), "the session was not reloaded");
+}
+
+/// A change only a new session reads says so and names the commands that
+/// open one, rather than offering a `/reload` that would not pick it up.
+#[tokio::test]
+async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        change: written(ConfigApply::NextSession),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("set tui.bash_verbosity output", &surface, Fake::ready())
+        .await
+        .expect("setting a key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec![
+            "**Set `tui.bash_verbosity`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: next session\n\
+                 \nIt applies to the next session (`/new` or `/resume`)."
+                .to_owned()
+        ]
+    );
+}
+
+/// A change read once per process says that only a restart picks it up.
+#[tokio::test]
+async fn a_set_that_applies_after_a_restart_says_to_restart() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        change: written(ConfigApply::Restart),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("set telemetry.enabled false", &surface, Fake::ready())
+        .await
+        .expect("setting a key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec![
+            "**Set `telemetry.enabled`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: restart\n\
+                 \nRestart servo for it to take effect."
+                .to_owned()
+        ]
+    );
+}
+
+/// A key that already held the value leaves the file as it was, says so,
+/// and offers no step to pick up a change that did not happen.
+#[tokio::test]
+async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        change: ConfigChange {
+            changed: false,
+            ..written(ConfigApply::Reload)
+        },
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("set model.default a/b", &surface, Fake::ready())
+        .await
+        .expect("setting a key to what it holds is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["`model.default` already holds that value".to_owned()]
+    );
+}
+
+/// A manager that wrote without reporting where says that no path was
+/// reported rather than naming one it does not have.
+#[tokio::test]
+async fn a_set_with_no_reported_path_says_none_was_reported() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        change: ConfigChange {
+            config_path: None,
+            ..written(ConfigApply::Reload)
+        },
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("set model.default a/b", &surface, Fake::ready())
+        .await
+        .expect("setting a key is not an error");
+
+    let said = surface.said();
+    assert!(
+        said[0].contains("\n- Config: no path was reported\n"),
+        "{said:?}"
+    );
+}
+
+/// A value the user config would not validate with is refused in the
+/// manager's words, and nothing is reported as written.
+#[tokio::test]
+async fn config_set_surfaces_a_value_the_manager_refuses() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        refusal: Some("`sandbox.mode` must be a string; the file was not changed".to_owned()),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    let error = config
+        .run("set sandbox.mode 42", &surface, Fake::ready())
+        .await
+        .expect_err("an invalid value is refused");
+
+    assert!(
+        error
+            .to_string()
+            .contains("`sandbox.mode` must be a string; the file was not changed"),
+        "{error}"
+    );
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+}
+
+/// `unset` removes the key from the user config and reports the write the
+/// way `set` does.
+#[tokio::test]
+async fn config_unset_removes_the_key_and_says_when_that_applies() {
+    let manager = Arc::new(ConfigManager::new());
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("unset model.default", &surface, Fake::ready())
+        .await
+        .expect("removing a key is not an error");
+
+    assert_eq!(
+        manager.calls(),
+        vec![ConfigCall::Unset("model.default".to_owned())]
+    );
+    assert_eq!(
+        surface.said(),
+        vec![
+            "**Removed `model.default`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: after /reload\n\
+                 \nRun `/reload` to pick it up in this session."
+                .to_owned()
+        ]
+    );
+}
+
+/// Removing a key the user config did not set changes nothing, and the
+/// report says the key was not set rather than offering a step to apply it.
+#[tokio::test]
+async fn config_unset_of_a_key_that_was_not_set_says_so() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        change: ConfigChange {
+            changed: false,
+            ..written(ConfigApply::NextSession)
+        },
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("unset tui.bash_verbosity", &surface, Fake::ready())
+        .await
+        .expect("removing an unset key is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["`tui.bash_verbosity` was not set".to_owned()]
+    );
+}
+
+/// A removal the user config would not validate without is refused in the
+/// manager's words, and nothing is reported as written.
+#[tokio::test]
+async fn config_unset_surfaces_a_removal_the_manager_refuses() {
+    let surface = Said::over(Arc::new(ConfigManager {
+        refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
+        ..ConfigManager::new()
+    }));
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    let error = config
+        .run("unset nope.key", &surface, Fake::ready())
+        .await
+        .expect_err("an unknown key is refused");
+
+    assert!(
+        error
+            .to_string()
+            .contains("`nope.key` is not a config key this build reads"),
+        "{error}"
+    );
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+}
+
+/// A write only touches the file and says when it applies, so it is not
+/// held back by a turn in flight the way `/model` is.
+#[tokio::test]
+async fn config_set_writes_while_a_turn_is_running() {
+    let manager = Arc::new(ConfigManager::new());
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    config
+        .run("set model.default a/b", &surface, Fake::mid_turn())
+        .await
+        .expect("a running turn does not refuse a write");
+
+    assert_eq!(
+        manager.calls(),
+        vec![ConfigCall::Set(
+            "model.default".to_owned(),
+            "a/b".to_owned()
+        )]
+    );
+    assert!(
+        surface.said()[0].starts_with("**Set `model.default`**"),
+        "{:?}",
+        surface.said()
+    );
+}
+
+/// A line the command cannot read is refused with the ways it can be said,
+/// before the user config is read or written.
+#[tokio::test]
+async fn config_refuses_a_line_it_cannot_read_with_its_usage() {
+    let manager = Arc::new(ConfigManager::new());
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let config = named(&commands, "config").expect("`/config` is a command");
+
+    for args in [
+        "frob",
+        "get",
+        "get a b",
+        "set",
+        "set k",
+        "set k   ",
+        "unset",
+        "unset a b",
+        "ls extra",
+    ] {
+        let error = config
+            .run(args, &surface, Fake::ready())
+            .await
+            .expect_err("a line the command cannot read is refused");
+        assert!(
+            error
+                .to_string()
+                .contains("usage: `/config`, `/config ls`, `/config get <key>`"),
+            "`/config {args}`: {error}"
+        );
+    }
+    assert_eq!(manager.calls(), Vec::new(), "the user config was not asked");
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
+}
+
+/// F105/S377: `list` is `ls` spelled the other way, so it prints the same table.
+#[tokio::test]
+async fn plugin_list_prints_what_plugin_ls_prints() {
+    let manager = Arc::new(PluginManager {
+        rows: vec![plugin_row(
+            "alpha",
+            true,
+            PluginContributionsListing::default(),
+        )],
+    });
+    let commands = builtins();
+    let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+    let mut said = Vec::new();
+    for args in ["", "ls", "list"] {
+        let surface = Said::over(manager.clone());
+        plugin
+            .run(args, &surface, Fake::ready())
+            .await
+            .expect("the listing runs");
+        said.push(surface.said());
+    }
+    assert!(said[0][0].contains("`alpha` 1.2.3 | enabled |"), "{said:?}");
+    assert_eq!(said[1], said[0], "`ls` is the bare command");
+    assert_eq!(said[2], said[0], "`list` is `ls`");
+}
+
+/// The alias is listed where `/help <name>` explains the command, not only
+/// accepted: a spelling nobody can find is a hidden one.
+#[test]
+fn help_names_list_on_each_command_that_lists() {
+    let docs = crate::surface::listed(&builtins());
+    for name in ["plugin", "permissions", "config"] {
+        assert!(
+            explained(&docs, name).contains("`list`"),
+            "`/help {name}` names `list`: {}",
+            explained(&docs, name)
+        );
+    }
+}
+
+#[tokio::test]
+async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
+    let surface = Said::over(Arc::new(PluginManager { rows: Vec::new() }));
+    let commands = builtins();
+    let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+    let error = plugin
+        .run("bogus", &surface, Fake::ready())
+        .await
+        .expect_err("bad usage");
+    assert!(error.to_string().contains("usage: `/plugin`"), "{error}");
+    assert!(error.to_string().contains("(or `list`)"), "{error}");
+    let error = plugin
+        .run("enable missing", &surface, Fake::ready())
+        .await
+        .expect_err("unknown plugin");
+    assert!(
+        error.to_string().contains("no plugin named `missing`"),
+        "{error}"
+    );
+}
+
+/// A manager over the themes a test lists: it loads a built-in by name, loads a
+/// user theme that has no error as the dark theme with a recognisable accent,
+/// and remembers every config write it is asked to make.
+struct ThemeManager {
+    list: ThemeList,
+    refusal: Option<String>,
+    writes: Mutex<Vec<(String, String)>>,
+}
+
+impl ThemeManager {
+    fn new() -> Self {
+        Self {
+            list: ThemeList {
+                entries: Theme::BUILTIN
+                    .iter()
+                    .map(|name| servo_agent_sdk::ThemeEntry {
+                        name: (*name).to_owned(),
+                        path: None,
+                        error: None,
+                    })
+                    .collect(),
+                overridden_by: None,
+            },
+            refusal: None,
+            writes: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn with_user(mut self, name: &str, error: Option<&str>) -> Self {
+        self.list.entries.push(servo_agent_sdk::ThemeEntry {
+            name: name.to_owned(),
+            path: Some(std::path::PathBuf::from(format!("/themes/{name}.json"))),
+            error: error.map(str::to_owned),
+        });
+        self
+    }
+
+    fn writes(&self) -> Vec<(String, String)> {
+        self.writes
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl SessionManager for ThemeManager {
+    async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager opens nothing".into()))
+    }
+
+    async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager resumes nothing".into()))
+    }
+
+    async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+        Ok(servo_agent_sdk::Listing::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        Ok(())
+    }
+
+    fn themes(&self) -> Result<ThemeList> {
+        Ok(self.list.clone())
+    }
+
+    fn theme(&self, name: &str) -> Result<Theme> {
+        match Theme::builtin(name) {
+            Some(theme) => Ok(theme),
+            None if self.list.entries.iter().any(|entry| entry.name == name) => Ok(Theme::dark()
+                .named(name)
+                .with_role(servo_agent_sdk::palette::Role::Accent, (1, 2, 3))),
+            None => Err(Error::Invalid(format!("no theme is named `{name}`"))),
+        }
+    }
+
+    fn config_set_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        self.writes
+            .lock()
+            .expect("the record is not poisoned")
+            .push((key.to_owned(), value.to_owned()));
+        match &self.refusal {
+            Some(refusal) => Err(Error::Other(refusal.clone())),
+            None => Ok(written(ConfigApply::Restart)),
+        }
+    }
+}
+
+/// A surface that draws in a theme: it remembers the name of every theme it
+/// was handed, in order, and when asked to choose it moves the cursor over the
+/// rows in `walk`, previewing each, before taking `then`.
+struct Themed {
+    manager: Arc<ThemeManager>,
+    theme: Mutex<Theme>,
+    shown: Mutex<Vec<String>>,
+    said: Mutex<Vec<String>>,
+    walk: Vec<usize>,
+    then: Option<usize>,
+    refuse_theme: bool,
+    offered: Mutex<Option<(Vec<PickItem>, usize)>>,
+}
+
+impl Themed {
+    fn over(manager: ThemeManager) -> Self {
+        Self {
+            manager: Arc::new(manager),
+            theme: Mutex::new(Theme::dark()),
+            shown: Mutex::new(Vec::new()),
+            said: Mutex::new(Vec::new()),
+            walk: Vec::new(),
+            then: None,
+            refuse_theme: false,
+            offered: Mutex::new(None),
+        }
+    }
+
+    fn choosing(mut self, walk: &[usize], then: Option<usize>) -> Self {
+        self.walk = walk.to_vec();
+        self.then = then;
+        self
+    }
+
+    fn shown(&self) -> Vec<String> {
+        self.shown
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn said(&self) -> Vec<String> {
+        self.said
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn now(&self) -> String {
+        self.theme
+            .lock()
+            .expect("the record is not poisoned")
+            .name()
+            .to_owned()
+    }
+}
+
+#[async_trait]
+impl FrontendServices for Themed {
+    fn print(&self, markdown: &str) {
+        self.said
+            .lock()
+            .expect("the record is not poisoned")
+            .push(markdown.to_owned());
+    }
+
+    async fn ask(&self, _: &str) -> Result<String> {
+        Ok(String::new())
+    }
+
+    async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+        Ok(None)
+    }
+
+    async fn pick_previewing(
+        &self,
+        _: &str,
+        items: Vec<PickItem>,
+        start: usize,
+        preview: &(dyn Fn(usize) + Send + Sync),
+    ) -> Result<Option<usize>> {
+        *self.offered.lock().expect("the record is not poisoned") = Some((items, start));
+        for row in &self.walk {
+            preview(*row);
+        }
+        Ok(self.then)
+    }
+
+    fn theme(&self) -> Theme {
+        self.theme
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn set_theme(&self, theme: Theme) -> Result<()> {
+        if self.refuse_theme {
+            return Err(Error::Other("the screen is gone".to_owned()));
+        }
+        self.shown
+            .lock()
+            .expect("the record is not poisoned")
+            .push(theme.name().to_owned());
+        *self.theme.lock().expect("the record is not poisoned") = theme;
+        Ok(())
+    }
+
+    fn manager(&self) -> Arc<dyn SessionManager> {
+        self.manager.clone()
+    }
+
+    async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
+        Ok(())
+    }
+
+    fn slash_docs(&self) -> Vec<CommandDoc> {
+        Vec::new()
+    }
+
+    fn quit(&self) {}
+}
+
+async fn theme_command(surface: &Themed, args: &str) {
+    let commands = builtins();
+    named(&commands, "theme")
+        .expect("`/theme` is a command")
+        .run(args, surface, Fake::ready())
+        .await
+        .expect("`/theme` answers rather than failing");
+}
+
+/// A name is saved to the user config as a JSON string and drawn at once; the
+/// words say which theme it is now.
+#[tokio::test]
+async fn theme_with_a_name_saves_it_and_draws_in_it() {
+    let surface = Themed::over(ThemeManager::new());
+    theme_command(&surface, "light-high-contrast").await;
+    assert_eq!(
+        surface.manager.writes(),
+        vec![("theme".to_owned(), "\"light-high-contrast\"".to_owned())]
+    );
+    assert_eq!(surface.shown(), ["light-high-contrast"]);
+    assert_eq!(surface.said(), ["The theme is now `light-high-contrast`"]);
+}
+
+/// A theme named only by digits would be written as a number if it were
+/// handed over as bare text, and the config would then refuse it.
+#[tokio::test]
+async fn theme_writes_a_name_of_digits_as_a_string() {
+    let surface = Themed::over(ThemeManager::new().with_user("2024", None));
+    theme_command(&surface, "2024").await;
+    assert_eq!(
+        surface.manager.writes(),
+        vec![("theme".to_owned(), "\"2024\"".to_owned())]
+    );
+    assert_eq!(surface.now(), "2024");
+}
+
+/// Anything that is not a theme is refused with the names that are, and
+/// nothing is written or drawn.
+#[tokio::test]
+async fn theme_with_an_unknown_name_changes_nothing_and_lists_the_themes() {
+    let surface = Themed::over(ThemeManager::new().with_user("dusk", None));
+    for name in ["solarized", "Dark", "../dark"] {
+        theme_command(&surface, name).await;
+    }
+    assert!(surface.manager.writes().is_empty());
+    assert!(surface.shown().is_empty());
+    assert_eq!(surface.now(), "dark");
+    for said in surface.said() {
+        assert!(said.starts_with("No theme is named `"), "{said}");
+        assert!(
+            said.ends_with(
+                "The themes are `dark`, `light`, `dark-high-contrast`, \
+                     `light-high-contrast`, `ansi`, `dusk`"
+            ),
+            "{said}"
+        );
+    }
+}
+
+/// A user theme whose file does not load is listed, but it cannot be chosen.
+#[tokio::test]
+async fn theme_refuses_a_file_that_does_not_load() {
+    let surface = Themed::over(
+        ThemeManager::new().with_user("broken", Some("sets accent to `red`, not #rrggbb")),
+    );
+    theme_command(&surface, "broken").await;
+    assert!(surface.manager.writes().is_empty());
+    assert!(surface.shown().is_empty());
+    assert_eq!(
+        surface.said(),
+        ["The theme `broken` cannot be used: sets accent to `red`, not #rrggbb"]
+    );
+}
+
+/// The save comes first: a config that cannot be written leaves the screen as
+/// it was, so the colours never say something the file does not.
+#[tokio::test]
+async fn theme_that_cannot_be_saved_is_not_drawn() {
+    let mut manager = ThemeManager::new();
+    manager.refusal = Some("the file is read-only".to_owned());
+    let surface = Themed::over(manager);
+    theme_command(&surface, "light").await;
+    assert!(surface.shown().is_empty());
+    assert_eq!(surface.now(), "dark");
+    assert_eq!(
+        surface.said(),
+        ["The theme could not be saved: the file is read-only"]
+    );
+}
+
+/// A surface with nothing to redraw says so rather than claiming the theme
+/// applied.
+#[tokio::test]
+async fn theme_a_surface_cannot_draw_is_reported() {
+    let mut surface = Themed::over(ThemeManager::new());
+    surface.refuse_theme = true;
+    theme_command(&surface, "light").await;
+    assert_eq!(
+        surface.said(),
+        ["The theme could not be applied: the screen is gone"]
+    );
+}
+
+/// A theme the environment or `-c` selects outranks the saved one at the next
+/// start, which a person who just saved it would otherwise not expect.
+#[tokio::test]
+async fn theme_says_when_something_outranks_the_saved_theme() {
+    let mut manager = ThemeManager::new();
+    manager.list.overridden_by = Some("SERVO_THEME".to_owned());
+    let surface = Themed::over(manager);
+    theme_command(&surface, "light").await;
+    let said = surface.said();
+    assert!(
+        said[0].starts_with("The theme is now `light`\n\n"),
+        "{said:?}"
+    );
+    assert!(
+        said[0].contains("`SERVO_THEME` outranks the saved theme"),
+        "{said:?}"
+    );
+    assert_eq!(surface.manager.writes().len(), 1, "it is still saved");
+}
+
+/// With no name the list opens on the theme in use, marks it and a person's
+/// own files, and shows each theme as the cursor reaches it. Enter on a row
+/// saves it and leaves it on the screen.
+#[tokio::test]
+async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
+    let surface =
+        Themed::over(ThemeManager::new().with_user("dusk", None)).choosing(&[1, 2, 5], Some(5));
+    theme_command(&surface, "").await;
+    let (items, start) = surface
+        .offered
+        .lock()
+        .expect("the record is not poisoned")
+        .clone()
+        .expect("the list was offered");
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "dark",
+            "light",
+            "dark-high-contrast",
+            "light-high-contrast",
+            "ansi",
+            "dusk"
+        ]
+    );
+    assert_eq!(start, 0, "it opens on the theme in use");
+    assert_eq!(items[0].trailing.as_deref(), Some("in use"));
+    assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+    assert_eq!(items[1].trailing, None);
+    assert_eq!(
+        surface.shown(),
+        ["light", "dark-high-contrast", "dusk", "dusk"],
+        "each row the cursor reached, then the one taken"
+    );
+    assert_eq!(
+        surface.manager.writes(),
+        vec![("theme".to_owned(), "\"dusk\"".to_owned())]
+    );
+    assert_eq!(surface.now(), "dusk");
+    assert_eq!(surface.said(), ["The theme is now `dusk`"]);
+}
+
+/// The list opens on the theme that is in use now, which a `/theme` earlier in
+/// the session may have changed from the one config names.
+#[tokio::test]
+async fn theme_list_opens_on_the_theme_in_use() {
+    let surface = Themed::over(ThemeManager::new());
+    *surface.theme.lock().expect("the record is not poisoned") =
+        Theme::builtin("ansi").expect("a built-in");
+    theme_command(&surface, "").await;
+    let (items, start) = surface
+        .offered
+        .lock()
+        .expect("the record is not poisoned")
+        .clone()
+        .expect("the list was offered");
+    assert_eq!(start, 4);
+    assert_eq!(items[4].trailing.as_deref(), Some("in use"));
+}
+
+/// Esc puts back the theme the list was opened on and saves nothing, however
+/// far the cursor went.
+#[tokio::test]
+async fn theme_list_backed_out_of_restores_the_original_and_writes_nothing() {
+    let surface = Themed::over(ThemeManager::new()).choosing(&[1, 2], None);
+    theme_command(&surface, "").await;
+    assert_eq!(surface.shown(), ["light", "dark-high-contrast", "dark"]);
+    assert_eq!(surface.now(), "dark");
+    assert!(surface.manager.writes().is_empty());
+    assert!(surface.said().is_empty(), "backing out says nothing");
+}
+
+/// A file shadowed by a built-in of the same name is listed, but it is not the
+/// theme in use and the list does not open on it.
+#[tokio::test]
+async fn theme_list_marks_the_built_in_in_use_and_not_the_file_it_shadows() {
+    let surface = Themed::over(ThemeManager::new().with_user(
+        "dark",
+        Some("shadowed by the built-in theme of the same name"),
+    ));
+    theme_command(&surface, "").await;
+    let (items, start) = surface
+        .offered
+        .lock()
+        .expect("the record is not poisoned")
+        .clone()
+        .expect("the list was offered");
+    assert_eq!(start, 0);
+    assert_eq!(items[0].trailing.as_deref(), Some("in use"));
+    assert_eq!(items[5].label, "dark");
+    assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+    assert!(
+        items[5].detail.is_some(),
+        "the row says why it cannot be used"
+    );
+}
+
+/// Taking the shadowed file's row is refused, although its name is a built-in's:
+/// Enter on a row that says it cannot be used changes and writes nothing.
+#[tokio::test]
+async fn theme_list_taking_a_shadowed_row_refuses_it_and_writes_nothing() {
+    let surface = Themed::over(ThemeManager::new().with_user(
+        "dark",
+        Some("shadowed by the built-in theme of the same name"),
+    ))
+    .choosing(&[], Some(5));
+    *surface.theme.lock().expect("the record is not poisoned") =
+        Theme::builtin("light").expect("a built-in");
+    theme_command(&surface, "").await;
+    assert_eq!(surface.now(), "light", "the theme in use stays");
+    assert!(surface.manager.writes().is_empty());
+    assert_eq!(
+        surface.said(),
+        ["The theme `dark` cannot be used: shadowed by the built-in theme of the same name"]
+    );
+}
+
+/// A row that cannot be used shows the theme in use while the cursor is on
+/// it, not whichever theme the cursor passed over before it.
+#[tokio::test]
+async fn theme_list_row_with_an_error_previews_the_original() {
+    let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
+        .choosing(&[1, 5], None);
+    theme_command(&surface, "").await;
+    assert_eq!(surface.shown(), ["light", "dark", "dark"]);
+    let (items, _) = surface
+        .offered
+        .lock()
+        .expect("the record is not poisoned")
+        .clone()
+        .expect("the list was offered");
+    assert_eq!(
+        items[5].detail.as_deref(),
+        Some("Cannot be used: no extends")
+    );
+}
+
+/// Taking a row that cannot be used puts the original back and says why.
+#[tokio::test]
+async fn theme_list_taking_a_broken_row_restores_the_original() {
+    let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
+        .choosing(&[1], Some(5));
+    theme_command(&surface, "").await;
+    assert_eq!(surface.now(), "dark");
+    assert!(surface.manager.writes().is_empty());
+    assert_eq!(
+        surface.said(),
+        ["The theme `broken` cannot be used: no extends"]
+    );
+}
+
+/// A save that fails after the person took a row puts the original back: the
+/// preview was never a promise.
+#[tokio::test]
+async fn theme_list_that_cannot_save_restores_the_original() {
+    let mut manager = ThemeManager::new();
+    manager.refusal = Some("the file is read-only".to_owned());
+    let surface = Themed::over(manager).choosing(&[1], Some(1));
+    theme_command(&surface, "").await;
+    assert_eq!(surface.now(), "dark");
+    assert_eq!(
+        surface.said(),
+        ["The theme could not be saved: the file is read-only"]
+    );
+}

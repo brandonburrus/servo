@@ -1,0 +1,1076 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use servo_agent_sdk::TurnReason;
+
+use super::*;
+
+#[derive(Default)]
+struct Recorder {
+    events: Mutex<Vec<Event>>,
+}
+
+impl Recorder {
+    fn events(&self) -> Vec<Event> {
+        self.events
+            .lock()
+            .expect("no test poisons the lock")
+            .clone()
+    }
+}
+
+impl EventSink for Recorder {
+    fn write(&self, event: Event) -> io::Result<()> {
+        self.events
+            .lock()
+            .expect("no test poisons the lock")
+            .push(event);
+        Ok(())
+    }
+}
+
+/// A sink that is full from the first event, standing in for a full disk.
+struct Full(Mutex<usize>);
+
+impl EventSink for Full {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        *self.0.lock().expect("no test poisons the lock") += 1;
+        Err(io::Error::new(io::ErrorKind::StorageFull, "no space left"))
+    }
+}
+
+/// A sink that takes `accept` events and then fails every write, recording
+/// every attempt so a test can see whether anything followed the failure.
+struct DiesAfter {
+    accept: usize,
+    attempts: Mutex<Vec<Event>>,
+}
+
+impl DiesAfter {
+    fn new(accept: usize) -> Arc<Self> {
+        Arc::new(Self {
+            accept,
+            attempts: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn attempts(&self) -> Vec<Event> {
+        self.attempts
+            .lock()
+            .expect("no test poisons the lock")
+            .clone()
+    }
+}
+
+impl EventSink for DiesAfter {
+    fn write(&self, event: Event) -> io::Result<()> {
+        let mut attempts = self.attempts.lock().expect("no test poisons the lock");
+        attempts.push(event);
+        if attempts.len() > self.accept {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "no space left"));
+        }
+        Ok(())
+    }
+}
+
+/// A sink that reads the emitter's failure from inside `write`, which is the
+/// re-entrant read a single shared lock would deadlock on.
+#[derive(Default)]
+struct ReadsFailureInsideWrite {
+    emitter: Mutex<Option<Arc<Emitter>>>,
+    seen: Mutex<Vec<bool>>,
+}
+
+impl EventSink for ReadsFailureInsideWrite {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        let emitter = self
+            .emitter
+            .lock()
+            .expect("no test poisons the lock")
+            .clone()
+            .expect("the emitter is installed before the first commit");
+        let failed = emitter.failure().is_some();
+        self.seen
+            .lock()
+            .expect("no test poisons the lock")
+            .push(failed);
+        Ok(())
+    }
+}
+
+/// A sink whose write stays in flight until the test lets it finish, standing
+/// in for a log write that a close arrives while it is running.
+struct Gated {
+    started: mpsc::Sender<()>,
+    finish: Mutex<mpsc::Receiver<()>>,
+}
+
+impl EventSink for Gated {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        let _ = self.started.send(());
+        self.finish
+            .lock()
+            .expect("no test poisons the lock")
+            .recv()
+            .map_err(|_| io::Error::other("the test went away"))
+    }
+}
+
+fn payload() -> EventPayload {
+    EventPayload::Warning {
+        code: "test".into(),
+        message: "a warning".into(),
+    }
+}
+
+fn recorder() -> Arc<Recorder> {
+    Arc::new(Recorder::default())
+}
+
+#[test]
+fn a_close_waits_for_the_write_that_is_in_flight() {
+    let (started, started_at) = mpsc::channel();
+    let (finish, finishing) = mpsc::channel();
+    let sink = Arc::new(Gated {
+        started,
+        finish: Mutex::new(finishing),
+    });
+    let fanout = Fanout::new(
+        Arc::clone(&sink) as Arc<dyn EventSink>,
+        Arc::new(DiscardEvents),
+        8,
+        Vec::new(),
+    );
+    let writing = Arc::clone(&fanout);
+    let writer = thread::spawn(move || {
+        writing
+            .write(Event::transient(payload()))
+            .expect("the write finishes")
+    });
+    started_at.recv().expect("the write started");
+    let (closed, close_finished) = mpsc::channel();
+    let closing = Arc::clone(&fanout);
+    thread::spawn(move || {
+        closing.release();
+        let _ = closed.send(());
+    });
+    assert!(
+        close_finished
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "the close waits for the write in flight instead of letting go of the log"
+    );
+    finish.send(()).expect("the write is waiting");
+    writer.join().expect("the writer finishes");
+    close_finished
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close finishes once the write has");
+}
+
+#[test]
+fn committed_events_are_numbered_from_one_without_gaps() {
+    let recorder = recorder();
+    let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
+    for _ in 0..3 {
+        emitter.commit(payload());
+    }
+    let seqs: Vec<_> = recorder
+        .events()
+        .iter()
+        .filter_map(|event| event.seq)
+        .collect();
+    assert_eq!(seqs, [1, 2, 3]);
+    assert_eq!(emitter.next_seq(), 4);
+}
+
+#[test]
+fn a_transient_event_has_no_sequence_and_no_time() {
+    let recorder = recorder();
+    let emitter = Emitter::with_clock(recorder.clone(), || "unused".into());
+    emitter.transient(payload());
+    let event = recorder.events().remove(0);
+    assert!(!event.is_committed());
+    assert_eq!(event.seq, None);
+    assert_eq!(event.ts, None);
+}
+
+#[test]
+fn numbering_can_continue_a_resumed_log() {
+    let recorder = recorder();
+    let emitter = Emitter::resume_from(recorder.clone(), 41);
+    emitter.commit(payload());
+    assert_eq!(recorder.events()[0].seq, Some(42));
+}
+
+/// A frontend that reads the committed events during its own write.
+#[derive(Default)]
+struct ReadsRecordDuringWrite {
+    fanout: Mutex<Option<std::sync::Weak<Fanout>>>,
+    record_was_free: AtomicBool,
+}
+
+impl EventSink for ReadsRecordDuringWrite {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        let fanout = self
+            .fanout
+            .lock()
+            .expect("no test poisons the lock")
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade);
+        if let Some(fanout) = fanout {
+            self.record_was_free
+                .store(fanout.record.try_lock().is_ok(), Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_frontend_can_read_the_record_while_it_is_handed_the_event() {
+    let frontend = Arc::new(ReadsRecordDuringWrite::default());
+    let fanout = Fanout::new(
+        recorder(),
+        Arc::clone(&frontend) as Arc<dyn EventSink>,
+        8,
+        Vec::new(),
+    );
+    *frontend.fanout.lock().expect("no test poisons the lock") = Some(Arc::downgrade(&fanout));
+    fanout
+        .write(Event::transient(payload()))
+        .expect("the write succeeds");
+    assert!(
+        frontend.record_was_free.load(Ordering::SeqCst),
+        "the record stayed locked across the frontend's write"
+    );
+}
+
+/// A frontend that unwinds, standing in for a surface bug mid-draw.
+struct Dies;
+
+impl EventSink for Dies {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        panic!("the frontend unwound")
+    }
+}
+
+/// A frontend that records the event and then unwinds on it, standing in for
+/// a drawing bug on the loop's own path.
+struct Interrupts {
+    inner: Arc<dyn EventSink>,
+}
+
+impl EventSink for Interrupts {
+    fn write(&self, event: Event) -> io::Result<()> {
+        self.inner.write(event)?;
+        panic!("the frontend unwound after drawing")
+    }
+}
+
+/// A frontend that says it is gone when it is dropped, so a test can see
+/// whether the session let go of it.
+struct Vanishing(Arc<AtomicBool>);
+
+impl EventSink for Vanishing {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Vanishing {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The log first and the frontend last, so a frontend that unwinds costs the
+/// drawing, not the event: the record and both ways of reading it back still
+/// have it.
+#[test]
+fn a_frontend_that_unwinds_after_the_record_cannot_hide_the_event() {
+    let log = recorder();
+    let fanout = Fanout::new(
+        Arc::clone(&log) as Arc<dyn EventSink>,
+        Arc::new(Dies),
+        8,
+        Vec::new(),
+    );
+    let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
+
+    let unwound =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| emitter.commit(payload())));
+    assert!(unwound.is_err(), "the frontend did not unwind");
+
+    assert_eq!(log.events().len(), 1, "the log lost the event");
+    let kept = fanout.committed();
+    assert_eq!(kept.len(), 1, "the record lost the event");
+    assert_eq!(kept[0].seq, Some(1));
+    let replayed: Vec<Event> = fanout.committed_since(None);
+    assert_eq!(replayed.len(), 1, "the replay lost the event");
+
+    // The frontend's unwind does not end the record for what follows it.
+    emitter.commit(payload());
+    assert_eq!(fanout.committed().len(), 2, "a later event was lost");
+}
+
+/// A frontend that unwinds is let go of, not asked again: the teardown that
+/// follows a failure writes through the same fanout, and a sink that panicked
+/// on the way in would panic on the way out, taking the ending with it.
+#[test]
+fn a_frontend_that_unwinds_is_not_asked_again() {
+    let log = recorder();
+    let frontend = recorder();
+    let fanout = Fanout::new(
+        Arc::clone(&log) as Arc<dyn EventSink>,
+        Arc::new(Interrupts {
+            inner: Arc::clone(&frontend) as Arc<dyn EventSink>,
+        }),
+        8,
+        Vec::new(),
+    );
+    let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
+
+    let unwound =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| emitter.commit(payload())));
+    assert!(unwound.is_err(), "the frontend did not unwind");
+    assert_eq!(frontend.events().len(), 1);
+
+    // The write the teardown makes must not reach the sink again.
+    emitter.commit(payload());
+    assert_eq!(frontend.events().len(), 1, "the frontend was asked again");
+    assert_eq!(
+        log.events().len(),
+        2,
+        "the record lost the teardown's event"
+    );
+}
+
+/// A frontend whose writer is gone stops the drawings, not the record: an
+/// error here would latch as the log's failure and the session would never
+/// record its own end.
+#[test]
+fn a_frontend_that_refuses_an_event_does_not_fail_the_log() {
+    let log = recorder();
+    let full = Arc::new(Full(Mutex::new(0)));
+    let fanout = Fanout::new(
+        Arc::clone(&log) as Arc<dyn EventSink>,
+        Arc::clone(&full) as Arc<dyn EventSink>,
+        8,
+        Vec::new(),
+    );
+    let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
+
+    emitter.commit(payload());
+    emitter.commit(payload());
+
+    assert_eq!(*full.0.lock().unwrap(), 2, "the frontend was not offered");
+    assert_eq!(log.events().len(), 2, "the log stopped taking events");
+    assert!(
+        emitter.failure().is_none(),
+        "the frontend was taken for the log"
+    );
+}
+
+/// A closed session lets go of the frontend it drew through, whatever else
+/// still holds the fanout: a surface's writer must not outlive the log it
+/// was drawing, or the resume that follows writes through a session that is
+/// over.
+#[test]
+fn a_close_lets_go_of_the_frontend_it_drew_through() {
+    let gone = Arc::new(AtomicBool::new(false));
+    let fanout = Fanout::new(
+        recorder() as Arc<dyn EventSink>,
+        Arc::new(Vanishing(Arc::clone(&gone))),
+        8,
+        Vec::new(),
+    );
+    let held = Arc::clone(&fanout);
+
+    fanout.release();
+
+    assert!(
+        gone.load(Ordering::SeqCst),
+        "the frontend outlived the session"
+    );
+    drop(held);
+}
+
+#[test]
+fn the_discarding_sink_keeps_nothing() {
+    let emitter = Emitter::new(Arc::new(DiscardEvents));
+    emitter.commit(payload());
+    emitter.transient(payload());
+    assert_eq!(emitter.next_seq(), 2);
+}
+
+/// The first failure is the one reported, and it stops the record: a write
+/// after a hole would let a later event make the log look complete.
+#[test]
+fn a_sink_failure_latches_the_first_error() {
+    let full = Arc::new(Full(Mutex::new(0)));
+    let emitter = Emitter::new(full.clone());
+    emitter.commit(payload());
+    emitter.commit(payload());
+
+    let failure = emitter.failure().expect("the sink failed");
+    assert_eq!(failure.kind(), io::ErrorKind::StorageFull);
+    assert_eq!(*full.0.lock().unwrap(), 1);
+}
+
+/// A transient event is a live broadcast, not the record: losing it is not a
+/// reason to stop.
+#[test]
+fn a_transient_failure_does_not_latch() {
+    let full = Arc::new(Full(Mutex::new(0)));
+    let emitter = Emitter::new(full);
+    emitter.transient(payload());
+    assert!(emitter.failure().is_none());
+}
+
+/// The loop emits from more than one thread. Numbering and appending are the
+/// same critical section, so the sink sees one gap-free stream in order.
+#[test]
+fn concurrent_commits_are_numbered_without_gaps_in_sink_order() {
+    const THREADS: u64 = 4;
+    const EACH: u64 = 100;
+
+    let recorder = recorder();
+    let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
+    thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                for _ in 0..EACH {
+                    emitter.commit(payload());
+                }
+            });
+        }
+    });
+
+    let seqs: Vec<u64> = recorder
+        .events()
+        .iter()
+        .map(|event| event.seq.expect("a committed event is numbered"))
+        .collect();
+    assert_eq!(seqs, (1..=THREADS * EACH).collect::<Vec<_>>());
+    assert_eq!(emitter.next_seq(), THREADS * EACH + 1);
+}
+
+/// A failure is latched once and is the last attempt: later commits are
+/// no-ops, so the record cannot be extended past its hole.
+#[test]
+fn a_failure_is_latched_once_and_stops_the_record() {
+    let sink = DiesAfter::new(2);
+    let emitter = Emitter::new(sink.clone());
+    for _ in 0..5 {
+        emitter.commit(payload());
+    }
+
+    let failure = emitter.failure().expect("the sink failed");
+    assert_eq!(failure.kind(), io::ErrorKind::StorageFull);
+    let attempts = sink.attempts();
+    assert_eq!(
+        attempts
+            .iter()
+            .filter_map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        [1, 2, 3],
+        "the third write failed and nothing followed it"
+    );
+    assert_eq!(emitter.next_seq(), 4);
+}
+
+/// The same guarantee under contention: whichever thread hits the failure,
+/// it latches there and no other thread appends or numbers after it.
+#[test]
+fn a_failure_under_contention_is_the_last_write() {
+    const THREADS: usize = 4;
+    const EACH: usize = 100;
+
+    let sink = DiesAfter::new(5);
+    let emitter = Emitter::with_clock(sink.clone(), || "1970-01-01T00:00:00.000Z".into());
+    thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                for _ in 0..EACH {
+                    emitter.commit(payload());
+                }
+            });
+        }
+    });
+
+    let attempts = sink.attempts();
+    assert_eq!(
+        attempts
+            .iter()
+            .filter_map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6],
+        "five accepted writes, then the failure, then nothing"
+    );
+    assert!(emitter.failure().is_some());
+    assert_eq!(emitter.next_seq(), 7);
+}
+
+/// Reading the failure from inside a sink's `write` must not deadlock: that
+/// is why the write runs under its own gate, not the `failed` lock.
+#[test]
+fn a_sink_can_read_the_failure_while_it_is_being_written_to() {
+    let sink = Arc::new(ReadsFailureInsideWrite::default());
+    let emitter = Arc::new(Emitter::with_clock(sink.clone(), || "unused".into()));
+    *sink.emitter.lock().expect("no test poisons the lock") = Some(emitter.clone());
+
+    emitter.commit(payload());
+    emitter.commit(payload());
+
+    assert_eq!(
+        *sink.seen.lock().expect("no test poisons the lock"),
+        [false, false]
+    );
+    assert_eq!(emitter.next_seq(), 3);
+}
+
+/// A sink that tells a test whether it still exists, through the channel it
+/// holds open the way the log sink holds the session's log lock.
+struct Holds(mpsc::Sender<()>);
+
+impl EventSink for Holds {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+/// A handle a plugin still holds on a child it started must not keep the
+/// child's log open after the child ended, or the child could not be
+/// resumed in this process.
+#[test]
+fn a_released_emitter_lets_go_of_what_it_wrote_to() {
+    let (alive, held) = mpsc::channel();
+    let emitter = Emitter::new(Arc::new(Holds(alive)));
+    emitter.commit(payload());
+    assert!(held.recv().is_ok(), "the sink is there to be written to");
+
+    emitter.release();
+
+    assert!(
+        matches!(held.recv(), Err(mpsc::RecvError)),
+        "a released emitter holds nothing open"
+    );
+    emitter.commit(payload());
+    let failure = emitter.failure().expect("a commit after release latches");
+    assert_eq!(failure.kind(), io::ErrorKind::Other);
+    assert!(
+        failure.to_string().contains("the session has ended"),
+        "{failure}"
+    );
+}
+
+struct SyncFails(Mutex<usize>);
+
+impl EventSink for SyncFails {
+    fn write(&self, _event: Event) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        *self.0.lock().expect("no test poisons the lock") += 1;
+        Err(io::Error::other("flush failed"))
+    }
+}
+
+/// Ending a session flushes the sink, and a failed flush is recorded rather
+/// than dropped with the sink.
+#[test]
+fn a_release_latches_a_failed_sync() {
+    let sink = Arc::new(SyncFails(Mutex::new(0)));
+    let emitter = Emitter::new(sink.clone());
+    emitter.commit(payload());
+
+    emitter.release();
+
+    assert_eq!(*sink.0.lock().expect("no test poisons the lock"), 1);
+    let failure = emitter.failure().expect("the failed flush is latched");
+    assert!(failure.to_string().contains("flush failed"), "{failure}");
+    emitter.commit(payload());
+    assert_eq!(
+        emitter.next_seq(),
+        2,
+        "nothing is written after the flush failed"
+    );
+}
+
+/// A fanout over a recorder, with room for `capacity` live events.
+fn fanout(capacity: usize) -> Arc<Fanout> {
+    Fanout::new(recorder(), Arc::new(DiscardEvents), capacity, Vec::new())
+}
+
+fn emitter_over(fanout: &Arc<Fanout>) -> Emitter {
+    Emitter::with_clock(Arc::clone(fanout) as Arc<dyn EventSink>, || {
+        "1970-01-01T00:00:00.000Z".into()
+    })
+}
+
+/// A live-only subscription starts at what the surface already has: falling
+/// behind before its first read must not be answered with the transcript it
+/// was not asking for.
+#[tokio::test]
+async fn a_live_subscription_that_lags_before_its_first_read_replays_nothing_it_had() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    for _ in 0..5 {
+        emitter.commit(payload());
+    }
+    let mut events = fanout.subscribe(None);
+    // More than the buffer holds, so the receiver has lagged by the time the
+    // reader asks for anything.
+    for _ in 0..5 {
+        emitter.commit(payload());
+    }
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the replay is already there")
+        .expect("a stream with more to say");
+    let seq = match first {
+        StreamItem::Event { event, .. } => event.seq.expect("a committed event"),
+        StreamItem::Lagged { dropped } => panic!("a gap reported before the replay: {dropped}"),
+        _ => panic!("unexpected stream item"),
+    };
+    assert!(
+        seq > 5,
+        "the events the surface already had are not replayed: {seq}"
+    );
+}
+
+/// The item says when the fanout handed it over, so a surface can time
+/// arrival to render from the queue rather than from its own loop.
+#[tokio::test]
+async fn a_live_event_carries_the_moment_it_was_handed_over() {
+    let fanout = fanout(4);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    let before = Instant::now();
+    emitter.transient(payload());
+    let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the event is waiting")
+        .expect("a stream with more to say");
+    match item {
+        StreamItem::Event { queued_at, .. } => {
+            let queued = queued_at.expect("a live event says when it was handed over");
+            assert!(
+                queued >= before && queued <= Instant::now(),
+                "the moment is the one it was queued at"
+            );
+        }
+        StreamItem::Lagged { dropped } => panic!("nothing was dropped: {dropped}"),
+        _ => panic!("unexpected stream item"),
+    }
+}
+
+/// An event replayed from the log never waited in a queue, so it says
+/// nothing about when it was handed over and is timed from the fold.
+#[tokio::test]
+async fn a_replayed_event_never_waited_in_a_queue() {
+    let fanout = fanout(4);
+    let emitter = emitter_over(&fanout);
+    emitter.commit(payload());
+    let mut events = fanout.subscribe(Some(0));
+    let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the replay is already there")
+        .expect("a stream with more to say");
+    match item {
+        StreamItem::Event { event, queued_at } => {
+            assert_eq!(event.seq, Some(1));
+            assert!(queued_at.is_none(), "a replay has no moment of its own");
+        }
+        StreamItem::Lagged { dropped } => panic!("nothing was dropped: {dropped}"),
+        _ => panic!("unexpected stream item"),
+    }
+}
+
+/// The buffer evicts deltas and committed events alike, and only the log can
+/// give the committed ones back: what a reader is told it lost is the rest.
+#[tokio::test]
+async fn a_lag_counts_the_deltas_the_log_cannot_supply() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    // Two slots, four events: both deltas fall out of the buffer, and both
+    // committed events are still in the log.
+    emitter.transient(payload());
+    emitter.transient(payload());
+    emitter.commit(payload());
+    emitter.commit(payload());
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the replay is already there");
+        seen.push(item.expect("a stream with more to say"));
+    }
+    match &seen[0] {
+        StreamItem::Lagged { dropped } => assert_eq!(
+            *dropped, 2,
+            "the two deltas were lost and the two committed events were not"
+        ),
+        StreamItem::Event { event, .. } => {
+            panic!("a gap is reported before the buffer: {event:?}")
+        }
+        _ => panic!("unexpected stream item"),
+    }
+    assert!(
+        matches!(&seen[1], StreamItem::Event { event, .. } if event.seq == Some(1)),
+        "what the buffer kept arrives in the order it was written"
+    );
+    assert!(matches!(&seen[2], StreamItem::Event { event, .. } if event.seq == Some(2)));
+}
+
+/// A subscriber that started from a cursor is not owed what the cursor
+/// already covered, even when the log can hand those events back after a
+/// lag: the replay skipped them, and so must the recovery.
+#[tokio::test]
+async fn a_lagged_recovery_does_not_deliver_events_before_the_cursor() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    // The log is empty, so both committed events that fall out of the buffer
+    // are ones the cursor has already covered.
+    let mut events = fanout.subscribe(Some(2));
+    for _ in 0..4 {
+        emitter.commit(payload());
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the buffer still has events");
+        seen.push(item.expect("a stream with more to say"));
+    }
+    let seqs: Vec<_> = seen
+        .iter()
+        .map(|item| match item {
+            StreamItem::Event { event, .. } => event.seq.expect("a committed event"),
+            StreamItem::Lagged { dropped } => {
+                panic!("a gap at or before the cursor: {dropped}")
+            }
+            _ => panic!("unexpected stream item"),
+        })
+        .collect();
+    assert_eq!(seqs, [3, 4], "only what the cursor left is delivered");
+}
+
+/// A replay must not overtake what the buffer still holds: only the slots
+/// that fell out are recovered from the log, so a delta written before a
+/// committed event is still delivered before it.
+#[tokio::test]
+async fn a_lag_replays_only_the_slots_that_fell_out() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    emitter.commit(payload());
+    emitter.commit(payload());
+    emitter.transient(payload());
+    emitter.commit(payload());
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the stream answers");
+        seen.push(item.expect("a stream with more to say"));
+    }
+    let seqs: Vec<Option<u64>> = seen
+        .iter()
+        .map(|item| match item {
+            StreamItem::Event { event, .. } => event.seq,
+            StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
+            _ => panic!("unexpected stream item"),
+        })
+        .collect();
+    assert_eq!(
+        seqs,
+        vec![Some(1), Some(2), None, Some(3)],
+        "the write order survives the recovery"
+    );
+}
+
+/// Ending the session is not a reason to drop what the stream already had:
+/// the events written before the release are read, and then the stream ends.
+#[tokio::test]
+async fn releasing_still_delivers_the_events_already_written() {
+    let fanout = fanout(4);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    emitter.commit(payload());
+    emitter.transient(payload());
+    fanout.release();
+    let mut seen = Vec::new();
+    while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the stream ends rather than waiting")
+    {
+        seen.push(item);
+    }
+    assert!(
+        matches!(&seen[0], StreamItem::Event { event, .. } if event.seq == Some(1)),
+        "the committed event written before the release is read"
+    );
+    assert!(
+        matches!(&seen[1], StreamItem::Event { event, .. } if event.seq.is_none()),
+        "and the delta after it"
+    );
+    assert_eq!(seen.len(), 2, "then the stream ends");
+}
+
+/// A release overtaking a lag still owes the committed events the buffer
+/// dropped: closing out is not a second chance to lose them.
+#[tokio::test]
+async fn a_release_after_a_lag_still_delivers_the_committed_events() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    // Four committed events into two slots: the reader was never given any
+    // of them, and the release comes before its first read.
+    for _ in 0..4 {
+        emitter.commit(payload());
+    }
+    fanout.release();
+    let mut seqs = Vec::new();
+    while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the stream ends rather than waiting")
+    {
+        match item {
+            StreamItem::Event { event, .. } => seqs.extend(event.seq),
+            StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
+            _ => panic!("unexpected stream item"),
+        }
+    }
+    assert_eq!(seqs, vec![1, 2, 3, 4], "every committed event survives");
+}
+
+/// A handle that subscribes after the session ended is told so immediately,
+/// rather than waiting for events nobody will write.
+#[tokio::test]
+async fn a_subscription_after_the_session_ended_ends_at_once() {
+    let fanout = fanout(4);
+    fanout.release();
+    let mut events = fanout.subscribe(None);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the stream ends rather than hanging")
+        .is_none();
+    assert!(ended, "an ended session owes nothing");
+}
+
+/// A session that has ended lets go of what it held, and its watchers end
+/// with it: a stream that waited on a broadcast nobody may send to again would
+/// never finish.
+#[tokio::test]
+async fn releasing_the_fanout_ends_every_stream_and_refuses_later_writes() {
+    let fanout = fanout(4);
+    let recorder = Arc::clone(&fanout) as Arc<dyn EventSink>;
+    let emitter = emitter_over(&fanout);
+    emitter.commit(payload());
+    let mut events = fanout.subscribe(None);
+    fanout.release();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .expect("the stream ends rather than waiting")
+        .is_none();
+    assert!(ended, "the stream ends when the session does");
+    emitter.commit(payload());
+    assert!(
+        emitter.failure().is_some(),
+        "a write after the session ended is refused rather than recorded"
+    );
+    drop(recorder);
+}
+
+#[test]
+fn a_turn_reason_survives_the_round_trip_through_a_sink() {
+    let recorder = recorder();
+    let emitter = Emitter::new(recorder.clone());
+    emitter.commit(EventPayload::TurnFinished {
+        turn_id: servo_agent_sdk::TurnId::new("turn_1"),
+        reason: TurnReason::Completed,
+        stopped_by: None,
+    });
+    let events = recorder.events();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        events[0].payload,
+        EventPayload::TurnFinished {
+            reason: TurnReason::Completed,
+            ..
+        }
+    ));
+}
+
+fn temp_log(
+    level: crate::config::LogLevel,
+) -> (
+    tempfile::TempDir,
+    crate::logging::LocalLog,
+    crate::logging::LocalLogHandle,
+) {
+    let dir = tempfile::tempdir().expect("temp");
+    let log = crate::logging::LocalLog::at(dir.path());
+    let handle = log.session(level, false, Vec::new());
+    (dir, log, handle)
+}
+
+#[test]
+fn logging_observes_only_events_whose_durable_write_succeeded() {
+    let (dir, _log, handle) = temp_log(crate::config::LogLevel::Info);
+    let failed = Arc::new(Full(Mutex::new(0)));
+    let emitter = Emitter::new(failed);
+    emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+    emitter.commit(payload());
+    assert!(!dir.path().join("logs").join("servo.log").exists());
+
+    let recorder = recorder();
+    let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
+    emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+    emitter.commit(payload());
+    let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
+    assert!(text.contains("warning code=\"test\""), "{text}");
+    assert!(text.contains("session_id=\"ses_1\""), "{text}");
+    assert_eq!(text.matches("session_id=").count(), 1, "{text}");
+    assert_eq!(recorder.events().len(), 1);
+}
+
+#[test]
+fn a_logging_failure_reports_one_warning_without_failing_the_emitter() {
+    let dir = tempfile::tempdir().expect("temp");
+    let home = dir.path().join("home-is-a-file");
+    std::fs::write(&home, "blocker").expect("blocker");
+    let log = crate::logging::LocalLog::at(&home);
+    assert!(!log.initialize());
+    let handle = log.session(crate::config::LogLevel::Info, true, Vec::new());
+    let recorder = recorder();
+    let emitter = Emitter::new(recorder.clone());
+    let session = servo_agent_sdk::SessionId::from("ses_visible");
+    emitter.attach_logging(&handle, &session);
+    emitter.commit(payload());
+    assert!(
+        emitter.failure().is_none(),
+        "file failure must not fail the session"
+    );
+    let events = recorder.events();
+    assert_eq!(events.len(), 2, "the event and its one logging warning");
+    assert!(matches!(
+        &events[1].payload,
+        EventPayload::Warning { code, .. } if code == LOGGING_WARNING_CODE
+    ));
+    emitter.commit(payload());
+    assert_eq!(recorder.events().len(), 3, "the warning is never repeated");
+    assert_eq!(
+        log.take_shutdown_warning(),
+        None,
+        "the visible session consumed it"
+    );
+}
+
+#[test]
+fn a_child_emitter_logs_but_does_not_consume_the_process_warning() {
+    let dir = tempfile::tempdir().expect("temp");
+    let home = dir.path().join("home-is-a-file");
+    std::fs::write(&home, "blocker").expect("blocker");
+    let log = crate::logging::LocalLog::at(&home);
+    assert!(!log.initialize());
+    let handle = log.session(crate::config::LogLevel::Info, false, Vec::new());
+    let child_recorder = recorder();
+    let child = Emitter::new(child_recorder.clone());
+    child.attach_logging_with_warning(
+        &handle,
+        &servo_agent_sdk::SessionId::from("ses_child"),
+        false,
+    );
+    child.commit(payload());
+    assert_eq!(
+        child_recorder.events().len(),
+        1,
+        "the child records no warning"
+    );
+
+    let visible_recorder = recorder();
+    let visible = Emitter::new(visible_recorder.clone());
+    visible.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_visible"));
+    visible.commit(payload());
+    let events = visible_recorder.events();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[1].payload,
+        EventPayload::Warning { code, .. } if code == LOGGING_WARNING_CODE
+    ));
+    assert_eq!(log.take_shutdown_warning(), None);
+}
+
+#[test]
+fn an_unclaimed_logging_failure_prints_once_at_shutdown() {
+    let dir = tempfile::tempdir().expect("temp");
+    let home = dir.path().join("home-is-a-file");
+    std::fs::write(&home, "blocker").expect("blocker");
+    let log = crate::logging::LocalLog::at(&home);
+    assert!(!log.initialize());
+    let handle = log.session(crate::config::LogLevel::Info, false, Vec::new());
+    let recorder = recorder();
+    let child = Emitter::new(recorder.clone());
+    child.attach_logging_with_warning(
+        &handle,
+        &servo_agent_sdk::SessionId::from("ses_child"),
+        false,
+    );
+    child.commit(payload());
+    assert_eq!(
+        log.take_shutdown_warning(),
+        Some(crate::logging::LOGGING_WARNING_MESSAGE)
+    );
+    assert_eq!(log.take_shutdown_warning(), None);
+}
+
+#[test]
+fn hook_spans_write_their_boundaries_to_the_local_log() {
+    let (dir, _log, handle) = temp_log(crate::config::LogLevel::Debug);
+    let recorder = recorder();
+    let emitter = Emitter::new(recorder);
+    emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+    let span = emitter.start_hook_span(servo_agent_sdk::HookPoint::ToolBefore, "guard");
+    span.finish("continue", false, Some("hidden"));
+    let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(
+        text.contains(
+            "DEBUG hook.started hook.point=\"tool_before\" plugin=\"guard\" session_id=\"ses_1\""
+        ),
+        "{text}"
+    );
+    assert!(
+            text.contains(
+                "DEBUG hook.finished hook.point=\"tool_before\" plugin=\"guard\" outcome=\"continue\" session_id=\"ses_1\""
+            ),
+            "{text}"
+        );
+    assert!(!text.contains("hidden"), "{text}");
+}
+
+/// Both the emitter and the fanout describe themselves without exposing what
+/// they are writing to, and name the numbers a stuck session would show.
+#[test]
+fn an_emitter_and_a_fanout_describe_themselves() {
+    let fanout = fanout(4);
+    let emitter = emitter_over(&fanout);
+    emitter.commit(payload());
+
+    let printed = format!("{emitter:?}");
+    assert!(
+        printed.starts_with("Emitter { next_seq: 2, .. }"),
+        "{printed}"
+    );
+    let printed = format!("{fanout:?}");
+    assert!(
+        printed.starts_with("Fanout { watchers: 0, .. }"),
+        "{printed}"
+    );
+}

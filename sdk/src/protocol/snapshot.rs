@@ -12,6 +12,7 @@ use crate::protocol::{
 
 /// What `session.created` said about the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SessionInfo {
     pub session_id: SessionId,
     pub cwd: String,
@@ -24,15 +25,51 @@ pub struct SessionInfo {
     pub reasoning_effort: Option<ReasoningEffort>,
 }
 
+impl SessionInfo {
+    #[must_use]
+    pub fn new(
+        session_id: SessionId,
+        cwd: String,
+        model: String,
+        provider: String,
+        api: String,
+        executor: String,
+        servo_version: String,
+        system_prompt_sha256: Sha256Hex,
+        reasoning_effort: Option<ReasoningEffort>,
+    ) -> Self {
+        Self {
+            session_id,
+            cwd,
+            model,
+            provider,
+            api,
+            executor,
+            servo_version,
+            system_prompt_sha256,
+            reasoning_effort,
+        }
+    }
+}
+
 /// One turn, ended or in flight.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TurnRecord {
     pub turn_id: TurnId,
     pub reason: Option<TurnReason>,
 }
 
+impl TurnRecord {
+    #[must_use]
+    pub fn new(turn_id: TurnId, reason: Option<TurnReason>) -> Self {
+        Self { turn_id, reason }
+    }
+}
+
 /// One process group a previous run left behind, as the log recorded it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReapedRecord {
     pub pid: u32,
     pub outcome: ReapOutcome,
@@ -43,17 +80,45 @@ pub struct ReapedRecord {
     pub session_id: Option<SessionId>,
 }
 
+impl ReapedRecord {
+    #[must_use]
+    pub fn new(
+        pid: u32,
+        outcome: ReapOutcome,
+        reason: Option<String>,
+        session_id: Option<SessionId>,
+    ) -> Self {
+        Self {
+            pid,
+            outcome,
+            reason,
+            session_id,
+        }
+    }
+}
+
 /// One `context.edit` the log recorded, in the shape a context policy reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ContextEdit {
     pub op: ContextOp,
     pub msg_ids: Vec<MsgId>,
     /// The summary, for [`ContextOp::Summarize`] and for nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+}
+
+impl ContextEdit {
+    #[must_use]
+    pub fn new(op: ContextOp, msg_ids: Vec<MsgId>, text: Option<String>) -> Self {
+        Self { op, msg_ids, text }
+    }
 }
 
 /// Everything the log says, in the shape a frontend or the next request needs.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SessionSnapshot {
     pub session: Option<SessionInfo>,
     /// The transcript a provider would be sent next.
@@ -82,6 +147,38 @@ pub struct SessionSnapshot {
 }
 
 impl SessionSnapshot {
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn new(
+        session: Option<SessionInfo>,
+        messages: Vec<Message>,
+        ids: Vec<Option<MsgId>>,
+        turns: Vec<TurnRecord>,
+        last_message_id: Option<MsgId>,
+        warnings: Vec<String>,
+        model_errors: Vec<String>,
+        retries: Vec<String>,
+        reaped: Vec<ReapedRecord>,
+        edits: Vec<ContextEdit>,
+        approvals: Vec<ApprovalRecord>,
+        questions: Vec<QuestionRecord>,
+    ) -> Self {
+        Self {
+            session,
+            messages,
+            ids,
+            turns,
+            last_message_id,
+            warnings,
+            model_errors,
+            retries,
+            reaped,
+            edits,
+            approvals,
+            questions,
+        }
+    }
+
     /// The text of the last assistant message, if the session has one.
     #[must_use]
     pub fn last_assistant_text(&self) -> Option<String> {

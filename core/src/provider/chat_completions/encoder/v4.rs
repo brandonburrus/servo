@@ -62,7 +62,7 @@ pub(super) fn encode_body(
     }
     let body = serde_json::to_vec(&Value::Object(body))
         .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
-    Ok(WireRequest { body })
+    Ok(WireRequest::new(body))
 }
 
 fn cache_breakpoints(req: &ModelRequest) -> BTreeSet<usize> {
@@ -179,6 +179,11 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 Some(marked) => json!([text_part(content, marked)]),
             },
         }),
+        _ => {
+            return Err(Error::Invalid(
+                "this kind of message is not supported by this encoder".to_owned(),
+            ));
+        }
     })
 }
 

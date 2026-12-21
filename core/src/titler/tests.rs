@@ -1,0 +1,259 @@
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use futures::stream::{self, BoxStream};
+use servo_agent_sdk::{Error, FinishReason, ModelDelta, Provider, Result, Usage, WireRequest};
+
+use super::*;
+use crate::config::ReasoningProfile;
+use crate::session::{ModelChoice, ResolvedProvider};
+
+/// A provider that answers with what it was given, once, and keeps what it
+/// was asked.
+struct Scripted {
+    reply: Mutex<Option<Vec<Result<ModelDelta>>>>,
+    asked: Mutex<Vec<ModelRequest>>,
+    never: bool,
+}
+
+impl Scripted {
+    fn saying(text: &str) -> std::sync::Arc<Self> {
+        Self::with(vec![
+            Ok(ModelDelta::Text {
+                text: text.to_owned(),
+            }),
+            Ok(finish()),
+        ])
+    }
+
+    fn with(deltas: Vec<Result<ModelDelta>>) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            reply: Mutex::new(Some(deltas)),
+            asked: Mutex::new(Vec::new()),
+            never: false,
+        })
+    }
+
+    fn silent() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            reply: Mutex::new(None),
+            asked: Mutex::new(Vec::new()),
+            never: true,
+        })
+    }
+
+    fn asked(&self) -> Vec<ModelRequest> {
+        self.asked.lock().expect("the record").clone()
+    }
+}
+
+fn finish() -> ModelDelta {
+    ModelDelta::Finish {
+        finish_reason: FinishReason::new(FinishReason::STOP),
+        usage: Usage::default(),
+    }
+}
+
+#[async_trait]
+impl Provider for Scripted {
+    fn id(&self) -> &str {
+        "test"
+    }
+
+    fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
+        self.asked.lock().expect("the record").push(request.clone());
+        Ok(WireRequest::new(Vec::new()))
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    async fn send(
+        &self,
+        _wire: WireRequest,
+        _cancel: CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
+        if self.never {
+            return Ok(Box::pin(stream::pending()));
+        }
+        let deltas = self
+            .reply
+            .lock()
+            .expect("the record")
+            .take()
+            .expect("one request");
+        Ok(Box::pin(stream::iter(deltas)))
+    }
+}
+
+/// A host whose summarizer is `provider`, or has none.
+struct Host(Option<std::sync::Arc<dyn Provider>>);
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Host")
+    }
+}
+
+impl std::fmt::Debug for Scripted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Scripted")
+    }
+}
+
+impl Providers for Host {
+    fn resolve(&self, _spec: &str) -> Result<ResolvedProvider> {
+        Err(Error::Invalid("no default here".to_owned()))
+    }
+
+    fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
+        match &self.0 {
+            Some(provider) => Ok((
+                std::sync::Arc::clone(provider),
+                ModelChoice {
+                    provider: "test".to_owned(),
+                    model: "small".to_owned(),
+                    api: "test".to_owned(),
+                },
+                ReasoningProfile::default(),
+            )),
+            None => Err(Error::Invalid("no summarizer".to_owned())),
+        }
+    }
+}
+
+fn host(provider: &std::sync::Arc<Scripted>) -> Host {
+    Host(Some(
+        std::sync::Arc::clone(provider) as std::sync::Arc<dyn Provider>
+    ))
+}
+
+/// The e2e mock tells a title request from a turn by this opening, which it
+/// cannot import: a change here has to change it there, or a scenario's
+/// scripted replies start going to titles.
+#[test]
+fn the_instructions_open_the_way_the_e2e_mock_looks_for() {
+    assert!(SYSTEM_PROMPT.starts_with("You write short titles for conversations"));
+}
+
+#[tokio::test]
+async fn the_summarizer_is_asked_for_a_title_with_no_tools() {
+    let provider = Scripted::saying("Parser rewrite");
+
+    let title = generate(&host(&provider), "please rewrite the parser to be lazy")
+        .await
+        .expect("a title");
+
+    assert_eq!(title, "Parser rewrite");
+    let asked = provider.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].system_prompt, SYSTEM_PROMPT);
+    assert!(asked[0].tools.is_empty());
+    assert!(asked[0].reasoning_effort.is_none());
+    let Message::User { content, .. } = &asked[0].messages[0] else {
+        panic!("the request is a user message");
+    };
+    assert!(
+        format!("{content:?}").contains("please rewrite the parser to be lazy"),
+        "{content:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_first_request_is_cut_before_it_is_sent() {
+    let provider = Scripted::saying("A title");
+    let long = "x".repeat(PROMPT_CHARS * 3);
+
+    generate(&host(&provider), &long).await.expect("a title");
+
+    let asked = provider.asked();
+    let Message::User { content, .. } = &asked[0].messages[0] else {
+        panic!("the request is a user message");
+    };
+    assert!(format!("{content:?}").len() < PROMPT_CHARS * 2, "cut");
+}
+
+#[test]
+fn a_reply_is_tidied_into_a_title() {
+    assert_eq!(tidy("\"Fix the build\"").as_deref(), Some("Fix the build"));
+    assert_eq!(tidy("  Fix the build.  ").as_deref(), Some("Fix the build"));
+    assert_eq!(
+        tidy("\n\nFix the build\nbecause it is red").as_deref(),
+        Some("Fix the build"),
+        "the first line is the title"
+    );
+    assert_eq!(tidy("“Fix the build”。").as_deref(), Some("Fix the build"));
+    assert_eq!(tidy("`Fix the build`").as_deref(), Some("Fix the build"));
+    assert_eq!(tidy(""), None);
+    assert_eq!(
+        tidy("  \n \" \" "),
+        None,
+        "quotes around nothing are nothing"
+    );
+}
+
+#[test]
+fn a_title_longer_than_a_listing_shows_is_cut() {
+    let long = "word ".repeat(40);
+    let title = tidy(&long).expect("a title");
+    assert_eq!(title.chars().count(), crate::title::TITLE_CHARS);
+    assert!(title.ends_with('…'), "{title}");
+}
+
+#[tokio::test]
+async fn a_reply_with_nothing_in_it_is_not_a_title() {
+    let provider = Scripted::saying("   ");
+    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    assert_eq!(error, "the summarizer did not give a title");
+}
+
+#[tokio::test]
+async fn a_stream_that_breaks_is_an_error() {
+    let provider = Scripted::with(vec![
+        Ok(ModelDelta::Text {
+            text: "Half a ti".to_owned(),
+        }),
+        Err(Error::Other("the connection dropped".to_owned())),
+    ]);
+    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    assert!(error.contains("the connection dropped"), "{error}");
+}
+
+#[tokio::test]
+async fn a_host_with_no_summarizer_gives_no_title() {
+    let error = generate(&Host(None), "hello").await.unwrap_err();
+    assert!(error.contains("no summarizer"), "{error}");
+}
+
+#[tokio::test]
+async fn a_summarizer_that_never_answers_is_given_up_on() {
+    let provider = Scripted::silent();
+    let error = generate_within(&host(&provider), "hello", Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert_eq!(error, "the summarizer did not answer in time");
+}
+
+#[tokio::test]
+async fn reasoning_and_tool_calls_are_not_the_title() {
+    let provider = Scripted::with(vec![
+        Ok(ModelDelta::Reasoning {
+            text: "thinking about it".to_owned(),
+        }),
+        Ok(ModelDelta::Text {
+            text: "The title".to_owned(),
+        }),
+        Ok(ModelDelta::ToolCall {
+            index: 0,
+            id: None,
+            name: Some("bash".to_owned()),
+            arguments: None,
+        }),
+        Ok(finish()),
+    ]);
+    assert_eq!(
+        generate(&host(&provider), "hello").await.as_deref(),
+        Ok("The title")
+    );
+}

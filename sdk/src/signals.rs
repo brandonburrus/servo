@@ -11,6 +11,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 /// A termination signal that asks a running surface to stop gracefully.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ShutdownSignal {
     /// Ctrl-C or a direct `SIGINT`.
     Interrupt,

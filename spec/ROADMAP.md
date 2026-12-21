@@ -767,7 +767,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [ ] **S488** — Bound provider connect, first-byte, idle and stream times, fix tool-call indexing and in-band errors, repair dotted config edits, redact child output through the sink, detect shims, restore 16-color fallback, and version JSON output.
     - [ ] **S489** — Fix compaction backoff, context-file parsing and walk budgets, worktree ignored files, budgeting seed timestamps, and plugin process/cwd/path seams.
     - [ ] **S490** — Tag MCP connections by generation, coordinate OAuth refresh, bound failure backoff and timeouts, and cover the 2026-07-28 MCP response shapes.
-    - [ ] **S491** — Make protocol types `#[non_exhaustive]`, preserve unknown events, move `API_VERSION` with compatibility checks, add schema derivation and snapshots, and clean up wire shapes.
+    - [x] **S491** — Make protocol types `#[non_exhaustive]`, preserve unknown events, move `API_VERSION` with compatibility checks, add schema derivation and snapshots, and clean up wire shapes.
     - [ ] **S492** — Introduce per-point typed hooks, host-only APIs, explicit priority phases, split error taxonomy, and remove plugin-specific seams.
     - [ ] **S493** — Split `SessionHandle` and `SessionManager` by role, add the SDK `testing` feature, feature-gate the SDK contract crate, and move the canonical message model to ordered content blocks.
     - [ ] **S494** — Add torn-tail property tests, encoding determinism, criterion benchmarks, fuzz targets, and eval harness CI with a committed baseline.

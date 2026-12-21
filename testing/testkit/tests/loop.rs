@@ -109,8 +109,12 @@ async fn a_turn_runs_the_call_and_asks_the_model_again() {
         .into_iter()
         .find_map(|payload| match payload {
             EventPayload::ToolFinished {
-                exit_code,
-                output_inline,
+                outcome:
+                    servo_agent_sdk::protocol::ExecOutcome {
+                        exit_code,
+                        output_inline,
+                        ..
+                    },
                 ..
             } => Some((exit_code, output_inline)),
             _ => None,
@@ -183,7 +187,7 @@ async fn several_calls_in_one_reply_run_in_order_and_each_gets_one_result() {
         .filter_map(|payload| match payload {
             EventPayload::ToolFinished {
                 call_id,
-                output_inline,
+                outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(format!("{call_id}:{output_inline}")),
             _ => None,
@@ -266,8 +270,11 @@ async fn a_command_killed_by_a_signal_reaches_the_model_as_a_failure() {
         sink.payloads().iter().any(|payload| matches!(
             payload,
             EventPayload::ToolFinished {
-                exit_code: None,
-                signal: Some(15),
+                outcome: servo_agent_sdk::protocol::ExecOutcome {
+                    exit_code: None,
+                    signal: Some(15),
+                    ..
+                },
                 ..
             }
         )),
@@ -847,25 +854,25 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
         .expect("a turn");
     drop(session);
 
-    let (raw_blob, text) = sink
+    let (reply_blob, text) = sink
         .payloads()
         .into_iter()
         .find_map(|payload| match payload {
             EventPayload::ModelResponse {
-                raw_blob,
+                reply_blob,
                 text,
                 interrupted: false,
                 ..
-            } => Some((raw_blob, text)),
+            } => Some((reply_blob, text)),
             _ => None,
         })
         .expect("a recorded response");
     assert_eq!(text, "stored");
 
-    let bytes = open.read_blob(&raw_blob).expect("the blob the log cites");
+    let bytes = open.read_blob(&reply_blob).expect("the blob the log cites");
     assert_eq!(
         format!("sha256:{}", sha256_hex(&bytes)),
-        raw_blob.as_str(),
+        reply_blob.as_str(),
         "the cited ref is the stored bytes"
     );
     assert!(String::from_utf8(bytes).expect("utf-8").contains("stored"));
@@ -899,12 +906,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
         },
         ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::STOP),
-            usage: Usage {
-                input_tokens: 3,
-                output_tokens: 5,
-                cached_tokens: None,
-                cache_write_tokens: None,
-            },
+            usage: Usage::new(3, 5, None, None),
         },
     ];
     let mut session = Session::start(
@@ -923,15 +925,15 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
         .expect("a turn");
     drop(session);
 
-    let raw_blob = sink
+    let reply_blob = sink
         .payloads()
         .into_iter()
         .find_map(|payload| match payload {
-            EventPayload::ModelResponse { raw_blob, .. } => Some(raw_blob),
+            EventPayload::ModelResponse { reply_blob, .. } => Some(reply_blob),
             _ => None,
         })
         .expect("a recorded response");
-    let bytes = open.read_blob(&raw_blob).expect("the blob the log cites");
+    let bytes = open.read_blob(&reply_blob).expect("the blob the log cites");
     let reply: serde_json::Value = serde_json::from_slice(&bytes).expect("parsed reply json");
     assert_eq!(reply["text"], "answer");
     assert_eq!(reply["reasoning"], "think first");

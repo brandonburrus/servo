@@ -106,9 +106,9 @@ impl Provider for ScriptedProvider {
             .lock()
             .expect("the request record is only locked here")
             .push(request.clone());
-        Ok(WireRequest {
-            body: serde_json::to_vec(request).unwrap_or_default(),
-        })
+        Ok(WireRequest::new(
+            serde_json::to_vec(request).unwrap_or_default(),
+        ))
     }
 
     fn encoder_version(&self) -> u32 {

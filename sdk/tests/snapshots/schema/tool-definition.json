@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ToolDefinition",
+  "description": "A tool offered to the model, in the shape the Chat Completions wire uses.",
+  "type": "object",
+  "properties": {
+    "function": {
+      "$ref": "#/$defs/FunctionDefinition"
+    },
+    "type": {
+      "$ref": "#/$defs/ToolKind"
+    }
+  },
+  "required": [
+    "type",
+    "function"
+  ],
+  "$defs": {
+    "FunctionDefinition": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parameters": {
+          "description": "A JSON Schema object."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "parameters"
+      ]
+    },
+    "ToolKind": {
+      "type": "string",
+      "enum": [
+        "function"
+      ]
+    }
+  }
+}

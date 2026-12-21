@@ -13,11 +13,17 @@ license = "MIT"
 keywords = ["servo", "agent", "plugin", "sdk", "ai"]
 categories = ["api-bindings", "development-tools"]
 
+[features]
+# Derives JSON Schema for the protocol wire types. Off by default so plugins do
+# not pay for schemars; the contract snapshot test enables it.
+schema = ["dep:schemars"]
+
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+schemars = { workspace = true, optional = true }
 regex.workspace = true
 tokio = { workspace = true, features = ["io-util", "time", "sync", "signal", "rt"] }
 tokio-util = { workspace = true, features = ["rt"] }

@@ -172,7 +172,10 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     assert!(matches!(
         written[0].payload,
         EventPayload::ToolFinished {
-            interrupted: true,
+            outcome: servo_agent_sdk::protocol::ExecOutcome {
+                interrupted: true,
+                ..
+            },
             ..
         }
     ));

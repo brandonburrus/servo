@@ -32,3 +32,13 @@ tasks:
     desc: Run the fixed task subset against a servo binary
     cmds:
       - uv run --locked python -m servo_bench run --tasks tasks.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
+
+  smoke:
+    desc: Run the three-task smoke subset against a servo binary
+    cmds:
+      - uv run --locked python -m servo_bench run --tasks tasks-smoke.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
+
+  compare:
+    desc: Compare a candidate report against a baseline (BASE=... CANDIDATE=...)
+    cmds:
+      - uv run --locked python -m servo_bench compare --base {{.BASE}} --candidate {{.CANDIDATE}}

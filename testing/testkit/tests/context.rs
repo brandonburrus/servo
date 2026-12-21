@@ -198,12 +198,7 @@ fn rig(plan: Plan) -> Rig {
 fn used(mut deltas: Vec<ModelDelta>) -> Vec<ModelDelta> {
     for delta in &mut deltas {
         if let ModelDelta::Finish { usage, .. } = delta {
-            *usage = Usage {
-                input_tokens: 1234,
-                output_tokens: 5,
-                cached_tokens: None,
-                cache_write_tokens: None,
-            };
+            *usage = Usage::new(1234, 5, None, None);
         }
     }
     deltas

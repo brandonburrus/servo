@@ -11,6 +11,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from servo_bench.compare import (
+    DEFAULT_MAX_COST_INCREASE,
+    DEFAULT_MAX_WALL_INCREASE,
+    CompareError,
+    compare_reports,
+    load_report,
+)
 from servo_bench.pricing import UnknownModelError, resolve_model
 from servo_bench.report import build_report, write_report
 
@@ -184,7 +191,50 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="path for the JSON report",
     )
+    compare_parser = subparsers.add_parser(
+        "compare",
+        help="compare a candidate report against a baseline",
+    )
+    compare_parser.add_argument(
+        "--base",
+        required=True,
+        type=Path,
+        help="baseline report JSON",
+    )
+    compare_parser.add_argument(
+        "--candidate",
+        required=True,
+        type=Path,
+        help="candidate report JSON",
+    )
+    compare_parser.add_argument(
+        "--max-cost-increase",
+        type=float,
+        default=DEFAULT_MAX_COST_INCREASE,
+        help="allowed per-task cost growth as a fraction (default: %(default)s)",
+    )
+    compare_parser.add_argument(
+        "--max-wall-increase",
+        type=float,
+        default=DEFAULT_MAX_WALL_INCREASE,
+        help="allowed per-task wall-time growth as a fraction (default: %(default)s)",
+    )
     return parser
+
+
+def _print_comparison(comparison: Any) -> None:
+    print(f"tasks compared: {len(comparison.tasks)}")
+    if comparison.pass_rate_delta is not None:
+        print(f"pass rate delta: {comparison.pass_rate_delta:+.1%}")
+    print(f"cost delta: ${comparison.cost_delta_usd:+.6f}")
+    print(f"wall time delta: {comparison.wall_time_delta_seconds:+.3f}s")
+    if comparison.regressed:
+        print(f"regressions: {len(comparison.regressions)}")
+        for regression in comparison.regressions:
+            subject = regression.task or "total"
+            print(f"  {subject}: {regression.kind} ({regression.detail})")
+    else:
+        print("regressions: none")
 
 
 def _print_error(message: str) -> None:
@@ -212,6 +262,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if isinstance(exc.code, int):
             return exc.code
         return 2
+
+    if args.command == "compare":
+        if args.max_cost_increase < 0 or args.max_wall_increase < 0:
+            _print_error("thresholds must not be negative")
+            return 2
+        try:
+            baseline = load_report(args.base)
+            candidate = load_report(args.candidate)
+            comparison = compare_reports(
+                baseline,
+                candidate,
+                max_cost_increase=args.max_cost_increase,
+                max_wall_increase=args.max_wall_increase,
+            )
+        except CompareError as exc:
+            _print_error(str(exc))
+            return 2
+        _print_comparison(comparison)
+        return 1 if comparison.regressed else 0
 
     try:
         tasks_path = args.tasks.expanduser().resolve()
