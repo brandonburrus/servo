@@ -99,10 +99,8 @@ pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
 
 /// Read the log at `path`.
 ///
-/// This reads the whole file and parses every line before the caller gets a
-/// record, synchronously and without yielding, so a caller on an async runtime
-/// holds its thread for the duration (see `hooks::seed` for what that costs and
-/// how to lift it).
+/// This reads and parses the whole file synchronously; callers on an async
+/// runtime run it through `spawn_blocking` (see `hooks::seed`).
 ///
 /// The log is opened without following a link, as the store opens it: a link in
 /// its place would otherwise count another session's records as this one's.
@@ -142,9 +140,25 @@ pub(crate) fn read(path: &Path) -> Result<Ledger, LedgerError> {
 /// that does not parse is corruption wherever it sits, the last line included, since
 /// no crash writes a newline after half a record.
 fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
+    /// The envelope every line has, parsed before deciding whether its type is
+    /// one this reader uses. Everything else is ignored without allocating it,
+    /// so a tool result's payload is not retained just to be dropped.
+    #[derive(serde::Deserialize)]
+    struct Header {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        ts: Option<Value>,
+    }
+
     let mut ledger = Ledger::default();
     // Where each attempt's reply will find its round: a retry has an id of its own.
     let mut rounds: HashMap<ReqId, usize> = HashMap::new();
+    // Requests whose own record had no timestamp. A report needs a day, so
+    // their day comes from the nearest event that has one; a cap does not need
+    // the day and must not fail for its absence.
+    let mut missing_ts: Vec<bool> = Vec::new();
+    let mut undated: Vec<usize> = Vec::new();
+    let mut last_day: Option<String> = None;
     // A fork starts with a copy of its source's records, `seq` kept, and says where
     // the copy ends. Nothing at or before that point was sent by this session.
     let mut copied_through = 0;
@@ -157,7 +171,25 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
             line: index + 1,
             reason,
         };
-        if let Ok(Some(schema)) = servo_agent_sdk::log_schema(line) {
+        let header: Header =
+            serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
+        let header_day = header.ts.as_ref().and_then(Value::as_str).and_then(day_of);
+        let used = matches!(
+            header.kind.as_deref(),
+            Some("session.created" | "model.request" | "model.response")
+        );
+        if !used {
+            if let Some(day) = header_day {
+                last_day = Some(day.clone());
+                for index in undated.drain(..) {
+                    ledger.requests[index].day = day.clone();
+                }
+            }
+            continue;
+        }
+        if header.kind.as_deref() == Some("session.created")
+            && let Ok(Some(schema)) = servo_agent_sdk::log_schema(line)
+        {
             if schema.version > EVENT_SCHEMA_VERSION {
                 return Err(LedgerError::NewerLog {
                     schema_version: schema.version,
@@ -171,18 +203,7 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
                 )));
             }
         }
-        let value: Value = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
-        // The schema gate above already refused a newer log whole. A record of
-        // a type this reader does not use is skipped after that parse into a
-        // `Value`, so additive event types do not stop a ledger read.
-        let used = matches!(
-            value.get("type").and_then(Value::as_str),
-            Some("session.created" | "model.request" | "model.response")
-        );
-        if !used {
-            continue;
-        }
-        let event: Event = serde_json::from_value(value).map_err(|error| bad(error.to_string()))?;
+        let event: Event = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
         if let Some(seq) = event.seq
             && seq <= copied_through
         {
@@ -212,12 +233,21 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
                     rounds.insert(req_id, ledger.requests.len() - 1);
                     continue;
                 }
-                let day = event
-                    .ts
-                    .as_deref()
-                    .and_then(day_of)
-                    .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?;
-                rounds.insert(req_id.clone(), ledger.requests.len());
+                let day = match event.ts.as_deref() {
+                    Some(ts) => day_of(ts)
+                        .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?,
+                    None => last_day.clone().unwrap_or_default(),
+                };
+                let round = ledger.requests.len();
+                if event.ts.is_none() {
+                    missing_ts.push(true);
+                    if day.is_empty() {
+                        undated.push(round);
+                    }
+                } else {
+                    missing_ts.push(false);
+                }
+                rounds.insert(req_id.clone(), round);
                 ledger.requests.push(RequestRecord {
                     turn_id,
                     req_id,
@@ -228,11 +258,26 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
                 });
             }
             EventPayload::ModelResponse { req_id, usage, .. } => {
-                if let Some(round) = rounds.get(&req_id) {
-                    ledger.requests[*round].usage = Some(usage);
+                if let Some(round) = rounds.get(&req_id).copied() {
+                    ledger.requests[round].usage = Some(usage);
+                    if missing_ts.get(round).copied().unwrap_or(false)
+                        && let Some(day) = header_day.clone()
+                    {
+                        // The reply is the nearest event to a request whose own
+                        // record lacks a timestamp, so its day is the best
+                        // estimate for a report.
+                        ledger.requests[round].day = day;
+                        undated.retain(|index| *index != round);
+                    }
                 }
             }
             _ => {}
+        }
+        if let Some(day) = header_day {
+            last_day = Some(day.clone());
+            for index in undated.drain(..) {
+                ledger.requests[index].day = day.clone();
+            }
         }
     }
     Ok(ledger)
@@ -626,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn a_request_without_a_usable_timestamp_is_an_error() {
+    fn an_explicit_timestamp_without_a_utc_day_is_an_error() {
         for ts in [json!("yesterday"), json!(""), json!("2026-12-1"), json!(5)] {
             let mut record = request_record("turn_1", "req_1", 1, "openai", "gpt-5");
             record["ts"] = ts.clone();
@@ -636,6 +681,37 @@ mod tests {
                 "{ts}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_request_without_a_timestamp_uses_the_event_around_it_for_its_report_day() {
+        let mut log = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1)
+            .reply("req_1", 5, 5);
+        log.0[1]["ts"] = json!("2026-12-17T23:59:59.000Z");
+        log.0[2].as_object_mut().unwrap().remove("ts");
+        log.0[3]["ts"] = json!("2026-12-18T00:00:01.000Z");
+        assert_eq!(log.parsed().unwrap().requests[0].day, "2026-12-18");
+
+        let mut log = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1);
+        log.0[1]["ts"] = json!("2026-12-17T23:59:59.000Z");
+        log.0[2].as_object_mut().unwrap().remove("ts");
+        assert_eq!(log.parsed().unwrap().requests[0].day, "2026-12-17");
+    }
+
+    #[test]
+    fn a_request_with_no_timestamp_anywhere_still_reads_for_the_cap() {
+        let mut log = Log::default();
+        log.0
+            .push(request_record("turn_1", "req_1", 1, "openai", "gpt-5"));
+        let ledger = log.parsed().unwrap();
+        assert_eq!(ledger.requests.len(), 1);
+        assert_eq!(ledger.requests[0].day, "");
     }
 
     /// The store's rule: a record is committed once its newline is written, and

@@ -97,8 +97,10 @@ impl Default for Budget {
 ///
 /// A log that cannot be read is an `Err` with the words to stop the turn with: a
 /// spend cap that lapses because its input was unreadable is worse than a turn that
-/// stops. Nothing is marked seeded then, so the next call reads it again.
-fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
+/// stops. Nothing is marked seeded then, so the next call reads it again. The read
+/// and parse run on the blocking pool, so a long log does not hold the runtime
+/// thread and stall the surface.
+async fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
     if ctx.with_state(|budget: &mut Budget| budget.seeded == Some(config.generation)) {
         return Ok(());
     }
@@ -107,20 +109,21 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
         None => Totals::default(),
         Some(home) => {
             let path = ledger::log_path(home, ctx.session_id().as_str());
-            // A blocking read in a hook, once per session. It never awaits, so the
-            // hook timeout cannot interrupt it (the timeout is only checked when a
-            // hook yields), and on the CLI's current-thread runtime it stops every
-            // other task, the TUI's input and drawing included, until it returns:
-            // about half a second for a 150 MB log of 200,000 records in a release
-            // build, growing with the log. Ceiling: a session with a log far past
-            // that stalls its first turn. Upgrade path: skip lines by their `type`
-            // before parsing them (`ledger::parse` parses every line, and most of a
-            // log is tool output the totals never read), or read it with
-            // `spawn_blocking`.
-            match ledger::read(&path) {
-                Ok(ledger) => Totals::from_ledger(&ledger, &config.prices),
+            let read_path = path.clone();
+            let prices = config.prices.clone();
+            let read = tokio::task::spawn_blocking(move || match ledger::read(&read_path) {
+                Ok(ledger) => Ok(Totals::from_ledger(&ledger, &prices)),
                 // No file is a session that has not written anything yet.
-                Err(error) if error.is_missing() => Totals::default(),
+                Err(error) if error.is_missing() => Ok(Totals::default()),
+                Err(error) => Err(format!(
+                    "{UNCHECKABLE_PREFIX} could not read {}: {error}",
+                    read_path.display()
+                )),
+            })
+            .await;
+            match read {
+                Ok(Ok(totals)) => totals,
+                Ok(Err(reason)) => return Err(reason),
                 Err(error) => {
                     return Err(format!(
                         "{UNCHECKABLE_PREFIX} could not read {}: {error}",
@@ -183,7 +186,7 @@ impl Hook for CheckTurn {
         let HookEvent::TurnStart { turn, .. } = event else {
             return Ok(HookOutcome::Continue);
         };
-        if let Err(reason) = seed(&self.0, ctx) {
+        if let Err(reason) = seed(&self.0, ctx).await {
             return stop(reason);
         }
         let totals = ctx.with_state(|budget: &mut Budget| {
@@ -224,7 +227,7 @@ impl Hook for GateRequest {
             return Ok(HookOutcome::Continue);
         };
         let config = &self.0;
-        if let Err(reason) = seed(config, ctx) {
+        if let Err(reason) = seed(config, ctx).await {
             return stop(reason);
         }
         let (totals, opens_turn) = ctx.with_state(|budget: &mut Budget| {
@@ -1268,6 +1271,27 @@ mod tests {
         assert_eq!(
             rig.ask_small().await,
             stopped("budget reached: 4 of 4 requests")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resumed_log_whose_requests_have_no_timestamp_still_enforces_its_caps() {
+        let mut log = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1)
+            .reply("req_1", 100, 0);
+        log.0[2].as_object_mut().unwrap().remove("ts");
+        let rig = Setup {
+            limits: requests(1),
+            log: Some(log.text()),
+            ..Setup::default()
+        }
+        .build();
+
+        assert_eq!(
+            rig.start_turn("turn_2").await,
+            stopped("budget reached: 1 of 1 requests")
         );
     }
 

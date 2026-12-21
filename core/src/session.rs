@@ -10413,7 +10413,7 @@ mod tests {
         else {
             panic!("one model error: {errors:?}");
         };
-        assert_eq!(error_kind.as_str(), "http_status");
+        assert_eq!(error_kind.as_str(), "http_permanent");
         assert_eq!(*status, Some(400));
         assert_eq!(message, "HTTP 400: rejected [redacted]");
     }
