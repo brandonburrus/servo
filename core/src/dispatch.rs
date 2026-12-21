@@ -185,6 +185,9 @@ pub struct Dispatcher {
     spawn: Option<tokio::runtime::Handle>,
     /// The invocations a shutdown still has to stop.
     running: Arc<Running>,
+    /// The connection tasks this dispatcher started, so closing it leaves no
+    /// shim waiting on a socket that is going away.
+    connections: Arc<Connections>,
     /// The session's redaction boundary, shared with its serving state.
     redaction: Arc<Mutex<Option<crate::plugins::RedactionBoundary>>>,
 }
@@ -480,6 +483,7 @@ impl Dispatcher {
         };
 
         let running = Running::new();
+        let connections = Connections::new();
         let redaction = Arc::new(Mutex::new(None));
         let gate = Arc::new(Mutex::new(()));
         let reloading = Arc::new(AtomicBool::new(false));
@@ -498,6 +502,7 @@ impl Dispatcher {
             emitter,
             session,
             running: Arc::clone(&running),
+            connections: Arc::clone(&connections),
             redaction: Arc::clone(&redaction),
         });
         let (listener_task, pending) = if defer {
@@ -527,12 +532,13 @@ impl Dispatcher {
             pending: Mutex::new(pending),
             spawn,
             running,
+            connections,
             redaction,
         })
     }
 
     /// Stop accepting, stop the invocations still running, and wait for each of
-    /// them to record its completion.
+    /// them to record its completion, then close every remaining connection.
     ///
     /// A shim outlives the `bash` call that started it: the process can still be
     /// connected, with its command still running, after the turn that opened it
@@ -546,8 +552,10 @@ impl Dispatcher {
     /// between a log whose last invocation closed itself and one that was cut
     /// short, and the session's close has to say which it was.
     pub async fn shutdown(&self) -> servo_agent_sdk::Result<()> {
-        // A connection that is already open is answered `busy` rather than left
-        // waiting on a session that is going away.
+        // Refuse admission while a connection that is already parsing its request
+        // can still reach an invocation. The connections themselves are closed
+        // once the running invocations have recorded their completions, so a
+        // shim is not left waiting on a session that is going away.
         self.closed.store(true, Ordering::SeqCst);
         let listener = self
             .listener
@@ -567,6 +575,11 @@ impl Dispatcher {
         // it would have written is lost either way, and a close that never
         // returns is worse than one that reports a short log.
         let waited = tokio::time::timeout(SHUTDOWN_GRACE, self.running.quiet()).await;
+        // Invocations stop before the connections go, because the connection is
+        // what records the cancelled command's completion. What is left waiting
+        // on a request line or a reply has nothing to finish and is stopped now,
+        // so closing the dispatcher does not leave tasks behind its listener.
+        self.connections.stop();
         let unrecorded = self.running.unrecorded();
         let _ = std::fs::remove_file(&self.socket);
         if waited.is_err() {
@@ -769,8 +782,8 @@ fn path_with(bin: &Path, inherited: Option<&OsStr>) -> String {
 
 impl Drop for Dispatcher {
     fn drop(&mut self) {
-        // A connection that is already open is answered `busy` rather than left
-        // waiting on a session that is going away.
+        // Refuse admission and stop every task still serving a connection, so no
+        // shim task outlives the dispatcher that spawned it.
         self.closed.store(true, Ordering::SeqCst);
         let listener = self
             .listener
@@ -785,6 +798,7 @@ impl Drop for Dispatcher {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        self.connections.stop();
         let _ = std::fs::remove_file(&self.socket);
         // A dispatcher owns the shims it installed; once it is gone a shell must
         // not keep a name that answers with nothing. A failed fresh reload drops
@@ -947,6 +961,86 @@ impl Running {
     }
 }
 
+/// The connection tasks a dispatcher is serving.
+///
+/// The listener owns the accept loop, but each connection is its own task, so a
+/// shutdown has to name those too: a shim that connected and has not sent its
+/// request line is not waiting on anything the shutdown would otherwise reach.
+#[derive(Default)]
+struct Connections {
+    next: AtomicU64,
+    state: Mutex<ConnectionState>,
+}
+
+#[derive(Default)]
+struct ConnectionState {
+    closing: bool,
+    tasks: BTreeMap<u64, Option<tokio::task::AbortHandle>>,
+}
+
+/// A connection's place in [`Connections`], removed when its task ends.
+struct ConnectionSlot {
+    connections: Arc<Connections>,
+    id: u64,
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.connections
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tasks
+            .remove(&self.id);
+    }
+}
+
+impl Connections {
+    fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Claim a place for a connection, or refuse it because a shutdown is on.
+    fn enter(self: &Arc<Self>) -> Option<ConnectionSlot> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closing {
+            return None;
+        }
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        state.tasks.insert(id, None);
+        drop(state);
+        Some(ConnectionSlot {
+            connections: Arc::clone(self),
+            id,
+        })
+    }
+
+    /// Name the task serving a connection, and stop it if a shutdown began
+    /// between claiming the place and spawning the task.
+    fn hand(&self, id: u64, task: tokio::task::AbortHandle) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = state.tasks.get_mut(&id) {
+            *slot = Some(task.clone());
+        }
+        let closing = state.closing;
+        drop(state);
+        if closing {
+            task.abort();
+        }
+    }
+
+    /// Refuse new connections and stop the remaining connection tasks.
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closing = true;
+        let stops: Vec<_> = state.tasks.values().flatten().cloned().collect();
+        drop(state);
+        for stop in stops {
+            stop.abort();
+        }
+    }
+}
+
 /// One command's presence in [`Running`], for as long as it has not finished
 /// recording itself.
 struct Tracked {
@@ -980,6 +1074,8 @@ struct Server {
     session: Option<Arc<dyn SessionHandle>>,
     /// What a shutdown waits for before the writer goes.
     running: Arc<Running>,
+    /// The connection tasks, so a shutdown stops the ones no invocation needs.
+    connections: Arc<Connections>,
     redaction: Arc<Mutex<Option<crate::plugins::RedactionBoundary>>>,
 }
 
@@ -1175,13 +1271,20 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
             drop(stream);
             continue;
         };
-        let server = server.clone();
-        tokio::spawn(async move {
+        let Some(slot) = server.connections.enter() else {
+            drop(stream);
+            continue;
+        };
+        let id = slot.id;
+        let serving = Arc::clone(&server);
+        let connection = tokio::spawn(async move {
+            let _slot = slot;
             let _permit = permit;
             // A connection's failure is the shim's: it is already gone, or it went
             // away. Nothing about it may stop the session.
-            let _ = serve(stream, server).await;
+            let _ = serve(stream, serving).await;
         });
+        server.connections.hand(id, connection.abort_handle());
     }
 }
 
@@ -1205,7 +1308,11 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
     let (read, write) = stream.into_split();
     let (frames, queued) = mpsc::unbounded_channel();
     let output = Arc::new(Output::new());
-    let writer = tokio::spawn(write_frames(queued, write, Arc::clone(&output)));
+    let writer = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(write_frames(
+        queued,
+        write,
+        Arc::clone(&output),
+    )));
 
     let mut reader = BufReader::new(read.take(REQUEST_LIMIT as u64));
     let mut line = String::new();
@@ -3153,6 +3260,43 @@ pub(crate) mod tests {
         drop(write);
     }
 
+    /// A shutdown stops a connection still waiting for its request line too:
+    /// closing the session must not leave a shim task behind for the timeout.
+    #[tokio::test]
+    async fn a_shutdown_aborts_a_connection_waiting_on_a_request_line() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let stream = UnixStream::connect(dispatcher.socket()).await.unwrap();
+        let (mut read, _write) = stream.into_split();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let tracked = dispatcher
+                    .connections
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .tasks
+                    .len();
+                if tracked > 0 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the dispatcher accepts the connection");
+
+        tokio::time::timeout(Duration::from_secs(2), dispatcher.shutdown())
+            .await
+            .expect("the shutdown does not wait out the first-line timeout")
+            .expect("the dispatcher shuts down");
+        let mut text = String::new();
+        tokio::time::timeout(Duration::from_secs(1), read.read_to_string(&mut text))
+            .await
+            .expect("the connection is closed with the dispatcher")
+            .expect("read");
+        assert!(text.is_empty(), "{text}");
+    }
+
     /// A client that opens more connections than the dispatcher serves has the
     /// next one closed instead of taking more room from the session.
     #[tokio::test]
@@ -4045,11 +4189,10 @@ pub(crate) mod tests {
         );
     }
 
-    /// A connection opened before the close is still served, so a call that
-    /// arrives once the session has stopped waiting for one is answered `busy`
-    /// instead of left hanging.
+    /// A connection opened before the close is aborted with the dispatcher, not
+    /// left waiting for a request that a closing session will refuse.
     #[tokio::test]
-    async fn a_call_that_arrives_while_the_session_is_closing_is_refused() {
+    async fn a_connection_open_when_the_session_closes_is_aborted() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
         let stream = UnixStream::connect(dispatcher.socket())
             .await
@@ -4064,13 +4207,13 @@ pub(crate) mod tests {
             .await
             .expect("nothing was running to wait for")
             .expect("every command it stopped recorded its completion");
-        write.write_all(b"\n").await.expect("write");
+        let _ = write.write_all(b"\n").await;
         let mut text = String::new();
-        read.read_to_string(&mut text).await.expect("read");
-        assert!(
-            refusal(&text).contains("the session is closing"),
-            "a session on its way out says so: {text:?}"
-        );
+        tokio::time::timeout(Duration::from_secs(1), read.read_to_string(&mut text))
+            .await
+            .expect("the connection is closed with the dispatcher")
+            .expect("read");
+        assert!(text.is_empty(), "{text:?}");
     }
 
     /// A command the caller did not tell where to run starts in the session's own
