@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use std::panic::AssertUnwindSafe;
+
 use async_trait::async_trait;
+use futures::FutureExt;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
     ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
@@ -208,8 +211,16 @@ impl Children {
                 continue;
             }
             for running in drivers {
-                if let Some(error) = running.driver.await.unwrap_or_default() {
-                    failure.get_or_insert(error);
+                match running.driver.await {
+                    Ok(Some(error)) => {
+                        failure.get_or_insert(error);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        failure.get_or_insert(Error::Other(format!(
+                            "a child session driver ended unexpectedly: {error}"
+                        )));
+                    }
                 }
             }
         }
@@ -1208,11 +1219,95 @@ async fn drive(
     children: Children,
     interrupt: CancellationToken,
 ) -> Option<Error> {
-    let mut last;
+    let mut started = Some(started);
+    let mut last = TurnReason::Completed;
+    // Same unwind boundary as a top-level session: a provider or hook panic leaves
+    // an open turn behind, which is closed before the child ends on an error rather
+    // than leaving its log and handles to guess what happened.
+    let panicked = {
+        let mut turns = ChildTurns {
+            session: &mut session,
+            started: &mut started,
+            asks: &mut asks,
+            children: &children,
+            interrupt: &interrupt,
+            last: &mut last,
+        };
+        let serving = serve_child(&mut turns, &opening);
+        futures::pin_mut!(serving);
+        AssertUnwindSafe(serving).catch_unwind().await.is_err()
+    };
+    let reason = if panicked {
+        if let Some(started) = started.take() {
+            let _ = started.send(Err(Error::Other(format!(
+                "session {} panicked during its turn",
+                session.id()
+            ))));
+        }
+        if std::panic::catch_unwind(AssertUnwindSafe(|| session.abandon_turn())).is_err() {
+            session.emitter().release();
+        }
+        EndReason::Error
+    } else {
+        end_reason(last)
+    };
+    // A child whose last turn failed ended on an error, and its `session.end` hooks
+    // are the one place that can see it: the plugin that asked already got the error.
+    // Ending the session stops the commands it hosts and lets go of its writer, so
+    // a handle the plugin still holds does not keep the log locked.
+    let stopped = match AssertUnwindSafe(session.end(reason)).catch_unwind().await {
+        Ok(stopped) => stopped,
+        Err(_) => {
+            // `end` marks the session ended before its hooks, so an unwind there
+            // still leaves the log writer to be let go of.
+            session.emitter().release();
+            Err(Error::Other(format!(
+                "session {} panicked while ending",
+                session.id()
+            )))
+        }
+    };
+    let failure = match session.log_failure() {
+        // A hook at that end that could not be written leaves the child's log short,
+        // and only the frontend can report it: the answer to the plugin is already sent.
+        Some(error) => Some(crate::actor::unlogged(error)),
+        None => stopped.err(),
+    };
+    failure.or_else(|| {
+        panicked.then(|| {
+            Error::Other(format!(
+                "session {} panicked during a turn and ended on an error",
+                session.id()
+            ))
+        })
+    })
+}
+
+/// What a child's turns borrow from its driver, so an unwind leaves the session
+/// and teardown state where the driver can finish them.
+struct ChildTurns<'a> {
+    session: &'a mut Session,
+    started: &'a mut Option<oneshot::Sender<Result<(String, ReplyEnd)>>>,
+    asks: &'a mut mpsc::UnboundedReceiver<Ask>,
+    children: &'a Children,
+    interrupt: &'a CancellationToken,
+    last: &'a mut TurnReason,
+}
+
+/// The turns a child serves, through the driver's borrowed state.
+async fn serve_child(turns: &mut ChildTurns<'_>, opening: &str) {
+    let ChildTurns {
+        session,
+        started,
+        asks,
+        children,
+        interrupt,
+        last,
+    } = turns;
     {
         let cancel = interrupt.child_token();
-        let (outcome, reason) = turn(&mut session, &opening, &cancel).await;
-        last = reason;
+        let (outcome, reason) = turn(session, opening, &cancel).await;
+        **last = reason;
         // How the reply ended travels with it: a reply the output limit cut off, or
         // an interrupt stopped, is text the caller must not take for the answer.
         let end = match reason {
@@ -1222,7 +1317,9 @@ async fn drive(
                 ReplyEnd::Interrupted
             }
         };
-        let _ = started.send(outcome.map(|text| (text, end)));
+        if let Some(started) = started.take() {
+            let _ = started.send(outcome.map(|text| (text, end)));
+        }
     }
     let mut stopping = children.stopping.subscribe();
     loop {
@@ -1246,7 +1343,7 @@ async fn drive(
             continue;
         }
         let cancel = interrupt.child_token();
-        let running = turn(&mut session, &task, &cancel);
+        let running = turn(session, &task, &cancel);
         tokio::pin!(running);
         // Biased, with the turn first: the driver can be woken with the turn done
         // and its asker gone in the same poll. A random order would sometimes try
@@ -1266,19 +1363,8 @@ async fn drive(
                 running.await
             }
         };
-        last = reason;
+        **last = reason;
         let _ = reply.send(outcome);
-    }
-    // A child whose last turn failed ended on an error, and its `session.end` hooks
-    // are the one place that can see it: the plugin that asked already got the error.
-    // Ending the session stops the commands it hosts and lets go of its writer, so
-    // a handle the plugin still holds does not keep the log locked.
-    let stopped = session.end(end_reason(last)).await;
-    // A hook at that end that could not be written leaves the child's log short,
-    // and only the frontend can report it: the answer to the plugin is already sent.
-    match session.log_failure() {
-        Some(error) => Some(crate::actor::unlogged(error)),
-        None => stopped.err(),
     }
 }
 
@@ -1538,6 +1624,9 @@ mod tests {
             // `cut:` stops at the output limit, and `partial:` says half a sentence
             // and then waits to be interrupted. `gate:` is answered normally, but
             // only once a test opens `GATE`.
+            if asked.starts_with("panic:") {
+                panic!("the provider fell over");
+            }
             if asked.starts_with("cut:") {
                 return Ok(futures::stream::iter(vec![
                     Ok(ModelDelta::Text {
@@ -2720,6 +2809,74 @@ mod tests {
             ],
             "the model had finished the held turn, so it is not logged as interrupted"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A panic in a child's opening turn is caught by the child's driver, not left
+    /// to unwind the task: the turn is closed on an error, the child ends with its
+    /// `session.end` hooks, and the caller gets the failure instead of silence.
+    #[tokio::test]
+    async fn a_provider_panic_in_a_childs_opening_turn_ends_the_child_on_an_error() {
+        let dir = tempdir("child-opening-panic");
+        let (handle, record, ends) = logging_handle(&dir);
+        let error = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("panic: opening"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("panicked"), "{error}");
+        assert_eq!(*ends.lock().unwrap(), [EndReason::Error]);
+        let finished: Vec<_> = record
+            .payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::TurnFinished { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(finished.last(), Some(&TurnReason::Error));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A panic in a later ask is caught the same way: the child ends on an error
+    /// instead of lingering with an open turn, and shutdown reports the failure
+    /// rather than swallowing the driver's result.
+    #[tokio::test]
+    async fn a_provider_panic_in_an_ask_ends_the_child_and_shutdown_reports_it() {
+        let dir = tempdir("child-ask-panic");
+        let (handle, record, ends) = logging_handle(&dir);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        let error = spawned.session.ask("panic: second").await.unwrap_err();
+        assert!(
+            error.to_string().contains("panicked") || error.to_string().contains("gone"),
+            "{error}"
+        );
+        assert_eq!(*ends.lock().unwrap(), [EndReason::Error]);
+        let finished: Vec<_> = record
+            .payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::TurnFinished { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(finished.last(), Some(&TurnReason::Error));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn shutting_down_after_a_child_panic_reports_the_failure() {
+        let dir = tempdir("child-panic-shutdown");
+        let (handle, _host, children) = handle_with(&dir, 0, Children::new());
+        let error = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("panic: opening"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("panicked"), "{error}");
+        let failure = children.shutdown().await.expect("the panic is reported");
+        assert!(failure.to_string().contains("panicked"), "{failure}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
