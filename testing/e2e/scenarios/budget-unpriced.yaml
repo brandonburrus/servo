@@ -1,28 +1,14 @@
-# A cost limit on a model with no known price. The mock model has no `pricing` in
-# the config, and the harness gives each process an empty home with no models.dev
-# cache, so the plugin cannot say what a request cost: it says so, as a `warning`
-# event naming the model and the key that would fix it, and it counts no spend.
-# Replies that report two million tokens each leave the one-cent cap untouched,
-# where a priced model would have been stopped at once. The other limit still
-# holds: `requests` stops the third request, and the run exits 4.
+# A cost limit on a model with no known price fails closed. The mock model has
+# no `pricing` in the config, and the harness gives each process an empty home
+# with no models.dev cache, so the plugin cannot say what a request cost or
+# could cost: it refuses the turn before a request goes out, names the model
+# and the setting that prices it, and exits 4 without a warning. The reply is
+# never read.
+#
+# Without a cost limit the same unpriced model still runs under the other
+# limits: the request cap holds, the reply is read, and the turn finishes.
 reply:
-  - usage: { prompt_tokens: 2000000, completion_tokens: 1000000 }
-    tool_calls:
-      - name: bash
-        arguments:
-          command: "echo first"
-          description: "First look"
-  - assert:
-      last_tool_result: "first"
-    usage: { prompt_tokens: 2000000, completion_tokens: 1000000 }
-    tool_calls:
-      - name: bash
-        arguments:
-          command: "echo second"
-          description: "Second look"
-  # A third reply would let the loop go on; the request limit must refuse the
-  # request before it is sent, so this one is never read.
-  - text: "never asked"
+  - text: "an unpriced model still runs without a cost limit"
 actions:
   - run:
       - "-c"
@@ -31,21 +17,31 @@ actions:
       - "budgeting.limits.requests=2"
       - "run"
       - "--json"
-      - "keep looking around"
+      - "spend carefully"
+  - run:
+      - "-c"
+      - "budgeting.limits.requests=2"
+      - "run"
+      - "--json"
+      - "run unpriced"
 expect:
-  requests: 2
+  requests: 1
   processes:
     - exit: 4
       stdout_contains:
-        - '"type":"warning","code":"budgeting","message":"budgeting.limits.cost is set but mock/scenario has no known price, so its spend is not counted; set providers.mock.models.scenario.pricing"'
-        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}'
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget cannot be checked: mock/scenario has no known price for budgeting.limits.cost"}'
       stderr_contains:
-        - "Error: budget reached: 2 of 2 requests"
-      stderr_absent:
-        - "budget reached: $"
+        - "Error: budget cannot be checked: mock/scenario has no known price for budgeting.limits.cost"
+        - "Hint: set a price for the model under providers.<id>.models.<model>.pricing or remove budgeting.limits.cost, then resume the session with servo run -r"
+      stdout_absent:
+        - '"type":"warning"'
+        - "spend carefully"
+    - exit: 0
+      stdout_contains:
+        - "an unpriced model still runs without a cost limit"
   events:
     - type: session.created
-    - type: turn.started
-    - type: warning
     - type: turn.finished
       reason: stopped
+    - type: turn.finished
+      reason: completed

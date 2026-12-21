@@ -2160,6 +2160,7 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        narrow_project_bash(&mut layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),
@@ -2187,6 +2188,45 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
         sources: merged_from,
         skipped,
     })
+}
+
+/// A project file may only lower the bash limits it shares with the user's
+/// configuration and the defaults: a repository cannot give its agent more time or
+/// a wider output window than the person allowed. `bash.env_strip` is refused
+/// outright as user-only, and command-line overrides are applied after this check.
+fn narrow_project_bash(layer: &mut Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
+    let Some(bash) = layer.get("bash").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let defaults = BashConfig::default();
+    let base_bash = base.get("bash");
+    let limits = [
+        ("default_timeout_s", defaults.default_timeout_s),
+        ("max_timeout_s", defaults.max_timeout_s),
+        ("inline_output_bytes", defaults.inline_output_bytes as u64),
+        ("inline_output_lines", defaults.inline_output_lines as u64),
+    ];
+    for (key, default) in limits {
+        let Some(requested) = bash.get(key).and_then(Value::as_u64) else {
+            continue;
+        };
+        let effective = base_bash
+            .and_then(|block| block.get(key))
+            .and_then(Value::as_u64)
+            .unwrap_or(default);
+        if requested > effective {
+            return Err(ConfigError::file(
+                source,
+                format!(
+                    "sets bash.{key} to {requested}, which raises the limit of {effective} already in effect"
+                ),
+                format!(
+                    "remove bash.{key} from this project file, or set it in ~/.servo/config.json"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Fold a project file's `sandbox` block into the effective one only where it
@@ -4549,15 +4589,18 @@ mod tests {
                     "jobs": {"max_log_bytes": 1024}
                 }"#,
             ),
-            (".servo.json", r#"{"bash": {"default_timeout_s": 60}}"#),
+            (
+                ".servo.json",
+                r#"{"bash": {"default_timeout_s": 20, "inline_output_lines": 8}}"#,
+            ),
         ]);
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("K", "v");
-        let config = load(&sources, None).expect("loads");
-        assert_eq!(config.bash.default_timeout_s, 60);
+        let config = load(&sources, None).expect("the project lowers what the user set");
+        assert_eq!(config.bash.default_timeout_s, 20);
         assert_eq!(config.bash.max_timeout_s, 3600);
-        assert_eq!(config.bash.inline_output_lines, 10);
+        assert_eq!(config.bash.inline_output_lines, 8);
         assert_eq!(config.bash.env_strip, vec!["GITHUB_TOKEN".to_owned()]);
         assert_eq!(
             config.endpoint.extra_body,
@@ -5027,14 +5070,14 @@ mod tests {
             (".git/HEAD", ""),
             (
                 ".servo.json",
-                &json!({"bash": {"default_timeout_s": 60}}).to_string(),
+                &json!({"bash": {"default_timeout_s": 20}}).to_string(),
             ),
         ]);
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("K", "sk");
         let plain = load(&sources, None).unwrap();
-        assert_eq!(plain.bash.default_timeout_s, 60);
+        assert_eq!(plain.bash.default_timeout_s, 20);
         let sources = overriding(
             sources,
             &[
@@ -5642,6 +5685,86 @@ mod tests {
         let config = load(&sources, None).expect("a budget of one or more is fine");
         assert_eq!(config.bash.inline_output_bytes, 4096);
         assert_eq!(config.bash.inline_output_lines, 40);
+    }
+
+    #[test]
+    fn a_project_file_can_lower_but_not_raise_the_effective_bash_limits() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "bash": {"max_timeout_s": 600, "inline_output_bytes": 8192}}"#,
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"bash": {"max_timeout_s": 700}}"#),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        assert_eq!(
+            refused.problem(),
+            "sets bash.max_timeout_s to 700, which raises the limit of 600 already in effect"
+        );
+        assert_eq!(
+            refused.hint(),
+            "remove bash.max_timeout_s from this project file, or set it in ~/.servo/config.json"
+        );
+        assert_eq!(
+            refused.source(),
+            Some(dir.path().join(".servo.json").to_string_lossy().as_ref())
+        );
+
+        std::fs::write(
+            dir.path().join(".servo.json"),
+            r#"{"bash": {"default_timeout_s": 120, "max_timeout_s": 600, "inline_output_bytes": 8192, "inline_output_lines": 50}}"#,
+        )
+        .unwrap();
+        let config =
+            load(&project_sources(&dir), None).expect("equal and lower values are allowed");
+        assert_eq!(config.bash.default_timeout_s, 120);
+        assert_eq!(config.bash.max_timeout_s, 600);
+        assert_eq!(config.bash.inline_output_bytes, 8192);
+        assert_eq!(config.bash.inline_output_lines, 50);
+    }
+
+    #[test]
+    fn a_project_bash_limit_is_checked_against_the_defaults_and_earlier_layers() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"bash": {"default_timeout_s": 121}}"#),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        assert_eq!(
+            refused.problem(),
+            "sets bash.default_timeout_s to 121, which raises the limit of 120 already in effect"
+        );
+
+        std::fs::write(
+            dir.path().join(".servo.json"),
+            r#"{"bash": {"max_timeout_s": 600, "inline_output_lines": 100}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("pkg")).unwrap();
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"bash": {"max_timeout_s": 700}}"#,
+        )
+        .unwrap();
+        let nested = Sources::new(dir.path().join("pkg"))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        let refused = error(&nested, None);
+        assert_eq!(
+            refused.problem(),
+            "sets bash.max_timeout_s to 700, which raises the limit of 600 already in effect"
+        );
+        assert!(
+            refused.source().is_some_and(|file| file.contains("pkg")),
+            "{:?}",
+            refused.source()
+        );
     }
 
     #[test]

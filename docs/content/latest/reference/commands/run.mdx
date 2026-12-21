@@ -138,8 +138,10 @@ says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line wit
 the limit that was reached, then a `Hint:` line saying to raise or remove it under
 `budgeting.limits` and resume the session with `servo run -r`. When the session's
 log could not be read, the `Error:` line says `budget cannot be checked` and the
-hint says to check the log or remove the limits. A turn another plugin stopped is
-not a failure and exits `0`.
+hint says to check the log or remove the limits. When a `cost` limit is set on a
+model with no known price, the same prefix names the model and the hint says to
+price it or remove `budgeting.limits.cost`, failing closed before any request. A
+turn another plugin stopped is not a failure and exits `0`.
 
 A plugin whose hook fails is turned off for the rest of the session and the turn
 goes on, so `servo run` prints one `warning: plugin <name> failed at <point> and is

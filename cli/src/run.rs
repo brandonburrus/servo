@@ -10,7 +10,7 @@ use servo_agent_core::{
     Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
 };
 use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError};
-use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX};
+use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_SUFFIX};
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::StoppedBy;
@@ -728,9 +728,12 @@ pub(crate) fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> 
     let Some(stop) = budget_stop(reason, stopped_by) else {
         return Vec::new();
     };
-    // A limit that was reached is raised; a budget that could not be read at all
-    // has no limit to raise, so the way on is the log, or taking the limits off.
-    let hint = if stop.reason.starts_with(UNCHECKABLE_PREFIX) {
+    // A limit that was reached is raised. An uncheckable budget needs what the
+    // reason names: a price for a cost cap, or a readable log.
+    let hint = if stop.reason.ends_with(UNPRICED_COST_SUFFIX) {
+        "set a price for the model under `providers.<id>.models.<model>.pricing` or \
+         remove `budgeting.limits.cost`, then resume the session with `servo run -r`"
+    } else if stop.reason.starts_with(UNCHECKABLE_PREFIX) {
         "check that the session log is readable, or remove the limits under \
          `budgeting.limits`, then resume the session with `servo run -r`"
     } else {
@@ -1510,6 +1513,39 @@ mod tests {
         );
         assert!(!lines[1].contains("raise"), "{}", lines[1]);
         assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// A cost cap with no known price is uncheckable too, but the way on is a
+    /// price or removing the cap, not checking the log.
+    #[test]
+    fn an_unpriced_model_under_a_cost_limit_says_to_price_it_or_remove_the_cost_limit() {
+        let unpriced = stopped_by(
+            PLUGIN_ID,
+            "budget cannot be checked: openai/mystery has no known price for budgeting.limits.cost",
+        );
+        let lines = stop_lines(TurnReason::Stopped, Some(&unpriced));
+        assert_eq!(
+            lines[1],
+            "Hint: set a price for the model under providers.<id>.models.<model>.pricing or \
+             remove budgeting.limits.cost, then resume the session with servo run -r"
+        );
+        assert!(!lines[1].contains("log"), "{}", lines[1]);
+        assert!(!lines[1].contains("raise"), "{}", lines[1]);
+    }
+
+    /// A cost cap with no session model takes the same advice as a named one.
+    #[test]
+    fn an_unpriced_cost_cap_without_a_session_model_takes_the_same_hint() {
+        let unpriced = stopped_by(
+            PLUGIN_ID,
+            "budget cannot be checked: no session model is known for budgeting.limits.cost",
+        );
+        let lines = stop_lines(TurnReason::Stopped, Some(&unpriced));
+        assert_eq!(
+            lines[1],
+            "Hint: set a price for the model under providers.<id>.models.<model>.pricing or \
+             remove budgeting.limits.cost, then resume the session with servo run -r"
+        );
     }
 
     /// The hint follows what the plugin said and nothing else: a limit that was

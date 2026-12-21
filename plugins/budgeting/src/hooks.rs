@@ -17,6 +17,8 @@ use servo_agent_sdk::{
 };
 
 use crate::UNCHECKABLE_PREFIX;
+use crate::UNPRICED_COST_PREFIX;
+use crate::UNPRICED_COST_SUFFIX;
 use crate::ledger;
 use crate::settings::Limits;
 use crate::totals::{self, Totals};
@@ -56,8 +58,6 @@ struct Budget {
     turn: Option<TurnId>,
     /// The turn already counted in `totals.turns`.
     counted: Option<TurnId>,
-    /// The provider and model pairs already warned about as unpriced.
-    warned: BTreeSet<(String, String)>,
     /// The provider and model pairs already warned about as reporting no usage.
     warned_no_usage: BTreeSet<(String, String)>,
     /// How the byte estimate has compared with the provider's count, 1.0 until a
@@ -74,7 +74,6 @@ impl Default for Budget {
             totals: Totals::default(),
             turn: None,
             counted: None,
-            warned: BTreeSet::new(),
             warned_no_usage: BTreeSet::new(),
             ratio: 1.0,
             last_estimate: None,
@@ -136,11 +135,9 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
         budget.seeded = Some(config.generation);
         // What the live count knew about the turn in flight is not the log's, and the
         // next `TurnStart` says which turn is running. Counting the turn again is
-        // the error that stops sooner. A model priced differently, or limited
-        // differently, is worth saying so about again.
+        // the error that stops sooner.
         budget.turn = None;
         budget.counted = None;
-        budget.warned.clear();
     });
     Ok(())
 }
@@ -149,6 +146,23 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
 fn price_of(config: &Config, ctx: &SessionCtx) -> Option<Pricing> {
     let model = ctx.model()?;
     config.prices.get(&model.provider, &model.model)
+}
+
+/// Why a cost cap cannot be enforced for the session's current model, when it
+/// cannot: the cap requires a known price, including an explicit zero.
+fn uncheckable_cost(config: &Config, ctx: &SessionCtx) -> Option<String> {
+    if config.limits.cost.is_none() || price_of(config, ctx).is_some() {
+        return None;
+    }
+    Some(match ctx.model() {
+        Some(model) => format!(
+            "{UNPRICED_COST_PREFIX}{}/{} has no known price {UNPRICED_COST_SUFFIX}",
+            model.provider, model.model
+        ),
+        None => {
+            format!("{UNPRICED_COST_PREFIX}no session model is known {UNPRICED_COST_SUFFIX}")
+        }
+    })
 }
 
 fn stop(reason: String) -> Result<HookOutcome> {
@@ -176,10 +190,13 @@ impl Hook for CheckTurn {
             budget.turn = Some((*turn).clone());
             budget.totals
         });
-        match totals.reached(&self.0.limits, true) {
-            Some(reason) => stop(reason),
-            None => Ok(HookOutcome::Continue),
+        if let Some(reason) = totals.reached(&self.0.limits, true) {
+            return stop(reason);
         }
+        if let Some(reason) = uncheckable_cost(&self.0, ctx) {
+            return stop(reason);
+        }
+        Ok(HookOutcome::Continue)
     }
 }
 
@@ -221,6 +238,9 @@ impl Hook for GateRequest {
         if let Some(reason) = totals.reached(&config.limits, false) {
             return stop(reason);
         }
+        if let Some(reason) = uncheckable_cost(config, ctx) {
+            return stop(reason);
+        }
         let price = price_of(config, ctx);
         let predicts = config.predictive_stopping
             && (config.limits.tokens.is_some() || config.limits.cost.is_some());
@@ -233,24 +253,6 @@ impl Hook for GateRequest {
             let input = totals::scaled(estimate, ratio);
             if let Some(reason) = totals.would_exceed(&config.limits, input, price.as_ref()) {
                 return stop(reason);
-            }
-        }
-        if config.limits.cost.is_some()
-            && price.is_none()
-            && let Some(model) = ctx.model()
-        {
-            let first = ctx.with_state(|budget: &mut Budget| {
-                budget
-                    .warned
-                    .insert((model.provider.clone(), model.model.clone()))
-            });
-            if first {
-                ctx.warn(&format!(
-                    "budgeting.limits.cost is set but {provider}/{model} has no known price, \
-                     so its spend is not counted; set providers.{provider}.models.{model}.pricing",
-                    provider = model.provider,
-                    model = model.model,
-                ));
             }
         }
         ctx.with_state(|budget: &mut Budget| {
@@ -360,7 +362,6 @@ mod tests {
         state: SessionState,
         ctx: SessionCtx,
         warnings: Arc<Mutex<Vec<String>>>,
-        config: Arc<Config>,
         turn: CheckTurn,
         gate: GateRequest,
         reply: RecordReply,
@@ -402,25 +403,11 @@ mod tests {
                 turn: CheckTurn(Arc::clone(&config)),
                 gate: GateRequest(Arc::clone(&config)),
                 reply: RecordReply(Arc::clone(&config)),
-                config,
             }
         }
     }
 
     impl Rig {
-        /// A `/reload` that changes nothing: the hooks are registered again, over
-        /// the plugin state the session kept.
-        fn reload(&mut self) {
-            let config = Arc::new(Config {
-                generation: next_generation(),
-                ..(*self.config).clone()
-            });
-            self.turn = CheckTurn(Arc::clone(&config));
-            self.gate = GateRequest(Arc::clone(&config));
-            self.reply = RecordReply(Arc::clone(&config));
-            self.config = config;
-        }
-
         async fn start_turn(&self, id: &str) -> HookOutcome {
             let turn = TurnId::from(id);
             self.turn
@@ -598,12 +585,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_and_a_request_under_every_limit_go_ahead_and_are_counted() {
-        let rig = only(Limits {
-            turns: Some(10),
-            requests: Some(10),
-            tokens: Some(1_000_000),
-            cost: Some(10.0),
-        })
+        let rig = Setup {
+            limits: Limits {
+                turns: Some(10),
+                requests: Some(10),
+                tokens: Some(1_000_000),
+                cost: Some(10.0),
+            },
+            prices: gpt5(),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
         .build();
 
         assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
@@ -868,8 +860,8 @@ mod tests {
             ..Setup::default()
         }
         .build();
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
+        assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
+        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
         rig.answer(9_000_000, 9_000_000).await;
 
         assert_eq!(rig.ask_small().await, HookOutcome::Continue);
@@ -1038,7 +1030,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unpriced_model_under_a_cost_limit_warns_once_and_the_other_limits_still_hold() {
+    async fn an_unpriced_model_under_a_cost_limit_stops_at_turn_start_and_before_a_request() {
         let mut limits = requests(3);
         limits.cost = Some(5.0);
         let rig = Setup {
@@ -1047,110 +1039,75 @@ mod tests {
             ..Setup::default()
         }
         .build();
-        rig.start_turn("turn_1").await;
 
-        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
-        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
-
+        let reason =
+            "budget cannot be checked: openai/mystery has no known price for budgeting.limits.cost";
+        assert_eq!(rig.start_turn("turn_1").await, stopped(reason));
+        assert_eq!(rig.ask_small().await, stopped(reason));
         assert_eq!(
-            rig.warnings(),
-            [
-                "budgeting: budgeting.limits.cost is set but openai/mystery has no known \
-              price, so its spend is not counted; set \
-              providers.openai.models.mystery.pricing"
-            ],
-            "once, before the spend"
+            rig.totals().requests,
+            0,
+            "the refused request is not counted"
         );
+        assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+    }
+
+    #[tokio::test]
+    async fn a_cost_limit_with_no_known_model_stops_at_turn_start_and_before_a_request() {
+        let rig = only(cost(5.0)).build();
+
+        let reason =
+            "budget cannot be checked: no session model is known for budgeting.limits.cost";
+        assert_eq!(rig.start_turn("turn_1").await, stopped(reason));
+        assert_eq!(rig.ask_small().await, stopped(reason));
+        assert_eq!(rig.totals().requests, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unpriced_model_without_a_cost_limit_still_runs_under_the_other_limits() {
+        let rig = Setup {
+            limits: requests(2),
+            model: Some(("openai", "mystery")),
+            ..Setup::default()
+        }
+        .build();
+
+        assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
+        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
         assert_eq!(rig.ask_small().await, HookOutcome::Continue);
         assert_eq!(
             rig.ask_small().await,
-            stopped("budget reached: 3 of 3 requests"),
-            "requests are still enforced"
+            stopped("budget reached: 2 of 2 requests")
         );
-        assert_eq!(rig.warnings().len(), 1);
-    }
-
-    /// A reload is where prices change, so a model that is still unpriced after one
-    /// is said so about again, once.
-    #[tokio::test]
-    async fn a_reload_lets_a_model_that_is_still_unpriced_be_warned_about_again() {
-        let mut rig = Setup {
-            limits: cost(5.0),
-            model: Some(("openai", "mystery")),
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        rig.ask_small().await;
-        assert_eq!(rig.warnings().len(), 1, "once per registration");
-
-        rig.reload();
-        rig.ask_small().await;
-        rig.ask_small().await;
-
-        assert_eq!(rig.warnings().len(), 2, "{:?}", rig.warnings());
+        assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
     }
 
     #[tokio::test]
-    async fn a_second_unpriced_model_gets_its_own_warning() {
+    async fn a_cost_limit_names_the_model_that_has_no_known_price_after_a_switch() {
         let rig = Setup {
-            limits: cost(5.0),
-            model: Some(("openai", "mystery")),
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-
-        rig.state.set_model(Some(ModelRef {
-            provider: "local".to_owned(),
-            model: "qwen".to_owned(),
-        }));
-        rig.ask_small().await;
-        rig.ask_small().await;
-
-        let warnings = rig.warnings();
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert!(warnings[1].contains("local/qwen"), "{warnings:?}");
-    }
-
-    #[tokio::test]
-    async fn no_warning_for_a_priced_model_no_cost_limit_or_an_unknown_model() {
-        let priced = Setup {
             limits: cost(5.0),
             prices: gpt5(),
             model: Some(("openai", "gpt-5")),
             ..Setup::default()
         }
         .build();
-        let no_cost_limit = Setup {
-            limits: requests(5),
-            model: Some(("openai", "mystery")),
-            ..Setup::default()
-        }
-        .build();
-        let unknown_model = only(cost(5.0)).build();
-
-        for rig in [priced, no_cost_limit, unknown_model] {
-            rig.start_turn("turn_1").await;
-            assert_eq!(rig.ask_small().await, HookOutcome::Continue);
-            assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
-        }
-    }
-
-    #[tokio::test]
-    async fn an_unpriced_model_is_not_stopped_by_a_cost_projection_it_cannot_make() {
-        let rig = Setup {
-            limits: cost(0.01),
-            model: Some(("openai", "mystery")),
-            ..Setup::default()
-        }
-        .build();
         rig.start_turn("turn_1").await;
+        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+
+        rig.state.set_model(Some(ModelRef {
+            provider: "local".to_owned(),
+            model: "qwen".to_owned(),
+        }));
         assert_eq!(
-            rig.ask(request_of_bytes(40_000_000)).await,
-            HookOutcome::Continue
+            rig.ask_small().await,
+            stopped(
+                "budget cannot be checked: local/qwen has no known price for budgeting.limits.cost"
+            )
+        );
+        assert_eq!(
+            rig.totals().requests,
+            1,
+            "only the priced request was counted"
         );
     }
 

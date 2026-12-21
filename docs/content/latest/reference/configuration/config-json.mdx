@@ -54,7 +54,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `providers` | Partly; see below | object keyed by provider name | none built in |
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
-| `bash` | `env_strip` is user-only | object | see below |
+| `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
 | `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
@@ -241,8 +241,11 @@ under `models.<id>`, where it wins over the provider's.
   and key, and a `pricing` key anywhere else, such as `bash.pricing`, is refused with
   the two places it can live.
 - A model with no price anywhere, not stated and not in the catalog (or the catalog has
-  not been cached yet), has no known price. `limits.cost` does not count it and warns
-  once, and [`servo usage`](/reference/commands/usage/) shows `-`.
+  not been cached yet), has no known price. With `limits.cost` set it stops the turn at
+  its start or before a request (`budget cannot be checked`), because the cap cannot be
+  enforced without a price; an explicit price, including `0`, is known. Without a cost
+  limit it still runs under the other limits. [`servo usage`](/reference/commands/usage/)
+  shows `-` for a request on such a model.
 - A refused block names the key and tells you how to write it:
 
 ```text
@@ -398,6 +401,11 @@ Limits for the single `bash` tool.
 | `inline_output_bytes` | No | integer | `16384` | Bytes of command output returned inline. |
 | `inline_output_lines` | No | integer | `400` | Lines of command output returned inline. |
 | `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. |
+
+A project file may set the four numeric limits only to keep or lower the effective
+value: it cannot raise what user config, the defaults, or an earlier project file
+set, and a raised limit is an error naming the file and key. A non-numeric value
+fails shape validation and `-c` is not narrowed.
 
 Provider credential variables named by `api_key_env` are always stripped from
 command environments, independently of `env_strip`. One that a `/reload` no
@@ -684,7 +692,7 @@ system prompt.
 | `limits.turns` | integer | none | Stop after this many turns that sent a request. At least 1. |
 | `limits.requests` | integer | none | Stop after this many model requests. At least 1. |
 | `limits.tokens` | integer | none | Stop after this many input plus output tokens. At least 1. |
-| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing` or, for a model with none, the models.dev catalog's. Above 0. |
+| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing` or, for a model with none, the models.dev catalog's. Above 0. Requires a known price for the session model; without one the turn stops before a request. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
 
 ```jsonc

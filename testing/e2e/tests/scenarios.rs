@@ -120,7 +120,7 @@ fn a_cost_limit_stops_before_the_request_that_would_cross_it_or_after_the_reply_
 }
 
 #[test]
-fn a_cost_limit_on_an_unpriced_model_warns_and_leaves_the_other_limits_enforced() {
+fn a_cost_limit_on_an_unpriced_model_fails_closed_while_its_other_limits_still_run_without_one() {
     servo_agent_e2e::common::run("budget-unpriced");
 }
 

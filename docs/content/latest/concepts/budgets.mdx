@@ -104,17 +104,22 @@ is already cached. The first session on a machine, a machine that stays offline,
 a run with `SERVO_MODELS_DEV_URL` set empty therefore have no catalog prices, and a
 model you have not priced adds nothing to `cost` there until a session finds a cache.
 
-A request on a model with no known price adds its tokens to the `tokens` count and
-nothing to `cost`. That is a model you have not priced that the catalog does not
-list, or one you have not priced on a machine with no cached catalog. When a cost
-limit is set, Servo says so once for each such model:
+A model with no known price is one you have not priced that the catalog does not
+list, or one you have not priced on a machine with no cached catalog. With a
+`cost` limit set, Servo will not spend against a cap it cannot calculate: it
+stops at the turn's start and before any request is sent, and the run exits `4`.
+The reason names the model, or says no session model is known:
 
 ```text
-warning: budgeting.limits.cost is set but openai/gpt-4o has no known price, so its spend is not counted; set providers.openai.models.gpt-4o.pricing
+Error: budget cannot be checked: openai/gpt-4o has no known price for budgeting.limits.cost
+Hint: set a price for the model under `providers.<id>.models.<model>.pricing` or remove `budgeting.limits.cost`, then resume the session with `servo run -r`
 ```
 
-The other limits keep working. Prices are read when a session starts or reloads,
-and [`servo usage`](/reference/commands/usage/) reads them each time it runs.
+An explicit price, a zero one included, counts as known and is allowed. Without a
+`cost` limit, an unpriced model still runs under its turn, request, and token
+limits, and its replies add tokens to the `tokens` count and nothing to `cost`.
+Prices are read when a session starts or reloads, and
+[`servo usage`](/reference/commands/usage/) reads them each time it runs.
 
 ## Cached tokens
 
@@ -278,10 +283,13 @@ override is never narrowed: it is your command line, not the project's.
 
 ## When the budget cannot be checked
 
+A budget that cannot be checked stops the turn instead of letting the cap lapse,
+because a limit that disappears when its input is unknown is worse than a turn
+that stops. Both cases below exit `4`, as for a reached limit.
+
 Servo reads the session's log at its first turn or request, and again after each
-`/reload`, to learn what the session already used. A log it cannot read stops the turn instead of
-letting the cap lapse, because a spend limit that disappears when its input is
-unreadable is worse than a turn that stops:
+`/reload`, to learn what the session already used. A log it cannot read stops the
+turn:
 
 ```text
 Error: budget cannot be checked: could not read /home/me/.servo/sessions/01J.../events.jsonl: line 4: the request has no UTC timestamp
@@ -290,7 +298,13 @@ Hint: check that the session log is readable, or remove the limits under budgeti
 
 The fix is the log: check that it is readable and whole. Removing every limit also
 gets past the check, because a plugin with no limit reads nothing, but that gives up
-the cap. The exit is `4`, as for a reached limit.
+the cap.
+
+With a `cost` limit set, a session model with no known price stops the turn before
+any request is sent, because Servo cannot price the request or predict its cost.
+The hint says to price the model or remove the cost limit; an explicit price,
+including `0`, makes the model known. Without a cost limit, an unpriced model runs
+under the other limits.
 
 A session that has not written a log yet counts as nothing. A record counts once
 its newline is written, so a last line cut short by a crash is ignored, even if it

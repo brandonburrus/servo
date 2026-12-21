@@ -26,10 +26,18 @@ use settings::Settings;
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "budgeting";
 
-/// How a stop reason opens when the budget could not be read at all, as opposed to
-/// being reached. A surface words its advice by it: raising a limit does nothing for
-/// a log that cannot be read.
+/// How a stop reason opens when the budget could not be checked, as opposed to
+/// being reached: the log could not be read, or a cost cap has no known price to
+/// enforce. A surface words its advice by it, since raising a limit does not help.
 pub const UNCHECKABLE_PREFIX: &str = "budget cannot be checked:";
+
+/// How a stop reason opens specifically when a cost cap needs a price the
+/// session's model does not have. A surface distinguishes it from the other
+/// uncheckable budgets by its suffix so the advice can say how to price the model.
+pub const UNPRICED_COST_PREFIX: &str = "budget cannot be checked: ";
+
+/// How a stop reason ends when a cost cap cannot be priced.
+pub const UNPRICED_COST_SUFFIX: &str = "for budgeting.limits.cost";
 
 /// Settings a project layer may only keep or tighten.
 const NARROW_RULES: &[NarrowRule] = &[
