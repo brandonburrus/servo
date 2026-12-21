@@ -396,7 +396,7 @@ All are "read from code", not measured. Write the benchmarks first (`quality.md`
 | S229 image attach | ARCH-30 |
 | F30, F66, F68, F70, F71, F73 surfaces | ARCH-14, ARCH-28; ARCH-5 |
 | F86 `servo app`, `servo web` | `surface(id, ...)` is already generic; blocked by PERF-13 and ARCH-26 |
-| F90 `servo doctor` | Loaders fail fast with one `Fail`; needs a collecting loader (ARCH-25) |
+| F90 `servo doctor` | Delivered since this snapshot: `config::diagnose` and `diagnose_plugins` collect every problem for doctor without resolving credentials or starting a session, covering install, config, plugins, credentials, trust, terminal, Git, and the local log; the runtime loaders stay fail-fast, so ARCH-25 remains open for restructuring all seven call sites |
 | F91 headless extensions | `--max-turns` fits as a parse-time `ConfigOverride` plus another plugin-id check; `--no-session` needs an ephemeral store (`assemble::Request.open` is mandatory); the structured-result exit code needs ARCH-24's structured stop kind |
 | F76 `servo update` | Small, standalone |
 | F41 and F120 Windows | `shim.rs` uses `std::os::unix` unconditionally and the argv0 check breaks on `servo.exe` |

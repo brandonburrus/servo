@@ -19,8 +19,8 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
-    SecretValue, SessionId, TextRedactor,
+    AuditSink, BuildInfo, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv,
+    SecretStore, SecretValue, SessionId, TextRedactor,
 };
 use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
@@ -171,7 +171,13 @@ fn account_home() -> Option<PathBuf> {
 /// would read the wrong user's, so here an unset `HOME` is no home. Trust is read
 /// from the store, and anything that stops it being read is not trust.
 pub(crate) fn host_context(sources: &Sources) -> HostContext {
-    let mut host = HostContext::new().with_cwd(&sources.cwd);
+    let mut build = BuildInfo::new().with_version_line(crate::version::line());
+    if let Some(changelog) = crate::changelog::installed() {
+        build = build.with_changelog(changelog);
+    }
+    let mut host = HostContext::new()
+        .with_cwd(&sources.cwd)
+        .with_build_info(build);
     if let Some(home) = sources.env.get("HOME").filter(|home| !home.is_empty()) {
         let home = PathBuf::from(home);
         host = host.with_home(crate::sessions::absolute_home(&home).unwrap_or(home));

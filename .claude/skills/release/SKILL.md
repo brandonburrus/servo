@@ -12,7 +12,7 @@ Both phases require a clean checkout synced from `main`.
 ## Rules
 
 - **Clean, synced `main`:** start only when `git status --porcelain` is empty, the current branch is `main`, and after `git fetch origin` `HEAD` equals `origin/main`. Stop and report otherwise; never stash, reset, or work around a dirty tree.
-- **One release commit:** put the changelog, archived docs, `docs/versions.json`, workspace version bump, and `Cargo.lock` in one `chore: release v<version>` commit on a `release/v<version>` branch, opened as a pull request to `main`.
+- **One release commit:** put the changelog, its embedded CLI snapshot, archived docs, `docs/versions.json`, workspace version bump, and `Cargo.lock` in one `chore: release v<version>` commit on a `release/v<version>` branch, opened as a pull request to `main`.
 - **Strictly user-facing changelog:** write `CHANGELOG.md` and `docs/content/changelog/$SLUG.md` for end users: new capabilities, configuration, commands, behavior changes, and observable fixes. Omit internal refactors, implementation details, test/build/CI/dependency churn, and developer API or SDK symbol inventories. Describe what a user can do or observe, not the APIs or internals added to implement it.
 - **Choose the version from the changes:** inspect commits since the previous final `v<major>.<minor>.<patch>` tag, review what changed, and choose between a minor and a patch bump. Use a minor bump for new features or capabilities and a patch bump for fixes, docs, tests, refactors, build, CI, or chores. A breaking change (`!` or `BREAKING CHANGE:`) does not require a major bump: classify it by what changed, like any other commit. Use a major bump only when the owner explicitly asks for major; never prompt for one on your own.
 - **Explicit input overrides:** an explicit version or tag from the owner wins. Never infer a major bump, and never choose a version that is already tagged or published.
@@ -107,7 +107,11 @@ Both phases require a clean checkout synced from `main`.
      ```
 
      Set `PRERELEASE` to `true` only for an explicit rc release and `false` otherwise.
-   - Confirm the workspace version is `$VERSION` and the lockfile is consistent:
+     The script also copies the `## [$VERSION]` section from `CHANGELOG.md` to
+     `cli/changelog/$VERSION.md`, which the CLI embeds for `/changelog`; it fails
+     if that section is missing or empty, so finish the root changelog first.
+   - Confirm the workspace version is `$VERSION`, the lockfile is consistent, and
+     the snapshot exists:
 
      ```sh
      cargo metadata --locked --no-deps --format-version 1 >/dev/null
@@ -117,11 +121,11 @@ Both phases require a clean checkout synced from `main`.
 
 5. **Commit and open the PR.**
    - Create the branch with `git switch -c "release/v$VERSION"`.
-   - Stage only the release files: `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, `docs/versions.json`, `docs/content/changelog/$SLUG.md`, and the archive directory when it exists:
+   - Stage only the release files: `CHANGELOG.md`, `cli/changelog/$VERSION.md`, `Cargo.toml`, `Cargo.lock`, `docs/versions.json`, `docs/content/changelog/$SLUG.md`, and the archive directory when it exists:
 
      ```sh
-     git add CHANGELOG.md Cargo.toml Cargo.lock docs/versions.json \
-       "docs/content/changelog/$SLUG.md"
+     git add CHANGELOG.md "cli/changelog/$VERSION.md" Cargo.toml Cargo.lock \
+       docs/versions.json "docs/content/changelog/$SLUG.md"
      if [ -d "docs/content/versions/$OUTGOING" ]; then
        git add "docs/content/versions/$OUTGOING"
      fi
@@ -138,7 +142,7 @@ Both phases require a clean checkout synced from `main`.
 Run this only from a clean checkout synced from `main`.
 
 1. **Confirm the merged release state.** Check `git status --porcelain`, branch `main`, and `HEAD == origin/main` after `git fetch origin`. Read the workspace version from `Cargo.toml` (`[workspace.package] version`) or `cargo metadata --locked --no-deps --format-version 1`. Set `VERSION` and `SLUG` for it, then verify:
-   - `CHANGELOG.md` contains a `## [$VERSION]` section, and `docs/content/changelog/$SLUG.md` exists.
+   - `CHANGELOG.md` contains a `## [$VERSION]` section, `cli/changelog/$VERSION.md` exists, and `docs/content/changelog/$SLUG.md` exists.
    - `docs/versions.json` names `$VERSION` as `current` with `cratesPublished: true`.
    - Resolve `RELEASE_COMMIT` with the same subject lookup as Phase 1, using `VERSION`. It must be non-empty and an ancestor of `HEAD` (`git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD`). If `main` advanced past the release commit, tag `$RELEASE_COMMIT`, not `HEAD`.
    - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the tag and the GitHub Release both exist, report that the release is already complete and stop. If the tag exists but the GitHub Release does not, skip publishing and continue at step 3.

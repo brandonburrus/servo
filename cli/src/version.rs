@@ -10,6 +10,11 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The triple this build was compiled for. Set by `build.rs`.
 const TARGET: &str = env!("SERVO_TARGET");
 
+/// The target triple this build was compiled for.
+pub(crate) fn target() -> &'static str {
+    TARGET
+}
+
 /// `0.1.0 (aarch64-apple-darwin)`: the version a script compares against, and
 /// the target that tells a bug report what was compiled.
 pub(crate) fn line() -> String {

@@ -1,0 +1,77 @@
+//! `servo doctor`: read-only environment diagnostics.
+
+mod checks;
+mod render;
+mod report;
+
+use std::io::Write;
+
+use servo_agent_core::{
+    ProjectConfigPolicy, ProjectRoot, Sources, diagnose_config, diagnose_plugins,
+};
+
+use crate::args::{DoctorArgs, Fail};
+use crate::doctor::checks::{
+    capture_terminal, config_check, credentials_check, current_install, git_check, git_probe,
+    install_check, log_check, log_probe, plugins_check, terminal_check, trust_check, trust_probe,
+};
+use crate::doctor::render::{HomeNormalization, render_bundle, render_human, render_json};
+use crate::doctor::report::DoctorReport;
+
+/// Run the requested doctor output format and return the process exit code.
+pub(crate) fn run(mode: DoctorArgs) -> Result<u8, Fail> {
+    let sources = Sources::from_process()?.with_project_config(ProjectConfigPolicy::SkipUntrusted);
+    let config = diagnose_config(&sources);
+    let plugin_diagnosis = config.settings.as_ref().map(|settings| {
+        diagnose_plugins(
+            &crate::plugins::builtins(),
+            &settings.plugins,
+            crate::plugins::REQUIRED,
+            crate::plugins::program(),
+            &crate::app::host_context(&sources),
+        )
+    });
+    let repository_root = if servo_agent_core::in_repository(&sources.cwd) {
+        ProjectRoot::resolve(&sources.cwd)
+            .ok()
+            .map(|root| root.as_path().to_path_buf())
+    } else {
+        None
+    };
+
+    let checks = vec![
+        install_check(&current_install()),
+        config_check(&config),
+        plugins_check(plugin_diagnosis.as_ref()),
+        credentials_check(&config, plugin_diagnosis.as_ref(), &sources.env),
+        trust_check(trust_probe(&sources)),
+        terminal_check(&capture_terminal(&sources.env)),
+        git_check(&git_probe(&sources.cwd), repository_root.as_deref()),
+        log_check(log_probe(&sources)),
+    ];
+    let report = DoctorReport::new(crate::version::line(), checks);
+    let output = match mode {
+        DoctorArgs::Human => render_human(&report),
+        DoctorArgs::Json => render_json(&report).map_err(|error| {
+            Fail::new(
+                format!("could not encode the doctor report: {error}"),
+                "this is a bug in servo; report it with the command you ran",
+            )
+        })?,
+        DoctorArgs::Diagnostic => {
+            render_bundle(&report, &HomeNormalization::from_sources(&sources))
+        }
+    };
+    write_output(&output)?;
+    Ok(report.exit_code())
+}
+
+fn write_output(text: &str) -> Result<(), Fail> {
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(text.as_bytes()).map_err(|error| {
+        Fail::new(
+            format!("could not write the doctor report: {error}"),
+            "check that standard output is writable",
+        )
+    })
+}

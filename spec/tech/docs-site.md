@@ -44,7 +44,11 @@ The current content has two content sections plus the changelog area:
   and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
-(default `100`) and `updated` (ISO date). Changelog entries carry the release
+(default `100`) and `updated` (ISO date). In `latest`, `order` follows the
+cross-surface editorial sequence in `spec/tech/surfaces.md` (Sessions, Models
+and providers, Daily driver tools, Security, Configuration and updates) inside
+each collection; frozen editions under `docs/content/versions/` are never
+edited after archiving. Changelog entries carry the release
 version and date. The inventory is whatever `docs/content/` holds, and the
 changelog has one entry per release. The repository root
 `CHANGELOG.md` mirrors release notes in

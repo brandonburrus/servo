@@ -31,6 +31,7 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
+    Doctor(DoctorArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
     Usage(UsageArgs),
@@ -278,6 +279,14 @@ pub(crate) enum SandboxArgs {
     Status { json: bool },
 }
 
+/// `servo doctor`: render format for environment diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DoctorArgs {
+    Human,
+    Json,
+    Diagnostic,
+}
+
 /// `servo config`: read and write the user config file.
 ///
 /// Keys and values stay text here: the key grammar and the value reading belong
@@ -324,6 +333,7 @@ pub(crate) enum HelpTopic {
     PluginDisable,
     Sandbox,
     SandboxStatus,
+    Doctor,
     Mcp,
     McpLs,
     McpTools,
@@ -576,6 +586,7 @@ fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail>
         Some("trust") => trust_args(parser),
         Some("plugin") => plugin_args(parser),
         Some("sandbox") => sandbox_args(parser),
+        Some("doctor") => doctor_args(parser),
         Some("skill") => skill_args(parser),
         Some("usage") => usage_args(parser),
         Some("config") => config_args(parser),
@@ -1188,6 +1199,35 @@ fn mcp_fail(error: McpError) -> Fail {
 }
 
 /// `servo sandbox <cmd>`: reporting status is the only command, and the default.
+fn doctor_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut mode = DoctorArgs::Human;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Doctor)),
+            Long("json") => {
+                if mode == DoctorArgs::Diagnostic {
+                    return Err(Fail::new(
+                        "`--json` and `--diagnostic` cannot be used together",
+                        "choose one output format",
+                    ));
+                }
+                mode = DoctorArgs::Json;
+            }
+            Short('d') | Long("diagnostic") => {
+                if mode == DoctorArgs::Json {
+                    return Err(Fail::new(
+                        "`--json` and `--diagnostic` cannot be used together",
+                        "choose one output format",
+                    ));
+                }
+                mode = DoctorArgs::Diagnostic;
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Doctor(mode))
+}
+
 fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Sandbox(SandboxArgs::Status { json: false }));
@@ -1738,6 +1778,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
+        HelpTopic::Doctor => DOCTOR_HELP,
         HelpTopic::Mcp => MCP_HELP,
         HelpTopic::McpLs => MCP_LS_HELP,
         HelpTopic::McpTools => MCP_TOOLS_HELP,
@@ -1833,14 +1874,15 @@ Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, fork, or inspect a session
-  secret <cmd>           Store, list, and remove secrets from the OS keychain
-  trust <cmd>            Show, grant, or revoke trust for this project root
-  plugin <cmd>           List, enable, or disable plugins
-  mcp <cmd>              List, add, or remove MCP servers, or log in to one
-  sandbox <cmd>          Show how commands would be confined
   skill <cmd>            List the skills a session here can load, or print one
+  mcp <cmd>              List, add, or remove MCP servers, or log in to one
   usage [options]        Report the tokens and cost stored sessions used
+  plugin <cmd>           List, enable, or disable plugins
+  sandbox <cmd>          Show how commands would be confined
+  trust <cmd>            Show, grant, or revoke trust for this project root
+  secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
+  doctor [options]       Diagnose the installation and environment
   help [command]         Show this text, or one command's
 
 Options:
@@ -2095,6 +2137,20 @@ commands run outside containment, and the egress broker when one is used.
 
 Options:
   --json    Print one versioned JSON object (schema_version 1)
+";
+
+const DOCTOR_HELP: &str = "\
+Usage: servo doctor [options]
+
+Check the installation, configuration, plugins, credentials, trust, terminal,
+Git, and diagnostic log without changing anything. It never reads secret values
+or keychain entries.
+
+Options:
+  --json                 Print one versioned JSON object (schema_version 1)
+  -d, --diagnostic       Print a bounded diagnostic bundle for a bug report
+
+Exit status is 1 when any check fails, and 0 otherwise.
 ";
 
 const SKILL_HELP: &str = "\
