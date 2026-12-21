@@ -6,7 +6,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-use crate::{Redaction, Redactor, StreamRedaction};
+use crate::{Redaction, RedactionStream, Redactor, StreamRedaction};
 
 /// The fixed placeholder every match is replaced with.
 pub const MARKER: &str = "[redacted]";
@@ -430,9 +430,317 @@ impl PatternRedactor {
     }
 }
 
+impl PatternRedactor {
+    fn stream_instance(&self) -> Self {
+        Self {
+            rules: self.rules,
+            redact_urls: self.redact_urls,
+        }
+    }
+}
+
+/// Bound on how much text the pattern stream may hold while deciding whether
+/// an open construct is a credential. Past this, the construct is redacted and
+/// its continuation is withheld until its terminator.
+const MAX_PATTERN_HOLD: usize = 8 * 1024;
+
+#[derive(Clone, Copy, Debug)]
+enum HoldKind {
+    Pem,
+    Quote(char),
+    Token,
+    Url,
+    Named,
+    Known(usize),
+    Unknown,
+}
+
+#[derive(Debug)]
+struct SkipState {
+    kind: HoldKind,
+    quote_escaped: bool,
+    pem_tail: String,
+    pem_end_seen: bool,
+}
+
+pub struct PatternStream {
+    redactor: PatternRedactor,
+    known: Vec<String>,
+    pending: String,
+    skip: Option<SkipState>,
+    changed: bool,
+}
+
+impl std::fmt::Debug for PatternStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PatternStream")
+            .field("pending_bytes", &self.pending.len())
+            .field("skipping", &self.skip.is_some())
+            .finish()
+    }
+}
+
+impl PatternStream {
+    fn new(redactor: &PatternRedactor, known: &[String]) -> Self {
+        Self {
+            redactor: redactor.stream_instance(),
+            known: known.to_vec(),
+            pending: String::new(),
+            skip: None,
+            changed: false,
+        }
+    }
+
+    fn hold_kind(&self, text: &str) -> HoldKind {
+        let mut best: Option<(usize, HoldKind)> = None;
+        let mut consider = |start: usize, kind: HoldKind| {
+            if best.is_none_or(|(at, _)| start < at) {
+                best = Some((start, kind));
+            }
+        };
+        if let Some(start) = partial_pem_start(text) {
+            consider(start, HoldKind::Pem);
+        }
+        if let Some(start) = unclosed_credential_quote_start(text) {
+            let quote = text[start..]
+                .chars()
+                .find(|&ch| ch == '"' || ch == '\'')
+                .unwrap_or('"');
+            consider(start, HoldKind::Quote(quote));
+        }
+        let token = incomplete_token_start(text);
+        if token < text.len() {
+            consider(token, HoldKind::Token);
+        }
+        if let Some(start) = unclosed_url_userinfo_start(text) {
+            consider(start, HoldKind::Url);
+        }
+        if let Some(start) = unresolved_context_start(text) {
+            consider(start, HoldKind::Named);
+        }
+        if let Some(start) = partial_known_start(text, &self.known) {
+            let tail = &text[start..];
+            let len = self
+                .known
+                .iter()
+                .filter(|value| value.starts_with(tail))
+                .map(|value| value.len() - tail.len())
+                .min()
+                .unwrap_or(0);
+            consider(start, HoldKind::Known(len));
+        }
+        best.map_or(HoldKind::Unknown, |(_, kind)| kind)
+    }
+
+    fn force(&mut self, out: &mut String) {
+        let text = std::mem::take(&mut self.pending);
+        let kind = self.hold_kind(&text);
+        self.changed = true;
+        out.push_str(MARKER);
+        if matches!(kind, HoldKind::Known(0)) {
+            return;
+        }
+        self.skip = Some(SkipState {
+            kind,
+            quote_escaped: false,
+            pem_tail: String::new(),
+            pem_end_seen: false,
+        });
+    }
+
+    fn drain_skip(&mut self, text: &str) -> Option<String> {
+        let state = self.skip.as_mut()?;
+        match state.kind {
+            HoldKind::Known(remaining) => {
+                let mut remaining = remaining;
+                for (at, ch) in text.char_indices() {
+                    if remaining == 0 {
+                        self.skip = None;
+                        return Some(text[at..].to_owned());
+                    }
+                    remaining = remaining.saturating_sub(ch.len_utf8());
+                    if remaining == 0 {
+                        self.skip = None;
+                        return Some(text[at + ch.len_utf8()..].to_owned());
+                    }
+                }
+                state.kind = HoldKind::Known(remaining);
+                None
+            }
+            HoldKind::Pem => {
+                for (at, ch) in text.char_indices() {
+                    state.pem_tail.push(ch);
+                    if state.pem_tail.len() > 64 {
+                        let mut drop_at = state.pem_tail.len() - 64;
+                        while !state.pem_tail.is_char_boundary(drop_at) {
+                            drop_at += 1;
+                        }
+                        state.pem_tail.drain(..drop_at);
+                    }
+                    if state.pem_tail.contains("-----END ") {
+                        state.pem_end_seen = true;
+                    }
+                    if state.pem_end_seen && state.pem_tail.contains("PRIVATE KEY-----") {
+                        self.skip = None;
+                        return Some(text[at + ch.len_utf8()..].to_owned());
+                    }
+                }
+                None
+            }
+            HoldKind::Quote(quote) => {
+                let mut rest = None;
+                for (at, ch) in text.char_indices() {
+                    if state.quote_escaped {
+                        state.quote_escaped = false;
+                    } else if ch == '\\' {
+                        state.quote_escaped = true;
+                    } else if ch == quote {
+                        rest = Some(text[at + ch.len_utf8()..].to_owned());
+                        break;
+                    }
+                }
+                if rest.is_some() {
+                    self.skip = None;
+                }
+                rest
+            }
+            HoldKind::Token => {
+                if let Some((at, _)) = text.char_indices().find(|&(_, ch)| !is_auth_token_char(ch))
+                {
+                    self.skip = None;
+                    return Some(text[at..].to_owned());
+                }
+                None
+            }
+            HoldKind::Url => {
+                if let Some((at, ch)) = text
+                    .char_indices()
+                    .find(|&(_, ch)| matches!(ch, '@' | '/' | '?' | '#') || ch.is_whitespace())
+                {
+                    self.skip = None;
+                    return Some(if ch == '@' {
+                        text[at + ch.len_utf8()..].to_owned()
+                    } else {
+                        text[at..].to_owned()
+                    });
+                }
+                None
+            }
+            HoldKind::Named => {
+                if let Some((at, _)) = text
+                    .char_indices()
+                    .find(|&(_, ch)| is_named_value_delimiter(ch) || matches!(ch, ':' | '='))
+                {
+                    self.skip = None;
+                    return Some(text[at..].to_owned());
+                }
+                None
+            }
+            HoldKind::Unknown => None,
+        }
+    }
+
+    fn process(&mut self, out: &mut String) {
+        loop {
+            if self.skip.is_some() {
+                let Some(pending) = self.take_pending_if_skipping() else {
+                    break;
+                };
+                let rest = self.drain_skip(&pending);
+                if let Some(rest) = rest
+                    && !rest.is_empty()
+                {
+                    self.pending.push_str(&rest);
+                    continue;
+                }
+                break;
+            }
+            if self.pending.is_empty() {
+                break;
+            }
+            let cut = self.redactor.stream_cut(&self.pending, &self.known);
+            if cut > 0 {
+                let prefix: String = self.pending.drain(..cut).collect();
+                if let Some((redacted, _)) =
+                    self.redactor.redact_without_notice(&prefix, &self.known)
+                {
+                    self.changed = true;
+                    out.push_str(&redacted);
+                } else {
+                    out.push_str(&prefix);
+                }
+                continue;
+            }
+            if self.pending.len() >= MAX_PATTERN_HOLD {
+                self.force(out);
+                if self.skip.is_some() {
+                    let pending = std::mem::take(&mut self.pending);
+                    if let Some(rest) = self.drain_skip(&pending)
+                        && !rest.is_empty()
+                    {
+                        self.pending.push_str(&rest);
+                        continue;
+                    }
+                }
+                break;
+            }
+            break;
+        }
+    }
+
+    fn take_pending_if_skipping(&mut self) -> Option<String> {
+        (!self.pending.is_empty()).then(|| std::mem::take(&mut self.pending))
+    }
+}
+
+impl RedactionStream for PatternStream {
+    fn push(&mut self, text: &str) -> String {
+        let mut out = String::new();
+        if self.skip.is_some() {
+            if let Some(rest) = self.drain_skip(text)
+                && !rest.is_empty()
+            {
+                self.pending.push_str(&rest);
+            }
+        } else {
+            self.pending.push_str(text);
+        }
+        self.process(&mut out);
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        if self.skip.is_some() {
+            self.pending.clear();
+            return String::new();
+        }
+        let text = std::mem::take(&mut self.pending);
+        match self.redactor.redact_without_notice(&text, &self.known) {
+            Some((mut output, count)) => {
+                self.changed = true;
+                output.push_str(&format!("\n[redacted {count} secret(s)]"));
+                output
+            }
+            None => text,
+        }
+    }
+
+    fn holding(&self) -> bool {
+        self.skip.is_some() || !self.pending.is_empty()
+    }
+
+    fn changed(&self) -> bool {
+        self.changed
+    }
+}
+
 impl Redactor for PatternRedactor {
     fn id(&self) -> &'static str {
         "patterns"
+    }
+
+    fn bounded_stream(&self, known: &[String]) -> Option<Box<dyn RedactionStream>> {
+        Some(Box::new(PatternStream::new(self, known)))
     }
 
     fn redact(&self, text: &str, known: &[String]) -> Redaction {

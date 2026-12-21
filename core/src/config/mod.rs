@@ -485,6 +485,8 @@ pub struct BashConfig {
     pub inline_output_bytes: usize,
     /// How many lines of a command's output are returned inline.
     pub inline_output_lines: usize,
+    /// Most bytes a spilled output saves; output past this is still counted.
+    pub max_output_bytes: usize,
     /// Variables removed from every command's environment, so a key exported in
     /// a shell profile does not reach a command the model wrote.
     pub env_strip: Vec<String>,
@@ -497,6 +499,7 @@ impl Default for BashConfig {
             max_timeout_s: 3600,
             inline_output_bytes: 16384,
             inline_output_lines: 400,
+            max_output_bytes: 64 * 1024 * 1024,
             env_strip: Vec::new(),
         }
     }
@@ -2282,6 +2285,7 @@ fn narrow_project_bash(layer: &mut Value, base: &Value, source: &Path) -> Result
         ("max_timeout_s", defaults.max_timeout_s),
         ("inline_output_bytes", defaults.inline_output_bytes as u64),
         ("inline_output_lines", defaults.inline_output_lines as u64),
+        ("max_output_bytes", defaults.max_output_bytes as u64),
     ];
     for (key, default) in limits {
         let Some(requested) = bash.get(key).and_then(Value::as_u64) else {
@@ -5906,6 +5910,61 @@ mod tests {
         let config = load(&sources, None).expect("a budget of one or more is fine");
         assert_eq!(config.bash.inline_output_bytes, 4096);
         assert_eq!(config.bash.inline_output_lines, 40);
+    }
+
+    #[test]
+    fn a_spill_budget_of_zero_is_refused_and_a_project_may_only_lower_it() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": {"default": "openai/gpt-5"}, "bash": {"max_output_bytes": 0}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let refused = error(&sources, None);
+        assert!(
+            refused
+                .problem()
+                .contains("bash.max_output_bytes is 0, which would save no spilled output"),
+            "{}",
+            refused.problem()
+        );
+
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"bash": {"max_output_bytes": 134217728}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        assert!(
+            refused
+                .problem()
+                .contains("sets bash.max_output_bytes to 134217728")
+                && refused
+                    .problem()
+                    .contains("which raises the limit of 67108864"),
+            "{}",
+            refused.problem()
+        );
+
+        std::fs::write(
+            dir.path().join(".servo.json"),
+            r#"{"bash": {"max_output_bytes": 67108864}}"#,
+        )
+        .unwrap();
+        let config = load(&project_sources(&dir), None).expect("equal limits are allowed");
+        assert_eq!(config.bash.max_output_bytes, 64 * 1024 * 1024);
+
+        std::fs::write(
+            dir.path().join(".servo.json"),
+            r#"{"bash": {"max_output_bytes": 1048576}}"#,
+        )
+        .unwrap();
+        let config = load(&project_sources(&dir), None).expect("lower limits are allowed");
+        assert_eq!(config.bash.max_output_bytes, 1048576);
     }
 
     #[test]

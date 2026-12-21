@@ -10,7 +10,7 @@
 //! A call carries no state. Every one starts a fresh `bash`, so nothing survives
 //! from the previous call except what a command wrote to disk.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -93,6 +93,8 @@ pub struct ShellSettings {
     pub inline_output_bytes: usize,
     /// Output lines returned inline before truncation.
     pub inline_output_lines: usize,
+    /// Most bytes a spilled output saves; more is counted but not written.
+    pub max_output_bytes: usize,
     /// Where the full output of a truncated or binary result is saved.
     ///
     /// `None` means nothing is saved, so a result can only name what it left
@@ -137,6 +139,7 @@ impl ShellSettings {
             max_timeout_s: bash.max_timeout_s,
             inline_output_bytes: bash.inline_output_bytes,
             inline_output_lines: bash.inline_output_lines,
+            max_output_bytes: bash.max_output_bytes,
             outputs_dir: None,
             temp_dir: None,
             session_dir: None,
@@ -156,6 +159,11 @@ impl ShellSettings {
     #[must_use]
     pub fn from_config(config: &Config, workspace_root: impl Into<PathBuf>) -> Self {
         let mut settings = Self::new(workspace_root);
+        settings.default_timeout_s = config.bash.default_timeout_s;
+        settings.max_timeout_s = config.bash.max_timeout_s;
+        settings.inline_output_bytes = config.bash.inline_output_bytes;
+        settings.inline_output_lines = config.bash.inline_output_lines;
+        settings.max_output_bytes = config.bash.max_output_bytes;
         settings.strip.extend(config.secret_env_names());
         settings.strip.sort();
         settings.strip.dedup();
@@ -503,12 +511,18 @@ impl Shell {
         let mut output = child.output();
         let started = Instant::now();
 
-        let mut raw = Vec::new();
+        let mut capture = Capture::new(
+            self.settings.inline_output_bytes,
+            self.settings.inline_output_lines,
+            self.settings.max_output_bytes as u64,
+            self.settings.outputs_dir.clone(),
+            redaction.cloned(),
+        );
         let mut live = Live::new(live);
         let (status, stopped) = match run_to_exit(
             child.as_mut(),
             output.as_mut(),
-            &mut raw,
+            &mut capture,
             budget,
             cancel,
             &mut live,
@@ -517,7 +531,7 @@ impl Shell {
         {
             Ended::Exited(status) => (status, None),
             Ended::Stopped(stop) => (
-                self.stop_reading(child.as_mut(), output.as_mut(), &mut raw, &mut live)
+                self.stop_reading(child.as_mut(), output.as_mut(), &mut capture, &mut live)
                     .await?,
                 Some(stop),
             ),
@@ -528,36 +542,17 @@ impl Shell {
         if call.grant.is_some() {
             let _ = child.signal_group(Signal::Kill);
         }
-        drain(output.as_mut(), &mut raw, &mut live).await;
+        drain(output.as_mut(), &mut capture, &mut live).await;
         // Whatever the tap was still holding is the last thing the command wrote,
         // so it goes out before the call reports: a frontend that draws the result
         // after the output cannot end up with the output arriving behind it.
         live.flush(true);
         let duration = started.elapsed();
 
-        let view = view(
-            &raw,
-            self.settings.inline_output_bytes,
-            self.settings.inline_output_lines,
-        );
-        let (output_path, output_warning) = if view.left_something_out() {
-            let saved;
-            let spill: &[u8] = if let Some(pass) = redaction {
-                saved = redact_output(&raw, pass);
-                &saved
-            } else {
-                &raw
-            };
-            match self.save(spill).await {
-                Ok(path) => (path, None),
-                Err(error) => (
-                    None,
-                    Some(format!("full output could not be saved: {error}")),
-                ),
-            }
-        } else {
-            (None, None)
-        };
+        let finished = capture.finish().await;
+        let view = finished.view;
+        let output_path = finished.path;
+        let output_warning = finished.warning;
         // The shell is told where the file is; the model is told how to name it.
         let named = output_path.as_deref().map(|path| self.named(path));
         let denials = if stopped.is_none() && !status.success() {
@@ -604,6 +599,7 @@ impl Shell {
     /// `Ok(None)` means no output directory was configured, so nothing is saved
     /// and the result simply names nothing. An `Err` means the caller asked for a
     /// spill and storage failed; that is reported, not swallowed.
+    #[cfg(test)]
     async fn save(&self, raw: &[u8]) -> std::io::Result<Option<PathBuf>> {
         let Some(dir) = self.settings.outputs_dir.as_ref() else {
             return Ok(None);
@@ -813,7 +809,7 @@ impl Shell {
         &self,
         child: &mut dyn ExecChild,
         output: &mut (dyn AsyncRead + Send + Unpin),
-        raw: &mut Vec<u8>,
+        capture: &mut Capture,
         live: &mut Live<'_>,
     ) -> Result<ExitStatus, ShellError> {
         let stopping = self.stop(child);
@@ -828,7 +824,7 @@ impl Shell {
                 read = output.read(&mut chunk), if open => match read {
                     Ok(0) | Err(_) => open = false,
                     Ok(count) => {
-                        raw.extend_from_slice(&chunk[..count]);
+                        capture.push(&chunk[..count]).await;
                         live.push(&chunk[..count]);
                     }
                 },
@@ -849,7 +845,7 @@ enum Ended {
 async fn run_to_exit(
     child: &mut dyn ExecChild,
     output: &mut (dyn AsyncRead + Send + Unpin),
-    raw: &mut Vec<u8>,
+    capture: &mut Capture,
     budget: Duration,
     cancel: &CancellationToken,
     live: &mut Live<'_>,
@@ -872,7 +868,7 @@ async fn run_to_exit(
             read = output.read(&mut chunk), if open => match read {
                 Ok(0) | Err(_) => open = false,
                 Ok(count) => {
-                    raw.extend_from_slice(&chunk[..count]);
+                    capture.push(&chunk[..count]).await;
                     live.push(&chunk[..count]);
                 }
             },
@@ -883,7 +879,7 @@ async fn run_to_exit(
 /// Collect what is already buffered, then stop listening.
 async fn drain(
     output: &mut (dyn AsyncRead + Send + Unpin),
-    raw: &mut Vec<u8>,
+    capture: &mut Capture,
     live: &mut Live<'_>,
 ) {
     let window = tokio::time::sleep(DRAIN);
@@ -900,7 +896,7 @@ async fn drain(
             read = output.read(&mut chunk) => match read {
                 Ok(0) | Err(_) => return,
                 Ok(count) => {
-                    raw.extend_from_slice(&chunk[..count]);
+                    capture.push(&chunk[..count]).await;
                     live.push(&chunk[..count]);
                 }
             },
@@ -975,16 +971,6 @@ impl<'a> Live<'a> {
         if !text.is_empty() {
             tap.output(&text);
         }
-    }
-}
-
-/// Redact a spill without altering binary output that holds no secret.
-fn redact_output(raw: &[u8], pass: &crate::plugins::RedactionPass) -> Vec<u8> {
-    let mut text = String::from_utf8_lossy(raw).into_owned();
-    if pass.text(&mut text) {
-        text.into_bytes()
-    } else {
-        raw.to_vec()
     }
 }
 
@@ -1101,7 +1087,23 @@ async fn next_spill_number(dir: &Path) -> std::io::Result<u32> {
 /// `create_new` makes the choice and the creation one step, so two spills racing
 /// for the same number cannot both win it, and an existing file is never
 /// replaced.
+#[cfg(test)]
 async fn create_new_file(dir: &Path, raw: &[u8]) -> std::io::Result<PathBuf> {
+    let (path, mut handle) = open_new_file(dir).await?;
+    if let Err(error) = handle.write_all(raw).await {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(error);
+    }
+    // `write_all` only queues the last chunk; `flush` waits for it to land,
+    // so the path this returns already holds the whole output.
+    if let Err(error) = handle.flush().await {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(error);
+    }
+    Ok(path)
+}
+
+async fn open_new_file(dir: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
     let mut number = next_spill_number(dir).await?;
     for _ in 0..SPILL_ATTEMPTS {
         number = number.saturating_add(1);
@@ -1113,28 +1115,710 @@ async fn create_new_file(dir: &Path, raw: &[u8]) -> std::io::Result<PathBuf> {
         // created, which `create_new` makes true for every handle that succeeds.
         #[cfg(unix)]
         options.mode(0o600);
-        let opened = options.open(&path).await;
-        let mut handle = match opened {
-            Ok(handle) => handle,
+        match options.open(&path).await {
+            Ok(handle) => return Ok((path, handle)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
-        };
-        if let Err(error) = handle.write_all(raw).await {
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err(error);
         }
-        // `write_all` only queues the last chunk; `flush` waits for it to land,
-        // so the path this returns already holds the whole output.
-        if let Err(error) = handle.flush().await {
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err(error);
-        }
-        return Ok(path);
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
         format!("no free number for {SPILL_STEM}-<n>.txt after {SPILL_ATTEMPTS} attempts"),
     ))
+}
+
+/// A private temporary path beside a spill, used until the redacted copy is
+/// known to be the one to keep.
+async fn open_spill_temp(dir: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    for attempt in 0..64u32 {
+        let path = dir.join(format!(
+            ".bash-redacted-{}-{serial}-{attempt}.tmp",
+            std::process::id()
+        ));
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        match options.open(&path).await {
+            Ok(handle) => return Ok((path, handle)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free redacted spill temporary file",
+    ))
+}
+
+async fn write_capped(
+    file: &mut tokio::fs::File,
+    mut data: &[u8],
+    written: &mut u64,
+    cap: u64,
+    capped: &mut bool,
+) -> std::io::Result<()> {
+    if *written >= cap {
+        if !data.is_empty() {
+            *capped = true;
+        }
+        return Ok(());
+    }
+    let room = cap - *written;
+    if data.len() as u64 > room {
+        data = &data[..room as usize];
+        *capped = true;
+    }
+    if !data.is_empty() {
+        file.write_all(data).await?;
+        *written += data.len() as u64;
+    }
+    Ok(())
+}
+
+/// The raw file a spill is streaming into, plus the redacted copy when a
+/// redaction pass is active.
+struct Spill {
+    path: PathBuf,
+    file: Option<tokio::fs::File>,
+    raw_written: u64,
+    raw_capped: bool,
+    redacted: Option<RedactedSpill>,
+    failed: Option<String>,
+    cap: u64,
+}
+
+struct RedactedSpill {
+    path: PathBuf,
+    file: Option<tokio::fs::File>,
+    stream: Box<dyn servo_agent_sdk::RedactionStream>,
+    written: u64,
+    capped: bool,
+    changed: bool,
+}
+
+impl Spill {
+    async fn start(
+        dir: &Path,
+        cap: u64,
+        pass: Option<&crate::plugins::RedactionPass>,
+        raw_prefix: &[u8],
+        pre_text: &str,
+    ) -> std::io::Result<Self> {
+        tokio::fs::create_dir_all(dir).await?;
+        let (path, mut file) = open_new_file(dir).await?;
+        let mut raw_written = 0;
+        let mut raw_capped = false;
+        if let Err(error) = write_capped(
+            &mut file,
+            raw_prefix,
+            &mut raw_written,
+            cap,
+            &mut raw_capped,
+        )
+        .await
+        {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
+        let redacted = if let Some(pass) = pass {
+            let (red_path, mut red_file) = match open_spill_temp(dir).await {
+                Ok(file) => file,
+                Err(error) => {
+                    let _ = tokio::fs::remove_file(&path).await;
+                    return Err(error);
+                }
+            };
+            let mut stream = pass.bounded_stream();
+            let mut written = 0;
+            let mut capped = false;
+            let mut changed = false;
+            let output = stream.push(pre_text);
+            if let Err(error) = write_capped(
+                &mut red_file,
+                output.as_bytes(),
+                &mut written,
+                cap,
+                &mut capped,
+            )
+            .await
+            {
+                let _ = tokio::fs::remove_file(&path).await;
+                let _ = tokio::fs::remove_file(&red_path).await;
+                return Err(error);
+            }
+            changed |= stream.changed();
+            Some(RedactedSpill {
+                path: red_path,
+                file: Some(red_file),
+                stream,
+                written,
+                capped,
+                changed,
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            path,
+            file: Some(file),
+            raw_written,
+            raw_capped,
+            redacted,
+            failed: None,
+            cap,
+        })
+    }
+
+    async fn push_raw(&mut self, raw: &[u8]) {
+        if self.failed.is_some() || raw.is_empty() {
+            return;
+        }
+        if self.redacted.as_ref().is_some_and(|red| red.changed) {
+            return;
+        }
+        let result = match self.file.as_mut() {
+            Some(file) => {
+                write_capped(
+                    file,
+                    raw,
+                    &mut self.raw_written,
+                    self.cap,
+                    &mut self.raw_capped,
+                )
+                .await
+            }
+            None => Ok(()),
+        };
+        if let Err(error) = result {
+            self.fail(error).await;
+        }
+    }
+
+    async fn push_text(&mut self, text: &str) {
+        if self.failed.is_some() || text.is_empty() {
+            return;
+        }
+        let Some(red) = self.redacted.as_mut() else {
+            return;
+        };
+        let output = red.stream.push(text);
+        if !red.capped
+            && let Some(file) = red.file.as_mut()
+            && let Err(error) = write_capped(
+                file,
+                output.as_bytes(),
+                &mut red.written,
+                self.cap,
+                &mut red.capped,
+            )
+            .await
+        {
+            self.fail(error).await;
+            return;
+        }
+        red.changed |= red.stream.changed();
+    }
+
+    async fn fail(&mut self, error: std::io::Error) {
+        if self.failed.is_none() {
+            self.failed = Some(error.to_string());
+        }
+        self.file = None;
+        let _ = tokio::fs::remove_file(&self.path).await;
+        if let Some(red) = self.redacted.as_mut() {
+            red.file = None;
+            let _ = tokio::fs::remove_file(&red.path).await;
+        }
+    }
+
+    async fn finish(mut self) -> Result<(PathBuf, bool), std::io::Error> {
+        if let Some(error) = self.failed {
+            return Err(std::io::Error::other(error));
+        }
+        let result = self.finish_inner().await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&self.path).await;
+            if let Some(red) = self.redacted.as_ref() {
+                let _ = tokio::fs::remove_file(&red.path).await;
+            }
+        }
+        result
+    }
+
+    async fn finish_inner(&mut self) -> Result<(PathBuf, bool), std::io::Error> {
+        if let Some(red) = self.redacted.as_mut() {
+            if !red.capped && red.file.is_some() {
+                let output = red.stream.finish();
+                if let Some(file) = red.file.as_mut() {
+                    write_capped(
+                        file,
+                        output.as_bytes(),
+                        &mut red.written,
+                        self.cap,
+                        &mut red.capped,
+                    )
+                    .await?;
+                }
+            }
+            red.changed |= red.stream.changed();
+            if let Some(file) = red.file.as_mut() {
+                file.flush().await?;
+            }
+        }
+        if let Some(file) = self.file.as_mut() {
+            file.flush().await?;
+        }
+        if let Some(red) = self.redacted.as_mut() {
+            if red.changed {
+                red.file = None;
+                self.file = None;
+                let _ = tokio::fs::remove_file(&self.path).await;
+                if let Err(error) = tokio::fs::rename(&red.path, &self.path).await {
+                    let _ = tokio::fs::remove_file(&red.path).await;
+                    return Err(error);
+                }
+                let _ = tokio::fs::remove_file(&red.path).await;
+                return Ok((self.path.clone(), red.capped));
+            }
+            red.file = None;
+            let _ = tokio::fs::remove_file(&red.path).await;
+            self.redacted = None;
+        }
+        self.file = None;
+        Ok((self.path.clone(), self.raw_capped))
+    }
+}
+
+enum SpillState {
+    Inactive,
+    Active(Box<Spill>),
+    Disabled,
+}
+
+/// Bounded command output: streaming counts, bounded inline head/tail, and an
+/// incremental spill capped by `bash.max_output_bytes`.
+struct Capture {
+    cap: u64,
+    outputs_dir: Option<PathBuf>,
+    redaction: Option<crate::plugins::RedactionPass>,
+    decoder: Vec<u8>,
+    raw_bytes: u64,
+    chars: u64,
+    junk: u64,
+    view: ViewBuffer,
+    raw_prefix: Vec<u8>,
+    pending_redact: String,
+    spill: SpillState,
+    warning: Option<String>,
+}
+
+struct FinishedCapture {
+    view: View,
+    path: Option<PathBuf>,
+    warning: Option<String>,
+}
+
+impl Capture {
+    fn new(
+        max_bytes: usize,
+        max_lines: usize,
+        cap: u64,
+        outputs_dir: Option<PathBuf>,
+        redaction: Option<crate::plugins::RedactionPass>,
+    ) -> Self {
+        Self {
+            cap,
+            outputs_dir,
+            redaction,
+            decoder: Vec::new(),
+            raw_bytes: 0,
+            chars: 0,
+            junk: 0,
+            view: ViewBuffer::new(max_bytes, max_lines),
+            raw_prefix: Vec::new(),
+            pending_redact: String::new(),
+            spill: SpillState::Inactive,
+            warning: None,
+        }
+    }
+
+    async fn push(&mut self, raw: &[u8]) {
+        for piece in raw.chunks(CHUNK) {
+            self.raw_bytes += piece.len() as u64;
+            match &mut self.spill {
+                SpillState::Active(spill) => spill.push_raw(piece).await,
+                SpillState::Inactive => self.raw_prefix.extend_from_slice(piece),
+                SpillState::Disabled => {}
+            }
+            self.decoder.extend_from_slice(piece);
+            let text = take_text(&mut self.decoder);
+            self.consume_text(&text).await;
+        }
+    }
+
+    async fn consume_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        for ch in text.chars() {
+            self.chars += 1;
+            if ch == '\0' || ch == char::REPLACEMENT_CHARACTER {
+                self.junk += 1;
+            }
+        }
+        let active_before = matches!(self.spill, SpillState::Active(_));
+        if !active_before && matches!(self.spill, SpillState::Inactive) {
+            self.pending_redact.push_str(text);
+        }
+        let triggered = self.view.push_str(text);
+        if matches!(self.spill, SpillState::Active(_)) {
+            let spill = match &mut self.spill {
+                SpillState::Active(spill) => spill,
+                _ => unreachable!(),
+            };
+            if active_before {
+                spill.push_text(text).await;
+            } else {
+                let pending = std::mem::take(&mut self.pending_redact);
+                let raw = std::mem::take(&mut self.raw_prefix);
+                spill.push_raw(&raw).await;
+                spill.push_text(&pending).await;
+            }
+        } else if triggered && matches!(self.spill, SpillState::Inactive) {
+            self.start_spill().await;
+            if let SpillState::Active(spill) = &mut self.spill {
+                spill.push_text(text).await;
+            }
+        }
+    }
+
+    async fn start_spill(&mut self) {
+        let Some(dir) = self.outputs_dir.clone() else {
+            self.spill = SpillState::Disabled;
+            self.raw_prefix.clear();
+            self.pending_redact.clear();
+            return;
+        };
+        let raw_prefix = std::mem::take(&mut self.raw_prefix);
+        let pre_text = std::mem::take(&mut self.pending_redact);
+        match Spill::start(
+            &dir,
+            self.cap,
+            self.redaction.as_ref(),
+            &raw_prefix,
+            &pre_text,
+        )
+        .await
+        {
+            Ok(spill) => self.spill = SpillState::Active(Box::new(spill)),
+            Err(error) => {
+                self.warning = Some(format!("full output could not be saved: {error}"));
+                self.spill = SpillState::Disabled;
+            }
+        }
+    }
+
+    async fn finish(mut self) -> FinishedCapture {
+        let tail = String::from_utf8_lossy(&self.decoder).into_owned();
+        self.decoder.clear();
+        self.consume_text(&tail).await;
+
+        let binary = self.junk * 100 > self.chars;
+        let truncated = self.view.is_truncated() && !binary;
+        if (binary || truncated) && matches!(self.spill, SpillState::Inactive) {
+            self.start_spill().await;
+        }
+        let (path, spill_warning) = match std::mem::replace(&mut self.spill, SpillState::Disabled) {
+            SpillState::Active(spill) => match spill.finish().await {
+                Ok((path, capped)) => {
+                    let warning =
+                        capped.then(|| format!("full output save capped at {} bytes", self.cap));
+                    (Some(path), warning)
+                }
+                Err(error) => (
+                    None,
+                    Some(format!("full output could not be saved: {error}")),
+                ),
+            },
+            SpillState::Inactive | SpillState::Disabled => (None, None),
+        };
+        if self.warning.is_none() {
+            self.warning = spill_warning;
+        }
+        let lines = self.view.lines();
+        let view = if binary {
+            View {
+                binary: true,
+                truncation: None,
+                head: String::new(),
+                tail: String::new(),
+                bytes: self.raw_bytes,
+                lines,
+            }
+        } else {
+            self.view.into_view(self.raw_bytes, lines)
+        };
+        FinishedCapture {
+            view,
+            path,
+            warning: self.warning,
+        }
+    }
+}
+
+enum ViewBuffer {
+    Exact {
+        text: String,
+        total_bytes: u64,
+        total_lines: u64,
+        active_line: bool,
+        max_bytes: usize,
+        max_lines: usize,
+    },
+    Cut(StreamCut),
+}
+
+impl ViewBuffer {
+    fn new(max_bytes: usize, max_lines: usize) -> Self {
+        Self::Exact {
+            text: String::new(),
+            total_bytes: 0,
+            total_lines: 0,
+            active_line: false,
+            max_bytes,
+            max_lines,
+        }
+    }
+
+    fn is_truncated(&self) -> bool {
+        matches!(self, Self::Cut(_))
+    }
+
+    fn lines(&self) -> u64 {
+        match self {
+            Self::Exact {
+                total_lines,
+                active_line,
+                ..
+            } => *total_lines + u64::from(*active_line),
+            Self::Cut(cut) => cut.lines(),
+        }
+    }
+
+    /// Feed decoded text; returns true when the output first crosses the inline
+    /// limits and a spill should begin.
+    fn push_str(&mut self, text: &str) -> bool {
+        match self {
+            Self::Exact {
+                text: exact,
+                total_bytes,
+                total_lines,
+                active_line,
+                max_bytes,
+                max_lines,
+            } => {
+                exact.push_str(text);
+                *total_bytes += text.len() as u64;
+                for ch in text.chars() {
+                    *active_line = true;
+                    if ch == '\n' {
+                        *total_lines += 1;
+                        *active_line = false;
+                    }
+                }
+                let lines = *total_lines + u64::from(*active_line);
+                let exceeded = *total_bytes > *max_bytes as u64 || lines > *max_lines as u64;
+                if !exceeded {
+                    return false;
+                }
+                let max_bytes = *max_bytes;
+                let max_lines = *max_lines;
+                let exact = std::mem::take(exact);
+                *self = Self::Cut(StreamCut::from_exact(&exact, max_bytes, max_lines));
+                true
+            }
+            Self::Cut(cut) => {
+                cut.feed(text);
+                false
+            }
+        }
+    }
+
+    fn into_view(self, bytes: u64, lines: u64) -> View {
+        match self {
+            Self::Exact { text, .. } => View {
+                binary: false,
+                truncation: None,
+                head: text,
+                tail: String::new(),
+                bytes,
+                lines,
+            },
+            Self::Cut(cut) => {
+                let (head, tail, truncation) = cut.finish();
+                View {
+                    binary: false,
+                    truncation: Some(truncation),
+                    head,
+                    tail,
+                    bytes,
+                    lines,
+                }
+            }
+        }
+    }
+}
+
+struct KeptLine {
+    len: u64,
+    text: String,
+}
+
+struct StreamCut {
+    head_budget_bytes: u64,
+    head_budget_lines: u64,
+    tail_budget_bytes: u64,
+    tail_budget_lines: u64,
+    head: String,
+    head_lines: u64,
+    head_open: bool,
+    head_cur: String,
+    tail: VecDeque<KeptLine>,
+    tail_bytes: u64,
+    tail_cur_len: u64,
+    tail_cur: String,
+    tail_overflow: bool,
+    total_bytes: u64,
+    total_lines: u64,
+    active_line: bool,
+}
+
+impl StreamCut {
+    fn from_exact(text: &str, max_bytes: usize, max_lines: usize) -> Self {
+        let head_budget_lines = (max_lines * 2 / 5) as u64;
+        let tail_budget_lines = (max_lines - head_budget_lines as usize) as u64;
+        let head_budget_bytes = (max_bytes * 2 / 5) as u64;
+        let tail_budget_bytes = max_bytes as u64 - head_budget_bytes;
+        let mut cut = Self {
+            head_budget_bytes,
+            head_budget_lines,
+            tail_budget_bytes,
+            tail_budget_lines,
+            head: String::new(),
+            head_lines: 0,
+            head_open: head_budget_lines > 0,
+            head_cur: String::new(),
+            tail: VecDeque::new(),
+            tail_bytes: 0,
+            tail_cur_len: 0,
+            tail_cur: String::new(),
+            tail_overflow: false,
+            total_bytes: 0,
+            total_lines: 0,
+            active_line: false,
+        };
+        cut.feed(text);
+        cut
+    }
+
+    fn feed(&mut self, text: &str) {
+        for ch in text.chars() {
+            let len = ch.len_utf8() as u64;
+            self.total_bytes += len;
+            self.active_line = true;
+            if self.head_open {
+                if self.head.len() as u64 + self.head_cur.len() as u64 + len
+                    <= self.head_budget_bytes
+                {
+                    self.head_cur.push(ch);
+                } else {
+                    self.head_open = false;
+                    self.head_cur.clear();
+                }
+            }
+            self.tail_cur_len += len;
+            if !self.tail_overflow {
+                if self.tail_cur_len <= self.tail_budget_bytes
+                    && self.tail_cur.len() as u64 + len <= self.tail_budget_bytes
+                {
+                    self.tail_cur.push(ch);
+                } else {
+                    self.tail_overflow = true;
+                    self.tail_cur.clear();
+                }
+            }
+            if ch == '\n' {
+                self.total_lines += 1;
+                self.active_line = false;
+                self.finish_line();
+            }
+        }
+    }
+
+    fn finish_line(&mut self) {
+        if self.head_open && self.head_lines < self.head_budget_lines {
+            self.head.push_str(&self.head_cur);
+            self.head_lines += 1;
+            if self.head_lines == self.head_budget_lines {
+                self.head_open = false;
+            }
+        }
+        self.head_cur.clear();
+
+        let len = self.tail_cur_len;
+        let overflow = self.tail_overflow;
+        if overflow || len > self.tail_budget_bytes {
+            self.tail.clear();
+            self.tail_bytes = 0;
+        } else {
+            let text = std::mem::take(&mut self.tail_cur);
+            self.tail.push_back(KeptLine { len, text });
+            self.tail_bytes += len;
+            while self.tail.len() as u64 > self.tail_budget_lines
+                || self.tail_bytes > self.tail_budget_bytes
+            {
+                let Some(dropped) = self.tail.pop_front() else {
+                    break;
+                };
+                self.tail_bytes -= dropped.len;
+            }
+        }
+        self.tail_cur_len = 0;
+        self.tail_cur.clear();
+        self.tail_overflow = false;
+    }
+
+    fn lines(&self) -> u64 {
+        self.total_lines + u64::from(self.active_line)
+    }
+
+    fn finish(mut self) -> (String, String, Truncation) {
+        if self.active_line {
+            self.total_lines += 1;
+            self.active_line = false;
+            self.finish_line();
+        }
+        let kept_tail = self.tail.len() as u64;
+        let mut tail = String::new();
+        for line in &self.tail {
+            tail.push_str(&line.text);
+        }
+        let omitted_lines = self.total_lines.saturating_sub(self.head_lines + kept_tail) as usize;
+        let omitted_bytes =
+            self.total_bytes
+                .saturating_sub(self.head.len() as u64 + self.tail_bytes) as usize;
+        (
+            self.head,
+            tail,
+            Truncation {
+                omitted_lines,
+                omitted_bytes,
+            },
+        )
+    }
 }
 
 /// A command's output once it has been classified and cut to the inline limits.
@@ -1159,6 +1843,7 @@ struct View {
 
 impl View {
     /// Whether the model is seeing less than the command wrote.
+    #[cfg(test)]
     fn left_something_out(&self) -> bool {
         self.binary || self.truncation.is_some()
     }
@@ -1166,7 +1851,8 @@ impl View {
     /// The text the surface reads, naming `spill` when the full output was saved.
     fn text(&self, spill: Option<&str>, warning: Option<&str>) -> String {
         let saved = match (spill, warning) {
-            (Some(path), _) => format!("; full output: {path}"),
+            (Some(path), Some(reason)) => format!("; full output: {path}; {reason}"),
+            (Some(path), None) => format!("; full output: {path}"),
             (None, Some(reason)) => format!("; {reason}"),
             (None, None) => String::new(),
         };
@@ -1198,6 +1884,7 @@ impl View {
 /// The text kept here still carries the sequences a program wrote to colour it: a
 /// surface draws those, and the copy the model reads is stripped where the result
 /// is built. Stripping here would leave the transcript with no colour of its own.
+#[cfg(test)]
 fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
     let lossy = String::from_utf8_lossy(raw);
     // Classification and the line total are about what the command wrote, so they
@@ -1237,6 +1924,7 @@ fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
 /// The budget goes 40% to the beginning and 60% to the end: a command's own name and
 /// arguments are at the top, and what went wrong is almost always at the bottom.
 /// The two halves come back apart so the marker can be written between them.
+#[cfg(test)]
 fn cut(text: &str, max_bytes: usize, max_lines: usize) -> (String, String, Option<Truncation>) {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     if lines.len() <= max_lines && text.len() <= max_bytes {
@@ -2718,6 +3406,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_spill_past_its_cap_warns_names_the_file_and_drains_the_command() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let outputs = dir.path().join("outputs");
+        let mut settings = ShellSettings::new(dir.path());
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 2;
+        settings.max_output_bytes = 100;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(call("seq 1 100000", 30), &CancellationToken::new())
+            .await
+            .expect("the command runs");
+
+        assert!(outcome.status.success(), "output flows past the cap");
+        assert_eq!(outcome.output_lines, 100_000);
+        assert!(outcome.output_bytes > 100);
+        let path = outcome.output_path.expect("the output spilled");
+        let saved = std::fs::metadata(&path).expect("the spill exists");
+        assert_eq!(saved.len(), 100, "the saved output stops at the cap");
+        let warning = outcome
+            .output_warning
+            .as_deref()
+            .expect("the cap is reported");
+        assert_eq!(warning, "full output save capped at 100 bytes");
+        assert!(
+            outcome
+                .output
+                .contains(&format!("; full output: {}; {warning}]", path.display())),
+            "{}",
+            outcome.output
+        );
+    }
+
+    #[tokio::test]
+    async fn a_redacted_spill_past_its_cap_stays_capped_redacted_and_clean() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let outputs = dir.path().join("outputs");
+        let mut settings = ShellSettings::new(dir.path());
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 1;
+        settings.max_output_bytes = 120;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let boundary = crate::plugins::RedactionBoundary::new(
+            Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+            None,
+        );
+        let pass = boundary.pass();
+
+        let outcome = shell
+            .run_with_redaction(
+                call(
+                    "for i in $(seq 1 5000); do echo token: sk-abcdefghijklmnopqrstuvwxyz$i; done",
+                    30,
+                ),
+                &CancellationToken::new(),
+                None,
+                pass.as_ref(),
+            )
+            .await
+            .expect("the command runs");
+
+        assert!(outcome.status.success());
+        assert_eq!(outcome.output_lines, 5000);
+        let path = outcome.output_path.expect("the output spilled");
+        assert_eq!(
+            std::fs::metadata(&path).expect("the spill exists").len(),
+            120
+        );
+        let saved = std::fs::read_to_string(&path).expect("the spill reads");
+        assert!(!saved.contains("sk-abcdefghijklmnopqrstuvwxyz"), "{saved}");
+        assert!(saved.contains("[redacted]"), "{saved}");
+        assert_eq!(
+            outcome.output_warning.as_deref(),
+            Some("full output save capped at 120 bytes")
+        );
+        let entries: Vec<_> = std::fs::read_dir(&outputs)
+            .expect("the outputs directory reads")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(entries, [std::ffi::OsString::from("bash-1.txt")]);
+    }
+
+    #[tokio::test]
     async fn a_nonzero_exit_is_a_result() {
         let root = std::env::temp_dir();
         let outcome = shell(&root)
@@ -2885,5 +3657,55 @@ mod tests {
             live.pending.is_empty(),
             "held bytes with no tap are not kept"
         );
+    }
+    #[tokio::test]
+    async fn streaming_capture_matches_the_whole_buffer_view() {
+        let texts = [
+            "",
+            "one\ntwo\n",
+            "one\ntwo",
+            "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+            &"x".repeat(80),
+            &("abc\n".repeat(20)),
+            &format!("{}\n{}", "é".repeat(30), "日本語".repeat(20)),
+            &format!("{}x\n{}y\n", "a".repeat(40), "b".repeat(40)),
+        ];
+        for text in texts {
+            for max_bytes in [1, 2, 5, 16, 40, 64, 400] {
+                for max_lines in [1, 2, 3, 7, 20] {
+                    let legacy = view(text.as_bytes(), max_bytes, max_lines);
+                    let mut capture = Capture::new(max_bytes, max_lines, u64::MAX, None, None);
+                    let mut at = 0;
+                    let mut stride = 1;
+                    while at < text.len() {
+                        let mut end = (at + stride).min(text.len());
+                        while end > at && !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        if end == at {
+                            end = (at + 4).min(text.len());
+                            while !text.is_char_boundary(end) {
+                                end += 1;
+                            }
+                        }
+                        capture.push(&text.as_bytes()[at..end]).await;
+                        at = end;
+                        stride = stride * 2 + 1;
+                    }
+                    let finished = capture.finish().await;
+                    assert_eq!(finished.path, None);
+                    assert_eq!(finished.warning, None);
+                    assert_eq!(
+                        finished.view.text(None, None),
+                        legacy.text(None, None),
+                        "text {text:?} with {max_bytes} bytes / {max_lines} lines"
+                    );
+                    assert_eq!(finished.view.bytes, legacy.bytes);
+                    assert_eq!(finished.view.lines, legacy.lines);
+                    assert_eq!(finished.view.binary, legacy.binary);
+                    assert_eq!(finished.view.truncation, legacy.truncation);
+                }
+            }
+        }
     }
 }

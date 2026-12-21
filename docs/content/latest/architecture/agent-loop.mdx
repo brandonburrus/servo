@@ -97,8 +97,10 @@ Limits apply per command:
 - A command runs with the session's timeout; `bash.default_timeout_s` is 120
   seconds and `bash.max_timeout_s` is 3600 seconds.
 - Output is shown inline up to `bash.inline_output_bytes` (16384) and
-  `bash.inline_output_lines` (400). Beyond that, the full output is written to
-  `outputs/bash-<n>.txt` and the tool result points at the path.
+  `bash.inline_output_lines` (400). Beyond that, the output is streamed to
+  `outputs/bash-<n>.txt` and the tool result points at the path. A spill saves at
+  most `bash.max_output_bytes` (64 MiB); past that the command keeps running and
+  its bytes are still counted, while the result names the cap warning.
 - Binary output is detected and reported rather than pasted into the transcript.
 
 Timed-out, interrupted, and signalled commands are recorded as failures with the

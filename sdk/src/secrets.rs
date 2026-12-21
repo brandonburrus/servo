@@ -185,6 +185,30 @@ pub trait SecretStore: Send + Sync + 'static {
     }
 }
 
+/// A stateful, bounded redaction pass for text arriving over time.
+///
+/// Implementations must not retain an unbounded tail: after some limit they
+/// either resolve the open construct or withhold the rest of the field rather
+/// than leaking it or growing memory with the input.
+pub trait RedactionStream: Send {
+    /// Feed more text and return the prefix that is safe to show now.
+    fn push(&mut self, text: &str) -> String;
+
+    /// End the field, returning anything still buffered that is safe to show.
+    fn finish(&mut self) -> String;
+
+    /// Whether this stream is still withholding a construct, even if its
+    /// pending buffer is currently empty (for example, skipping a secret).
+    fn holding(&self) -> bool {
+        false
+    }
+
+    /// Whether this stream has replaced or withheld any secret so far.
+    fn changed(&self) -> bool {
+        false
+    }
+}
+
 /// A plugin that scrubs secrets from text before the model sees it.
 ///
 /// `known` is the values the store or host has already resolved in this
@@ -206,6 +230,13 @@ pub trait Redactor: Send + Sync + 'static {
     fn redact_stream(&self, text: &str, known: &[String]) -> StreamRedaction {
         let _ = (text, known);
         StreamRedaction::default()
+    }
+
+    /// A bounded stateful stream for repeated chunks of one field, when this
+    /// redactor can offer one. `None` asks the host to bound hold-back itself.
+    fn bounded_stream(&self, known: &[String]) -> Option<Box<dyn RedactionStream>> {
+        let _ = known;
+        None
     }
 }
 

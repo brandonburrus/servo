@@ -159,6 +159,7 @@ static BASH: Node = Node::Object(&[
     ("max_timeout_s", Node::Integer),
     ("inline_output_bytes", Node::Integer),
     ("inline_output_lines", Node::Integer),
+    ("max_output_bytes", Node::Integer),
     ("env_strip", Node::Strings),
 ]);
 
@@ -1028,6 +1029,7 @@ mod tests {
                 "max_timeout_s": 3600,
                 "inline_output_bytes": 16384,
                 "inline_output_lines": 400,
+                "max_output_bytes": 67108864,
                 "env_strip": ["GITHUB_TOKEN"]
             },
             "hello": { "disabled": true, "hook_timeout_s": 5, "mine": 1 },

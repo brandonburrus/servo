@@ -446,9 +446,10 @@ Limits for the single `bash` tool.
 | `max_timeout_s` | No | integer | `3600` | Ceiling every requested timeout is clamped to. |
 | `inline_output_bytes` | No | integer | `16384` | Bytes of command output returned inline. |
 | `inline_output_lines` | No | integer | `400` | Lines of command output returned inline. |
+| `max_output_bytes` | No | integer | `67108864` | Most bytes a spilled `outputs/bash-<n>.txt` may save; must be positive. |
 | `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. |
 
-A project file may set the four numeric limits only to keep or lower the effective
+A project file may set the five numeric limits only to keep or lower the effective
 value: it cannot raise what user config, the defaults, or an earlier project file
 set, and a raised limit is an error naming the file and key. A non-numeric value
 fails shape validation and `-c` is not narrowed.
@@ -818,6 +819,7 @@ left out below except where shown for the host-owned keys they still accept.
     "max_timeout_s": 3600,
     "inline_output_bytes": 16384,
     "inline_output_lines": 400,
+    "max_output_bytes": 67108864,
     "env_strip": []
   },
 

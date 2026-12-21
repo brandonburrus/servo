@@ -720,6 +720,32 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_piece_that_triggers_a_spill_is_redacted_in_the_saved_file() {
+        let (cwd, keeps) = (scratch("redact-trigger"), Keeps::default());
+        let outputs = cwd.join("outputs");
+        let mut settings = ShellSettings::new(&cwd);
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 1;
+        let mut session = session_with(settings, &keeps);
+        session.set_redaction(RedactionBoundary::new(Some(Arc::new(Masks)), None));
+
+        run(
+            &mut session,
+            "shell_1",
+            "echo safe; echo hunter2; echo tail",
+        )
+        .await;
+
+        let saved = std::fs::read_to_string(outputs.join("bash-1.txt"))
+            .expect("the spilled output was written");
+        assert!(!saved.contains("hunter2"), "{saved}");
+        assert!(saved.contains("[redacted]"), "{saved}");
+        assert!(saved.contains("safe"), "{saved}");
+        assert!(saved.contains("tail"), "{saved}");
+        assert!(!format!("{:?}", session.messages()).contains("hunter2"));
+    }
+
     /// A secret split across two pieces of live output is not shown by the piece
     /// that completes it.
     #[tokio::test]

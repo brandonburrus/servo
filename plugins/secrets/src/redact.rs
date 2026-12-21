@@ -1155,4 +1155,132 @@ mod tests {
         assert!(complete.contains(MARKER));
         assert!(complete.contains("and more prose"));
     }
+    fn bounded_stream_run(
+        redactor: &PatternRedactor,
+        known: &[String],
+        text: &str,
+        chunk_bytes: usize,
+    ) -> (Vec<String>, String, bool, bool) {
+        let mut stream = redactor
+            .bounded_stream(known)
+            .expect("the pattern redactor streams");
+        let mut pieces = Vec::new();
+        let mut emitted = String::new();
+        let chunk_bytes = chunk_bytes.max(1);
+        let mut at = 0;
+        while at < text.len() {
+            let mut end = (at + chunk_bytes).min(text.len());
+            while end > at && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == at {
+                end = (at + 1).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+            }
+            let piece = stream.push(&text[at..end]);
+            assert!(piece.len() < 32 * 1024, "a chunk emitted unbounded output");
+            emitted.push_str(&piece);
+            pieces.push(piece);
+            at = end;
+        }
+        let held_at_end = stream.holding();
+        let tail = stream.finish();
+        emitted.push_str(&tail);
+        pieces.push(tail);
+        (pieces, emitted, held_at_end, stream.changed())
+    }
+
+    #[test]
+    fn a_huge_unterminated_pem_stays_bounded_and_redacted() {
+        let body = "A".repeat(200_000);
+        let text = format!("before\n-----BEGIN PRIVATE KEY-----\n{body}\nafter\n");
+        let (pieces, emitted, held, changed) =
+            bounded_stream_run(&PatternRedactor::new(), &[], &text, 997);
+        assert!(held, "an unterminated key keeps withholders on");
+        assert!(changed);
+        assert!(emitted.len() < 10_000, "output was {} bytes", emitted.len());
+        assert!(!emitted.contains(&"A".repeat(100)));
+        assert!(pieces.iter().all(|piece| piece.len() < 10_000));
+        assert!(emitted.starts_with("before\n"));
+    }
+
+    #[test]
+    fn a_huge_token_stays_bounded_and_redacted() {
+        let text = format!("start sk-{} end", "a".repeat(100_000));
+        let (pieces, emitted, _, changed) =
+            bounded_stream_run(&PatternRedactor::new(), &[], &text, 1024);
+        assert!(changed);
+        assert!(emitted.len() < 10_000, "output was {} bytes", emitted.len());
+        assert!(!emitted.contains(&"a".repeat(100)));
+        assert!(emitted.contains("start "));
+        assert!(pieces.iter().all(|piece| piece.len() < 10_000));
+    }
+
+    #[test]
+    fn huge_known_values_are_withheld_across_arbitrary_chunk_boundaries() {
+        let secret = format!("é{}", "秘".repeat(50));
+        let known = vec![secret.clone()];
+        let text = format!("before {secret} after");
+        for chunk in [1, 2, 3, 5, 7, 101, 4096] {
+            let (_, emitted, _, changed) =
+                bounded_stream_run(&PatternRedactor::new(), &known, &text, chunk);
+            assert!(changed, "chunk size {chunk}");
+            assert!(!emitted.contains("秘秘"), "chunk size {chunk}");
+            assert!(emitted.starts_with("before "), "chunk size {chunk}");
+            assert!(
+                emitted.contains(" after"),
+                "chunk size {chunk}: {}",
+                emitted.len()
+            );
+        }
+    }
+
+    #[test]
+    fn streamed_redaction_marks_only_fields_it_changed() {
+        let redactor = PatternRedactor::new();
+        let (_, unchanged, held, changed) = bounded_stream_run(
+            &redactor,
+            &[],
+            "ordinary output with no credentials in it\n",
+            4,
+        );
+        assert_eq!(unchanged, "ordinary output with no credentials in it\n");
+        assert!(!held);
+        assert!(!changed);
+
+        let (_, redacted, _, changed) = bounded_stream_run(
+            &redactor,
+            &[],
+            "token: supersecretvalue then words after it\n",
+            5,
+        );
+        assert!(changed);
+        assert!(redacted.contains(MARKER));
+        assert!(!redacted.contains("supersecretvalue"));
+        assert!(redacted.contains("then words after it"));
+    }
+
+    #[test]
+    fn a_huge_escaped_quote_stays_bounded() {
+        let text = format!("password = \"prefix{}\" tail", "\\\"x".repeat(30_000));
+        let (_, emitted, _, changed) = bounded_stream_run(&PatternRedactor::new(), &[], &text, 513);
+        assert!(changed);
+        assert!(emitted.len() < 10_000, "output was {} bytes", emitted.len());
+        assert!(emitted.len() < 10_000);
+    }
+
+    #[test]
+    fn a_huge_known_value_is_dropped_without_buffering_it_all() {
+        let secret = format!("é{}", "秘".repeat(20_000));
+        let known = vec![secret.clone()];
+        let text = format!("before {secret} after");
+        let (_, emitted, _, changed) =
+            bounded_stream_run(&PatternRedactor::new(), &known, &text, 997);
+        assert!(changed);
+        assert!(emitted.len() < 10_000, "output was {} bytes", emitted.len());
+        assert!(!emitted.contains("秘秘"));
+        assert!(emitted.starts_with("before "));
+    }
 }

@@ -119,9 +119,10 @@ offers `plugin` and `mcp` for listing only, `servo plugin --help` omits `enable`
 marker is an implicit guardrail, not a security boundary: a command can unset the
 variable, and keeping an agent out of something it must not reach is the executor's
 job. Sensitive command output is redacted before the model sees it (see Quality).
-`outputs/bash-*.txt` spill files are redacted before writing, live `tool.output`
-and `shell.output` streams pass the stream redactor, and pattern matching cannot
-catch encoded or transformed secrets.
+`outputs/bash-*.txt` spill files are redacted incrementally under
+`bash.max_output_bytes`, live `tool.output` and `shell.output` streams pass the
+bounded stream redactor, and pattern matching cannot catch encoded or transformed
+secrets.
 
 ### Command structure
 

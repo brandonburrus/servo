@@ -19,7 +19,7 @@ sessions/<ulid>/
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
   blobs/<sha256>         # content-addressed prompts, parsed replies, and attached files
-  outputs/bash-<n>.txt   # full bash output the log truncated
+  outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   run/<pid>-<n>.guard    # process group of a command still running
   plugins/<id>/          # a plugin's own state for this session
   bin/                   # command shims, rebuilt at each start

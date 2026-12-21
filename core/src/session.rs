@@ -3736,19 +3736,36 @@ impl OutputTap for RedactingTap<'_> {
     }
 }
 
+/// Cap on a fallback redactor's held text. A redactor that does not expose a
+/// bounded stream has its partial field shown as a marker at this point and
+/// the rest withheld, so a huge open construct cannot grow memory or leak.
+const MAX_FALLBACK_HOLD: usize = 16 * 1024;
+
 /// A streamed field with a redactor active: safe prefixes leave as they arrive
 /// and the held-back tail is flushed when the stream ends.
 #[derive(Default)]
 struct StreamedField {
     pending: String,
+    stream: Option<Box<dyn servo_agent_sdk::RedactionStream>>,
+    withheld: bool,
 }
 
 impl StreamedField {
     fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || self.stream.as_ref().is_some_and(|stream| stream.holding())
     }
 
     fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
+        if self.withheld {
+            return None;
+        }
+        if self.stream.is_none() {
+            self.stream = pass.streamer();
+        }
+        if let Some(stream) = self.stream.as_mut() {
+            let emitted = stream.push(fragment);
+            return (!emitted.is_empty()).then_some(emitted);
+        }
         self.pending.push_str(fragment);
         let mut emitted = String::new();
         loop {
@@ -3763,10 +3780,24 @@ impl StreamedField {
                 break;
             }
         }
+        if !self.pending.is_empty() && self.pending.len() > MAX_FALLBACK_HOLD {
+            self.pending.clear();
+            self.withheld = true;
+            if emitted.is_empty() {
+                emitted.push_str("[redacted]");
+            }
+        }
         (!emitted.is_empty()).then_some(emitted)
     }
 
     fn finish(&mut self, pass: &RedactionPass) -> Option<String> {
+        if self.withheld {
+            return None;
+        }
+        if let Some(stream) = self.stream.as_mut() {
+            let text = stream.finish();
+            return (!text.is_empty()).then_some(text);
+        }
         if self.pending.is_empty() {
             return None;
         }

@@ -1203,6 +1203,51 @@ impl RedactionBoundary {
     }
 }
 
+const MAX_HOLD_STREAM: usize = 16 * 1024;
+
+/// Bounded fallback for a custom redactor that cannot stream.
+struct HoldStream {
+    pass: RedactionPass,
+    pending: String,
+    changed: bool,
+    withheld: bool,
+}
+
+impl servo_agent_sdk::RedactionStream for HoldStream {
+    fn push(&mut self, text: &str) -> String {
+        if self.withheld {
+            return String::new();
+        }
+        if self.pending.len() + text.len() > MAX_HOLD_STREAM {
+            self.pending.clear();
+            self.changed = true;
+            self.withheld = true;
+            return "[redacted]".to_owned();
+        }
+        self.pending.push_str(text);
+        String::new()
+    }
+
+    fn finish(&mut self) -> String {
+        if self.withheld {
+            return String::new();
+        }
+        let mut text = std::mem::take(&mut self.pending);
+        if self.pass.text(&mut text) {
+            self.changed = true;
+        }
+        text
+    }
+
+    fn holding(&self) -> bool {
+        self.withheld || !self.pending.is_empty()
+    }
+
+    fn changed(&self) -> bool {
+        self.changed
+    }
+}
+
 /// One redaction pass with the known values read when the boundary was crossed.
 #[derive(Clone)]
 pub(crate) struct RedactionPass {
@@ -1239,6 +1284,24 @@ impl RedactionPass {
             return StreamRedaction::default();
         }
         self.redactor.redact_stream(text, &self.known)
+    }
+
+    /// A bounded stateful stream when the redactor supports repeated chunks.
+    pub(crate) fn streamer(&self) -> Option<Box<dyn servo_agent_sdk::RedactionStream>> {
+        self.redactor.bounded_stream(&self.known)
+    }
+
+    /// A bounded stream for any redactor: built-in patterns stream statefully;
+    /// a custom redactor holds at most 16 KiB and then fails closed.
+    pub(crate) fn bounded_stream(&self) -> Box<dyn servo_agent_sdk::RedactionStream> {
+        self.streamer().unwrap_or_else(|| {
+            Box::new(HoldStream {
+                pass: self.clone(),
+                pending: String::new(),
+                changed: false,
+                withheld: false,
+            })
+        })
     }
 
     /// Redact an optional string in place.

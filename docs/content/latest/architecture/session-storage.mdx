@@ -94,10 +94,12 @@ those payloads separately and cites them by address.
   was. A resumed session reads each file back by its hash the first time a request
   cites it and refuses one that no longer matches. A fork copies the files its
   kept messages cite.
-- A shell result larger than the inline limits is written to
-  `outputs/bash-<n>.txt`. Each spill is created with `create_new` and mode
-  `0600`, and the next number continues past the highest existing file, so a
-  resumed session never overwrites a file an earlier result points at.
+- A shell result larger than the inline limits is streamed to
+  `outputs/bash-<n>.txt`, up to `bash.max_output_bytes`; output past the cap is
+  still counted but not saved. Each spill is created with `create_new` and mode
+  `0600`, the next number continues past the highest existing file, so a resumed
+  session never overwrites a file an earlier result points at, and a failed spill
+  removes its partial file.
 
 Blob file names must be 64 lowercase hexadecimal characters. Servo checks that
 shape before joining a reference to the blob directory, which prevents a

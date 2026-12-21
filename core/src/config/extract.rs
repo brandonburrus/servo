@@ -891,6 +891,21 @@ fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigE
                 )
             })?;
         }
+        if let Some(value) = integer_field(
+            block,
+            "max_output_bytes",
+            origins,
+            &key("bash.max_output_bytes"),
+        )? {
+            bash.max_output_bytes = usize::try_from(value).map_err(|_| {
+                located(
+                    origins,
+                    &key("bash.max_output_bytes"),
+                    "bash.max_output_bytes does not fit on this platform",
+                    "lower bash.max_output_bytes",
+                )
+            })?;
+        }
         if let Some(values) = block.get("env_strip") {
             let Some(values) = values.as_array() else {
                 return Err(wrong_type(
@@ -953,6 +968,14 @@ fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigE
             &failed,
             "bash.inline_output_bytes and bash.inline_output_lines must be at least 1",
             "a zero budget would return no output at all",
+        ));
+    }
+    if bash.max_output_bytes == 0 {
+        return Err(located(
+            origins,
+            &key("bash.max_output_bytes"),
+            "bash.max_output_bytes is 0, which would save no spilled output",
+            "set it to the most bytes a spilled output may save",
         ));
     }
     Ok(bash)
