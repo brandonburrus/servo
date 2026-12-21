@@ -2313,7 +2313,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
     surface.wait_for("currently set to high");
     surface.type_at("say hello\r");
     surface.wait_for("first reply");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     declare(r#""low", "medium""#);
     surface.type_at("/reload\r");
@@ -2322,7 +2322,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
     surface.wait_for("currently set to medium");
     surface.type_at("again\r");
     surface.wait_for("second reply");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
