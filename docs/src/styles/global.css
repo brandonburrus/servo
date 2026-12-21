@@ -4202,7 +4202,9 @@ details[open] > summary .ft-icon--open {
   }
 
   .landing-hero {
-    min-height: 320px;
+    min-height: clamp(440px, 68svh, 560px);
+    min-height: clamp(440px, 68dvh, 560px);
+    margin-block: 12px;
   }
 
   .landing-version {
