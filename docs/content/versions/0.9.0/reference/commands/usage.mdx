@@ -1,0 +1,249 @@
+---
+title: servo usage
+description: "Report the turns, requests, tokens, cache reads and writes, hit rate, and cost that stored sessions recorded, by day and model, as a table or as JSON."
+order: 36
+---
+
+`servo usage` adds up what your stored sessions used. It reads each session's own
+log, prices the tokens at the prices in force (the ones in your config, else the
+[models.dev](https://models.dev) catalog's), and prints a table with a row for each
+UTC day and model. It never contacts a provider. The
+[`budgeting`](/reference/built-in-plugins/budgeting/) plugin produces the report,
+so it needs that plugin on.
+
+## Synopsis
+
+```text
+servo usage [--session <id>] [--since <date>] [--json]
+```
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `--session <id>` | Report one session, named by a unique prefix of its id. |
+| `--since <date>` | Count only requests sent on this UTC day or later, written `YYYY-MM-DD`. |
+| `--json` | Print one JSON object instead of a table. |
+
+`--session` and `--since` may each be given once. `-c <key>=<value>` goes before
+the command, as for every `servo` command, so
+`servo -c providers.openai.models.gpt-5-mini.pricing.input_per_mtok=0.4 usage`
+prices the report with that input rate for that run only, and keeps the output rate
+your config states.
+
+## Which sessions it covers
+
+The first line of the output says what the report covers.
+
+| Where you run it | Covers | First line |
+|---|---|---|
+| Inside a session, in a command run through its `bash` tool | That session (`SERVO_SESSION_ID`) | `Usage for session <id> "<title>"` |
+| From your terminal | Every stored session, children and forks included | `Usage across all <n> sessions` |
+| With `--session` | The session named, whether or not you are inside one | `Usage for session <id> "<title>"` |
+
+`--since <date>` adds the date to the line: `Usage across all 3 sessions since
+2026-12-18`, or `Usage for session <id> "<title>", since 2026-12-18`. A session's
+title is left out when it has none. Inside a session, a `SERVO_HOME` written as a
+relative path means another directory once the command has changed directory, so
+the report takes the servo home from the session's own directory (`$SESSION`)
+instead and finds the session from wherever the command stands. An absolute
+`SERVO_HOME` is left as you set it. A fork starts with a copy of its source's log,
+and the requests in that copy are not counted again for the fork. The count of
+sessions is the ones whose logs were read.
+
+## The table
+
+```text
+Usage across all 3 sessions
+DAY (UTC)   MODEL                TURNS  REQUESTS  INPUT   OUTPUT  CACHE READ  CACHE WRITE  HIT RATE  COST
+2026-12-17  openai/gpt-5-mini    1      1         8,200   640     6,400       -            78.0%     $0.0019
+2026-12-18  local/team-finetune  1      1         7,600   900     -           -            -         -
+2026-12-18  openai/gpt-5-mini    2      2         21,500  1,760   16,000      -            74.4%     $0.0053
+TOTAL                            4      4         37,300  3,300   22,400      -            75.4%     $0.0072
+
+1 request used a model with no known price; its cost is not counted
+```
+
+| Column | Meaning |
+|---|---|
+| `DAY (UTC)` | The UTC day the requests were sent. |
+| `MODEL` | `provider/model` as the session asked for it. |
+| `TURNS` | Turns that sent at least one request in this row. |
+| `REQUESTS` | Model requests, one for each round trip; a retry is not another. |
+| `INPUT`, `OUTPUT` | Tokens the provider reported for the replies. `INPUT` is the whole prompt, including any tokens read from or written to a prompt cache, and `COST` prices those at their own cache rates. |
+| `CACHE READ`, `CACHE WRITE` | Tokens the providers reported as read from, and written to, their prompt cache. They are parts of `INPUT`, not additions to it. `-` when no request in the row reported the figure, which is what a provider that does not report its cache looks like. A reported zero is shown as `0`. |
+| `HIT RATE` | `CACHE READ` as a share of `INPUT`, shown as a percentage to one decimal (`72.9%`), counting only the requests that reported cache reads, so a request whose provider reports no cache figure is left out of both sides. `-` when no request in the row reported one. |
+| `COST` | USD at the prices in force now: four decimals under a dollar, two from a dollar up. `-` when the model has no known price. |
+
+The `TOTAL` row adds the rows, and its `HIT RATE` is worked out over every request that reported cache reads, not averaged from the rows. A turn that sent requests on more than one day or
+model is counted in each row but once in the total, and a note below the table
+says so when the rows then add up to more than the total.
+
+Costs are worked out when you run the command, from the prices in force then, not
+from what a session charged at the time. A price comes from `providers.<name>.pricing`
+or `providers.<name>.models.<id>.pricing`, else from the models.dev catalog Servo
+has cached, and the cache rates from `caching.read_per_mtok` and `write_per_mtok`
+or the catalog; see [Pricing](/reference/configuration/config-json/#pricing). Because
+a price inferred from the catalog follows the cache, a refresh that changes a model's
+price changes what an old session is reported at. A model priced at `0` shows
+`$0.0000`, and one with no known price shows `-`.
+
+When there is nothing to add up, because no session is stored or nothing was sent
+on or after `--since`, the scope line is followed by `No usage recorded.`:
+
+```text
+Usage across all 3 sessions since 2027-01-01
+No usage recorded.
+```
+
+Notes still follow it, so a store whose logs could not be read does not look
+empty.
+
+### Notes under the table
+
+Each note is one line, and appears only when it applies.
+
+| Note | Meaning |
+|---|---|
+| `A turn that sent requests on more than one day or model is counted in each row, so TURNS adds up to more than the total.` | The rows add up to more turns than the `TOTAL` row. |
+| `1 request used a model with no known price; its cost is not counted` | The model has no price in your config and none in the catalog, or no catalog is cached, so its tokens are in the table and its cost is not. With several, `<n> requests used models with no known price; their cost is not counted`. |
+| `1 request recorded no token usage, so its tokens and cost are not counted` | The reply came back reporting zero tokens in and out, which an endpoint that does not report usage does. With several, `<n> requests recorded no token usage, so their tokens and cost are not counted`. A request that got no reply at all, because it failed or was interrupted before any text, is not one of these, and a reply cut short with some text is. |
+| `1 session could not be read and is not counted: <id>` | A stored session's log could not be read (it is corrupt, or it is a symbolic link, which is not followed), so it is left out of every figure. With several, `<n> sessions could not be read and are not counted: <id>, <id>`, in id order. |
+
+## `--json`
+
+`--json` prints one JSON object on one line and no table or notes:
+
+```json
+{"no_usage_requests":0,"rows":[{"cache_hit_rate":0.7804878048780488,"cache_write_tokens":null,"cached_tokens":6400,"cost_usd":0.00189,"day":"2026-12-17","input_tokens":8200,"model":"openai/gpt-5-mini","output_tokens":640,"requests":1,"turns":1},{"cache_hit_rate":null,"cache_write_tokens":null,"cached_tokens":null,"cost_usd":null,"day":"2026-12-18","input_tokens":7600,"model":"local/team-finetune","output_tokens":900,"requests":1,"turns":1},{"cache_hit_rate":0.7441860465116279,"cache_write_tokens":null,"cached_tokens":16000,"cost_usd":0.005295,"day":"2026-12-18","input_tokens":21500,"model":"openai/gpt-5-mini","output_tokens":1760,"requests":2,"turns":2}],"schema_version":1,"scope":{"kind":"all","session":null,"sessions":3,"since":null},"skipped_sessions":[],"total":{"cache_hit_rate":0.7542087542087542,"cache_write_tokens":null,"cached_tokens":22400,"cost_usd":0.007185,"input_tokens":37300,"output_tokens":3300,"requests":4,"turns":4},"unpriced_requests":1}
+```
+
+| Key | Notes |
+|---|---|
+| `schema_version` | `1`. |
+| `scope.kind` | `"session"` or `"all"`. |
+| `scope.session` | `{ "id", "title" }` for a session, with `title` `null` when it has none; `null` for `"all"`. |
+| `scope.since` | The `--since` day, or `null`. |
+| `scope.sessions` | How many sessions were read. |
+| `rows` | One object for each day and model, in day then model order: `day`, `model`, `turns`, `requests`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `cache_hit_rate`, and `cost_usd` (a number, or `null` when the model has no known price). |
+| `total` | The same keys as a row, less `day` and `model`. `cost_usd` is `null` only when requests were counted and none of them was priced. |
+| `cached_tokens`, `cache_write_tokens` | In a row and in `total`: a whole number, or `null` when no request in it reported the figure. A reported zero is `0`. They are parts of `input_tokens`. |
+| `cache_hit_rate` | In a row and in `total`: a number from 0 to 1, the `cached_tokens` over the `input_tokens` of the requests that reported cache reads, or `null` when none did or that input is 0. |
+| `unpriced_requests` | Requests on models with no known price. |
+| `no_usage_requests` | Requests whose reply reported zero tokens in and out. Their tokens and cost are not in the figures. |
+| `skipped_sessions` | An array of `{ "id", "reason" }`, one for each stored session whose log could not be read, so it is not in the report. Empty when every session was read. |
+
+A skipped session reads like this, with the error that stopped it as the `reason`:
+
+```json
+{"id":"01KCQBBBBBBBBBBBBBBBBBBBBB","reason":"line 4: the request has no UTC timestamp"}
+```
+
+The cache keys were added to `schema_version` 1 without changing it: a script that
+ignores keys it does not know keeps working.
+
+`skipped_sessions` is always present, in id order, and `scope.sessions` still counts
+only the sessions that were read. A script that needs the full store should check
+that the array is empty. The `total` of a report with no rows has `cost_usd` `0.0`
+and every count `0`.
+
+## Run through the model's bash tool
+
+A command the model runs through its `bash` tool (`SERVO_BASH` set) gets the same
+columns and the same JSON keys with the cache figures withheld. `CACHE READ`,
+`CACHE WRITE`, and `HIT RATE` show `-` (`cached_tokens`, `cache_write_tokens`, and
+`cache_hit_rate` are `null` in `--json`), and `COST` prices every input token at the
+input rate, as if no provider had reported its cache. From your terminal you see
+every figure above. The model reads what its commands print, and nothing it reads
+may depend on whether a request hit the cache; a hit rate, or a cost that fell with
+hits, would show it.
+
+## Exit codes
+
+| Exit | Meaning |
+|---|---|
+| `0` | The report printed, including a report with nothing in it, and a report that skipped a session it could not read. |
+| `2` | `--session` names no session or more than one, `--since` is not a date, the `budgeting` plugin is off, an option is unknown, `--session` or `--since` is repeated, or the one session asked for has a log that cannot be read. |
+
+A stored session whose log cannot be read is skipped in an aggregate, because the
+rest of the store is still worth reporting. Each one is a `warning:` line on
+stderr, an entry in `skipped_sessions` in the JSON, and a note under the table, so
+a script reading stdout alone can tell that the figures are an undercount. The
+report still exits `0`:
+
+```text
+warning: skipped 01KCQBBBBBBBBBBBBBBBBBBBBB: could not read its log: line 4: the request has no UTC timestamp
+```
+
+```text
+Usage across all 3 sessions since 2026-12-18
+DAY (UTC)   MODEL                TURNS  REQUESTS  INPUT   OUTPUT  CACHE READ  CACHE WRITE  HIT RATE  COST
+2026-12-18  local/team-finetune  1      1         7,600   900     -           -            -         -
+2026-12-18  openai/gpt-5-mini    2      2         21,500  1,760   16,000      -            74.4%     $0.0053
+TOTAL                            3      3         29,100  2,660   16,000      -            74.4%     $0.0053
+
+1 request used a model with no known price; its cost is not counted
+2 sessions could not be read and are not counted: 01KCQAAAAAAAAAAAAAAAAAAAAA, 01KCQBBBBBBBBBBBBBBBBBBBBB
+```
+
+Errors are two lines on stderr:
+
+```text
+$ servo usage --session 01KCQ
+Error: 01KCQ names more than one session: 01KCQ6V4N8D2X5R7M3T9W0AEYB, 01KCQ9M7P3V5Y2K8D1G4R6HTXA, 01KCQ8F2H6J1B4Z9C5Q7S3NPDM
+Hint: type more of the id to name one session
+
+$ servo usage --session ZZZ
+Error: no session ZZZ
+Hint: servo session ls shows what is stored
+
+$ servo usage --since 2026-02-30
+Error: --since 2026-02-30 is not a date
+Hint: write it as YYYY-MM-DD, such as --since 2026-12-18
+```
+
+## Examples
+
+One session, from a prefix of its id:
+
+```text
+$ servo usage --session 01KCQ8F2
+Usage for session 01KCQ8F2H6J1B4Z9C5Q7S3NPDM "fix the flaky test"
+DAY (UTC)   MODEL              TURNS  REQUESTS  INPUT   OUTPUT  CACHE READ  CACHE WRITE  HIT RATE  COST
+2026-12-18  openai/gpt-5-mini  2      2         21,500  1,760   16,000      -            74.4%     $0.0053
+TOTAL                          2      2         21,500  1,760   16,000      -            74.4%     $0.0053
+```
+
+Everything since a day, for a script:
+
+```sh
+servo usage --since 2026-12-01 --json | jq '.total.cost_usd'
+```
+
+From inside a session, the model or a script it runs reports its own use with no
+flag:
+
+```sh
+servo usage --json | jq '.total.requests'
+```
+
+## Notes
+
+- With the `budgeting` plugin off, it exits `2` and says to run
+  `servo plugin enable budgeting`.
+- It only reads, so it runs inside a bash tool call (`SERVO_BASH`) like the model's
+  own commands do. There, with no flag, it reports the session the model is working
+  in. `-c` is refused there, so the prices are the ones in your config and the cached catalog,
+  and the cache figures are withheld (see
+  [Run through the model's bash tool](#run-through-the-models-bash-tool)).
+- It does not need the project to be trusted. An untrusted project's config is left
+  out rather than refused, and the prices are yours alone either way.
+- A request that got no reply, because it failed or was interrupted before any text,
+  is counted as a request with no tokens.
+
+## Related
+
+- [Budgets concept](/docs/concepts/budgets/)
+- [Budgeting plugin](/reference/built-in-plugins/budgeting/)
+- [`servo session`](/reference/commands/session/)
+- [`servo plugin`](/reference/commands/plugin/)

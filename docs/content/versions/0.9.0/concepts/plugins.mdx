@@ -1,0 +1,149 @@
+---
+title: Plugins
+description: "What plugins are and an overview of how Servo's plugin architecture works"
+order: 30
+---
+
+Servo is assembled from plugins around a small core. The core owns the agent
+loop, sessions, the command runtime, and the prompt. Features that sit around
+that loop, such as a group of commands or a terminal surface, arrive as plugins.
+
+A plugin is a Rust crate compiled into the Servo binary. It declares itself
+through the SDK and registers its contributions at startup, before any session
+begins. A build chooses which plugins it links, and the loop stays the same.
+
+## What a plugin contributes
+
+A plugin registers one or more contributions into a single registry:
+
+| Contribution | What it does | Example |
+|---|---|---|
+| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help`. | Built-in `bash` |
+| Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
+| Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
+| Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
+| Executor | Registers an executor factory for one `sandbox.mode` id. | `none` from core, `macos` from the `sandbox` plugin |
+| Provider factory | Registers an encoder for one `providers.*.api` id. | `chat_completions` from core |
+| Context policy | Registers a transcript view selected internally by the host: the highest plugin priority wins, and `identity` applies when none is registered. | `identity` from core, `core.edits` from `context` |
+| External command | Registers an absolute executable on the command path, run without a shell. | A fixture command in tests |
+
+Every contribution carries the ID of the plugin that registered it. That ID
+appears in `servo session inspect --system-prompt` and `servo plugin ls`.
+
+The host freezes the registry after registration. All contributions are known
+before a session starts, and an explicit `/reload` rebuilds and swaps the whole
+set between turns without rebuilding on every turn. Two plugins cannot register
+the same command, slash command, frontend, executor, provider `api`, context
+policy id, or external command name. A collision stops startup with an error
+naming both plugins.
+
+## What the core keeps
+
+Plugins add to the loop without replacing it. A plugin does not run its own loop
+or edit the transcript directly. The core decides when a command runs, when a
+hook fires, how the prompt is assembled, and how turns are recorded.
+
+The model-facing surface stays the same as well. Servo has one model-facing
+tool, `bash`, so a new capability for the model is a command registered by a
+plugin. Providers are registered contributions: a plugin supplies a
+`ProviderFactory` for one `api` id, and the core selects the factory named by
+`providers.<name>.api`. Executors are registered the same way: a plugin supplies
+an `ExecutorFactory` for one `sandbox.mode` id. The host validates every
+configured `api` and executor id against the enabled registrations after plugins
+load, and refuses duplicate ids. A different sandbox is still a different
+`Executor`.
+
+## Built-in plugins
+
+The default build links fourteen plugins:
+
+| Plugin | Required | Contributes |
+|---|---|---|
+| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
+| [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive frontend a build has when it links no terminal frontend |
+| [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
+| [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
+| [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
+| [`worktree`](/reference/built-in-plugins/worktree/) | No, enabled by default | `/worktree`, `/branch`, and git worktrees for sessions, including automatic ones with `worktree.auto` |
+| [`checkpoints`](/reference/built-in-plugins/checkpoints/) | No, enabled by default | A restore point for each change a session makes to your git checkout, and `/undo` |
+| [`btw`](/reference/built-in-plugins/btw/) | No, enabled by default | `/btw`, a side question answered from the conversation in a box that leaves no trace |
+| [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
+| [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
+| [`skills`](/reference/built-in-plugins/skills/) | No, enabled by default | Agent skills: the `skill` command, a slash command per skill, and the prompt index |
+| [`mcp`](/reference/built-in-plugins/mcp/) | No, enabled by default | One `mcp-<server>` command per configured MCP server, session start and end hooks, and `/mcp` |
+| [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
+
+## Loading and startup checks
+
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `btw`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
+A plugin's manifest priority orders its own contributions within a kind, such as
+prompt blocks or hooks at the same point. It does not reorder the plugin list.
+
+Before a session starts, Servo checks the installed set:
+
+- Manifest IDs are valid, unique, and agree with the host API version.
+- Every top-level config block names an installed plugin or a core setting.
+- Required plugins are present and disabled plugins are dropped before they
+  register.
+- Each enabled plugin registers in load order. The first error stops startup and
+  names the plugin.
+- Configured `providers.*.api` ids and `sandbox.mode` are checked against the
+  enabled registrations; an unknown id names the key and the registered ids.
+
+`core` and `headless` are required, so disabling either makes startup fail.
+`tui` is optional. Setting `tui.disabled` turns off the terminal interface and
+its slash commands while `servo run` continues to work. `sandbox` is optional,
+but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
+keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt.
+
+## Inspecting and configuring plugins
+
+```sh
+servo plugin ls
+servo plugin ls --json
+servo plugin disable secrets
+servo plugin enable secrets
+```
+
+The list follows load order and includes plugins that settings left disabled.
+Each row shows the ID, version, state, every contribution kind (commands, hooks,
+prompts, slash commands, frontends, secret stores, redactors, providers,
+executors, context policies, external commands), and the description. `--json`
+prints one JSON object per line. `enable` and `disable` write `<id>.disabled` in
+user config with a surgical JSONC edit that preserves comments and formatting,
+validate the result before writing, and report whether the change applies
+`after /reload` or in the `next session`. Required plugins, the active frontend
+plugin, a plugin in use by the running provider or executor,
+and the secret store a provider reads its key from are refused before the file is touched. `enable` and `disable` are also refused
+inside bash tool calls (`SERVO_BASH`). The same operations are available in the
+TUI as `/plugin`, and `/reload` rebuilds the session with the changed set.
+
+Each plugin owns a top-level block in your user config, keyed by its ID:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": { "disabled": true }
+}
+```
+
+The host owns `disabled` and `hook_timeout_s`. A plugin may add its own settings
+inside the same block. A disabled plugin still appears in `servo plugin ls`,
+with `enabled: false`, and its contributions stay out of the session. An
+unknown plugin block stops startup with the list of plugins the build installs.
+
+A project `.servo.json` cannot disable a plugin or change its host-owned keys
+(`disabled` and `hook_timeout_s`). A repository can adjust presentation settings
+such as `tui.bash_verbosity` and `tui.transcript_verbosity`, and once you trust the
+project it can set a plugin's own settings, such as the MCP servers under
+`mcp.servers`. Which plugins load stays in user config.
+
+## Where to go next
+
+- [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
+- [MCP servers](/docs/concepts/mcp/) explains how the `mcp` plugin turns MCP servers into commands.
+- [Checkpoints](/docs/concepts/checkpoints/) explains how the `checkpoints` plugin records changes to your checkout and takes them back.
+- [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
+- [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
+- [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.
+- [servo plugin reference](/reference/commands/plugin/) lists flags and output fields.
