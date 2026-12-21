@@ -73,7 +73,7 @@ refactor, and needs an ADR in `spec/adr/`.
 |---|---|---|
 | `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
 | `sdk/` | `servo-agent-sdk` | Wire types (`servo_agent_sdk::protocol`) and the plugin contract, plus the palette (MIT) |
-| `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
+| `cli/` | `servo-agent` | The `servo` binary; `tui` and `otlp` are default-on features |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
@@ -101,7 +101,7 @@ refactor, and needs an ADR in `spec/adr/`.
 task setup            # toolchain, cargo tools, uv sync
 task check            # fast type-check
 task verify:changed   # fmt + clippy + nextest for the crates the diff touches
-task verify           # everything CI runs; for gate or toolchain changes
+task verify           # local gate: fmt, audits, invariants, lint, tests (CI also runs coverage floors, macOS, docs)
 task run -- ...       # run the binary
 task test:e2e         # end-to-end only
 task coverage         # line coverage + the per-crate floors
@@ -119,9 +119,15 @@ full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
-jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
-`End-to-end`, `macOS`, `Docs`). The ruleset on `main` requires `Format`, `Lint`,
-`Test`, and `End-to-end`; the other three run but do not block a merge. The coverage job is the test job: the suite
+jobs (`Format`, `Lint`, `Dependency audit`, `Test`, `End-to-end`, `macOS`,
+`Docs`, plus `Invariants` running `task invariants` and `task build:musl` on
+pushes to `main` and manual dispatch). `Lint` runs `task invariants`, so the
+no-default-features check, strict spec validation, script tests/lint, and eval
+tests/lint gate every PR. Actions are SHA-pinned, checkouts keep no
+credentials, cargo commands use `--locked`, and a weekly advisories workflow
+runs `cargo deny check advisories` (`dependabot.yml` groups weekly updates).
+The ruleset on `main` requires `Format`, `Lint`,
+`Test`, and `End-to-end`; the other four run but do not block a merge. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`
@@ -206,7 +212,7 @@ gitignored.
 ## Testing
 
 - Unit tests live next to the code they test.
-- Deterministic-provider tests use `servo-agent-testkit`, not a real process.
+- Deterministic-provider unit tests use the in-process fakes in `servo-agent-testkit`, not a real process. The end-to-end drivers live in `servo-agent-e2e`'s library (`src/common/`), shared by its integration tests.
 - `servo-agent-e2e` spawns the real binary; use it only where process behavior (signals,
   resume, sandboxing) is the thing under test.
 - `insta` snapshots for the event log and rendered prompts. `task snap` reviews.

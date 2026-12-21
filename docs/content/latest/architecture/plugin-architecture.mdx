@@ -18,7 +18,7 @@ a plugin can depend on the contract without pulling in the host.
     Wire types, plugin contract, and palette.
   </Block>
   <Block title="servo-agent" mono>
-    The `servo` binary and composition root; carries the `tui` feature.
+    The `servo` binary and composition root; default features are `tui` and `otlp`.
   </Block>
   <Block title="servo-agent-tui" mono>
     Terminal frontend and its slash commands.
@@ -80,8 +80,8 @@ Two compile checks hold the separation:
   </Block>
   <Block title="CLI without the TUI" icon="terminal">
     `cargo check -p servo-agent --no-default-features` checks the CLI without the
-    default `tui` feature. What it loses is the terminal surface; `servo run` and
-    the session commands remain.
+    default `tui` and `otlp` features. What it loses is the terminal surface and
+    OTLP trace export; `servo run` and the session commands remain.
   </Block>
 </Blocks>
 
