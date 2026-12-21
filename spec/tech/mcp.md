@@ -55,9 +55,10 @@ Servers live under the top-level `mcp` plugin entry, keyed by server name:
 | Key | Type | Applies to | Meaning |
 |---|---|---|---|
 | `type` | `"stdio"` \| `"http"` \| `"sse"` | all | Transport. Optional; `stdio` when absent. `http` is Streamable HTTP; `sse` is the legacy HTTP+SSE transport. |
-| `command` | string | stdio, required | Program to start, resolved on Servo's `PATH`. |
+| `command` | string | stdio, required | Program to start, resolved on Servo's `PATH` when bare, or anchored to the defining config file's directory when relative. |
 | `args` | array of strings | stdio | Arguments, passed unchanged. Default `[]`. |
 | `env` | object of string → value | stdio | Variables added to the server's environment. |
+| `cwd` | string | stdio | Directory to start in. Absolute values are used as written; an anchored relative value resolves against the defining config file's directory; an unrooted relative one joins the session or caller directory. |
 | `url` | string | http, sse, required | `https` URL of the MCP endpoint (`http`) or the SSE stream (`sse`). A plain `http` URL is accepted only with `insecure`. |
 | `insecure` | boolean | http, sse | Default `false`. When `true`, allows a plain `http` `url`. It is an explicit opt-in, required even for loopback addresses. |
 | `headers` | object of string → value | http, sse | Headers sent with every request. `Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, and `Last-Event-Id` are refused. |
@@ -76,11 +77,14 @@ fails the same way. `oauth.client_secret` accepts only a reference.
 28 characters, so `mcp-<name>` is a valid command name of at most 32.
 
 **Validation.** Unknown keys, a key that does not apply to the server's `type`,
-a missing required key, a URL that is not `http` or `https` (including an `http`
-URL without `insecure: true`), a non-boolean `insecure`, and a refused header are
-config errors in the standard `error:`/`hint:` shape, naming the file and the key
-path. Each layer's `mcp` block is checked on its own, before precedence is
-applied.
+a missing required key, an empty or non-string `cwd` on a non-stdio server, a
+URL that is not `http` or `https` (including an `http` URL without
+`insecure: true`), a non-boolean `insecure`, and a refused header are config
+errors in the standard `error:`/`hint:` shape, naming the file and the key
+path. Relative `command` and `cwd` values are anchored to the defining config
+file's directory and lexically normalized (`./` and `..`), while bare commands
+remain `PATH` lookups and absolute paths stay unchanged. Each layer's `mcp`
+block is checked on its own, before precedence is applied.
 
 ### Scopes and precedence
 
@@ -193,11 +197,22 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), as rmcp's `ClientLifecycleMode::Auto` does.
-- **stdio.** The program runs with Servo's environment plus `env`, in the
-  session's working directory, in its own process group, with stdin and stdout
-  carrying MCP. Its stderr is read line by line, and the last 20 lines are kept to
-  explain a failed start or a connection that closed during a request. A program that
-  cannot be started, or that exits during the handshake, is not retried.
+- **stdio.** The program runs with Servo's environment plus `env`, in its own
+  process group, with stdin and stdout carrying MCP. Its working directory is
+  `cwd` when set (absolute as written, anchored relative against the defining
+  config file, unrooted relative against the session or caller directory).
+  Otherwise a user-scope server uses the neutral Servo home directory
+  (`SERVO_HOME`, else `~/.servo`), which must exist, and a project-scope server
+  uses the session or caller directory; a session's announced working directory
+  replaces the caller's for project scope. A missing neutral directory fails the
+  connection with a hint to set `SERVO_HOME` or `HOME`. Its stderr is read line
+  by line, and the last 20 lines are kept to explain a failed start or a
+  connection that closed during a request. A program that cannot be started, or
+  that exits during the handshake, is not retried.
+- **Roots.** When the host supplies a project root, the client advertises the
+  `roots` capability and answers `roots/list` with a `file://` URI for that
+  root. It is advisory context for a server that asks, not a filesystem
+  confinement or an access grant.
 - **Streamable HTTP.** Requests go through the workspace HTTP client (rustls with
   compiled-in roots), with `headers` and, when logged in, a bearer token. An
   expired MCP session is re-initialized. Only same-origin 307 and 308 redirects are
@@ -328,9 +343,14 @@ host rather than through the egress broker, so `sandbox.network` does not
 apply to it. A stdio server also inherits Servo's environment, as any program a
 person starts from a shell does. The boundary is configuration:
 
-- User config is the user's own.
+- User config is the user's own, and its stdio servers start in the neutral
+  Servo home directory rather than an opened project; `cwd`, relative commands,
+  and anchors resolve against the defining config file, not the caller's
+  directory. A user can still opt a server into a project directory explicitly.
 - Project config needs a trust grant, and granting trust to a project that
-  defines MCP servers grants their programs host execution.
+  defines MCP servers grants their programs host execution. The MCP `roots`
+  response tells a server the project root but gives it no additional filesystem
+  access.
 - Remote URLs are `https` unless the person sets `insecure: true` (or
   `--insecure`), which allows cleartext `http` even on loopback.
 - The `macos` executor write-protects every `.servo.json` under the working

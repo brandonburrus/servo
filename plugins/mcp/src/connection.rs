@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use rmcp::RoleClient;
 use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use rmcp::service::{Peer, ServiceError};
-use servo_agent_sdk::SecretsHandle;
+use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::client::{Client, StartError};
@@ -61,6 +61,7 @@ pub(crate) trait Starter: Send + Sync {
         &self,
         def: &ServerDef,
         cwd: &Path,
+        project_root: Option<&Path>,
         secrets: &SecretsHandle,
         stale: Arc<AtomicBool>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure>;
@@ -82,16 +83,32 @@ impl Starter for Transports {
         &self,
         def: &ServerDef,
         cwd: &Path,
+        project_root: Option<&Path>,
         secrets: &SecretsHandle,
         stale: Arc<AtomicBool>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let name = def.name.as_str();
         let started = match &def.transport {
-            Transport::Stdio { command, args, env } => {
+            Transport::Stdio {
+                command,
+                args,
+                env,
+                cwd: _,
+            } => {
                 let env = resolve(name, env, secrets).await.map_err(permanent)?;
-                stdio::start(name, command, args, &env, cwd, stale)
-                    .await
-                    .map(|(client, tail)| (client, Some(tail)))
+                stdio::start(
+                    stdio::Start {
+                        server: name,
+                        program: command,
+                        args,
+                        env: &env,
+                        cwd,
+                    },
+                    project_root,
+                    stale,
+                )
+                .await
+                .map(|(client, tail)| (client, Some(tail)))
             }
             Transport::Http {
                 url,
@@ -106,6 +123,7 @@ impl Starter for Transports {
                     headers,
                     oauth: oauth.as_ref(),
                     secrets,
+                    project_root,
                     stale,
                 })
                 .await
@@ -124,6 +142,7 @@ impl Starter for Transports {
                     headers,
                     oauth: oauth.as_ref(),
                     secrets,
+                    project_root,
                     stale,
                 })
                 .await
@@ -208,6 +227,7 @@ pub(crate) struct Server {
     entry: Entry,
     secrets: SecretsHandle,
     starter: Arc<dyn Starter>,
+    project_root: Option<PathBuf>,
     delays: Vec<Duration>,
     state: AsyncMutex<State>,
 }
@@ -218,9 +238,15 @@ impl Server {
             entry,
             secrets,
             starter,
+            project_root: None,
             delays: RETRY_DELAYS.to_vec(),
             state: AsyncMutex::new(State::default()),
         }
+    }
+
+    fn with_project_root(mut self, project_root: Option<PathBuf>) -> Self {
+        self.project_root = project_root;
+        self
     }
 
     #[cfg(test)]
@@ -259,12 +285,19 @@ impl Server {
     }
 
     async fn connect(&self, cwd: &Path) -> Result<Live, McpError> {
+        let cwd = stdio_cwd(&self.entry, cwd)?;
         let mut attempt = 0;
         loop {
             let stale = Arc::new(AtomicBool::new(false));
             match self
                 .starter
-                .start(&self.entry.def, cwd, &self.secrets, Arc::clone(&stale))
+                .start(
+                    &self.entry.def,
+                    &cwd,
+                    self.project_root.as_deref(),
+                    &self.secrets,
+                    Arc::clone(&stale),
+                )
                 .await
             {
                 Ok((client, stderr)) => {
@@ -402,6 +435,31 @@ impl Server {
     }
 }
 
+fn stdio_cwd(entry: &Entry, cwd: &Path) -> Result<PathBuf, McpError> {
+    let Transport::Stdio {
+        cwd: configured, ..
+    } = &entry.def.transport
+    else {
+        return Ok(cwd.to_path_buf());
+    };
+    if let Some(configured) = configured {
+        return Ok(if configured.is_absolute() {
+            configured.clone()
+        } else {
+            cwd.join(configured)
+        });
+    }
+    if entry.scope == ConfigScope::User {
+        return entry.default_cwd.clone().ok_or_else(|| {
+            McpError::config(
+                "a user-scope stdio MCP server has no neutral working directory",
+                "set SERVO_HOME or HOME",
+            )
+        });
+    }
+    Ok(cwd.to_path_buf())
+}
+
 /// Every server in effect for a session.
 pub(crate) struct Connections {
     servers: BTreeMap<String, Arc<Server>>,
@@ -416,11 +474,13 @@ impl Connections {
         secrets: &SecretsHandle,
         starter: Arc<dyn Starter>,
     ) -> Self {
+        let project_root = resolved.project_root;
         let servers = resolved
             .servers
             .into_iter()
             .map(|(name, entry)| {
-                let server = Server::new(entry, secrets.clone(), Arc::clone(&starter));
+                let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
+                    .with_project_root(project_root.clone());
                 (name, Arc::new(server))
             })
             .collect();
@@ -1290,7 +1350,11 @@ mod tests {
         assert_eq!(fake.attempts(), 2);
         assert_eq!(
             fake.cwds(),
-            [PathBuf::from("/session"), PathBuf::from("/session")]
+            [
+                PathBuf::from("/home/me/.servo"),
+                PathBuf::from("/home/me/.servo")
+            ],
+            "user-scope servers warm in their neutral directory, not the session directory"
         );
     }
 
@@ -1346,5 +1410,111 @@ mod tests {
             fake.open() == 0
         })
         .await;
+    }
+
+    fn with_configured_cwd(mut entry: Entry, cwd: Option<&str>) -> Entry {
+        let Transport::Stdio { cwd: slot, .. } = &mut entry.def.transport else {
+            panic!("the fixture entry is stdio");
+        };
+        *slot = cwd.map(PathBuf::from);
+        entry
+    }
+
+    #[tokio::test]
+    async fn a_configured_cwd_wins_absolute_as_written_and_relative_to_the_caller() {
+        let fake = Arc::new(Fake::serving());
+        let absolute = Server::new(
+            with_configured_cwd(
+                entry("fixture", ConfigScope::User, USER_FILE),
+                Some("/configured/work"),
+            ),
+            SecretsHandle::new(),
+            fake.clone(),
+        );
+        absolute.tools(cwd()).await.expect("lists");
+        assert_eq!(fake.cwds(), [PathBuf::from("/configured/work")]);
+
+        let relative = Server::new(
+            with_configured_cwd(
+                entry("fixture", ConfigScope::User, USER_FILE),
+                Some("relative/work"),
+            ),
+            SecretsHandle::new(),
+            fake.clone(),
+        );
+        relative.tools(cwd()).await.expect("lists");
+        assert_eq!(
+            fake.cwds()[1],
+            PathBuf::from("/work/relative/work"),
+            "a relative cwd joins the session/caller directory, not the neutral one"
+        );
+    }
+
+    #[tokio::test]
+    async fn user_scope_ignores_the_session_and_caller_directory_and_uses_the_neutral_one() {
+        let fake = Arc::new(Fake::serving());
+        let connections =
+            Connections::new(resolved(&["fixture"]), &SecretsHandle::new(), fake.clone());
+        connections.set_cwd(Path::new("/session"));
+        let server = connections.get("fixture").expect("configured");
+        server.tools(Path::new("/caller")).await.expect("lists");
+        assert_eq!(fake.cwds(), [PathBuf::from("/home/me/.servo")]);
+    }
+
+    #[tokio::test]
+    async fn a_user_scope_server_without_a_neutral_directory_fails_without_starting() {
+        let fake = Arc::new(Fake::serving());
+        let mut entry = entry("fixture", ConfigScope::User, USER_FILE);
+        entry.default_cwd = None;
+        let server = Server::new(entry, SecretsHandle::new(), fake.clone());
+        let error = server.tools(cwd()).await.expect_err("refused");
+        assert_eq!(
+            fake.attempts(),
+            0,
+            "no process was started in the caller's directory"
+        );
+        assert!(
+            error.problem().contains("no neutral working directory"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.hint().contains("SERVO_HOME"), "{}", error.hint());
+    }
+
+    #[tokio::test]
+    async fn project_scope_uses_the_session_or_caller_directory() {
+        let fake = Arc::new(Fake::serving());
+        let mut resolved = resolved(&[]);
+        resolved.servers.insert(
+            "fixture".into(),
+            entry("fixture", ConfigScope::Project, "/repo/.servo.json"),
+        );
+        resolved.project_root = Some("/repo".into());
+        let caller = Connections::new(resolved.clone(), &SecretsHandle::new(), fake.clone());
+        let caller_cwd = caller.cwd_or(Path::new("/caller"));
+        caller
+            .get("fixture")
+            .expect("configured")
+            .tools(&caller_cwd)
+            .await
+            .expect("lists");
+        let session = Connections::new(resolved, &SecretsHandle::new(), fake.clone());
+        session.set_cwd(Path::new("/session"));
+        let session_cwd = session.cwd_or(Path::new("/other-caller"));
+        session
+            .get("fixture")
+            .expect("configured")
+            .tools(&session_cwd)
+            .await
+            .expect("lists");
+
+        assert_eq!(
+            fake.cwds(),
+            [PathBuf::from("/caller"), PathBuf::from("/session")]
+        );
+        assert_eq!(
+            fake.project_roots(),
+            [Some(PathBuf::from("/repo")), Some(PathBuf::from("/repo"))]
+        );
     }
 }

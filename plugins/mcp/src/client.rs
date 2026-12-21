@@ -1,12 +1,15 @@
 //! The MCP client handshake, shared by every transport.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rmcp::RoleClient;
 use rmcp::handler::client::ClientHandler;
-use rmcp::model::{ClientCapabilities, ClientConfig, Implementation, ProtocolVersion};
+use rmcp::model::{
+    ClientCapabilities, ClientConfig, Implementation, ProtocolVersion, RootsCapabilities,
+};
 use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, ClientServiceExt, NotificationContext,
     RunningService,
@@ -23,14 +26,43 @@ pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug)]
 pub(crate) struct Handler {
     stale: Arc<AtomicBool>,
+    project_root: Option<PathBuf>,
+}
+
+impl Handler {
+    #[allow(deprecated)]
+    fn roots(&self) -> Vec<rmcp::model::Root> {
+        let Some(root) = &self.project_root else {
+            return Vec::new();
+        };
+        let Ok(uri) = url::Url::from_file_path(root) else {
+            return Vec::new();
+        };
+        vec![rmcp::model::Root::new(uri.to_string())]
+    }
 }
 
 impl ClientHandler for Handler {
     fn get_info(&self) -> ClientConfig {
+        let mut capabilities = ClientCapabilities::default();
+        if self.project_root.is_some() {
+            capabilities.roots = Some(RootsCapabilities::default());
+        }
         ClientConfig::new(
-            ClientCapabilities::default(),
+            capabilities,
             Implementation::new("servo", env!("CARGO_PKG_VERSION")),
         )
+    }
+
+    #[allow(deprecated)]
+    async fn list_roots(
+        &self,
+        _context: rmcp::service::RequestContext<RoleClient>,
+    ) -> Result<rmcp::model::ListRootsResult, rmcp::ErrorData> {
+        #[allow(deprecated)]
+        {
+            Ok(rmcp::model::ListRootsResult::new(self.roots()))
+        }
     }
 
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
@@ -62,6 +94,7 @@ pub(crate) enum StartError {
 pub(crate) async fn serve<T, E, A>(
     transport: T,
     stale: Arc<AtomicBool>,
+    project_root: Option<&Path>,
 ) -> Result<Client, StartError>
 where
     T: IntoTransport<RoleClient, E, A>,
@@ -72,7 +105,11 @@ where
         preferred_versions: vec![ProtocolVersion::LATEST],
         legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
     };
-    let handshake = Handler { stale }.serve_with_lifecycle(transport, lifecycle);
+    let handshake = Handler {
+        stale,
+        project_root: project_root.map(Path::to_path_buf),
+    }
+    .serve_with_lifecycle(transport, lifecycle);
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
         Ok(Ok(client)) => Ok(client),
         Ok(Err(error)) if error.is_authorization_required() => Err(StartError::AuthRequired),
@@ -117,7 +154,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_answers_gets_a_connected_client_that_can_list_its_tools() {
-        let client = serve(served(), Arc::default()).await.expect("connects");
+        let client = serve(served(), Arc::default(), None)
+            .await
+            .expect("connects");
 
         let tools = client.peer().list_all_tools().await.expect("lists");
 
@@ -129,7 +168,9 @@ mod tests {
     async fn the_tool_list_is_not_stale_until_the_server_says_it_changed() {
         let stale = Arc::new(AtomicBool::new(false));
 
-        let client = serve(served(), Arc::clone(&stale)).await.expect("connects");
+        let client = serve(served(), Arc::clone(&stale), None)
+            .await
+            .expect("connects");
         client.peer().list_all_tools().await.expect("lists");
 
         assert!(!stale.load(Ordering::SeqCst));
@@ -138,7 +179,9 @@ mod tests {
     #[tokio::test]
     async fn a_list_changed_notification_marks_the_tool_list_stale() {
         let stale = Arc::new(AtomicBool::new(false));
-        let client = serve(served(), Arc::clone(&stale)).await.expect("connects");
+        let client = serve(served(), Arc::clone(&stale), None)
+            .await
+            .expect("connects");
 
         client
             .peer()
@@ -157,7 +200,7 @@ mod tests {
         let (_silent, client_io) = tokio::io::duplex(1024);
         let started = Instant::now();
 
-        let error = serve(client_io, Arc::default())
+        let error = serve(client_io, Arc::default(), None)
             .await
             .expect_err("the handshake times out");
 
@@ -175,7 +218,7 @@ mod tests {
         let (server_io, client_io) = tokio::io::duplex(1024);
         drop(server_io);
 
-        let error = serve(client_io, Arc::default())
+        let error = serve(client_io, Arc::default(), None)
             .await
             .expect_err("there is nobody to answer");
 
@@ -186,5 +229,25 @@ mod tests {
             }
             other => panic!("expected a failure worth retrying, got {other:?}"),
         }
+    }
+
+    #[allow(deprecated)]
+    #[test]
+    fn the_roots_capability_and_answer_are_present_only_when_the_host_has_a_project_root() {
+        let with_root = Handler {
+            stale: Arc::new(AtomicBool::new(false)),
+            project_root: Some("/repo/project".into()),
+        };
+        assert!(with_root.get_info().capabilities.roots.is_some());
+        let roots = with_root.roots();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].uri, "file:///repo/project");
+
+        let without_root = Handler {
+            stale: Arc::new(AtomicBool::new(false)),
+            project_root: None,
+        };
+        assert!(without_root.get_info().capabilities.roots.is_none());
+        assert!(without_root.roots().is_empty());
     }
 }

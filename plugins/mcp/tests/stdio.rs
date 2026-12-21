@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, tools};
 use servo_agent_sdk::{
-    Command, ConfigScope, Contributions, EndReason, HookEvent, HookOutcome, HookPoint, Invocation,
-    PluginConfig, Registry, SecretsHandle, SessionId, SessionInfo, SessionState, SettingsLayer,
-    Sha256Hex,
+    Command, ConfigScope, Contributions, EndReason, HookEvent, HookOutcome, HookPoint, HostContext,
+    Invocation, PluginConfig, Registry, SecretsHandle, SessionId, SessionInfo, SessionState,
+    SettingsLayer, Sha256Hex,
 };
 
 #[path = "fixture/capture.rs"]
@@ -70,11 +70,17 @@ fn layer(scope: ConfigScope, file: &str, servers: Value) -> SettingsLayer {
 }
 
 fn config(layers: Vec<SettingsLayer>) -> PluginConfig {
-    PluginConfig::new(Map::new()).with_layers(layers)
+    PluginConfig::new(Map::new())
+        .with_layers(layers)
+        .with_host(HostContext::new().with_servo_home(std::env::temp_dir()))
 }
 
 fn user_config(servers: Value) -> PluginConfig {
     config(vec![layer(ConfigScope::User, USER_FILE, servers)])
+}
+
+fn project_config(servers: Value) -> PluginConfig {
+    config(vec![layer(ConfigScope::Project, PROJECT_FILE, servers)])
 }
 
 /// What a command printed and how it ended.
@@ -692,7 +698,7 @@ async fn ending_the_session_stops_the_servers_whole_process_group() {
 async fn the_server_runs_in_the_directory_the_session_announced_at_start() {
     let session = tempfile::tempdir().expect("a directory");
     let elsewhere = tempfile::tempdir().expect("a directory");
-    let harness = Harness::new(&user_config(json!({ "fixture": fixture(json!({})) })));
+    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({})) })));
     harness.start_session(session.path()).await;
 
     let ran = harness
@@ -713,7 +719,7 @@ async fn the_server_runs_in_the_directory_the_session_announced_at_start() {
 #[tokio::test]
 async fn without_a_session_the_server_runs_in_the_callers_directory() {
     let caller = tempfile::tempdir().expect("a directory");
-    let harness = Harness::new(&user_config(json!({ "fixture": fixture(json!({})) })));
+    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({})) })));
 
     let ran = harness
         .run_in("mcp-fixture", &["cwd"], caller.path(), None)
@@ -725,6 +731,81 @@ async fn without_a_session_the_server_runs_in_the_callers_directory() {
             .canonicalize()
             .expect("exists"),
         caller.path().canonicalize().expect("exists")
+    );
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn a_user_scope_server_stays_in_the_neutral_directory_whatever_the_session_says() {
+    let neutral = tempfile::tempdir().expect("a directory");
+    let session = tempfile::tempdir().expect("a directory");
+    let config = config(vec![layer(
+        ConfigScope::User,
+        USER_FILE,
+        json!({ "fixture": fixture(json!({})) }),
+    )])
+    .with_host(HostContext::new().with_servo_home(neutral.path()));
+    let harness = Harness::new(&config);
+    harness.start_session(session.path()).await;
+
+    let ran = harness
+        .run_in("mcp-fixture", &["cwd"], session.path(), None)
+        .await;
+
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        PathBuf::from(ran.stdout.trim_end())
+            .canonicalize()
+            .expect("exists"),
+        neutral.path().canonicalize().expect("exists"),
+        "a project directory does not move a user-scope server"
+    );
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn a_relative_command_and_cwd_are_anchored_to_the_configuration_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let bin = dir.path().join("bin");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&bin).expect("creates bin");
+    std::fs::create_dir_all(&work).expect("creates work");
+    let program = bin.join("server");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nexec \"{}\" \"$@\"\n",
+            fixture_program().display()
+        ),
+    )
+    .expect("writes");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let file = dir.path().join(".servo.json");
+    let config = config(vec![layer(
+        ConfigScope::Project,
+        file.to_str().expect("utf-8"),
+        json!({
+            "fixture": {
+                "command": "./bin/server",
+                "cwd": "./work",
+            }
+        }),
+    )]);
+    let harness = Harness::new(&config);
+    let caller = tempfile::tempdir().expect("a directory");
+
+    let ran = harness
+        .run_in("mcp-fixture", &["cwd"], caller.path(), None)
+        .await;
+
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        PathBuf::from(ran.stdout.trim_end())
+            .canonicalize()
+            .expect("exists"),
+        work.canonicalize().expect("exists")
     );
     harness.end_session().await;
 }

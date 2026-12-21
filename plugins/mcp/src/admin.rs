@@ -398,6 +398,7 @@ mod tests {
                 command: "run-it".to_owned(),
                 args: vec!["--quiet".to_owned()],
                 env: BTreeMap::from([("MODE".to_owned(), ValueSource::Plain("ro".to_owned()))]),
+                cwd: None,
             },
             description: Some("Does a thing.".to_owned()),
         }

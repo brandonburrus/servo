@@ -26,6 +26,19 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 
 ## Constraints and gotchas
 
+- **Working directory is scoped.** User-scope stdio servers run in the neutral
+  Servo home (`SERVO_HOME`, else `~/.servo`), which must exist; they ignore the
+  session/caller cwd unless an explicit `cwd` is set. Project-scope servers use
+  the session or caller cwd. Relative `command` and `cwd` values from a config
+  layer are anchored to that layer's file and lexically normalized before
+  startup; do not re-resolve them against the runtime cwd. `resolve()` receives
+  the host context through `PluginConfig::host()`; tests must supply a real
+  neutral directory or use project scope.
+- **`roots` is advisory.** When a project root is known, `Handler` advertises
+  the roots capability and answers `roots/list` with a `file://` URI for that
+  root. rmcp 3.16 roots helpers are deprecated by SEP-2577 and server-to-client
+  requests are not supported on `2026-07-28+`; keep roots logic in
+  `client.rs` and test it directly rather than relying on live fixture calls.
 - **No TLS feature of rmcp is enabled.** HTTP and OAuth run on the workspace `reqwest`
   0.12 through rmcp's `StreamableHttpClient` and `OAuthHttpClient` traits, so aws-lc and
   OpenSSL stay out of the build. `rmcp`'s `auth` feature still compiles its own

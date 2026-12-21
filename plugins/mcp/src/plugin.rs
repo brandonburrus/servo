@@ -124,19 +124,31 @@ mod tests {
         }
     }
 
+    fn test_host() -> servo_agent_sdk::HostContext {
+        servo_agent_sdk::HostContext::new()
+            .with_cwd("/session")
+            .with_project("/project", true)
+            .with_home("/home/me")
+            .with_servo_home("/home/me/.servo")
+    }
+
     fn user_config(servers: Value) -> PluginConfig {
-        PluginConfig::new(Map::new()).with_layers(vec![layer(
-            ConfigScope::User,
-            USER_FILE,
-            servers,
-        )])
+        PluginConfig::new(Map::new())
+            .with_host(test_host())
+            .with_layers(vec![layer(ConfigScope::User, USER_FILE, servers)])
     }
 
     fn two_servers() -> PluginConfig {
-        user_config(json!({
-            "alpha": { "command": "alpha-server", "description": "Alpha things." },
-            "beta": { "command": "beta-server" }
-        }))
+        PluginConfig::new(Map::new())
+            .with_host(test_host())
+            .with_layers(vec![layer(
+                ConfigScope::Project,
+                PROJECT_FILE,
+                json!({
+                    "alpha": { "command": "alpha-server", "description": "Alpha things." },
+                    "beta": { "command": "beta-server" }
+                }),
+            )])
     }
 
     fn register_with(
@@ -394,7 +406,16 @@ mod tests {
     async fn a_server_whose_warm_start_failed_is_started_again_by_the_next_command_in_the_session_directory()
      {
         let fake = Arc::new(Fake::scripted([Step::Refuse { retry: false }]));
-        let contributions = register(&fake, &user_config(json!({ "alpha": { "command": "x" } })));
+        let contributions = register(
+            &fake,
+            &PluginConfig::new(Map::new())
+                .with_host(test_host())
+                .with_layers(vec![layer(
+                    ConfigScope::Project,
+                    PROJECT_FILE,
+                    json!({ "alpha": { "command": "x" } }),
+                )]),
+        );
         session_start(
             &hook_at(&contributions, HookPoint::SessionStart),
             "/session",

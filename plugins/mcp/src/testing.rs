@@ -57,6 +57,7 @@ pub(crate) struct Fake {
     attempts: AtomicUsize,
     started_at: Mutex<Vec<Instant>>,
     cwds: Mutex<Vec<PathBuf>>,
+    project_roots: Mutex<Vec<Option<PathBuf>>>,
     resolved: Mutex<Vec<Vec<(String, String)>>>,
     hangups: Mutex<Vec<CancellationToken>>,
     /// How many served connections have not ended on the server side.
@@ -100,6 +101,11 @@ impl Fake {
     /// The directory each start was told to run in.
     pub(crate) fn cwds(&self) -> Vec<PathBuf> {
         lock(&self.cwds).clone()
+    }
+
+    /// The project root each start was told about.
+    pub(crate) fn project_roots(&self) -> Vec<Option<PathBuf>> {
+        lock(&self.project_roots).clone()
     }
 
     /// The environment each serving start resolved, secrets included.
@@ -162,7 +168,7 @@ impl Fake {
             }
             open.fetch_sub(1, Ordering::SeqCst);
         });
-        match client::serve(client_io, stale).await {
+        match client::serve(client_io, stale, None).await {
             Ok(client) => Ok((client, None)),
             Err(StartError::AuthRequired) => Err(StartFailure {
                 error: McpError::needs_login(name),
@@ -186,12 +192,14 @@ impl Starter for Fake {
         &self,
         def: &ServerDef,
         cwd: &Path,
+        project_root: Option<&Path>,
         secrets: &SecretsHandle,
         stale: Arc<AtomicBool>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
         lock(&self.started_at).push(Instant::now());
         lock(&self.cwds).push(cwd.to_path_buf());
+        lock(&self.project_roots).push(project_root.map(Path::to_path_buf));
         let name = def.name.as_str();
         match self.next_step(name) {
             Step::Hang => std::future::pending().await,
@@ -244,11 +252,13 @@ pub(crate) fn entry_with_env(
                 command: "fixture".to_owned(),
                 args: Vec::new(),
                 env,
+                cwd: None,
             },
             description: None,
         },
         scope,
         file: PathBuf::from(file),
+        default_cwd: (scope == ConfigScope::User).then(|| PathBuf::from("/home/me/.servo")),
     }
 }
 
@@ -265,6 +275,7 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
             })
             .collect(),
         shadowed: Vec::new(),
+        project_root: None,
     }
 }
 

@@ -166,10 +166,11 @@ async fn write(sink: &mut (dyn AsyncWrite + Send + Unpin), text: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Resolved;
     use crate::testing::capture::{self, Capture, Closed};
-    use crate::testing::{Fake, Step, resolved};
+    use crate::testing::{Fake, Step, entry};
     use serde_json::Value;
-    use servo_agent_sdk::{CommandIo, SecretsHandle};
+    use servo_agent_sdk::{CommandIo, ConfigScope, SecretsHandle};
     use std::path::PathBuf;
 
     const CWD: &str = "/work";
@@ -179,8 +180,17 @@ mod tests {
     }
 
     fn connections(fake: &Arc<Fake>) -> Arc<Connections> {
+        let fixture = entry(
+            "fixture",
+            ConfigScope::Project,
+            "/project/.servo/config.json",
+        );
         Arc::new(Connections::new(
-            resolved(&["fixture"]),
+            Resolved {
+                servers: [("fixture".to_owned(), fixture)].into_iter().collect(),
+                shadowed: Vec::new(),
+                project_root: Some(PathBuf::from("/project")),
+            },
             &SecretsHandle::new(),
             fake.clone(),
         ))

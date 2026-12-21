@@ -922,6 +922,7 @@ mod tests {
                         ValueSource::Secret("github-pat".into())
                     ),
                 ]),
+                cwd: None,
             },
             "a secret flag stores the secret's name as a reference, never as a value"
         );

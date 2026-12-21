@@ -1,7 +1,7 @@
 //! Server definitions: the config shape, its validation, and which file wins.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig};
@@ -69,6 +69,8 @@ pub enum Transport {
         args: Vec<String>,
         /// Variables added to its environment.
         env: BTreeMap<String, ValueSource>,
+        /// The working directory for the child, when the config states one.
+        cwd: Option<PathBuf>,
     },
     /// Streamable HTTP.
     Http {
@@ -149,13 +151,21 @@ impl ServerDef {
     pub fn to_json(&self) -> Value {
         let mut entry = Map::new();
         match &self.transport {
-            Transport::Stdio { command, args, env } => {
+            Transport::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => {
                 entry.insert("command".into(), Value::String(command.clone()));
                 if !args.is_empty() {
                     entry.insert("args".into(), json!(args));
                 }
                 if !env.is_empty() {
                     entry.insert("env".into(), sources_json(env));
+                }
+                if let Some(cwd) = cwd {
+                    entry.insert("cwd".into(), Value::String(cwd.display().to_string()));
                 }
             }
             Transport::Http {
@@ -304,7 +314,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         }
     };
     let accepted: &[&str] = match kind {
-        "stdio" => &["type", "command", "args", "env", "description"],
+        "stdio" => &["type", "command", "args", "env", "cwd", "description"],
         _ => &["type", "url", "headers", "oauth", "insecure", "description"],
     };
     for key in entry.keys() {
@@ -352,6 +362,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     .then_some(())
                     .ok_or("is not a valid environment variable name")
             })?,
+            cwd: optional_path(&at, entry, "cwd")?,
         },
         kind => {
             let insecure = match entry.get("insecure") {
@@ -396,7 +407,19 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
 }
 
 fn is_stdio_only(key: &str) -> bool {
-    matches!(key, "command" | "args" | "env")
+    matches!(key, "command" | "args" | "env" | "cwd")
+}
+
+fn optional_path(
+    at: &Where<'_>,
+    entry: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<PathBuf>, McpError> {
+    match entry.get(key) {
+        None => Ok(None),
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.into())),
+        Some(_) => Err(at.error(key, "must be a non-empty string", "write a directory path")),
+    }
 }
 
 fn is_remote_only(key: &str) -> bool {
@@ -634,6 +657,8 @@ pub struct Entry {
     pub scope: ConfigScope,
     /// The winning file. Empty when the settings did not come from a file.
     pub file: PathBuf,
+    /// The neutral directory user-scope stdio servers run in.
+    pub default_cwd: Option<PathBuf>,
 }
 
 /// A definition that lost to a nearer file's definition of the same name.
@@ -656,6 +681,8 @@ pub struct Resolved {
     pub servers: BTreeMap<String, Entry>,
     /// The definitions that lost, in the order they were read.
     pub shadowed: Vec<Shadowed>,
+    /// The project root exposed to servers as an MCP root.
+    pub project_root: Option<PathBuf>,
 }
 
 /// Read each file's `mcp` block on its own and apply the precedence: the file
@@ -677,7 +704,15 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     } else {
         config.layers()
     };
-    let mut resolved = Resolved::default();
+    let host = config.host();
+    let default_cwd = host.servo_home().map(Path::to_path_buf).or_else(|| {
+        host.home()
+            .map(|home| home.join(servo_agent_sdk::SERVO_HOME_DIR))
+    });
+    let mut resolved = Resolved {
+        project_root: host.project_root().map(PathBuf::from),
+        ..Resolved::default()
+    };
     for layer in layers {
         let file = layer.file.display().to_string();
         for key in layer.settings.keys() {
@@ -712,11 +747,15 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             ));
         };
         for (name, entry) in servers {
-            let def = parse_server(name, entry, &file)?;
+            let mut def = parse_server(name, entry, &file)?;
+            anchor_paths(&mut def, &layer.file);
             let entry = Entry {
                 def,
                 scope: layer.scope,
                 file: layer.file.clone(),
+                default_cwd: (layer.scope == ConfigScope::User)
+                    .then(|| default_cwd.clone())
+                    .flatten(),
             };
             if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
                 resolved.shadowed.push(Shadowed {
@@ -729,6 +768,45 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         }
     }
     Ok(resolved)
+}
+
+fn anchor_paths(def: &mut ServerDef, file: &Path) {
+    let base = file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let Some(base) = base else { return };
+    let Transport::Stdio { command, cwd, .. } = &mut def.transport else {
+        return;
+    };
+    if is_relative_path(command) {
+        *command = normalize_path(&base.join(&*command)).display().to_string();
+    }
+    if let Some(path) = cwd.as_mut().filter(|path| path.is_relative()) {
+        *path = normalize_path(&base.join(&*path));
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn is_relative_path(command: &str) -> bool {
+    let path = Path::new(command);
+    !path.is_absolute() && path.components().count() > 1
 }
 
 #[cfg(test)]
@@ -770,6 +848,7 @@ mod tests {
                     ("MODE".into(), ValueSource::Plain("ro".into())),
                     ("TOKEN".into(), ValueSource::Secret("github-pat".into())),
                 ]),
+                cwd: None,
             }
         );
         assert_eq!(def.summary(), "GitHub issues and pull requests.");
@@ -1228,6 +1307,172 @@ mod tests {
             error
                 .problem()
                 .starts_with("/repo/.servo.json: `mcp.servers.bad.command`")
+        );
+    }
+
+    #[test]
+    fn a_stdio_cwd_is_a_non_empty_string_kept_in_the_definition() {
+        let def = parse(json!({ "command": "x", "cwd": "/work/project" })).expect("parses");
+        assert!(
+            matches!(&def.transport, Transport::Stdio { cwd: Some(cwd), .. }
+                if cwd == Path::new("/work/project"))
+        );
+        assert_eq!(def.to_json()["cwd"], Value::String("/work/project".into()));
+        assert!(
+            parse(json!({ "command": "x" }))
+                .expect("parses")
+                .to_json()
+                .get("cwd")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_cwd_must_be_a_non_empty_string_and_stdio_only() {
+        for entry in [
+            json!({ "command": "x", "cwd": "" }),
+            json!({ "command": "x", "cwd": "   " }),
+            json!({ "command": "x", "cwd": 3 }),
+        ] {
+            let message = problem(parse(entry));
+            assert!(message.contains("`mcp.servers.github.cwd`"), "{message}");
+            assert!(message.contains("non-empty string"), "{message}");
+        }
+        for entry in [
+            json!({ "type": "http", "url": "https://h.example", "cwd": "/work" }),
+            json!({ "type": "sse", "url": "https://h.example", "cwd": "/work" }),
+        ] {
+            let message = problem(parse(entry));
+            assert!(message.contains("`mcp.servers.github.cwd`"), "{message}");
+            assert!(message.contains("only to `stdio`"), "{message}");
+        }
+    }
+
+    fn hosted(layers: Vec<SettingsLayer>, host: servo_agent_sdk::HostContext) -> Resolved {
+        let config = PluginConfig::new(Map::new())
+            .with_layers(layers)
+            .with_host(host);
+        resolve(&config).expect("resolves")
+    }
+
+    #[test]
+    fn user_scope_gets_one_neutral_cwd_from_the_host_and_project_scope_gets_none() {
+        let layers = vec![
+            layer(
+                ConfigScope::User,
+                "/home/me/.servo/config.json",
+                json!({ "servers": { "global": { "command": "g" } } }),
+            ),
+            layer(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({ "servers": { "local": { "command": "l" } } }),
+            ),
+        ];
+
+        let with_servo_home = hosted(
+            layers.clone(),
+            servo_agent_sdk::HostContext::new()
+                .with_home("/home/me")
+                .with_servo_home("/custom/servo"),
+        );
+        assert_eq!(
+            with_servo_home.servers["global"].default_cwd.as_deref(),
+            Some(Path::new("/custom/servo"))
+        );
+        assert_eq!(with_servo_home.servers["local"].default_cwd, None);
+
+        let with_home = hosted(
+            layers.clone(),
+            servo_agent_sdk::HostContext::new().with_home("/home/me"),
+        );
+        assert_eq!(
+            with_home.servers["global"].default_cwd.as_deref(),
+            Some(Path::new("/home/me/.servo"))
+        );
+
+        let without_a_home = hosted(layers, servo_agent_sdk::HostContext::new());
+        assert_eq!(without_a_home.servers["global"].default_cwd, None);
+    }
+
+    #[test]
+    fn a_project_root_travels_with_the_resolution() {
+        let config = PluginConfig::new(Map::new())
+            .with_layers(vec![layer(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({ "servers": { "local": { "command": "l" } } }),
+            )])
+            .with_host(servo_agent_sdk::HostContext::new().with_project("/repo", true));
+        assert_eq!(
+            resolve(&config).expect("resolves").project_root.as_deref(),
+            Some(Path::new("/repo"))
+        );
+    }
+
+    #[test]
+    fn relative_commands_and_cwds_anchor_to_the_defining_file_but_bare_commands_do_not() {
+        let resolved = hosted(
+            vec![layer(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({ "servers": {
+                    "script": {
+                        "command": "./bin/server",
+                        "args": ["./not-rewritten"],
+                        "cwd": "work"
+                    },
+                    "bare": { "command": "node", "cwd": "/absolute" },
+                    "absolute": { "command": "/usr/bin/server" },
+                    "parent": { "command": "../tools/server", "cwd": "../other" }
+                } }),
+            )],
+            servo_agent_sdk::HostContext::new(),
+        );
+        assert!(
+            matches!(&resolved.servers["script"].def.transport,
+                Transport::Stdio { command, args, cwd: Some(cwd), .. }
+                    if command == "/repo/bin/server"
+                        && args == &["./not-rewritten".to_owned()]
+                        && cwd == Path::new("/repo/work")),
+            "{:?}",
+            resolved.servers["script"]
+        );
+        assert!(
+            matches!(&resolved.servers["bare"].def.transport,
+                Transport::Stdio { command, cwd: Some(cwd), .. }
+                    if command == "node" && cwd == Path::new("/absolute")),
+            "{:?}",
+            resolved.servers["bare"]
+        );
+        assert!(
+            matches!(&resolved.servers["absolute"].def.transport,
+                Transport::Stdio { command, .. } if command == "/usr/bin/server"),
+            "{:?}",
+            resolved.servers["absolute"]
+        );
+        assert!(
+            matches!(&resolved.servers["parent"].def.transport,
+                Transport::Stdio { command, cwd: Some(cwd), .. }
+                    if command == "/tools/server" && cwd == Path::new("/other")),
+            "{:?}",
+            resolved.servers["parent"]
+        );
+    }
+
+    #[test]
+    fn a_stand_in_layer_with_no_file_parent_leaves_relative_paths_alone() {
+        let settings =
+            json!({ "servers": { "github": { "command": "./bin/server", "cwd": "work" } } });
+        let config = PluginConfig::new(settings.as_object().cloned().unwrap())
+            .with_host(servo_agent_sdk::HostContext::new().with_home("/home/me"));
+        let resolved = resolve(&config).expect("resolves");
+        assert!(
+            matches!(&resolved.servers["github"].def.transport,
+                Transport::Stdio { command, cwd: Some(cwd), .. }
+                    if command == "./bin/server" && cwd == Path::new("work")),
+            "{:?}",
+            resolved.servers["github"]
         );
     }
 }

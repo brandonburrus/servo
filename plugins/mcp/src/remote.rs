@@ -1,6 +1,7 @@
 //! Connecting to servers over HTTP: Streamable HTTP and the legacy HTTP+SSE transport.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -32,6 +33,8 @@ pub(crate) struct RemoteRequest<'a> {
     pub oauth: Option<&'a OAuthConfig>,
     /// Where stored OAuth credentials are read from.
     pub secrets: &'a SecretsHandle,
+    /// The project root exposed to the server as an MCP root, when there is one.
+    pub project_root: Option<&'a Path>,
     /// Set when the server reports that its tool list changed.
     pub stale: Arc<AtomicBool>,
 }
@@ -123,11 +126,11 @@ async fn connect_http(
         Some(manager) => {
             let transport =
                 StreamableHttpClientTransport::with_client(AuthClient::new(http, manager), config);
-            client::serve(transport, request.stale).await
+            client::serve(transport, request.stale, request.project_root).await
         }
         None => {
             let transport = StreamableHttpClientTransport::with_client(http, config);
-            client::serve(transport, request.stale).await
+            client::serve(transport, request.stale, request.project_root).await
         }
     }
 }
@@ -154,7 +157,7 @@ async fn connect_sse(
     })
     .await
     .map_err(start_error)?;
-    client::serve(transport, request.stale).await
+    client::serve(transport, request.stale, request.project_root).await
 }
 
 /// The manager as a source of tokens, asked on each request so an expiring token is refreshed.
@@ -373,6 +376,7 @@ mod tests {
                 .collect(),
             oauth: None,
             secrets,
+            project_root: None,
             stale: Arc::new(AtomicBool::new(false)),
         }
     }

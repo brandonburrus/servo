@@ -58,6 +58,23 @@ process group, not through the session's executor. Remote requests leave from
 the host, not through the egress broker. The sandbox therefore does not contain
 an MCP server, and `sandbox.network` does not govern its traffic.
 
+A user-scope stdio server runs in a neutral working directory, not in whichever
+project the session happens to open: `SERVO_HOME` when set, otherwise
+`$HOME/.servo`. The directory must exist and the connection fails with a hint
+naming `SERVO_HOME` otherwise. A server may opt in to a directory with `cwd`;
+an absolute `cwd` is used as written and an unanchored relative one is joined
+to the session or caller directory. Project-scope stdio servers run in the
+session or caller directory by default, and an explicit relative `cwd` in a
+config file is anchored to that file's directory. Relative `command` paths are
+likewise anchored to the defining config file and lexically normalized, while
+bare names stay on `PATH` and absolute paths are unchanged. Anchoring stops a
+trusted definition from resolving differently with the caller's directory and
+from inheriting the neutral user cwd.
+
+When a project root is known, the client advertises the `roots` capability and
+answers `roots/list` with a `file://` URI for that root. `roots` is advisory
+protocol information for servers that ask, not a sandbox or permission grant.
+
 ### Configuration is the trust boundary
 
 A server runs because a person put it in config:

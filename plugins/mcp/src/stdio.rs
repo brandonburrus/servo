@@ -45,14 +45,26 @@ impl StderrTail {
 /// The program runs with this process's environment plus `env`, in `cwd`, as the leader
 /// of its own process group so stopping it stops what it launched too. Its stderr
 /// is read line by line into the returned tail and the debug log.
+pub(crate) struct Start<'a> {
+    pub(crate) server: &'a str,
+    pub(crate) program: &'a str,
+    pub(crate) args: &'a [String],
+    pub(crate) env: &'a [(String, String)],
+    pub(crate) cwd: &'a Path,
+}
+
 pub(crate) async fn start(
-    server: &str,
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    cwd: &Path,
+    start: Start<'_>,
+    project_root: Option<&Path>,
     stale: Arc<AtomicBool>,
 ) -> Result<(Client, Arc<StderrTail>), StartError> {
+    let Start {
+        server,
+        program,
+        args,
+        env,
+        cwd,
+    } = start;
     let mut command = Command::new(program);
     command
         .args(args)
@@ -65,7 +77,7 @@ pub(crate) async fn start(
     let tail = Arc::new(StderrTail::default());
     let draining =
         stderr.map(|stderr| tokio::spawn(drain(server.to_owned(), stderr, Arc::clone(&tail))));
-    match client::serve(transport, stale).await {
+    match client::serve(transport, stale, project_root).await {
         Ok(client) => Ok((client, tail)),
         Err(StartError::Failed(detail) | StartError::Permanent(detail)) => {
             // The program's own message is the best explanation, and it is
@@ -151,11 +163,14 @@ mod tests {
     #[tokio::test]
     async fn a_program_that_does_not_exist_fails_permanently_with_its_name() {
         let error = start(
-            "s",
-            "servo-mcp-no-such-program",
-            &[],
-            &[],
-            Path::new("."),
+            Start {
+                server: "s",
+                program: "servo-mcp-no-such-program",
+                args: &[],
+                env: &[],
+                cwd: Path::new("."),
+            },
+            None,
             Arc::default(),
         )
         .await
@@ -169,11 +184,14 @@ mod tests {
     #[tokio::test]
     async fn a_program_that_exits_at_once_fails_with_what_it_wrote_to_stderr() {
         let error = start(
-            "s",
-            "sh",
-            &["-c".into(), "echo 'no token set' >&2; exit 3".into()],
-            &[],
-            Path::new("."),
+            Start {
+                server: "s",
+                program: "sh",
+                args: &["-c".into(), "echo 'no token set' >&2; exit 3".into()],
+                env: &[],
+                cwd: Path::new("."),
+            },
+            None,
             Arc::default(),
         )
         .await
