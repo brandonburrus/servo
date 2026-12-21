@@ -102,6 +102,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] Manage providers and test keys.
   - [ ] Accept images and PDFs.
 - [ ] **M9 — Extensions and policy (proposed).** Extend sessions through external plugins, hooks, templates, and named agents, and widen command and network policy. **Requires:** `F51`, `F53`, `F85`, `F96`, `F97`.
+  The SDK contract pass (`F122`) must land before `F53`, `F65`, `F80`, `F82`, and `F83`.
   Broader command permissions (`F38`) and web search/fetch (`F56`) remain proposals assigned here and do not gate the milestone.
   **Exit gate:**
   - [ ] Invoke a user hook at documented points.
@@ -747,6 +748,36 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.
   - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
+  - [ ] **F122 — SDK contract pass** (M9) (after `F79`, before `F53`, `F65`, `F80`, `F82`, `F83`)
+    - [ ] **S503** — Make the protocol and plugin contracts additive and wire-safe before external plugins and RPC build on them: `#[non_exhaustive]` across wire types, unknown events preserved, `API_VERSION` bumped with compatibility checks, schema derivation and a CI snapshot, owned serde-able hook and session contracts, a split `SessionHandle` and `SessionManager`, an SDK `testing` feature, and error/priority/phase cleanups. See `spec/CODE_REVIEW.md` §6.
+- [ ] **E12 — Code review remediation**
+  - [ ] **F121 — Code review remediation** (P1) ([review](CODE_REVIEW.md))
+    - [ ] **S477** — Re-verify every finding at current HEAD, close fixed findings with evidence, and record the BLD-1 owner decision that `Dependency audit`, `macOS`, and `Docs` stay advisory.
+    - [ ] **S478** — Add nextest containment, invariant checks in blocking CI and an `Invariants` job, supply-chain hardening, resolved-edge plugin dependency checks, an `otlp` feature, an e2e library harness without the unused testkit dependency, and CI job-duration review.
+    - [ ] **S479** — Make the manifests define the published set, derive and pre-flight publishing, add the `dist` profile, mark shipped ADRs Accepted, scope the Docs archive rebuild, and pin tool versions and deny targets.
+    - [ ] **S480** — Triage every unverified lead in §12 with a reproducing test or an ADR-recorded residual risk.
+    - [ ] **S481** — Make the immediate independent fixes: `extra_body` project trust, broker refusal before DNS, `/dev/tty` write denial, git option injection and timeout, MCP plain-HTTP opt-in, the `bash` tool-name check, the `session` config arm, broken-pipe-safe CLI output, and complete context-file tag matching.
+    - [ ] **S482** — Bind trust to content hashes, narrow plugin-declared config keys and comparators, and stop projects raising command limits or unpriced cost caps.
+    - [ ] **S483** — Harden sandbox defaults: read denies, environment allowlist, specific mach lookups, the full approval view, workspace-equivalent denies, scoped `--approve always`, servo-home write denies, and private temp/socket directories.
+    - [ ] **S484** — Harden the broker and redaction: block private addresses and unbounded ports, cap and authenticate the dispatcher, redact spill files through one engine and pattern set, and unify credential definitions and URL errors.
+    - [ ] **S485** — Neutralize MCP working-directory and secret-prefix abuse, validate project MCP definitions, centralize display-safety escaping, declare verb access and fail closed before parsing, and escape skill tags.
+    - [ ] **S486** — Put a bounded output cap and cancellation through shell execution, give child sessions an unwind boundary, commit hook mutations from a scratch copy with fail-closed gating, handle SIGTERM/SIGHUP, and unify process supervision and turn titles.
+    - [ ] **S487** — Make storage crash-durable at turn boundaries, gate newer schema versions, unify metadata projection and lock recovery, version replay encoders with a golden corpus, and make concurrent blob writes atomic.
+    - [ ] **S488** — Bound provider connect, first-byte, idle and stream times, fix tool-call indexing and in-band errors, repair dotted config edits, redact child output through the sink, detect shims, restore 16-color fallback, and version JSON output.
+    - [ ] **S489** — Fix compaction backoff, context-file parsing and walk budgets, worktree ignored files, budgeting seed timestamps, and plugin process/cwd/path seams.
+    - [ ] **S490** — Tag MCP connections by generation, coordinate OAuth refresh, bound failure backoff and timeouts, and cover the 2026-07-28 MCP response shapes.
+    - [ ] **S491** — Make protocol types `#[non_exhaustive]`, preserve unknown events, move `API_VERSION` with compatibility checks, add schema derivation and snapshots, and clean up wire shapes.
+    - [ ] **S492** — Introduce per-point typed hooks, host-only APIs, explicit priority phases, split error taxonomy, and remove plugin-specific seams.
+    - [ ] **S493** — Split `SessionHandle` and `SessionManager` by role, add the SDK `testing` feature, feature-gate the SDK contract crate, and move the canonical message model to ordered content blocks.
+    - [ ] **S494** — Add torn-tail property tests, encoding determinism, criterion benchmarks, fuzz targets, and eval harness CI with a committed baseline.
+    - [ ] **S495** — Move blocking I/O off the runtime, share HTTP clients, cut serialization copies, make transcript growth linear, cache the snapshot, bound listings and startup work, start MCP lazily, and bound MCP listings.
+    - [ ] **S496** — Preserve the bench evidence while optimizing TUI parsing, caching, virtualization, mouse coalescing, idle frame skipping, and tool-call folding.
+    - [ ] **S497** — Extract a pure transcript reducer for live and resumed sessions, separate committed and transient payloads, decompose `Session`, and split store concerns.
+    - [ ] **S498** — Give the store layout an SDK reader, unify session assembly and one driver, route `servo run` through the manager, and delete the dead headless path.
+    - [ ] **S499** — Consolidate the verb table with access and needs descriptors, add the plugin verb seam and structured stop kinds, unify plugin loading, palette rendering, slash commands, overlays, typed input, config schema/loading, telemetry, provider assumptions, and sandbox policy types.
+    - [ ] **S500** — Share plugin facilities through the SDK: store log reader, durable plugin state, public budgeting tally, frontmatter/filesystem/argv helpers, structural plugin cleanups, and the MCP HTTP adapter decision.
+    - [ ] **S501** — Split inline tests into `tests.rs` files across the workspace.
+    - [ ] **S502** — Close out the spec and docs: one-line roadmap slices, a CI spec lint, all §9.1 decisions applied, updated roadmap blockers and readiness, shipped-only docs, updated AGENTS files, and full validation.
 
 ### Configuration ownership notes
 
