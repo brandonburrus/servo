@@ -1126,6 +1126,7 @@ body.has-no-chrome {
 }
 
 .landing-page {
+  --landing-pad-x: 32px;
   --landing-bottom-space: 64px;
   position: relative;
   z-index: 1;
@@ -1135,7 +1136,7 @@ body.has-no-chrome {
   min-height: calc(100dvh - var(--landing-header-offset));
   flex: 1;
   margin: 0 auto;
-  padding: 32px 32px var(--landing-bottom-space);
+  padding: 32px var(--landing-pad-x) var(--landing-bottom-space);
 }
 
 .landing-page--solo {
@@ -3530,6 +3531,9 @@ details[open] > summary .ft-icon--open {
 .liquid-root--cards {
   position: relative;
   z-index: 0;
+  width: calc(100% + var(--landing-pad-x, 32px) * 2);
+  margin-inline: calc(var(--landing-pad-x, 32px) * -1);
+  padding-inline: var(--landing-pad-x, 32px);
 }
 
 .liquid-root--install {
@@ -4482,10 +4486,11 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
   }
 
   .landing-page {
+    --landing-pad-x: 18px;
     --landing-bottom-space: 36px;
     min-height: max(calc(100svh - var(--landing-header-offset)), 680px);
     min-height: max(calc(100dvh - var(--landing-header-offset)), 680px);
-    padding: 24px 18px var(--landing-bottom-space);
+    padding: 24px var(--landing-pad-x) var(--landing-bottom-space);
   }
 
   .landing-hero {
