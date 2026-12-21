@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-21
+
+- Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
+  [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
+  unconditionally, so the release script and skill now publish it between
+  checkpoints and `servo-agent`.
 ## 2026-12-20
 
 - Implemented environment diagnostics (`F90`: `S288`, `S289`, `S326`) and the
