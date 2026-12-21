@@ -260,6 +260,31 @@ struct Handoff {
     keymap: Arc<Keymap>,
 }
 
+/// Prefer what the opened session's manager reports over the bootstrap handoff,
+/// keeping the handoff for a manager that cannot say.
+fn adopt(
+    handoff: Handoff,
+    manager: &dyn SessionManager,
+    session: &Arc<dyn SessionHandle>,
+) -> Handoff {
+    let Handoff {
+        commands,
+        prompt_adornments,
+        statuses,
+        terminal,
+        keymap,
+    } = handoff;
+    Handoff {
+        commands: manager.slash_commands(session).unwrap_or(commands),
+        prompt_adornments: manager
+            .prompt_adornments(session)
+            .unwrap_or(prompt_adornments),
+        statuses: manager.statuses(session).unwrap_or(statuses),
+        terminal,
+        keymap,
+    }
+}
+
 impl Interactive {
     /// Ask the manager's startup question in the prompt slot, before a session
     /// is opened. `true` takes the first choice; Esc and Ctrl-C decline.
@@ -300,6 +325,10 @@ impl Interactive {
         session: &mut Arc<dyn SessionHandle>,
         handoff: Handoff,
     ) -> Result<u8> {
+        // The bootstrap handoff was built before the session opened; the opened
+        // session's own plugins are what its first frame must show.
+        let handoff = adopt(handoff, &*manager, session);
+
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
         // needs: the title belongs to the session, not to the directory `servo`
@@ -2134,6 +2163,10 @@ mod tests {
         closed: std::sync::Mutex<Vec<SessionId>>,
         /// The prompt adornments the destination session reports, if any.
         adornments: std::sync::Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
+        /// The slash commands the opened session reports, if any.
+        commands: std::sync::Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
+        /// The live statuses the opened session reports, if any.
+        statuses: std::sync::Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     }
 
     impl Where {
@@ -2233,6 +2266,26 @@ mod tests {
                 .clone()
         }
 
+        fn slash_commands(
+            &self,
+            _session: &Arc<dyn SessionHandle>,
+        ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+            self.commands
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn statuses(
+            &self,
+            _session: &Arc<dyn SessionHandle>,
+        ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+            self.statuses
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
         async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
             *self.asked.lock().expect("the record is not poisoned") += 1;
             self.placements
@@ -2241,6 +2294,88 @@ mod tests {
                 .pop_front()
                 .unwrap_or(Ok(Placed::Kept { note: None }))
         }
+    }
+
+    /// A status with a fixed label, so a test can tell whose status won.
+    struct Fixed(&'static str);
+
+    impl StatusContribution for Fixed {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+
+        fn status(&self) -> Option<String> {
+            Some(self.0.to_owned())
+        }
+    }
+
+    fn handed_off(command: &'static str, adornment: &'static str, status: &'static str) -> Handoff {
+        let (adornment, _) = counting(adornment);
+        Handoff {
+            commands: vec![Arc::new(Quiet(command))],
+            prompt_adornments: vec![adornment],
+            statuses: vec![Arc::new(Fixed(status))],
+            terminal: None,
+            keymap: Arc::new(Keymap::default()),
+        }
+    }
+
+    /// The bootstrap handoff was built before the session opened, so the opened
+    /// session's manager answers what the first frame shows; a manager that
+    /// cannot say keeps the handoff.
+    #[test]
+    fn an_opened_session_replaces_the_handoff_surface_data() {
+        let manager = Where::default();
+        *manager.commands.lock().expect("not poisoned") = Some(vec![Arc::new(Quiet("session"))]);
+        let (session_adornment, _) = counting("session");
+        *manager.adornments.lock().expect("not poisoned") = Some(vec![session_adornment]);
+        *manager.statuses.lock().expect("not poisoned") = Some(vec![Arc::new(Fixed("session"))]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let adopted = adopt(
+            handed_off("bootstrap", "bootstrap", "bootstrap"),
+            &manager,
+            &session,
+        );
+        assert_eq!(
+            adopted
+                .commands
+                .iter()
+                .map(|command| command.name())
+                .collect::<Vec<_>>(),
+            vec!["session"],
+            "the opened session's commands replace the bootstrap ones"
+        );
+        assert_eq!(
+            adopted
+                .prompt_adornments
+                .iter()
+                .map(|adornment| adornment.id())
+                .collect::<Vec<_>>(),
+            vec!["session"],
+            "the opened session's adornments replace the bootstrap ones"
+        );
+        assert_eq!(
+            adopted
+                .statuses
+                .iter()
+                .map(|status| status.id())
+                .collect::<Vec<_>>(),
+            vec!["session"],
+            "the opened session's statuses replace the bootstrap ones"
+        );
+
+        *manager.commands.lock().expect("not poisoned") = None;
+        *manager.adornments.lock().expect("not poisoned") = None;
+        *manager.statuses.lock().expect("not poisoned") = None;
+        let kept = adopt(
+            handed_off("bootstrap", "bootstrap", "bootstrap"),
+            &manager,
+            &session,
+        );
+        assert_eq!(kept.commands[0].name(), "bootstrap");
+        assert_eq!(kept.prompt_adornments[0].id(), "bootstrap");
+        assert_eq!(kept.statuses[0].id(), "bootstrap");
     }
 
     /// The manager's answer that the session was rebuilt as `session`, in a new
