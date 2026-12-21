@@ -6,8 +6,8 @@
 //! those answers here is what stops the two surfaces from drifting.
 
 use servo_agent_sdk::{
-    HookListing, PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginToggle,
+    HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
+    PluginPromptListing, PluginRuntimeView, PluginToggle,
 };
 
 use crate::config::{self, Sources, StoredKey};
@@ -74,6 +74,18 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .contributions
                 .slash_commands
                 .push(slash.command().name().to_owned());
+        }
+    }
+    for adornment in contributions.prompt_adornments() {
+        if let Some(index) = row_for(&mut rows, adornment.plugin()) {
+            rows[index]
+                .contributions
+                .prompt_adornments
+                .push(PluginAdornmentListing {
+                    id: adornment.adornment().id().to_owned(),
+                    slot: adornment.adornment().slot(),
+                    order: adornment.adornment().order(),
+                });
         }
     }
     for store in contributions.secret_stores() {

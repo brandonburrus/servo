@@ -1367,6 +1367,7 @@ impl SlashCommand for Reload {
         match session.reload().await {
             Ok(report) => {
                 services.replace_slash_commands(report.slash_commands.clone());
+                services.replace_prompt_adornments(report.prompt_adornments.clone());
                 services.print(&reloaded_markdown(&report));
                 Ok(())
             }
@@ -1540,6 +1541,19 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
             .collect(),
     );
     add("slash", code_list(&contributions.slash_commands));
+    add(
+        "adornments",
+        contributions
+            .prompt_adornments
+            .iter()
+            .map(|adornment| {
+                format!(
+                    "`{}` ({}, {})",
+                    adornment.id, adornment.slot, adornment.order
+                )
+            })
+            .collect(),
+    );
     add("frontends", code_list(&contributions.frontends));
     add("secret stores", code_list(&contributions.secret_stores));
     add("redactors", code_list(&contributions.redactors));
@@ -2274,6 +2288,7 @@ mod tests {
                     version: "1.0.0".into(),
                 }],
                 slash_commands: builtins(),
+                prompt_adornments: Vec::new(),
                 warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
             })
         }
@@ -4386,6 +4401,11 @@ mod tests {
                 order: 0,
             }],
             slash_commands: vec!["slash".into()],
+            prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
+                id: "banner".into(),
+                slot: servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
+                order: 0,
+            }],
             frontends: vec!["tui".into()],
             secret_stores: vec!["store".into()],
             redactors: vec!["redactor".into()],

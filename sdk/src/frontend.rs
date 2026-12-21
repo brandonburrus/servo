@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 
 use crate::Result;
 use crate::manager::{ResumeTarget, SessionManager};
-use crate::palette::Theme;
+use crate::palette::{Role, Theme};
 use crate::session::SessionHandle;
 
 /// What a frontend is asked to start on.
@@ -170,6 +170,129 @@ impl fmt::Display for CommandLevel {
     }
 }
 
+/// Where a prompt adornment sits around the input field.
+///
+/// The two rows adjacent to the prompt are the slots: above it and below it,
+/// each with a left edge and a right edge. A frontend draws every adornment for
+/// its slot, separated by at least one cell. Within a slot, lower
+/// [`order`](PromptAdornment::order) draws to the left of higher orders, and a
+/// right-edge group is aligned against its edge. A frontend may shed right-edge
+/// adornments on a narrow terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PromptAdornmentSlot {
+    /// Above the prompt, against the left edge, after any activity readout.
+    AboveLeft,
+    /// Above the prompt, against the right edge, before the total clock.
+    AboveRight,
+    /// Below the prompt, against the left edge.
+    BelowLeft,
+    /// Below the prompt, against the right edge.
+    BelowRight,
+}
+
+impl PromptAdornmentSlot {
+    /// Every slot.
+    pub const ALL: [Self; 4] = [
+        Self::AboveLeft,
+        Self::AboveRight,
+        Self::BelowLeft,
+        Self::BelowRight,
+    ];
+
+    /// The name a listing or error spells this slot with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AboveLeft => "above-left",
+            Self::AboveRight => "above-right",
+            Self::BelowLeft => "below-left",
+            Self::BelowRight => "below-right",
+        }
+    }
+}
+
+impl fmt::Display for PromptAdornmentSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One styled span of a prompt adornment.
+///
+/// Text is a single line of printable characters. A surface may flatten control
+/// characters to spaces so an adornment cannot draw outside the row it was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptAdornmentSpan {
+    /// What the span says.
+    pub text: String,
+    /// The semantic palette role it is drawn in.
+    pub role: Role,
+}
+
+impl PromptAdornmentSpan {
+    /// A span saying `text` in `role`.
+    #[must_use]
+    pub fn new(text: impl Into<String>, role: Role) -> Self {
+        Self {
+            text: text.into(),
+            role,
+        }
+    }
+}
+
+/// The live state a prompt adornment renders from.
+///
+/// It is read once per frame and handed to every adornment that asks to be
+/// drawn. An adornment's rendering must be a pure function of this state: the
+/// same environment renders the same spans, and nothing changes just because a
+/// surface drew a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PromptAdornmentEnv<'a> {
+    /// The workspace the session runs in.
+    pub cwd: &'a str,
+    /// The model the session is on.
+    pub model: &'a str,
+    /// The reasoning effort in effect, when one is set.
+    pub effort: Option<&'a str>,
+    /// Whether the session is doing work right now.
+    pub busy: bool,
+    /// How long the current turn has been running, when one is running.
+    pub turn_ms: Option<u64>,
+    /// How many background jobs are still running for this session.
+    pub background_jobs: usize,
+    /// The surface's animation tick, advancing while a surface redraws.
+    pub tick: u64,
+}
+
+/// One item a plugin draws around the prompt input, such as a background-job
+/// indicator or a worktree badge.
+///
+/// An adornment declares one [`PromptAdornmentSlot`] and renders zero or more
+/// spans there. Within a slot, lower [`order`](PromptAdornment::order) draws
+/// first, to the left of higher orders; ties keep plugin registration order.
+/// A surface may shed the turn clock and then whole right-edge adornments on a
+/// narrow terminal, so the core state of the prompt never depends on one fitting.
+pub trait PromptAdornment: Send + Sync {
+    /// The adornment's name inside its plugin, e.g. `background-jobs`.
+    fn id(&self) -> &str;
+
+    /// The slot the adornment asks to occupy.
+    fn slot(&self) -> PromptAdornmentSlot;
+
+    /// Lower draws first, to the left of higher orders within its slot.
+    /// Defaults to `0`.
+    fn order(&self) -> i32 {
+        0
+    }
+
+    /// The spans to draw, or `None` to draw nothing in this state.
+    ///
+    /// One call is one visual piece: the spans are drawn together with no gap
+    /// between them, while separate adornments are separated by at least one
+    /// cell. Returning `Some(vec![])` is treated the same as `None`.
+    fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>>;
+}
+
 /// A surface that shows a session and takes input for it.
 #[async_trait]
 pub trait Frontend: Send + Sync + 'static {
@@ -185,6 +308,14 @@ pub trait Frontend: Send + Sync + 'static {
     /// is why it has a body here.
     fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
         let _ = commands;
+    }
+
+    /// Take the prompt adornments the build registered.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside
+    /// [`install`](Frontend::install). A surface with no prompt can ignore this.
+    fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
+        let _ = adornments;
     }
 
     /// Run until the surface closes, and report the exit status.
@@ -451,6 +582,14 @@ pub trait FrontendServices: Send + Sync {
     /// Replace the surface's routable slash-command list after a reload.
     fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
         let _ = commands;
+    }
+
+    /// Replace the surface's prompt adornments after a reload or session switch.
+    ///
+    /// Like [`replace_slash_commands`](FrontendServices::replace_slash_commands),
+    /// the next frame uses the new set rather than requiring a new surface.
+    fn replace_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
+        let _ = adornments;
     }
 
     /// Leave the frontend, as `/quit` does.

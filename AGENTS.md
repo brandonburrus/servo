@@ -76,7 +76,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/worktree/` | `servo-agent-plugin-worktree` | Git checkout detection, worktree creation and removal, `/worktree`, `/branch` |
 | `plugins/checkpoints/` | `servo-agent-plugin-checkpoints` | Snapshots the session's checkout into a session-owned shadow repository after each tool call; `/undo` |
-| `plugins/jobs/` | `servo-agent-plugin-jobs` | Placeholder for the planned background job commands (`F33`) |
+| `plugins/jobs/` | `servo-agent-plugin-jobs` | Background jobs: the `job` command, `/jobs`, and job lifecycle bookkeeping |
 | `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |

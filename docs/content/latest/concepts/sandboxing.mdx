@@ -50,7 +50,7 @@ canonicalized through their longest existing prefix, so a protected path that
 does not exist yet is still denied.
 
 Inside the current command's own session directory, host-owned state stays
-write-denied (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`, `meta.json.tmp`,
+write-denied (`blobs`, `outputs`, `jobs`, `bin`, `run`, `plugins`, `meta.json`, `meta.json.tmp`,
 `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`, `dropped.tmp`, `reaped`,
 `reaped.tmp`). The whole Servo home is write-denied except the current command's
 own session `tmp/` scratch directory, including `cache`, which holds the
@@ -59,6 +59,11 @@ workspace cannot be used to zero a price. Git
 metadata (`config`, `config.worktree`, `hooks`, and `commondir`) is write-denied
 under every granted root's `.git` entries, nested repositories and submodules,
 and a worktree's resolved `gitdir` and `commondir` targets.
+
+Background jobs run through the session's selected executor with the same
+sandbox. Their guards and logs live under `jobs/`, which the `macos` executor
+write-denies, and a job's process group is signalled through the executor's
+signal handle.
 
 When the workspace is a linked worktree, its git data lives in the main
 repository. Servo also allows writes to what a commit needs there: the

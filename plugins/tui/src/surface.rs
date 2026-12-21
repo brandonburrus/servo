@@ -22,8 +22,8 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle,
-    SessionManager, SlashCommand, StreamItem,
+    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
+    SessionHandle, SessionManager, SlashCommand, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -115,6 +115,7 @@ pub(crate) struct Shared {
     /// the controlling terminal, which a test has none of.
     keys: tokio::sync::Mutex<Option<EventStream>>,
     commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
+    adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
     /// The keys the surface was started with, handed to every app that replaces the
     /// first so a switch is a different session, not a different keyboard.
     /// The command level the surface was started on, kept so a replacement app
@@ -142,6 +143,7 @@ impl Shared {
         terminal: Tty,
         keys: Option<EventStream>,
         commands: Vec<Arc<dyn SlashCommand>>,
+        adornments: Vec<Arc<dyn PromptAdornment>>,
         manager: Arc<dyn SessionManager>,
         signals: Arc<Signals>,
     ) -> Self {
@@ -153,6 +155,7 @@ impl Shared {
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(keys),
             commands: Mutex::new(commands),
+            adornments: Mutex::new(crate::adornments::merged(adornments)),
             level,
             manager,
             switched: Mutex::new(None),
@@ -230,6 +233,7 @@ impl Shared {
             terminal,
             None,
             Vec::new(),
+            Vec::new(),
             manager,
             Arc::new(Signals::none()),
         )
@@ -291,8 +295,16 @@ impl Shared {
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
         let began = traced().then(Instant::now);
+        let adornments = self
+            .adornments
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         terminal
-            .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
+            .draw(|frame| {
+                let mut view = View::from(&*app);
+                view.adornments = &adornments;
+                settled = view::draw(frame, &view);
+            })
             .map_err(terminal_error)?;
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
@@ -833,6 +845,13 @@ impl FrontendServices for Shared {
             slot.clone()
         };
         self.app().candidates = candidates(&fresh);
+    }
+
+    fn replace_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
+        *self
+            .adornments
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = crate::adornments::merged(adornments);
     }
 
     fn quit(&self) {

@@ -17,9 +17,9 @@ use servo_agent_core::{
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
-    PluginRuntimeView, Presentation, Reaped, ReasoningInfo, Result, ResumeOpts, ResumeTarget,
-    SessionHandle, SessionManager, SlashCommand, StartupAnswer, StartupQuestion, WorktreeChoice,
-    WorktreeRemoved,
+    PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo, Result, ResumeOpts,
+    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StartupAnswer, StartupQuestion,
+    WorktreeChoice, WorktreeRemoved,
 };
 
 use crate::app;
@@ -772,6 +772,22 @@ impl SessionManager for Sessions {
         Some(installed.slash_commands.clone())
     }
 
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.prompt_adornments.clone())
+    }
+
     fn startup_question(&self) -> Option<StartupQuestion> {
         self.startup
             .lock()
@@ -810,6 +826,7 @@ impl SessionManager for Sessions {
             proceed: true,
             warnings: warning.into_iter().collect(),
             commands: Some(plugins::commands(&plugins)),
+            prompt_adornments: Some(plugins::adornments(&plugins)),
             command_level: Some(app::commands_at_policy(self.cwd.as_deref(), policy)),
             transcript: Some(app::transcript_at_policy(self.cwd.as_deref(), policy)),
             submit_while_running: Some(app::submit_at_policy(self.cwd.as_deref(), policy)),

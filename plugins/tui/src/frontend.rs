@@ -23,8 +23,8 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
-    Placed, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand, StartupQuestion,
-    StreamItem, TurnOutcome,
+    Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand,
+    StartupQuestion, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -58,12 +58,14 @@ const QUIET: Duration = Duration::from_millis(250);
 pub(crate) struct Interactive {
     /// The commands the build registered, set once before the surface runs.
     commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
+    adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
 }
 
 impl fmt::Debug for Interactive {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Interactive")
             .field("commands", &self.commands.get().map(Vec::len))
+            .field("adornments", &self.adornments.get().map(Vec::len))
             .finish()
     }
 }
@@ -80,12 +82,17 @@ impl Frontend for Interactive {
         let _ = self.commands.set(commands);
     }
 
+    fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
+        let _ = self.adornments.set(adornments);
+    }
+
     async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
         // Read before anything is drawn: the startup question is answered with these
         // keys too. What is wrong with the file is said once the surface is up.
         let (keymap, key_warnings) = keymap_file::load(history::home().as_deref());
         let keymap = Arc::new(keymap);
         let mut refreshed = None;
+        let mut refreshed_adornments = None;
         let mut startup_warnings = Vec::new();
         let signals = Signals::install();
         let mut kept_terminal = None;
@@ -121,9 +128,13 @@ impl Frontend for Interactive {
                 start.submit_while_running = mode;
             }
             refreshed = answer.commands;
+            refreshed_adornments = answer.prompt_adornments;
         }
         let commands =
             refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
+        let prompt_adornments = refreshed_adornments
+            .or_else(|| self.adornments.get().cloned())
+            .unwrap_or_default();
         let here = here()?;
         let Opened {
             session: opened,
@@ -143,6 +154,7 @@ impl Frontend for Interactive {
                 &mut kept,
                 Handoff {
                     commands,
+                    prompt_adornments,
                     terminal: kept_terminal,
                     keymap,
                 },
@@ -174,6 +186,7 @@ struct KeptTerminal {
 /// What the startup question leaves for the session surface.
 struct Handoff {
     commands: Vec<Arc<dyn SlashCommand>>,
+    prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     terminal: Option<KeptTerminal>,
     keymap: Arc<Keymap>,
 }
@@ -201,6 +214,7 @@ impl Interactive {
             screen,
             terminal,
             None,
+            Vec::new(),
             Vec::new(),
             manager,
             Arc::clone(&signals),
@@ -256,6 +270,11 @@ impl Interactive {
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         app.effort = session.reasoning().effort;
+        app.set_background_jobs(
+            session
+                .background()
+                .map_or(0, |background| background.active_ids().len()),
+        );
         // A task the command line named is the session's first turn, sent the way a
         // typed prompt is, so the surface opens on a turn already running rather than
         // on an empty transcript nobody asked it to wait for. It is sent before the
@@ -283,6 +302,7 @@ impl Interactive {
             terminal,
             keys,
             handoff.commands,
+            handoff.prompt_adornments,
             Arc::clone(&manager),
             Arc::clone(&signals),
         );
@@ -538,6 +558,19 @@ impl Interactive {
                                 }
                                 dirty = true;
                             }
+                            Action::ForceStop => {
+                                let background = session.background();
+                                if let Some(background) = background
+                                    && let Err(error) = background.stop_all().await
+                                {
+                                    shared.app().report(
+                                        format!("could not force-stop background jobs: {error}"),
+                                        None,
+                                    );
+                                }
+                                refresh_background(&shared, &**session);
+                                dirty = true;
+                            }
                         },
                         Some(Input::Paste(text)) => {
                             shared.app().paste(&text);
@@ -573,6 +606,7 @@ impl Interactive {
                         dirty = true;
                     }
                     _ = tick.tick() => {
+                        refresh_background(&shared, &**session);
                         shared.app().spin();
                         dirty = true;
                     }
@@ -1058,6 +1092,14 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("it gave no reason")
 }
 
+/// Read how many background jobs the session has running and show it.
+fn refresh_background(shared: &Shared, session: &dyn SessionHandle) {
+    let count = session
+        .background()
+        .map_or(0, |background| background.active_ids().len());
+    shared.app().set_background_jobs(count);
+}
+
 /// Put `next` up in place of the session the surface was showing, and give back
 /// the stream that continues where its log already got to.
 async fn switch(
@@ -1092,11 +1134,18 @@ async fn switch(
     apply_presentation(&mut app, manager, cwd.as_deref());
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
+    app.set_background_jobs(
+        next.background()
+            .map_or(0, |background| background.active_ids().len()),
+    );
     app.blocks.extend(said);
     // Installed before the app goes up, which takes its completion list from
     // whatever is installed.
     if let Some(commands) = manager.slash_commands(&next) {
         shared.replace_slash_commands(commands);
+    }
+    if let Some(adornments) = manager.prompt_adornments(&next) {
+        shared.replace_prompt_adornments(adornments);
     }
     let old = std::mem::replace(session, next);
     shared.replace(app);
@@ -1956,6 +2005,8 @@ mod tests {
         /// How many times it was asked where a session belongs.
         asked: std::sync::Mutex<usize>,
         closed: std::sync::Mutex<Vec<SessionId>>,
+        /// The prompt adornments the destination session reports, if any.
+        adornments: std::sync::Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
     }
 
     impl Where {
@@ -2043,6 +2094,16 @@ mod tests {
                 .expect("the record is not poisoned")
                 .push(session.id());
             Ok(())
+        }
+
+        fn prompt_adornments(
+            &self,
+            _session: &Arc<dyn SessionHandle>,
+        ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+            self.adornments
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
         }
 
         async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
@@ -2631,6 +2692,95 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&main);
         let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// A prompt adornment that counts how many frames drew it.
+    struct Counting {
+        id: &'static str,
+        renders: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl PromptAdornment for Counting {
+        fn id(&self) -> &str {
+            self.id
+        }
+
+        fn slot(&self) -> servo_agent_sdk::PromptAdornmentSlot {
+            servo_agent_sdk::PromptAdornmentSlot::AboveLeft
+        }
+
+        fn render(
+            &self,
+            _: &servo_agent_sdk::PromptAdornmentEnv<'_>,
+        ) -> Option<Vec<servo_agent_sdk::PromptAdornmentSpan>> {
+            self.renders
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(vec![servo_agent_sdk::PromptAdornmentSpan::new(
+                "counting",
+                servo_agent_sdk::palette::Role::Accent,
+            )])
+        }
+    }
+
+    fn counting(
+        id: &'static str,
+    ) -> (
+        Arc<dyn PromptAdornment>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let renders = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let adornment = Arc::new(Counting {
+            id,
+            renders: Arc::clone(&renders),
+        });
+        (adornment, renders)
+    }
+
+    /// A manager that cannot say what a switched-to session should draw leaves
+    /// the adornments already installed in place rather than clearing them.
+    #[tokio::test]
+    async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let (original, original_renders) = counting("original");
+        shared.replace_prompt_adornments(vec![original]);
+        shared.draw().expect("the surface draws");
+        assert_eq!(
+            original_renders.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+        let next = Taking::named("next");
+        let _stream = switch(&shared, &mut session, next, Vec::new(), &*manager)
+            .await
+            .expect("the switch is made");
+        assert_eq!(
+            original_renders.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "the installed adornment is still drawn after a switch that reports none"
+        );
+
+        let (replacement, replacement_renders) = counting("replacement");
+        *manager
+            .adornments
+            .lock()
+            .expect("the record is not poisoned") = Some(vec![replacement]);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("second");
+        let last = Taking::named("last");
+        let _stream = switch(&shared, &mut session, last, Vec::new(), &*manager)
+            .await
+            .expect("the switch is made");
+        assert_eq!(
+            original_renders.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "the replacement is drawn instead of the old adornment"
+        );
+        assert_eq!(
+            replacement_renders.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "an answer replaces what was installed"
+        );
     }
 
     /// A command that moves the checkout at `dir` to `feature`, as `/branch` does.

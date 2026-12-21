@@ -25,6 +25,7 @@ pub trait Executor: Send + Sync {
     fn posture(&self) -> SandboxPosture;       // what status surfaces report
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
     fn reap(&self, record: &Path) -> Result<Reaped>;            // default: Gone
+    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>; // default: ready
     fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities>; // default: None
 }
 #[async_trait]
@@ -32,6 +33,7 @@ pub trait ExecChild: Send {
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;   // merged
     fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>>;   // default: None
     fn guard(&self, path: &Path) -> Result<()>;                  // default: writes nothing
     async fn wait(&mut self) -> Result<ExitStatus>;
     async fn denials(&mut self) -> Vec<Denial>;                  // after a failed wait; default: none
@@ -48,6 +50,7 @@ pub trait ExecChild: Send {
 - **Posture** is reported through `Executor::posture() -> SandboxPosture`: executor id, availability, sandboxed flag and summary, workspace, writable and protected paths, effective `NetworkPolicy` (including `effective_allow`), `egress_broker`, `hosted_boundary_outside_containment`, and `escalation_grants` (the spawns this executor has run with a grant; zero from a status-only posture and from `none`). A live session reads its posture once at startup, so `/sandbox` counts the granted reruns from the session log instead. A running executor sets `egress_broker` to its `127.0.0.1:<port>` address; a status-only posture reports `"per-session loopback"` when policy would start a broker without starting one. `Executor::posture` defaults to reporting the executor's id, info summary, and sandboxed flag, an `open` policy with empty rules, no broker, and `hosted_boundary_outside_containment` equal to `info.sandboxed`; `none` overrides it with the workspace and `hosted_boundary_outside_containment: false`. `SandboxPosture::from_executor` preserves the executor's own report. `ExecutorFactory::posture` defaults to creating the executor; factories that own runtime resources override it to answer status without starting them. `servo sandbox status [--json]` asks the factory and reports the enforced posture without starting a broker or minting credentials (falling back to configured policy when unavailable); `none` reports its enforced `open` policy with empty rules. The TUI `/sandbox` command renders posture read-only. See [surfaces](surfaces.md).
 - **Hosted commands** run in the session process, outside the executor's containment; status surfaces state that boundary (`hosted_boundary_outside_containment: true` for a sandboxed executor whose hosted commands bypass its confinement). Plugin-contributed external executables are different: they run directly through the session's selected `Executor::spawn` (no shell), so they keep the same process-group guard, streamed output, exit status, cancellation/reap semantics, and sandbox containment as `bash`. On `/reload`, the executor is rebuilt from the refreshed `sandbox.mode` and registered factory; a mode no enabled plugin implements fails the reload and leaves the previous executor in place.
 - **Escalation on denial** is a capability of the executor driven by the core tool path, not a hook: `ExecChild::denials` reports what was refused, `Executor::grant_for` says what narrow grant would get past it, and `SpawnSpec.grant` carries an approved grant to one spawn. `Executor::prepare` is awaited before each spawn for whatever must wait first (the `macos` executor attaches its log reader there, off the runtime thread). An executor that does not honor a grant stays confined. See [escalation on denial](#escalation-on-denial).
+- **Background jobs** share this contract without sharing the foreground shell launch path ([ADR-0036](../adr/0036-session-owned-background-jobs.md)). The core background service awaits `Executor::prepare`, spawns the exact argv with the session environment, `Stdin::Null`, and `grant: None`, reserves a `jobs/run/<id>.guard` before spawn, calls `guard()` right after, and merges output to a private `jobs/<id>.log`. `ExecChild::signal_handle()` gives the supervisor a cloneable `ProcessSignal` so `job kill` can signal a job while waiting on it; without a handle the job cannot be signalled and `job kill` reports that. Guards in `jobs/run/` are reaped through the same `Executor::reap` contract as `run/`, and a job process group's signals go through the selected executor rather than assuming host signalling.
 
 ## macOS containment
 

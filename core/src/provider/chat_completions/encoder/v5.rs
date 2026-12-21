@@ -144,6 +144,13 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 json!({ "role": "user", "content": parts })
             }
         },
+        Message::Developer { content } => json!({
+            "role": "developer",
+            "content": match marking {
+                None => json!(content),
+                Some(marked) => json!([text_part(content, marked)]),
+            },
+        }),
         Message::Assistant {
             content,
             tool_calls,

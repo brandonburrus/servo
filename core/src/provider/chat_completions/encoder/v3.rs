@@ -67,6 +67,7 @@ fn wire_message(message: &Message) -> Result<Value> {
                 ),
             ])),
         },
+        Message::Developer { content } => json!({ "role": "developer", "content": content }),
         Message::Assistant {
             content,
             tool_calls,

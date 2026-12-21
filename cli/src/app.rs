@@ -1410,14 +1410,14 @@ mod tests {
                         "api_key_env": "K"
                     }
                 },
-                "jobs": {"tail": 50}
+                "not_built": {"whatever": true}
             }"#,
         )]);
         let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
             .expect_err("a block naming no plugin is an error");
         assert!(
             fail.to_string()
-                .contains("no plugin in this build is named `jobs`"),
+                .contains("no plugin in this build is named `not_built`"),
             "{fail}"
         );
     }

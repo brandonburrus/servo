@@ -578,6 +578,17 @@ impl LocalLogHandle {
                 }
                 (LogLevel::Info, "user.message", fields)
             }
+            EventPayload::DeveloperMessage {
+                msg_id, content, ..
+            } => {
+                let mut fields = fields()
+                    .string("msg_id", msg_id.as_str())
+                    .uint("chars", content.chars().count() as u64);
+                if self.include_content {
+                    fields = fields.string("content", content);
+                }
+                (LogLevel::Info, "developer.message", fields)
+            }
             // A name is something a person typed, so it is a count unless content
             // is allowed, as a user message is.
             EventPayload::SessionRenamed { title, .. } => {
@@ -1833,8 +1844,14 @@ mod tests {
             }],
             steered: false,
         };
+        let developer = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: "private wake".to_owned(),
+            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+        };
         handle.observe(&session(), &response);
         handle.observe(&session(), &user);
+        handle.observe(&session(), &developer);
         let text = read_log(&dir);
         assert!(text.contains("tool_call_count=1"), "{text}");
         assert!(text.contains("parts=1"), "{text}");
@@ -1844,16 +1861,24 @@ mod tests {
             "private answer",
             "private thought",
             "private prompt",
+            "private wake",
             "tool_calls=",
         ] {
             assert!(!text.contains(hidden), "leaked {hidden}: {text}");
         }
 
         let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        let developer = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: "private wake".to_owned(),
+            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+        };
         handle.observe(&session(), &response);
         handle.observe(&session(), &user);
+        handle.observe(&session(), &developer);
         let text = read_log(&dir);
         assert!(text.contains("text=\"private answer\""), "{text}");
+        assert!(text.contains("content=\"private wake\""), "{text}");
         assert!(text.contains("reasoning=\"private thought\""), "{text}");
         assert!(text.contains("content=\"private prompt\""), "{text}");
         assert!(text.contains("calls="), "{text}");

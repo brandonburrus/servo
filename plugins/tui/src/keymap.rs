@@ -50,6 +50,9 @@ pub(crate) enum Context {
     Aside,
     /// The model's question to the owner, waiting for a typed answer.
     Question,
+    /// The pop-up asking whether to stop background jobs when escape is pressed
+    /// on an idle session that still has them running.
+    ForceStop,
 }
 
 impl Context {
@@ -63,6 +66,7 @@ impl Context {
             Self::Approval => "approval",
             Self::Aside => "aside",
             Self::Question => "question",
+            Self::ForceStop => "force_stop",
         }
     }
 
@@ -75,6 +79,7 @@ impl Context {
             Self::Approval,
             Self::Aside,
             Self::Question,
+            Self::ForceStop,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -99,7 +104,7 @@ impl Context {
     /// answers a line, a letter is text: only a box with nothing to type into can
     /// give one a meaning.
     pub(crate) fn binds_characters(self) -> bool {
-        matches!(self, Self::Picker | Self::Aside)
+        matches!(self, Self::Picker | Self::Aside | Self::ForceStop)
     }
 }
 
@@ -193,6 +198,8 @@ actions! {
     QuestionSubmit, Question, "submit", "Submit answer", ["enter"], true;
     QuestionNewline, Question, "newline", "New line", ["shift+enter"], true;
     QuestionDecline, Question, "decline", "Decline question", ["esc"], true;
+    ForceStopConfirm, ForceStop, "confirm", "Force-stop jobs", ["enter"], true;
+    ForceStopCancel, ForceStop, "cancel", "Cancel", ["esc", "ctrl+c"], true;
 }
 
 impl KeyAction {
@@ -678,6 +685,12 @@ impl Keymap {
             })
     }
 
+    /// What a key does to the force-stop pop-up: it has nothing to type into, so
+    /// what is held with a key is ignored when the key itself is bound.
+    pub(crate) fn force_stop(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::ForceStop], Key::of(event), false)
+    }
+
     /// The key a hint names for closing the floated answer: the first of the keys
     /// that cannot be taken away, and the first of the others when a map has lost
     /// them.
@@ -1023,6 +1036,47 @@ mod tests {
                 "a key bound in the box is no conflict with one bound in {other:?}"
             );
         }
+    }
+
+    /// The force-stop pop-up is a context of its own: its keys are looked up in it
+    /// alone and a letter is bindable there because it has nothing to type into.
+    #[test]
+    fn the_force_stop_popup_is_a_context_that_stands_alone() {
+        assert_eq!(Context::from_id("force_stop"), Some(Context::ForceStop));
+        assert_eq!(Context::ForceStop.id(), "force_stop");
+        assert!(Context::ForceStop.binds_characters());
+        for other in [
+            Context::Prompt,
+            Context::Transcript,
+            Context::Completion,
+            Context::Picker,
+            Context::Approval,
+            Context::Aside,
+        ] {
+            assert!(
+                !Context::ForceStop.competes_with(other),
+                "a key bound in the pop-up is no conflict with one bound in {other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_force_stop_popup_answers_confirm_and_cancel_on_its_own_keys() {
+        let keys = Keymap::default();
+        let none = KeyModifiers::NONE;
+        assert_eq!(
+            keys.force_stop(&press(KeyCode::Enter, none)),
+            Some(KeyAction::ForceStopConfirm)
+        );
+        assert_eq!(
+            keys.force_stop(&press(KeyCode::Esc, none)),
+            Some(KeyAction::ForceStopCancel)
+        );
+        assert_eq!(
+            keys.force_stop(&press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Some(KeyAction::ForceStopCancel)
+        );
+        assert_eq!(keys.force_stop(&press(KeyCode::Char('x'), none)), None);
     }
 
     /// What the box answers to by default: the keys its edge teaches, the picker's

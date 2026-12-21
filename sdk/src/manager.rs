@@ -14,7 +14,9 @@ use crate::admin::{
     ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
     ThemeEntry, ThemeList,
 };
-use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
+use crate::frontend::{
+    CommandLevel, PromptAdornment, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
+};
 use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
@@ -298,6 +300,8 @@ pub struct StartupAnswer {
     pub warnings: Vec<String>,
     /// The slash commands the surface should run with, when they changed.
     pub commands: Option<Vec<Arc<dyn SlashCommand>>>,
+    /// The prompt adornments the surface should draw with, when they changed.
+    pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     /// The command level the surface should show, when it changed.
     pub command_level: Option<CommandLevel>,
     /// The transcript verbosity the surface should show, when it changed.
@@ -312,6 +316,10 @@ impl fmt::Debug for StartupAnswer {
             .field("proceed", &self.proceed)
             .field("warnings", &self.warnings)
             .field("commands", &self.commands.as_ref().map(Vec::len))
+            .field(
+                "prompt_adornments",
+                &self.prompt_adornments.as_ref().map(Vec::len),
+            )
             .field("command_level", &self.command_level)
             .field("transcript", &self.transcript)
             .field("submit_while_running", &self.submit_while_running)
@@ -327,6 +335,7 @@ impl StartupAnswer {
             proceed: true,
             warnings: Vec::new(),
             commands: None,
+            prompt_adornments: None,
             command_level: None,
             transcript: None,
             submit_while_running: None,
@@ -340,6 +349,7 @@ impl StartupAnswer {
             proceed: false,
             warnings: Vec::new(),
             commands: None,
+            prompt_adornments: None,
             command_level: None,
             transcript: None,
             submit_while_running: None,
@@ -458,6 +468,19 @@ pub trait SessionManager: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+        let _ = session;
+        None
+    }
+
+    /// The prompt adornments of the plugins an open session loaded.
+    ///
+    /// A frontend that switches sessions draws these, because the plugin
+    /// settings the destination was built with need not be the previous one's.
+    /// `None` leaves the frontend's adornments as they are.
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
         let _ = session;
         None
     }

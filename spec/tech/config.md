@@ -95,10 +95,8 @@ item rather than being ignored or mistaken for plugin ids. For example:
 
 `providers.openai.credential` is refused with a hint pointing to credential
 references (`F13`/`S362`); `caching.mode` is read (`F102`/`S348`) and so are the
-cache rates beside it (`F118`/`S468`). `jobs` is structurally a
-valid top-level plugin entry, because a plugin owns its keys, but this build
-installs no jobs plugin, so plugin lookup refuses it with the installed-plugin list.
-The setting arrives with background jobs (`F33`).
+cache rates beside it (`F118`/`S468`). `jobs` is a top-level plugin entry owned by
+the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and a key source: where requests go and where the key comes from. `api_key_env` names an environment variable. `api_key_secret` names a logical secret in the `secrets` plugin's OS keychain store, normally `provider/<name>`; setting both `api_key_env` and `api_key_secret` on one provider is an error because the source is ambiguous. `SERVO_API_KEY_ENV` overrides either source for the resolved provider.
@@ -670,7 +668,14 @@ Future domains, owned by existing roadmap slices, are:
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
   (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
   proposed default is `"32GiB"`.
-- **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `budgeting.limits`
+- **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `jobs.max_log_bytes` ships
+  with background jobs (`F33`): an unsigned integer from `0` through `u64::MAX`,
+  default `52428800` (50 MiB), absent or `null` using the default; another type or an
+  unknown key in the block is an error naming the key, and an unknown key names the
+  allowed one. The cap is applied as a job writes output, and bytes past it are
+  discarded and the job marked `truncated`; it is not retroactive to an existing log.
+  The plugin sets a 30-second hook timeout so session-end cleanup can stop several
+  jobs. `budgeting.limits`
   and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin

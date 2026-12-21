@@ -69,7 +69,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
+`headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
 
 ## `model`
 
@@ -732,6 +732,33 @@ plugin's hooks have 30 seconds unless you set it. With `checkpoints.disabled: tr
 `/undo` is an unknown command and nothing is recorded. A project `.servo.json` may
 set the entry only when the project root is trusted.
 
+### `jobs`
+
+The [jobs plugin](/reference/built-in-plugins/jobs/)'s entry: the largest log a
+background job may keep.
+
+```jsonc
+{
+  "jobs": { "max_log_bytes": 52428800 }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_log_bytes` | integer | `52428800` | The largest log each background job keeps, in bytes, from 0 through the largest unsigned 64-bit integer. Output past the cap is discarded and the job is marked `truncated`. The cap is applied as output is written and is not retroactive to an already-started job. |
+
+An absent key or `max_log_bytes: null` uses the default. A negative, fractional,
+or non-numeric value stops startup with an error naming `jobs.max_log_bytes`; an
+unknown key stops startup naming the allowed key.
+
+A job started before a change keeps the cap it started with; a changed value
+applies to jobs started after the config is loaded or after `/reload`. The
+plugin's hooks have 30 seconds. With `jobs.disabled: true`, the `job` command,
+`/jobs`, and the plugin's hooks and metadata are removed, while the host still
+supervises background jobs, stops them at session end, and reconciles their
+guards on resume. A project `.servo.json` may set the entry only when the project
+root is trusted.
+
 ## `budgeting`
 
 Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin. Every key
@@ -857,7 +884,7 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `checkpoints`, `compaction`, `context_files`, `mcp`, and `worktree` are the default-build
+  // `checkpoints`, `compaction`, `context_files`, `jobs`, `mcp`, and `worktree` are the default-build
   // plugins with settings of their own; see their own sections above. `skills`
   // also ships by default, but its `global_dirs`/`project_dirs` defaults are
   // computed from the environment (home directory, `SERVO_HOME`) rather than a
@@ -891,6 +918,9 @@ left out below except where shown for the host-owned keys they still accept.
   "checkpoints": {
     "max_history": 50,
     "exclude": []
+  },
+  "jobs": {
+    "max_log_bytes": 52428800
   }
 }
 ```

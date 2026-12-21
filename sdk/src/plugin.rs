@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
-use crate::frontend::{Frontend, SlashCommand};
+use crate::frontend::{Frontend, PromptAdornment, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::pricing::PriceTable;
@@ -571,6 +571,20 @@ impl Registry {
             });
     }
 
+    /// Install an adornment a prompt surface draws around its input field.
+    ///
+    /// Adornments are ordered by [`PromptAdornmentSlot`], then by
+    /// [`PromptAdornment::order`], with ties kept in registration order.
+    pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>) {
+        self.contributions
+            .prompt_adornments
+            .push(RegisteredPromptAdornment {
+                plugin: self.plugin.clone(),
+                priority: self.priority,
+                adornment,
+            });
+    }
+
     /// Install a secret store.
     ///
     /// At most one enabled plugin may contribute one; a second is a startup
@@ -673,6 +687,7 @@ pub struct Contributions {
     hooks: Vec<RegisteredHook>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
+    prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
@@ -691,6 +706,7 @@ impl Contributions {
             hooks,
             frontends,
             slash_commands,
+            prompt_adornments,
             secret_stores,
             redactors,
             executors,
@@ -704,6 +720,7 @@ impl Contributions {
         self.hooks.extend(hooks);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
+        self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
         self.executors.extend(executors);
@@ -743,6 +760,12 @@ impl Contributions {
     #[must_use]
     pub fn slash_commands(&self) -> &[RegisteredSlashCommand] {
         &self.slash_commands
+    }
+
+    /// Every prompt adornment, in the order the plugins registered them.
+    #[must_use]
+    pub fn prompt_adornments(&self) -> &[RegisteredPromptAdornment] {
+        &self.prompt_adornments
     }
 
     /// Keep only the slash commands `keep` accepts.
@@ -1053,6 +1076,52 @@ impl fmt::Debug for RegisteredSlashCommand {
             .field("priority", &self.priority)
             .field("name", &self.command.name())
             .finish_non_exhaustive()
+    }
+}
+
+/// A [`PromptAdornment`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredPromptAdornment {
+    plugin: String,
+    priority: i32,
+    adornment: Arc<dyn PromptAdornment>,
+}
+
+impl RegisteredPromptAdornment {
+    /// The id of the plugin that added this adornment.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The adornment itself.
+    #[must_use]
+    pub fn adornment(&self) -> &dyn PromptAdornment {
+        self.adornment.as_ref()
+    }
+
+    /// The adornment, ready to be handed to a surface that keeps it.
+    #[must_use]
+    pub fn into_adornment(self) -> Arc<dyn PromptAdornment> {
+        self.adornment
+    }
+}
+
+impl fmt::Debug for RegisteredPromptAdornment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredPromptAdornment")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.adornment.id())
+            .field("slot", &self.adornment.slot())
+            .field("order", &self.adornment.order())
+            .finish()
     }
 }
 

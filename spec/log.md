@@ -1,5 +1,12 @@
 # Log
 
+## 2026-12-21
+
+- Publish `servo-agent-plugin-jobs` (`F33`,
+  [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
+  unconditionally, so its manifest sets `publish = true` and the release tooling
+  derives the published set and its order from the workspace manifests
+  ([ADR-0039](adr/0039-published-set-from-manifests.md)).
 ## 2026-12-20
 
 - Implemented environment diagnostics (`F90`: `S288`, `S289`, `S326`) and the

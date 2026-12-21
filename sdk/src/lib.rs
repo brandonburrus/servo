@@ -22,6 +22,7 @@
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
 mod admin;
+mod background;
 mod command;
 mod context;
 mod error;
@@ -50,9 +51,13 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 
 pub use admin::{
-    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginApply, PluginContributionsListing,
-    PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
-    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
+    PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
+    PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+};
+pub use background::{
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 pub use context::{
@@ -61,11 +66,12 @@ pub use context::{
 };
 pub use error::{Error, Result};
 pub use executor::{
-    ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
+    ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
-    SubmitWhileRunning, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, FaultPolicy, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
@@ -79,7 +85,7 @@ pub use manifest::{API_VERSION, Manifest, NarrowCheck, NarrowRule};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DROPPED_FILE,
-    EVENTS_FILE, HISTORY_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR, META_FILE, OUTPUTS_DIR,
+    EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR, META_FILE, OUTPUTS_DIR,
     PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR,
     SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
     SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, default_read_deny, resolve_read_deny,
@@ -87,8 +93,9 @@ pub use paths::{
 pub use plugin::{
     BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
     PluginWarning, ProjectApproval, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
-    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredProvider,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
+    RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
+    Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]

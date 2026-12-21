@@ -4229,6 +4229,28 @@ mod tests {
     }
 
     #[test]
+    fn a_developer_message_updates_time_without_deriving_the_title() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        let developer = Event::committed(
+            2,
+            "2026-12-09T10:00:01.000Z",
+            EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("msg_1"),
+                content: "a background job settled".to_owned(),
+                trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            },
+        );
+        events.write(developer).expect("write");
+        let meta = open.meta();
+        assert_eq!(meta.title, None);
+        assert_eq!(meta.updated_at, "2026-12-09T10:00:01.000Z");
+    }
+
+    #[test]
     fn the_log_is_what_the_sink_writes() {
         let (_home, store) = store();
         let open = Arc::new(store.create(new_session("/work")).expect("create"));

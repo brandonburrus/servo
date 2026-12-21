@@ -3482,6 +3482,33 @@ mod tests {
     }
 
     #[test]
+    fn a_developer_message_uses_the_developer_role_and_is_never_a_user_message() {
+        let mut request = request();
+        request.messages.clear();
+        request.messages.push(Message::developer("a job settled"));
+        let body = body(&request);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        let message = &body["messages"][1];
+        assert_eq!(message["role"], "developer");
+        assert_eq!(message["content"], "a job settled");
+        assert!(!body.to_string().contains("\"role\":\"user\""));
+    }
+
+    #[test]
+    fn a_marked_developer_message_is_a_markable_text_part() {
+        let body = body(&marked(vec![
+            Message::user("first"),
+            Message::assistant("done"),
+            Message::developer("a job settled"),
+        ]));
+        assert_eq!(breakpoints_in(&body), [0, 1, 3]);
+        assert_eq!(
+            body["messages"][3]["content"],
+            json!([{"cache_control": {"type": "ephemeral"}, "text": "a job settled", "type": "text"}])
+        );
+    }
+
+    #[test]
     fn a_first_request_marks_the_system_prompt_and_the_task() {
         let body = body(&marked(vec![Message::user("make notes.txt")]));
         assert_eq!(breakpoints_in(&body), [0, 1]);

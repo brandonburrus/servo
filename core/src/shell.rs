@@ -26,6 +26,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::background::Background;
 use crate::config::{BashConfig, Config};
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
 
@@ -571,6 +572,8 @@ pub struct Shell {
     executor: Arc<dyn Executor>,
     settings: ShellSettings,
     env: Vec<(String, String)>,
+    /// The session's background process service, when this shell belongs to a session.
+    background: Option<Arc<Background>>,
 }
 
 impl fmt::Debug for Shell {
@@ -593,6 +596,9 @@ impl Shell {
     pub(crate) fn withhold(&mut self, names: Vec<String>) {
         // The environment is already built, so it is what has to lose them.
         self.env.retain(|(name, _)| !names.contains(name));
+        if let Some(background) = &self.background {
+            background.withhold(&names);
+        }
         self.settings.strip.extend(names);
         self.settings.strip.sort();
         self.settings.strip.dedup();
@@ -625,10 +631,31 @@ impl Shell {
         }
         extra.push((BASH_ENV.to_owned(), "1".to_owned()));
         let env = command_env(base, &settings.env_allow, &settings.strip, &extra);
+        let background = settings
+            .session_dir
+            .as_deref()
+            .map(|dir| Background::new(executor.clone(), env.clone(), settings.grace, dir));
         Self {
             executor,
             settings,
             env,
+            background,
+        }
+    }
+
+    /// The session's background process service, when this shell belongs to a
+    /// session.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<Background>> {
+        self.background.clone()
+    }
+
+    /// Adopt a background service that survived a reload, updating its
+    /// configuration from this shell without disturbing its live jobs.
+    pub(crate) fn adopt_background(&mut self, existing: Option<Arc<Background>>) {
+        if let Some(background) = existing {
+            background.reconfigure(self.executor.clone(), self.env.clone(), self.settings.grace);
+            self.background = Some(background);
         }
     }
 
@@ -695,6 +722,7 @@ impl Shell {
     }
 
     /// Run one call with a timeout clock that pauses while a question waits.
+    #[cfg(test)]
     pub(crate) async fn run_with_clock(
         &self,
         call: ShellCall<'_>,

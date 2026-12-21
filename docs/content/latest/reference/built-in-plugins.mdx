@@ -4,7 +4,7 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 70
 ---
 
-Servo ships its core behavior as plugins. The default build links fourteen: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links fifteen: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -17,13 +17,14 @@ Plugins register in this fixed order, so contributions that do not set an explic
 5. `compaction`
 6. `worktree`
 7. `checkpoints`
-8. `btw`
-9. `tui` (when the `tui` feature is enabled; default builds enable it)
-10. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
-11. `context_files` (linked in every build)
-12. `skills`
-13. `mcp` (linked in every build)
-14. `budgeting`
+8. `jobs`
+9. `btw`
+10. `tui` (when the `tui` feature is enabled; default builds enable it)
+11. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
+12. `context_files` (linked in every build)
+13. `skills`
+14. `mcp` (linked in every build)
+15. `budgeting`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released binary.
 
@@ -41,6 +42,8 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `checkpoints` is optional: setting `checkpoints.disabled` to `true` removes `/undo` and the hooks that record restore points, so nothing is recorded.
 
+`jobs` is optional: setting `jobs.disabled` to `true` removes the `job` command, `/jobs`, and the jobs hooks and metadata. The host still supervises background jobs, stops a session's jobs at session end, and reconciles their guards on resume.
+
 `btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing else changes.
 
 `tui` is optional. A build compiled without the `tui` feature still starts and still runs `servo run`; it has no interactive terminal surface. When `tui` is linked, setting `tui.disabled` to `true` turns off the terminal frontend and its slash commands. `servo run` continues to work because `headless` is a separate plugin.
@@ -57,7 +60,7 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings) and rejects any other key. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings) and rejects any other key. `jobs` takes [`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any other key. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -81,6 +84,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
 | [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
+| [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 
@@ -90,6 +94,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 - [MCP servers concept](/docs/concepts/mcp/)
 - [Checkpoints concept](/docs/concepts/checkpoints/)
 - [Budgeting concept](/docs/concepts/budgets/)
+- [Background jobs concept](/docs/concepts/background-jobs/)
 - [Plugins concept](/docs/concepts/plugins/)
 - [Secrets concept](/docs/concepts/secrets/)
 - [Plugin SDK](/reference/plugin-sdk/)

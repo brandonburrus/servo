@@ -37,6 +37,8 @@ pub const BLOBS_DIR: &str = "blobs";
 pub const OUTPUTS_DIR: &str = "outputs";
 /// Running command records under a session directory.
 pub const SESSION_RUN_DIR: &str = "run";
+/// Background job logs under a session directory.
+pub const JOBS_DIR: &str = "jobs";
 /// Hosted command shims under a session directory.
 pub const BIN_DIR: &str = "bin";
 /// Per-plugin state under a session directory.
@@ -77,6 +79,7 @@ pub const SESSION_STATE_DIRS: &[&str] = &[
     BLOBS_DIR,
     OUTPUTS_DIR,
     SESSION_RUN_DIR,
+    JOBS_DIR,
     BIN_DIR,
     PLUGIN_STATE_DIR,
 ];

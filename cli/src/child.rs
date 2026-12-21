@@ -274,25 +274,27 @@ impl ChildSessions {
         let identity = Identity::pending();
         let context = SharedContext::default();
         let faults = HookFaults::default();
+        let hosting = Hosting::new(id.clone(), request.depth, &dir)
+            .with_dir(open.dir())
+            .with_faults(faults.clone())
+            .with_commands(hosted)
+            .with_model(selector.clone())
+            .with_reasoning(reasoning_selector.clone())
+            .with_identity(identity.clone())
+            .with_context(context.clone())
+            .with_redaction(redaction.clone());
+        // The child's own handle, so a command it runs can start a grandchild and a
+        // hook can reach the child's background service: at its depth, in its
+        // directory, and recorded in its log.
+        let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+            hosting.clone(),
+            host,
+            emitter.clone(),
+            self.children.clone(),
+        );
         let dispatcher = if commands.is_empty() {
             None
         } else {
-            // The child's own handle, so a command it runs can start a grandchild:
-            // at its depth, in its directory, and recorded in its log.
-            let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
-                Hosting::new(id.clone(), request.depth, &dir)
-                    .with_dir(open.dir())
-                    .with_faults(faults.clone())
-                    .with_commands(hosted)
-                    .with_model(selector.clone())
-                    .with_reasoning(reasoning_selector.clone())
-                    .with_identity(identity.clone())
-                    .with_context(context.clone())
-                    .with_redaction(redaction.clone()),
-                host,
-                emitter.clone(),
-                self.children.clone(),
-            );
             // The child's accepting task goes back to the runtime this process's
             // sessions live on: this build is running inside a command, and a
             // socket read by a worker that command holds would never be read.
@@ -302,7 +304,7 @@ impl ChildSessions {
                 Some(open.bin_dir()),
                 &commands,
                 emitter.clone(),
-                Some(handle),
+                Some(handle.clone()),
             )
             .map_err(|error| Fail::new(error.problem(), error.hint()))?;
             Some(Arc::new(dispatcher))
@@ -311,6 +313,9 @@ impl ChildSessions {
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
         let shell = prepared.shell_over(executor, &dir, Some(open.as_ref()), &extra_env);
+        if let Some(background) = shell.background() {
+            hosting.set_background(background);
+        }
         let settings = SessionSettings {
             session_id: id,
             parent_id: Some(request.parent.clone()),
@@ -334,6 +339,7 @@ impl ChildSessions {
             session_dir: Some(open.dir().to_path_buf()),
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter.clone());
+        session.set_session_handle(handle);
         if spec.no_tools {
             session.disable_tools();
         }

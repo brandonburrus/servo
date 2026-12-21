@@ -6,6 +6,8 @@
 
 use std::path::PathBuf;
 
+use crate::frontend::PromptAdornmentSlot;
+
 use serde_json::Value;
 
 use crate::plugin::ConfigScope;
@@ -28,6 +30,17 @@ pub struct PluginPromptListing {
     pub order: i32,
 }
 
+/// One prompt-adornment contribution: its id, slot, and order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginAdornmentListing {
+    /// The adornment id inside its plugin.
+    pub id: String,
+    /// The slot around the prompt it draws in.
+    pub slot: PromptAdornmentSlot,
+    /// Order within the slot, lower first.
+    pub order: i32,
+}
+
 /// Every kind of contribution one plugin made, in registration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginContributionsListing {
@@ -41,6 +54,8 @@ pub struct PluginContributionsListing {
     pub frontends: Vec<String>,
     /// Slash-command names.
     pub slash_commands: Vec<String>,
+    /// Prompt adornments with their slot and order.
+    pub prompt_adornments: Vec<PluginAdornmentListing>,
     /// Secret-store ids.
     pub secret_stores: Vec<String>,
     /// Redactor ids.

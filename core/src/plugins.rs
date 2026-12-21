@@ -1375,6 +1375,7 @@ impl RedactionPass {
                 }
                 changed
             }
+            Message::Developer { content } => self.text(content),
             Message::Tool { content, .. } => self.text(content),
         }
     }
@@ -3192,6 +3193,17 @@ mod tests {
         let mut malformed = r#"{"command":"pattern-secret""#.to_owned();
         assert!(pass.arguments(&mut malformed));
         assert!(!malformed.contains("pattern-secret"));
+    }
+
+    #[test]
+    fn a_developer_message_is_redacted_by_the_host_boundary() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        let pass = boundary.pass().expect("a redactor is installed");
+        let mut message = Message::developer("job settled with pattern-secret");
+        assert!(pass.message(&mut message));
+        let text = message.text();
+        assert!(text.contains("job settled with [redacted]"), "{text}");
+        assert!(!text.contains("pattern-secret"), "{text}");
     }
 
     #[test]

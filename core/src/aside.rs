@@ -80,7 +80,9 @@ impl AsideSeed {
         if !kept.iter().any(|event| {
             matches!(
                 event.payload,
-                EventPayload::UserMessage { .. } | EventPayload::ShellFinished { .. }
+                EventPayload::UserMessage { .. }
+                    | EventPayload::DeveloperMessage { .. }
+                    | EventPayload::ShellFinished { .. }
             )
         }) {
             return Err(Error::Invalid(
@@ -1604,6 +1606,7 @@ mod tests {
             .iter()
             .map(|message| match message {
                 Message::User { .. } => "user",
+                Message::Developer { .. } => "developer",
                 Message::Assistant { .. } => "assistant",
                 Message::Tool { .. } => "tool",
             })

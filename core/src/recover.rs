@@ -738,9 +738,9 @@ fn counter_of(event: &Event) -> u64 {
         return number_in(shell_id.as_str()).max(number_in(msg_id.as_str()));
     }
     let id = match &event.payload {
-        EventPayload::UserMessage { msg_id, .. } | EventPayload::ModelResponse { msg_id, .. } => {
-            msg_id.as_str()
-        }
+        EventPayload::UserMessage { msg_id, .. }
+        | EventPayload::DeveloperMessage { msg_id, .. }
+        | EventPayload::ModelResponse { msg_id, .. } => msg_id.as_str(),
         EventPayload::TurnStarted { turn_id } | EventPayload::TurnFinished { turn_id, .. } => {
             turn_id.as_str()
         }
@@ -2097,6 +2097,25 @@ mod tests {
         assert_eq!(*output_lines, 1);
         assert_eq!(msg_id.as_str(), "msg_6", "the next id above shell_5");
         assert_eq!(recovery.last_counter, 6, "and nothing mints it again");
+    }
+
+    #[test]
+    fn a_developer_message_id_raises_the_next_minted_id() {
+        let mut events = a_command_the_process_died_in();
+        events.push(committed(
+            7,
+            EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("msg_7"),
+                content: "a background job settled".to_owned(),
+                trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            },
+        ));
+        let recovery = recovery(&events);
+        let EventPayload::ShellFinished { msg_id, .. } = &recovery.repair[0] else {
+            panic!("a result for the command: {:?}", recovery.repair);
+        };
+        assert_eq!(msg_id.as_str(), "msg_8");
+        assert_eq!(recovery.last_counter, 8);
     }
 
     /// What the executor found of the command's group is what the result says, the

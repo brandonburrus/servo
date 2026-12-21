@@ -443,3 +443,13 @@ fn sighup_stops_a_running_command_and_exits_three() {
 fn sigquit_stops_a_running_command_and_exits_three() {
     servo_agent_e2e::common::run("terminate-quit");
 }
+
+#[test]
+fn background_jobs_start_wake_log_list_and_stop_with_the_session() {
+    servo_agent_e2e::common::run("background-jobs");
+}
+
+#[test]
+fn a_background_job_left_by_a_killed_session_is_reaped_on_resume_with_the_plugin_off() {
+    servo_agent_e2e::common::run("background-jobs-crash-resume");
+}

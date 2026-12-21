@@ -341,14 +341,24 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
 dock               0+      steered and queued lines, while there are any
-readout            1       sticky above the field: spinner, Doing word, turn clock
-                           (blank while idle, so transcript height never changes)
+readout            1       sticky above the field: the activity spinner and Doing
+                           word, modular prompt adornments above the field, and
+                           background job indicator before the turn clock (blank
+                           while idle unless background jobs or an adornment draw)
 completion list    0+      rows the field opens upward into
 field              2-5+    rounded frame, caret, send control
-blank              1       the field's frame needs air under it, not air over it
+blank              1       air under the field; below-field prompt adornments draw
+                           here (hidden while `/keybinds` owns the band)
 status row         1       the model, then the keys
 ```
 
+- **Prompt adornments are modular.** Plugins contribute `PromptAdornment`s
+  through the SDK in four slots around the field: above-left (after the activity
+  word), above-right (before the turn clock), below-left, and below-right. Within
+  a slot lower `order()` draws first, ties keep registration order, and the
+  total session work clock always renders last at the right edge when both show.
+  The TUI's built-in `BackgroundJobs` adornment is merged before plugin
+  adornments; below-field adornments are hidden while `/keybinds` opens.
 - **The readout sits above the field, not in the transcript.** It is fixed chrome
   in the row between the dock and the field (above the completion list while the
   list is open), so it stays on screen whatever row the transcript is scrolled or
@@ -390,6 +400,7 @@ is a glyph.
 | `◆` | your turn — green sent, orange queued, red when it did not run |
 | `!` | a problem: `ALERT` when it stopped what was asked, `WARN` when the surface carried on |
 | `~` | a remark: the machine saying what it did to itself |
+| `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
@@ -666,6 +677,7 @@ inferred from the words, and the two never trade places.
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
 | `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped. True, and not news. |
+| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `!` | warning | `WARN` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close. |
 
@@ -858,6 +870,26 @@ the turn's ordinary status.
   restoring it when the higher box closes. Replaying a resumed log never opens the box for a
   question that was already resolved or cancelled.
 
+### Force-stop question
+
+- **A three-row rounded box over the transcript**, centered over the transcript band
+  and clearing what is underneath, with `╭ Stop background jobs? ─╮` in the picker's
+  dim border language and the title in `PROSE`. Nothing is drawn when the band is
+  shorter than three rows or narrower than twelve cells.
+- **The top edge carries the keys**, built from the live keymap: by default
+  `Enter force-stop · Esc cancel`. The body says `1 background job still running` or
+  `N background jobs still running` in `PROSE`, with `DIM` side borders.
+- **It is modal and consumes every key.** `Enter` (`force_stop.confirm`, fixed)
+  force-stops every running background job. `Esc` and `Ctrl+C` (`force_stop.cancel`,
+  fixed) close the question without stopping anything. Any other key closes it
+  without an action and does not reach the field, and a paste is dropped. `Ctrl+C`
+  cancels only the question and does not interrupt or exit, and the field's caret is
+  not drawn while the question is up.
+- **It opens on `Esc` while the session is idle and background jobs run.** It closes
+  on its own when the running count reaches zero. A failure while stopping is
+  reported in the transcript as `could not force-stop background jobs: <error>`. The
+  status row teaches `Enter Force-stop` and `Esc Cancel`.
+
 ### Keybinds screen
 
 - **One rounded box over the whole band between the title row and the status row**,
@@ -871,12 +903,13 @@ the turn's ordinary status.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 47` (the rows matching, of all of them) is held against
+  something is typed, `N of 49` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
   teaches: field, transcript, completion list, picker, approval, aside box,
-  question box), never the order the code branches. Four cells, left to right: the keys, the context, the label,
+  question box, force-stop question), never the order the code branches. Four
+  cells, left to right: the keys, the context, the label,
   and `Fixed` against the right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: `PROSE`
   on the defaults, `ACCENT` when they differ from them, and `no key` in `FAINT`
@@ -899,7 +932,7 @@ the turn's ordinary status.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 47), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 49), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
@@ -1077,17 +1110,21 @@ the turn's ordinary status.
 - **Transcript Rollup:** a folded group draws its summary row as the Transcript
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
-  `Thought for <total>`, `ran <N> commands`, `asked <N> questions`, and `loaded
-  <N> skills`, each component singular at one. Two components join with `and`
-  (`Thought for 1.5s and ran 2 commands`) and more run on as a list (`Thought for
-  10.0s, ran 4 commands, asked 2 questions, loaded 2 skills`); the first word is a
-  capital when thinking is not the first component. The thought component's total
-  is the sum of recorded thought windows at or above the thought floor, commands
-  counts settled successes that did not load a skill or ask a question, questions
-  counts the `question.requested` events attached to those successes, and skills
-  counts the ones loaded, by slash command or by the model's `skill load`; when no
-  component is drawable no row is drawn. Grouping never crosses a visible block,
-  so the transcript keeps its ordering.
+  `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
+  `asked <N> questions`, and `loaded <N> skills`, each component singular at one.
+  Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
+  run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
+  jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
+  thinking is not the first component. The thought component's total is the sum
+  of recorded thought windows at or above the thought floor, commands counts
+  settled successes that did not load a skill, ask a question, or start a
+  background job, background jobs counts successful `job start` invocations
+  attached to those successes, questions counts the `question.requested` events
+  attached to those successes, and skills counts the ones loaded, by slash
+  command or by the model's `skill load`; when no component is drawable no row
+  is drawn. A failed or unclosed `job start` is not counted as a job, and a call
+  that only started jobs is not also counted as a command. Grouping never
+  crosses a visible block, so the transcript keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
   Rollup followed by every member in normal layout; the members are not individually
   expandable while open, and `Esc` closes the group. A lone running command is
@@ -1139,7 +1176,15 @@ the turn's ordinary status.
   spent saying nothing and removing the row would move the transcript whenever a
   turn started — and it remains fixed above the field whatever row the reader has
   scrolled to, because a transcript scrolled away from a live reply looks exactly
-  like a surface doing nothing. The word stays as coarse as the stream: it
+  like a surface doing nothing. While any background job runs, the built-in
+  `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
+  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock,
+  so the total session work clock stays visually last at the right edge; the row
+  stays visible with its spinner turning even while the session is idle. On a
+  narrow terminal the turn clock sheds first, then whole right-edge adornments
+  from the front, then trailing left-row pieces while more than one remains, and
+  the last left piece clips rather than vanishing. The word
+  stays as coarse as the stream: it
   carries deltas and command outcomes, so anything finer would be invented. It
   sits above the completion list and field with no blank row between them: the
   readout is already a row of air, and a second one pushed the surface's own

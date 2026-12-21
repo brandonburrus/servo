@@ -15,6 +15,7 @@ pub mod admin;
 mod aside;
 mod ask_user;
 mod attachment;
+mod background;
 mod child;
 mod clock;
 mod config;
@@ -53,6 +54,7 @@ pub use actor::{Closer, Started, start};
 pub use attachment::{
     Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
+pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
     ReasoningSelector, SharedContext, commands_from, granted_from,
