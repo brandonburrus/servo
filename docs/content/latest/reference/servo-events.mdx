@@ -127,8 +127,9 @@ A `/reload` whose model no longer declares the override clears it with
 asked for, which can be the model's configured default. The chat_completions
 encoder (version `4`) writes that canonical effort as `reasoning_effort`,
 overriding `params` and `extra_body` for that key, and removes any configured
-`reasoning_effort` when no canonical effort is set. Replay refuses a
-`model.request` written by an older encoder version.
+`reasoning_effort` when no canonical effort is set. Replay encodes an older
+`model.request` through the frozen encoder for its recorded version and refuses
+only a version it does not support.
 
 `model.response.usage.input_tokens` is the whole prompt. `cached_tokens` (tokens
 the provider read from its prompt cache) and `cache_write_tokens` (tokens it

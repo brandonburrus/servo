@@ -30,7 +30,9 @@ use servo_agent_sdk::{
 
 use crate::fold::fold;
 use crate::hash::sha256_hex;
-use crate::provider::{ENCODER_VERSION, encode_body};
+use crate::provider::{
+    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
+};
 use crate::store::{self, SessionStore, StoreError};
 
 /// One request, re-encoded and checked against the fingerprint the log kept.
@@ -48,7 +50,8 @@ pub struct Replay {
     pub provider: String,
     /// The encoder implementation that wrote the bytes.
     pub api: String,
-    /// The encoder version that wrote them, which this build shares.
+    /// The encoder version that wrote them; replay dispatches to its frozen
+    /// encoder rather than the current one.
     pub encoder_version: u32,
     /// The wire model id.
     pub model: String,
@@ -98,12 +101,13 @@ pub enum ReplayError {
     NotARequest { seq: u64, kind: String },
     /// Replay covers only the built-in encoder, and the event names another `api`.
     NoEncoder { seq: u64, api: String },
-    /// The encoder that wrote the bytes has since changed what it writes, so this
-    /// build's bytes are not comparable with the recorded fingerprint.
-    EncoderVersion {
+    /// This build has no frozen encoder for the version that wrote the bytes, so
+    /// it cannot recompute the recorded fingerprint.
+    UnsupportedEncoderVersion {
         seq: u64,
         api: String,
         recorded: u32,
+        supported: &'static [u32],
         current: u32,
     },
     /// A blob the request cites is not a content address, so it names no file
@@ -173,8 +177,8 @@ impl ReplayError {
             Self::NoEncoder { .. } => {
                 "a request a plugin's provider encoded cannot be rebuilt or verified"
             }
-            Self::EncoderVersion { .. } => {
-                "the bytes changed with the encoder; only a build that writes the recorded version can verify them"
+            Self::UnsupportedEncoderVersion { .. } => {
+                "only a build with a frozen encoder for the recorded version can verify the bytes"
             }
             Self::InvalidBlob { .. } => "a blob is named by the sha256 of its own bytes",
             Self::MissingBlob { .. } => {
@@ -214,15 +218,23 @@ impl fmt::Display for ReplayError {
                 f,
                 "the request at seq {seq} was encoded by `{api}`, and replay covers only the built-in `chat_completions` encoder"
             ),
-            Self::EncoderVersion {
+            Self::UnsupportedEncoderVersion {
                 seq,
                 api,
                 recorded,
+                supported,
                 current,
-            } => write!(
-                f,
-                "the request at seq {seq} was encoded by `{api}` version {recorded}, and this build encodes version {current}"
-            ),
+            } => {
+                let supported = supported
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    f,
+                    "the request at seq {seq} was encoded by `{api}` version {recorded}; this build has frozen encoders for versions {supported} and writes version {current}"
+                )
+            }
             Self::InvalidBlob { seq, field, blob } => write!(
                 f,
                 "the {field} for the request at seq {seq} is recorded as {blob}, which is not a content address"
@@ -340,11 +352,12 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
             api: api.clone(),
         });
     }
-    if *encoder_version != ENCODER_VERSION {
-        return Err(ReplayError::EncoderVersion {
+    if !supports_version(*encoder_version) {
+        return Err(ReplayError::UnsupportedEncoderVersion {
             seq,
             api: api.clone(),
             recorded: *encoder_version,
+            supported: SUPPORTED_ENCODER_VERSIONS,
             current: ENCODER_VERSION,
         });
     }
@@ -392,10 +405,23 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     // An endpoint that set one encodes to bytes this cannot reproduce, which the
     // fingerprint catches rather than passing off as the recorded body.
     let wire =
-        encode_body(model, &Map::new(), &request).map_err(|error| ReplayError::Unencodable {
-            seq,
-            reason: error.to_string(),
-        })?;
+        encode_body_at(*encoder_version, model, &Map::new(), &request).map_err(
+            |error| match error {
+                EncodeError::UnsupportedVersion(version) => {
+                    ReplayError::UnsupportedEncoderVersion {
+                        seq,
+                        api: api.clone(),
+                        recorded: version,
+                        supported: SUPPORTED_ENCODER_VERSIONS,
+                        current: ENCODER_VERSION,
+                    }
+                }
+                EncodeError::Encode(error) => ReplayError::Unencodable {
+                    seq,
+                    reason: error.to_string(),
+                },
+            },
+        )?;
     let recomputed_sha256 = sha256_hex(&wire.body);
     let recomputed_len = wire.body.len() as u64;
     if recomputed_sha256 != *body_sha256 || recomputed_len != *body_len {
@@ -781,7 +807,16 @@ mod tests {
                 cache_markers: recipe.cache_markers,
                 media,
             };
-            let wire = encoder().encode(&request).expect("the request encodes");
+            let wire = encode_body_at(recipe.encoder_version, MODEL, &Map::new(), &request)
+                .unwrap_or_else(|error| {
+                    let error = match error {
+                        EncodeError::UnsupportedVersion(version) => {
+                            format!("unsupported encoder version {version}")
+                        }
+                        EncodeError::Encode(error) => error.to_string(),
+                    };
+                    panic!("the recorded request encodes: {error}");
+                });
             let messages_blob = recipe
                 .messages_blob
                 .then(|| self.put_list(&recipe.messages));
@@ -1374,31 +1409,75 @@ mod tests {
         );
     }
 
-    /// The encoder that wrote the bytes has since changed what it writes, so this
-    /// build's output is not comparable with the recorded fingerprint.
+    /// Every encoder version this build still publishes a frozen encoder for
+    /// replays a request it wrote, byte for byte, without dispatching through
+    /// today's encoder.
     #[test]
-    fn a_request_an_older_encoder_wrote_is_refused_naming_both_versions() {
+    fn every_frozen_encoder_version_replays_its_own_request() {
+        for &version in SUPPORTED_ENCODER_VERSIONS {
+            let seeded = Seeded::new();
+            seeded.say("msg_1", "hi");
+            let seq = seeded.record(Recipe {
+                encoder_version: version,
+                ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
+            });
+
+            let replayed = seeded
+                .replay(seq)
+                .unwrap_or_else(|error| panic!("version {version}: {error}"));
+            assert_eq!(replayed.encoder_version, version);
+            assert!(replayed.verified());
+            let body: Value = serde_json::from_slice(&replayed.body).expect("json");
+            if version == 1 {
+                assert_eq!(body["stream"], false, "{body}");
+                assert!(body.get("stream_options").is_none(), "{body}");
+            } else {
+                assert_eq!(body["stream"], true, "{body}");
+                assert_eq!(body["stream_options"]["include_usage"], true, "{body}");
+            }
+        }
+    }
+
+    /// An encoder version this build has no frozen encoder for is refused loudly,
+    /// naming the recorded version, the versions it can replay, and the current one.
+    #[test]
+    fn an_unsupported_encoder_version_is_refused_naming_the_supported_versions() {
         let seeded = Seeded::new();
         seeded.say("msg_1", "hi");
-        let older = encoder().encoder_version() - 1;
-        let seq = seeded.record(Recipe {
-            encoder_version: older,
-            ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
-        });
+        let unsupported = encoder().encoder_version() + 1;
+        let seq = seeded.record_citing(
+            Recipe {
+                encoder_version: unsupported,
+                ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
+            },
+            None,
+            None,
+        );
 
-        let error = seeded.replay(seq).expect_err("an older encoder is refused");
+        let error = seeded
+            .replay(seq)
+            .expect_err("an unsupported encoder version is refused");
         assert!(
             matches!(
                 &error,
-                ReplayError::EncoderVersion { recorded, current, .. }
-                    if *recorded == older && *current == encoder().encoder_version()
+                ReplayError::UnsupportedEncoderVersion { recorded, current, .. }
+                    if *recorded == unsupported && *current == encoder().encoder_version()
             ),
             "{error:?}"
         );
         let text = error.to_string();
-        assert!(text.contains(&format!("version {older}")), "{text}");
+        assert!(text.contains(&format!("version {unsupported}")), "{text}");
         assert!(
             text.contains(&format!("version {}", encoder().encoder_version())),
+            "{text}"
+        );
+        let supported = SUPPORTED_ENCODER_VERSIONS
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(
+            text.contains(&format!("frozen encoders for versions {supported}")),
             "{text}"
         );
     }
@@ -1758,11 +1837,12 @@ mod tests {
                 seq: 4,
                 api: "responses".to_owned(),
             },
-            ReplayError::EncoderVersion {
+            ReplayError::UnsupportedEncoderVersion {
                 seq: 5,
                 api: "chat_completions".to_owned(),
-                recorded: 1,
-                current: 3,
+                recorded: 9,
+                supported: SUPPORTED_ENCODER_VERSIONS,
+                current: 4,
             },
             ReplayError::InvalidBlob {
                 seq: 5,

@@ -191,8 +191,9 @@ body, unless the only extra field was `reasoning_effort`: that key is stripped
 when no canonical effort is set and replaced by the canonical effort when one
 is, so replay reproduces the body exactly. For the same key, request params
 override `extra_body`, so a request that set that key in params replays exactly.
-Encoder version 4 added the canonical `reasoning_effort` behavior, and replay
-refuses logs written by an older encoder version for the same API.
+Encoder version 4 added the canonical `reasoning_effort` behavior. Replay keeps
+frozen encoders for versions 1 through 4, so logs written by older versions of
+the same API still verify; an unsupported version is refused.
 
 ## Recovery closes an open turn
 

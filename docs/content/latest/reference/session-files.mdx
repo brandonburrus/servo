@@ -104,9 +104,12 @@ intact record from an edited one.
   re-encodes the stored request from the canonical transcript and recipe, checks
   the hash, and reports a mismatch as a failure. Replay covers only the built-in
   `chat_completions` encoder, so a request a plugin's provider encoded is refused.
-  Replay also refuses a request written by an older encoder version; chat_completions version `4` writes the canonical
-  effort overriding `params` and `extra_body` for that key and removes a
-  configured `reasoning_effort` when none is asked for.
+  Replay keeps a frozen encoder for each historical version (versions `1`
+  through `4`), so an older request reproduces the bytes its version wrote; a
+  version it does not support is refused rather than re-encoded with current
+  rules. Version `4` writes the canonical effort overriding `params` and
+  `extra_body` for that key and removes a configured `reasoning_effort` when
+  none is asked for.
 - `model.response` carries `raw_blob`, a content-addressed parsed reply in
   `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
   address, and reports `fidelity: "parsed_reply"` with

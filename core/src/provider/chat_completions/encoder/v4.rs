@@ -1,0 +1,222 @@
+//! Frozen encoder version 4: canonical reasoning effort, prompt-cache markers,
+//! and image/PDF attachments.
+
+use std::collections::BTreeSet;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde_json::{Map, Value, json};
+use servo_agent_sdk::{
+    BlobRef, ContentPart, Error, Media, Message, ModelRequest, Result, ToolCall, WireRequest,
+};
+
+pub(crate) const MAX_CACHE_MARKERS: usize = 4;
+
+pub(super) fn encode_body(
+    model: &str,
+    extra_body: &Map<String, Value>,
+    req: &ModelRequest,
+) -> Result<WireRequest> {
+    let mut body = extra_body.clone();
+    for (key, value) in &req.params {
+        body.insert(key.clone(), value.clone());
+    }
+    body.insert("model".to_owned(), Value::String(model.to_owned()));
+    match &req.reasoning_effort {
+        Some(effort) => {
+            body.insert(
+                "reasoning_effort".to_owned(),
+                Value::String(effort.as_str().to_owned()),
+            );
+        }
+        None => {
+            body.remove("reasoning_effort");
+        }
+    }
+    body.insert("messages".to_owned(), Value::Array(wire_messages(req)?));
+    let stream = req
+        .params
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    body.insert("stream".to_owned(), Value::Bool(stream));
+    if stream {
+        body.insert(
+            "stream_options".to_owned(),
+            json!({ "include_usage": true }),
+        );
+    } else {
+        body.remove("stream_options");
+    }
+    if !req.tools.is_empty() {
+        let tools = req
+            .tools
+            .iter()
+            .map(|tool| {
+                serde_json::to_value(tool).map_err(|error| {
+                    Error::Invalid(format!("the tool definition is not serializable: {error}"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        body.insert("tools".to_owned(), Value::Array(tools));
+    }
+    let body = serde_json::to_vec(&Value::Object(body))
+        .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
+    Ok(WireRequest { body })
+}
+
+fn cache_breakpoints(req: &ModelRequest) -> BTreeSet<usize> {
+    let mut at = BTreeSet::from([0, req.messages.len()]);
+    if let Some(newest) = req
+        .messages
+        .iter()
+        .rposition(|message| matches!(message, Message::Assistant { .. }))
+    {
+        at.insert(newest);
+    }
+    at.retain(|&index| index == 0 || !matches!(req.messages[index - 1], Message::Assistant { .. }));
+    debug_assert!(at.len() <= MAX_CACHE_MARKERS);
+    at
+}
+
+fn cache_control() -> Value {
+    json!({ "type": "ephemeral" })
+}
+
+fn text_part(text: &str, marked: bool) -> Value {
+    let mut part = Map::from_iter([
+        ("type".to_owned(), json!("text")),
+        ("text".to_owned(), json!(text)),
+    ]);
+    if marked && !text.is_empty() {
+        part.insert("cache_control".to_owned(), cache_control());
+    }
+    Value::Object(part)
+}
+
+fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
+    let breakpoints = req.cache_markers.then(|| cache_breakpoints(req));
+    let marking = |index: usize| {
+        breakpoints
+            .as_ref()
+            .map(|breakpoints| breakpoints.contains(&index))
+    };
+    let mut messages = Vec::with_capacity(req.messages.len() + 1);
+    messages.push(match marking(0) {
+        None => json!({ "role": "system", "content": req.system_prompt }),
+        Some(marked) => {
+            json!({ "role": "system", "content": [text_part(&req.system_prompt, marked)] })
+        }
+    });
+    for (index, message) in req.messages.iter().enumerate() {
+        messages.push(wire_message(message, marking(index + 1), &req.media)?);
+    }
+    Ok(messages)
+}
+
+fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Result<Value> {
+    Ok(match message {
+        Message::User { content } => match (content.as_slice(), marking) {
+            ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
+            (parts, marking) => {
+                let mut parts = parts
+                    .iter()
+                    .map(|part| wire_part(part, media))
+                    .collect::<Result<Vec<_>>>()?;
+                if marking == Some(true)
+                    && let Some(Value::Object(last)) = parts.last_mut()
+                    && last
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| !text.is_empty())
+                {
+                    last.insert("cache_control".to_owned(), cache_control());
+                }
+                json!({ "role": "user", "content": parts })
+            }
+        },
+        Message::Assistant {
+            content,
+            tool_calls,
+            reasoning,
+        } => {
+            let mut object = Map::new();
+            object.insert("role".to_owned(), json!("assistant"));
+            object.insert(
+                "content".to_owned(),
+                if content.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(content.clone())
+                },
+            );
+            if let Some(reasoning) = reasoning {
+                object.insert("reasoning_content".to_owned(), json!(reasoning));
+            }
+            if !tool_calls.is_empty() {
+                object.insert(
+                    "tool_calls".to_owned(),
+                    Value::Array(tool_calls.iter().map(wire_tool_call).collect()),
+                );
+            }
+            Value::Object(object)
+        }
+        Message::Tool {
+            tool_call_id,
+            content,
+        } => json!({
+            "role": "tool",
+            "tool_call_id": &tool_call_id,
+            "content": match marking {
+                None => json!(content),
+                Some(marked) => json!([text_part(content, marked)]),
+            },
+        }),
+    })
+}
+
+fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
+    match part {
+        ContentPart::Text { text } => Ok(json!({ "type": "text", "text": text })),
+        ContentPart::Image {
+            media_type, blob, ..
+        } => Ok(json!({
+            "type": "image_url",
+            "image_url": { "url": data_url(media_type, attached(media, blob)?) },
+        })),
+        ContentPart::Document {
+            media_type,
+            blob,
+            name,
+        } if media_type == "application/pdf" => Ok(json!({
+            "type": "file",
+            "file": { "filename": name, "file_data": data_url(media_type, attached(media, blob)?) },
+        })),
+        ContentPart::Document { media_type, .. } => Err(Error::Invalid(format!(
+            "{media_type} documents are not supported by this encoder; it sends application/pdf only"
+        ))),
+        _ => Err(Error::Invalid(
+            "this kind of content is not supported by this encoder".to_owned(),
+        )),
+    }
+}
+
+fn attached<'a>(media: &'a Media, blob: &BlobRef) -> Result<&'a [u8]> {
+    media.get(blob).ok_or_else(|| {
+        Error::Invalid(format!(
+            "the bytes of attachment {blob} were not supplied with the request"
+        ))
+    })
+}
+
+fn data_url(media_type: &str, bytes: &[u8]) -> String {
+    format!("data:{media_type};base64,{}", BASE64.encode(bytes))
+}
+
+fn wire_tool_call(call: &ToolCall) -> Value {
+    json!({
+        "id": &call.call_id,
+        "type": "function",
+        "function": { "name": call.name, "arguments": call.arguments_raw },
+    })
+}

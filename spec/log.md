@@ -629,7 +629,7 @@
   fingerprints only when the bytes and length agree. Every way the record can
   fail to replay is its own refusal with no body printed: no event at that `seq`,
   an event that is not a `model.request`, an `api` this build has no encoder for,
-  an `encoder_version` it does not write, a missing, altered, or non-text prompt
+  an `encoder_version` it has no frozen encoder for, a missing, altered, or non-text prompt
   blob, a cite the log disagrees with, and a fingerprint or length mismatch. The
   reading takes no writer lock and leaves a torn tail alone, so a session another
   process is running is inspectable; the encoder's `extra_body` is the one input

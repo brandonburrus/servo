@@ -10,29 +10,30 @@
 //! process or a year from now — produces identical bytes, which is what lets a
 //! stored `body_sha256` be re-verified.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
-use servo_agent_sdk::{
-    BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest, ToolCall,
-    Usage, WireRequest,
-};
+use serde_json::{Map, Value};
+use servo_agent_sdk::{CallId, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest};
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint, KeySource};
 use crate::redact::Redactions;
 
-/// Bumped whenever the bytes `encode` produces would change.
-pub(crate) const ENCODER_VERSION: u32 = 4;
+mod encoder;
+
+#[cfg(test)]
+pub(crate) use encoder::MAX_CACHE_MARKERS;
+pub(crate) use encoder::{
+    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body, encode_body_at,
+    supports_version,
+};
 
 /// How long a whole non-streaming reply may take before the request is abandoned.
 ///
@@ -134,76 +135,6 @@ impl ChatCompletions {
     fn url(&self) -> String {
         format!("{}/chat/completions", self.base_url)
     }
-}
-
-/// The body the dialect sends for `req`, from the two things the endpoint adds to
-/// every request: the model id on the wire and `extra_body`.
-///
-/// Separate from [`ChatCompletions`] because encoding needs neither a client nor a
-/// key: `servo session inspect request` re-encodes a stored request with this, and a
-/// path that reads a log must not have to reach an endpoint to do it.
-pub(crate) fn encode_body(
-    model: &str,
-    extra_body: &Map<String, Value>,
-    req: &ModelRequest,
-) -> Result<WireRequest> {
-    let mut body = extra_body.clone();
-    // `params` is the request's own knobs, so they win over what the endpoint
-    // configures for every request; the fixed keys below win over both
-    // because the encoder, not the config, decides the dialect's shape.
-    for (key, value) in &req.params {
-        body.insert(key.clone(), value.clone());
-    }
-    body.insert("model".to_owned(), Value::String(model.to_owned()));
-    // The canonical effort wins over `extra_body` and `params` for this key, and
-    // an absent one leaves no stale value from either behind.
-    match &req.reasoning_effort {
-        Some(effort) => {
-            body.insert(
-                "reasoning_effort".to_owned(),
-                Value::String(effort.as_str().to_owned()),
-            );
-        }
-        None => {
-            body.remove("reasoning_effort");
-        }
-    }
-    body.insert("messages".to_owned(), Value::Array(wire_messages(req)?));
-    // Streaming is the default, because it is what lets a turn show text while
-    // the model is still writing it. `params` may turn it off: `--no-stream` is
-    // a per-run choice, and the request is where a per-run choice lands.
-    let stream = req
-        .params
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    body.insert("stream".to_owned(), Value::Bool(stream));
-    if stream {
-        // Usage comes in a final chunk with no choices, and only when asked
-        // for. A streamed reply without it would lose the token counts the
-        // status line and the evals both read.
-        body.insert(
-            "stream_options".to_owned(),
-            json!({ "include_usage": true }),
-        );
-    } else {
-        body.remove("stream_options");
-    }
-    if !req.tools.is_empty() {
-        let tools = req
-            .tools
-            .iter()
-            .map(|tool| {
-                serde_json::to_value(tool).map_err(|error| {
-                    Error::Invalid(format!("the tool definition is not serializable: {error}"))
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        body.insert("tools".to_owned(), Value::Array(tools));
-    }
-    let body = serde_json::to_vec(&Value::Object(body))
-        .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
-    Ok(WireRequest { body })
 }
 
 #[async_trait]
@@ -801,197 +732,6 @@ fn excerpt(body: &[u8]) -> String {
     format!("{}…", &text[..end])
 }
 
-/// The most breakpoints a request may carry: Anthropic's documented limit. The
-/// placement below uses at most three, one under it.
-const MAX_CACHE_MARKERS: usize = 4;
-
-/// Where a marked request carries its cache breakpoints, as indexes into the wire
-/// messages (the system message is 0, `req.messages[i]` is `i + 1`).
-///
-/// A request is the previous one with more after it, so the previous request ended
-/// at the message just before the newest assistant message, and that is where its
-/// own last breakpoint sat: marking it again is what lets the provider find the
-/// entry it wrote last time. The system message keeps the prefix that never moves,
-/// and the last message is where the next request will read from. Assistant
-/// messages are never marked, so a request whose neighbour is one (after a drop)
-/// carries one breakpoint fewer rather than a wrong one.
-fn cache_breakpoints(req: &ModelRequest) -> BTreeSet<usize> {
-    let mut at = BTreeSet::from([0, req.messages.len()]);
-    if let Some(newest) = req
-        .messages
-        .iter()
-        .rposition(|message| matches!(message, Message::Assistant { .. }))
-    {
-        at.insert(newest);
-    }
-    at.retain(|&index| index == 0 || !matches!(req.messages[index - 1], Message::Assistant { .. }));
-    debug_assert!(at.len() <= MAX_CACHE_MARKERS);
-    at
-}
-
-/// The `cache_control` value a breakpoint carries.
-fn cache_control() -> Value {
-    json!({ "type": "ephemeral" })
-}
-
-/// One text part, marked as a breakpoint when asked. An empty part is never
-/// marked: a provider refuses a breakpoint with nothing to cache.
-fn text_part(text: &str, marked: bool) -> Value {
-    let mut part = Map::from_iter([
-        ("type".to_owned(), json!("text")),
-        ("text".to_owned(), json!(text)),
-    ]);
-    if marked && !text.is_empty() {
-        part.insert("cache_control".to_owned(), cache_control());
-    }
-    Value::Object(part)
-}
-
-fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
-    let breakpoints = req.cache_markers.then(|| cache_breakpoints(req));
-    // `None` is the plain encoding. `Some` is the marked one, where every
-    // system, user, and tool message is a list of text parts, whether or not it
-    // carries a breakpoint, so a breakpoint that moves on changes one key and
-    // not the shape of the message.
-    let marking = |index: usize| {
-        breakpoints
-            .as_ref()
-            .map(|breakpoints| breakpoints.contains(&index))
-    };
-    let mut messages = Vec::with_capacity(req.messages.len() + 1);
-    messages.push(match marking(0) {
-        None => json!({ "role": "system", "content": req.system_prompt }),
-        Some(marked) => {
-            json!({ "role": "system", "content": [text_part(&req.system_prompt, marked)] })
-        }
-    });
-    for (index, message) in req.messages.iter().enumerate() {
-        messages.push(wire_message(message, marking(index + 1), &req.media)?);
-    }
-    Ok(messages)
-}
-
-fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Result<Value> {
-    Ok(match message {
-        // A one-part text message goes over as the plain string, the form every
-        // implementation of this dialect accepts.
-        Message::User { content } => match (content.as_slice(), marking) {
-            ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
-            (parts, marking) => {
-                let mut parts = parts
-                    .iter()
-                    .map(|part| wire_part(part, media))
-                    .collect::<Result<Vec<_>>>()?;
-                // The breakpoint goes on the text the person wrote, which is last:
-                // a file ahead of it is not text and takes none.
-                if marking == Some(true)
-                    && let Some(Value::Object(last)) = parts.last_mut()
-                    && last
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .is_some_and(|text| !text.is_empty())
-                {
-                    last.insert("cache_control".to_owned(), cache_control());
-                }
-                json!({ "role": "user", "content": parts })
-            }
-        },
-        Message::Assistant {
-            content,
-            tool_calls,
-            reasoning,
-        } => {
-            let mut object = Map::new();
-            object.insert("role".to_owned(), json!("assistant"));
-            object.insert(
-                "content".to_owned(),
-                if content.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(content.clone())
-                },
-            );
-            // Thinking-mode endpoints reject a request that carries tools and
-            // drops the reasoning of an earlier turn, so what the model thought
-            // has to go back with it. Absent stays absent: an endpoint that never
-            // reasons must not see the field at all, or the same transcript
-            // encodes differently than it did before.
-            if let Some(reasoning) = reasoning {
-                object.insert("reasoning_content".to_owned(), json!(reasoning));
-            }
-            if !tool_calls.is_empty() {
-                object.insert(
-                    "tool_calls".to_owned(),
-                    Value::Array(tool_calls.iter().map(wire_tool_call).collect()),
-                );
-            }
-            Value::Object(object)
-        }
-        Message::Tool {
-            tool_call_id,
-            content,
-        } => json!({
-            "role": "tool",
-            "tool_call_id": &tool_call_id,
-            "content": match marking {
-                None => json!(content),
-                Some(marked) => json!([text_part(content, marked)]),
-            },
-        }),
-    })
-}
-
-fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
-    match part {
-        ContentPart::Text { text } => Ok(json!({ "type": "text", "text": text })),
-        ContentPart::Image {
-            media_type, blob, ..
-        } => Ok(json!({
-            "type": "image_url",
-            "image_url": { "url": data_url(media_type, attached(media, blob)?) },
-        })),
-        // The dialect's `file` part takes a PDF and nothing else, so another kind
-        // of document is refused here instead of sent to be refused there.
-        ContentPart::Document {
-            media_type,
-            blob,
-            name,
-        } if media_type == "application/pdf" => Ok(json!({
-            "type": "file",
-            "file": { "filename": name, "file_data": data_url(media_type, attached(media, blob)?) },
-        })),
-        ContentPart::Document { media_type, .. } => Err(Error::Invalid(format!(
-            "{media_type} documents are not supported by this encoder; it sends application/pdf only"
-        ))),
-        _ => Err(Error::Invalid(
-            "this kind of content is not supported by this encoder".to_owned(),
-        )),
-    }
-}
-
-/// The bytes the host supplied for an attachment. A request cites a blob the host
-/// did not load only when something other than the loop built it, and sending the
-/// reference itself would hand the endpoint text it cannot read as an image.
-fn attached<'a>(media: &'a Media, blob: &BlobRef) -> Result<&'a [u8]> {
-    media.get(blob).ok_or_else(|| {
-        Error::Invalid(format!(
-            "the bytes of attachment {blob} were not supplied with the request"
-        ))
-    })
-}
-
-fn data_url(media_type: &str, bytes: &[u8]) -> String {
-    format!("data:{media_type};base64,{}", BASE64.encode(bytes))
-}
-
-fn wire_tool_call(call: &ToolCall) -> Value {
-    json!({
-        "id": &call.call_id,
-        "type": "function",
-        "function": { "name": call.name, "arguments": call.arguments_raw },
-    })
-}
-
 fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     let envelope: Envelope = serde_json::from_slice(body).map_err(|error| {
         Error::Decode(format!("the reply is not chat_completions json: {error}"))
@@ -1228,9 +968,13 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use serde_json::json;
+
     use super::*;
     use crate::config::Endpoint;
-    use servo_agent_sdk::{ToolCall, ToolDefinition};
+    use servo_agent_sdk::{BlobRef, ContentPart, Message, ToolCall, ToolDefinition};
 
     fn endpoint(extra_body: Map<String, Value>) -> Endpoint {
         Endpoint {

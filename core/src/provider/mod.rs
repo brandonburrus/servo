@@ -43,7 +43,9 @@ impl ProviderFactory for ChatCompletionsFactory {
         Ok(Arc::new(provider))
     }
 }
-pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
+pub(crate) use chat_completions::{
+    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
+};
 
 /// Run a plugin provider factory against `endpoint` for `model`.
 ///
