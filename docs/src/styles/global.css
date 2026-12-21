@@ -3232,7 +3232,7 @@ details[open] > summary .ft-icon--open {
   align-items: center;
   justify-content: center;
   flex: none;
-  color: #fff;
+  color: inherit;
   transform: translateY(-1.5px);
 }
 
