@@ -883,6 +883,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &extra_env,
     );
     hosting.set_posture(shell.posture());
+    if let Some(background) = shell.background() {
+        hosting.set_background(background);
+    }
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written

@@ -55,7 +55,7 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links fourteen plugins:
+The default build links fifteen plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
@@ -68,6 +68,7 @@ The default build links fourteen plugins:
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
 | [`worktree`](/reference/built-in-plugins/worktree/) | No, enabled by default | `/worktree`, `/branch`, and git worktrees for sessions, including automatic ones with `worktree.auto` |
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | No, enabled by default | A restore point for each change a session makes to your git checkout, and `/undo` |
+| [`jobs`](/reference/built-in-plugins/jobs/) | No, enabled by default | Background jobs: the `job` command, `/jobs`, session hooks that reconcile job records, and per-job metadata |
 | [`btw`](/reference/built-in-plugins/btw/) | No, enabled by default | `/btw`, a side question answered from the conversation in a box that leaves no trace |
 | [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
@@ -76,7 +77,7 @@ The default build links fourteen plugins:
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `btw`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -95,7 +96,7 @@ Before a session starts, Servo checks the installed set:
 `tui` is optional. Setting `tui.disabled` turns off the terminal interface and
 its slash commands while `servo run` continues to work. `sandbox` is optional,
 but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
-keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt.
+keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt. `jobs` is optional; disabling it removes the `job` command, `/jobs`, and the plugin's hooks and metadata, while the host keeps supervising background jobs and reconciles them on resume.
 
 ## Inspecting and configuring plugins
 
@@ -143,6 +144,7 @@ project it can set a plugin's own settings, such as the MCP servers under
 - [MCP servers](/docs/concepts/mcp/) explains how the `mcp` plugin turns MCP servers into commands.
 - [Checkpoints](/docs/concepts/checkpoints/) explains how the `checkpoints` plugin records changes to your checkout and takes them back.
 - [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
+- [Background jobs](/docs/concepts/background-jobs/) explains how a session supervises work the model starts in the background.
 - [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
 - [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
 - [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.

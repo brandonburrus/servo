@@ -368,6 +368,33 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
     // running. The resume goes on, but the person is told rather than left with a
     // workspace something might still be writing to.
     recovery.extend(found.failed.iter().cloned());
+    let background = servo_agent_core::Background::new(
+        std::sync::Arc::new(servo_agent_core::LocalExecutor::new()),
+        Vec::new(),
+        std::time::Duration::from_secs(2),
+        locked.dir(),
+    )
+    .reconcile();
+    for outcome in &background.reaped {
+        merge_verdict(&mut left_behind, None, outcome);
+    }
+    for job in &background.unverified {
+        recovery.push(format!(
+            "background job {} may still be running: {}",
+            job.id, job.reason
+        ));
+    }
+    recovery.extend(background.failed.iter().cloned());
+    if rewrite
+        && !(background.reaped.is_empty() && background.failed.is_empty())
+        && let Err(error) = locked.remember_reaped(&left_behind)
+    {
+        unstoreable = true;
+        recovery.push(format!(
+            "what the resume found running in background jobs could not be stored: {error}"
+        ));
+    }
+    let background_unsettled = !background.unverified.is_empty() || !background.failed.is_empty();
     // A record this pass could not settle, a pass that could not read what an
     // earlier one found, and a pass that stopped because it could not store a
     // verdict all leave a command that may still be running. Nothing here can say
@@ -376,7 +403,7 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
     // A sidecar that could not be read is treated the same way because the outcome
     // it held — an unverified one included — is exactly the sort that says a group
     // may still be running.
-    let unsettled = !found.failed.is_empty() || !rewrite || unstoreable;
+    let unsettled = !found.failed.is_empty() || !rewrite || unstoreable || background_unsettled;
     // `Session::resume` reports the verdicts; the records they settled have done
     // their work by now, and the log's `command.reaped` names a process, not a
     // file.
@@ -1649,6 +1676,34 @@ mod tests {
             "a process dying before the commit still leaves the verdict for the next resume"
         );
         assert_eq!(locked.dir(), session_dir.as_path());
+    }
+
+    /// A background job's guard is settled by the same resume, including for a
+    /// descendant session, so a job a killed servo started does not outlive it.
+    #[test]
+    fn a_background_guard_is_settled_and_remembered() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, session_dir) = indexed_session(&store);
+        let locked = store.lock_only(&id).expect("the lock");
+        let guards = session_dir.join("jobs").join("run");
+        fs::create_dir_all(&guards).expect("the jobs directory");
+        fs::write(
+            guards.join("j1.guard"),
+            b"another-executor\t999999999\t1000\n",
+        )
+        .expect("a record");
+
+        let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
+        assert_eq!(left_behind, vec![Reaped::Gone], "{recovery:?}");
+        assert!(rewrite);
+        assert!(!unsettled, "{recovery:?}");
+        assert!(recovery.is_empty(), "{recovery:?}");
+        assert!(!guards.join("j1.guard").exists());
+        assert_eq!(
+            locked.pending_reaped().expect("the outcomes"),
+            vec![(Reaped::Gone, None)]
+        );
     }
 
     /// A record that does not parse names no group that can be signalled or shown

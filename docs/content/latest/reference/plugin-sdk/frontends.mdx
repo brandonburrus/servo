@@ -195,6 +195,12 @@ pub trait SessionHandle: Send + Sync {
     fn dir(&self) -> Option<PathBuf> {
         None
     }
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        None
+    }
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
         self.dir().map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
     }
@@ -220,6 +226,9 @@ pub trait SessionHandle: Send + Sync {
         ))
     }
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        None
+    }
     fn approval_report(&self) -> Option<ApprovalReport> {
         None
     }
@@ -279,6 +288,15 @@ writes. A handle that cannot say, such as a test stub, answers `None`, and a chi
 handle names the child's own directory, never its parent's. The `macos` executor
 write-denies `plugins/`, so a command the model runs cannot change what a plugin
 kept there, and a fork does not copy it.
+
+`background` returns the host's session-owned background process service, or
+`None` on a handle that does not have one, such as a test stub or a handle
+reproducing a stored log. A plugin uses the service to start, inspect, wait for,
+kill, and stop a session's jobs; the [background jobs concept](/docs/concepts/background-jobs/)
+describes the lifecycle. `redact_text` removes what the host would scrub from
+text a plugin read itself, such as a job log, before showing it to a person or
+the model. `sandbox` returns the selected executor's posture for a live session
+and `None` when the handle cannot say.
 
 `hooks_active(plugin)` says whether `plugin`'s hooks are still being called in this
 session. A hook that errors, panics, or runs past its timeout turns off every hook of

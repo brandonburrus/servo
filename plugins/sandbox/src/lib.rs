@@ -25,8 +25,8 @@ use servo_agent_sdk::ProcessExecutor;
 use servo_agent_sdk::{
     AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
     ExecutorInfo, ExitStatus, Grant, HostPort, Manifest, NetworkDenial, NetworkGrant, NetworkMode,
-    NetworkPolicy, PLUGIN_STATE_DIR, Plugin, PluginConfig, Registry, Result, SandboxPosture,
-    SessionId, Signal, SpawnSpec, TextRedactor,
+    NetworkPolicy, PLUGIN_STATE_DIR, Plugin, PluginConfig, ProcessSignal, Registry, Result,
+    SandboxPosture, SessionId, Signal, SpawnSpec, TextRedactor,
 };
 
 use crate::denials::REFUSALS_DROPPED;
@@ -356,7 +356,7 @@ impl Layout {
             push_entry_with_ancestors(&mut write_denied_entries, session);
             // `PLUGIN_STATE_DIR` is where plugins keep per-session state they later
             // trust, such as the checkpoint repository `/undo` restores from.
-            for name in ["blobs", "outputs", "run", "bin", PLUGIN_STATE_DIR] {
+            for name in ["blobs", "jobs", "outputs", "run", "bin", PLUGIN_STATE_DIR] {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
@@ -617,6 +617,10 @@ impl ExecChild for SandboxedChild {
 
     fn signal_group(&self, sig: Signal) -> Result<()> {
         self.inner.signal_group(sig)
+    }
+
+    fn signal_handle(&self) -> Option<std::sync::Arc<dyn ProcessSignal>> {
+        self.inner.signal_handle()
     }
 
     fn guard(&self, path: &Path) -> Result<()> {
@@ -3414,6 +3418,7 @@ mod tests {
             workspace.join(".git/modules/sub/hooks"),
             workspace.join("nested/.git/hooks"),
             session.join("run"),
+            session.join("jobs"),
             session.join("blobs"),
             session.join("outputs"),
             session.join("bin"),
@@ -3474,6 +3479,7 @@ mod tests {
             session.join("reaped"),
             session.join("reaped.tmp"),
             session.join("run/guard"),
+            session.join("jobs/j1.log"),
             session.join("blobs/new"),
             session.join("outputs/new"),
             session.join("bin/new"),
@@ -3531,6 +3537,7 @@ mod tests {
             session.join("dropped.tmp"),
             session.join("reaped.tmp"),
             session.join("run/guard"),
+            session.join("jobs/j1.log"),
             session.join("blobs/new"),
             session.join("outputs/new"),
             session.join("bin/new"),
@@ -4051,6 +4058,7 @@ mod tests {
         );
         for name in [
             "blobs",
+            "jobs",
             "outputs",
             "run",
             "bin",

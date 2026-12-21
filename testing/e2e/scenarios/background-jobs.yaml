@@ -1,0 +1,34 @@
+# The model starts background jobs, waits for one, reads its log (the last 200
+# lines by default), lists a running job, and leaves that job for the session to
+# stop when it ends. `quiet` proves the job that outlived its command did not
+# outlive the session.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "job start --name pulse -- sh -c 'echo began; sleep 0.3; echo ended' && job wait j1 && job logs j1 --tail 1 && job start --name forever -- sh -c 'while :; do echo beat >> beats.txt; sleep 0.1; done' && job wait j2 --timeout 1 && job list"
+          description: "Start and inspect background jobs"
+  - assert:
+      last_tool_result: "j1\\tpulse\\texited 0"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "job start --name lines -- sh -c 'i=0; while [ $i -lt 205 ]; do echo line$i; i=$((i+1)); done' && job wait j3 && echo tail-lines=$(job logs j3 | wc -l | tr -d ' ')"
+          description: "Read the default log tail"
+  - assert:
+      last_tool_result: "tail-lines=200"
+    text: "jobs are running and logged"
+actions:
+  - run: ["run", "--json", "start two jobs"]
+    wait_ms: 15000
+expect:
+  requests: 3
+  quiet: beats.txt
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "j1\\tpulse\\texited 0"
+        - "job wait j2 --timeout 1"
+        - "j2\\tforever\\trunning"
+        - "tail-lines=200"
+        - "jobs are running and logged"

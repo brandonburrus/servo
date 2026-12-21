@@ -157,6 +157,13 @@ had its turn closed, so it does not repeat the work blindly. Afterwards
 `servo session ls` shows the child as `interrupted` rather than `active`. A
 child that another process has open is left to that process, and Servo says so.
 
+Background jobs are not adopted across a process restart. Resume checks their
+guards, stops a group confirmed to be the job's, and records it as killed. If a
+guard cannot be confirmed, Servo leaves it in place and reports the job as
+unverified with the reason, both as a warning and in the job's status, rather
+than calling it running or stopped. Closing a session stops its background jobs
+even when the jobs plugin is disabled or its cleanup fails.
+
 ## Inspecting a session
 
 `servo session inspect` shows what Servo assembled and recorded:
@@ -172,5 +179,6 @@ servo session inspect response <session> <seq>   # stored reply, usage, and hash
 - [Interactive sessions](/docs/interactive-sessions/) starts and drives a session from the terminal.
 - [Worktrees](/docs/concepts/worktrees/) gives a session its own checkout and branch instead of sharing its working directory with every other session there.
 - [Checkpoints](/docs/concepts/checkpoints/) keeps a restore point for each change a session makes to your git checkout, so `/undo` can take it back.
+- [Background jobs](/docs/concepts/background-jobs/) lets a session keep long-running work in the background without blocking a turn.
 - [Session events](/docs/architecture/session-events/) lists every event in the log.
 - [servo session reference](/reference/commands/session/) covers every flag and output field.

@@ -231,6 +231,14 @@ impl SessionHandle for Driven {
         self.hosted.sandbox()
     }
 
+    fn background(&self) -> Option<Arc<dyn servo_agent_sdk::BackgroundProcesses>> {
+        self.hosted.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.hosted.redact_text(text)
+    }
+
     fn reasoning(&self) -> ReasoningInfo {
         self.hosted.reasoning()
     }

@@ -22,6 +22,7 @@
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
 mod admin;
+mod background;
 mod command;
 mod context;
 mod error;
@@ -51,6 +52,10 @@ pub use admin::{
     PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
+pub use background::{
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified,
+    DEFAULT_BACKGROUND_LOG_CAP,
+};
 pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 pub use context::{
     ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
@@ -58,7 +63,7 @@ pub use context::{
 };
 pub use error::{Error, Result};
 pub use executor::{
-    ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
+    ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,

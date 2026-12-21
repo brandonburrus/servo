@@ -15,12 +15,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
-    TurnId, TurnReason,
+    BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
+    ReasoningInfo, ReplyEnd, Result, SessionHandle, Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, ReplyEnd,
-    Result, SessionHandle, Spawned, TurnOutcome,
+    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
+    TurnId, TurnReason,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -470,6 +470,38 @@ fn shortened(text: &str) -> String {
     format!("{kept}[... {} more bytes]", text.len() - kept.len())
 }
 
+/// The background service slot shared by a session's handles and its children.
+#[derive(Clone, Default)]
+struct BackgroundSlot(Arc<Mutex<Option<Arc<dyn BackgroundProcesses>>>>);
+
+impl fmt::Debug for BackgroundSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackgroundSlot")
+            .field("installed", &self.get().is_some())
+            .finish()
+    }
+}
+
+impl BackgroundSlot {
+    fn get(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, background: Arc<dyn BackgroundProcesses>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(background);
+    }
+
+    fn from_option(background: Option<Arc<dyn BackgroundProcesses>>) -> Self {
+        Self(Arc::new(Mutex::new(background)))
+    }
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -505,6 +537,9 @@ pub struct Hosting {
     /// The plugins whose hooks the session has turned off, written by its hook
     /// chain and read here to answer `hooks_active`.
     faults: crate::HookFaults,
+    /// The session-owned background process service, installed once the shell
+    /// exists and shared with every handle built over this hosting.
+    background: BackgroundSlot,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -593,7 +628,19 @@ impl Hosting {
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
             faults: crate::HookFaults::default(),
+            background: BackgroundSlot::default(),
         }
+    }
+
+    /// Install the background process service the session's shell owns.
+    pub fn set_background(&self, background: Arc<dyn BackgroundProcesses>) {
+        self.background.set(background);
+    }
+
+    /// The session's background process service, when it has one.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.background.get()
     }
 
     /// The same session, reading hook faults from `faults`, which the session is
@@ -788,6 +835,14 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.lineage.hosting.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.lineage.hosting.redaction().redact_text(text)
+    }
+
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
@@ -957,6 +1012,14 @@ impl SessionHandle for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.lineage.hosting.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.lineage.hosting.redaction().redact_text(text)
     }
 
     fn reasoning(&self) -> ReasoningInfo {
@@ -1135,6 +1198,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         )));
     }
 
+    let background = session.background();
     // The opening turn runs inside the driver task, so that every turn of the
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
@@ -1184,6 +1248,9 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
                     posture: None,
                     faults,
+                    background: BackgroundSlot::from_option(
+                        background.map(|service| service as Arc<dyn BackgroundProcesses>),
+                    ),
                 },
                 host,
                 emitter,

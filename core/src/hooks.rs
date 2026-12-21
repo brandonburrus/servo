@@ -224,6 +224,11 @@ impl HookChain {
         self.off = shared.clone();
     }
 
+    /// Tell every plugin's context whether the session is closing for good.
+    pub(crate) fn set_ending(&self, ending: bool) {
+        self.state.set_ending(ending);
+    }
+
     /// Tell every plugin's context how the session scrubs what it records.
     pub fn set_redaction(&self, boundary: &crate::RedactionBoundary) {
         let boundary = boundary.clone();

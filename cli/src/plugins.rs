@@ -87,6 +87,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_compaction::plugin(),
         servo_agent_plugin_worktree::plugin(),
         servo_agent_plugin_checkpoints::plugin(),
+        servo_agent_plugin_jobs::plugin(),
         servo_agent_plugin_btw::plugin(),
     ];
     plugins.extend(tui());
@@ -682,6 +683,13 @@ mod tests {
             Some(&servo_agent_plugin_checkpoints::ID),
             "{ids:?}"
         );
+    }
+
+    /// The jobs plugin is linked like the other shipped plugins, so the `job`
+    /// command and `/jobs` exist in every build and `jobs.disabled` works.
+    #[test]
+    fn the_build_links_the_jobs_plugin() {
+        assert!(ids().contains(&servo_agent_plugin_jobs::ID), "{:?}", ids());
     }
 
     /// The side-question plugin is linked like the other shipped plugins, so

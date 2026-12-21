@@ -1,0 +1,46 @@
+# A killed servo leaves a background job running with only its guard to say so.
+# Resuming the session stops the orphaned job even though the jobs plugin is
+# disabled for that run, so core's sweep is what protects the next turn.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "job start --name orphan -- sh -c 'echo $$ > old.pid; while :; do echo beat >> old-beats.txt; sleep 0.1; done'"
+          description: "Start a job that outlives the session"
+  - delay_ms: 5000
+    text: "never sent"
+  - assert:
+      last_tool_result: "j1"
+    text: "carried on after the orphan was stopped"
+actions:
+  - run: ["run", "--json", "start an orphaned job"]
+    wait_ms: 15000
+    signals:
+      - after: request
+        requests: 2
+        after_ms: 800
+        signal: kill
+  - run: ["run", "-r", "--json", "carry on"]
+    wait_ms: 15000
+    write:
+      .servo/config.json: |
+        { "jobs": { "disabled": true } }
+expect:
+  requests: 3
+  quiet: old-beats.txt
+  processes:
+    - exit: 137
+      stdout_contains:
+        - tool.started
+    - exit: 0
+      stdout_contains:
+        - session.resumed
+        - command.reaped
+        - "carried on after the orphan was stopped"
+  events:
+    - type: session.created
+    - type: tool.started
+    - type: session.resumed
+    - type: command.reaped
+    - type: turn.finished
+      reason: completed

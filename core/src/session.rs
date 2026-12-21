@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
@@ -831,6 +832,28 @@ impl Session {
         // resumed session's log is the one the person and the model read, and a
         // middle level does not repeat what a grandchild left.
         record_descendants(&emitter, &descendants);
+        let background = shell
+            .background()
+            .map(|service| service.reconcile())
+            .unwrap_or_default();
+        record_reaped(&emitter, &background.reaped, None);
+        if !background.unverified.is_empty() || !background.failed.is_empty() {
+            let mut parts: Vec<String> = background
+                .unverified
+                .iter()
+                .map(|item| format!("job {} could not be verified: {}", item.id, item.reason))
+                .collect();
+            parts.extend(
+                background
+                    .failed
+                    .iter()
+                    .map(|failure| format!("background guard could not be read: {failure}")),
+            );
+            emitter.commit(EventPayload::Warning {
+                code: "background_jobs".to_owned(),
+                message: parts.join("; "),
+            });
+        }
 
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
         // through a second clock read to stamp them.
@@ -942,6 +965,12 @@ impl Session {
     #[must_use]
     pub fn session_dir(&self) -> Option<&std::path::Path> {
         self.settings.session_dir.as_deref()
+    }
+
+    /// The session-owned background process service, when the shell has one.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<crate::Background>> {
+        self.shell.background()
     }
 
     /// The emitter this session's events go through.
@@ -1563,6 +1592,7 @@ impl Session {
         // redactor when the reloaded set brought none.
         refresh.redaction.inherit_from(&self.redaction);
         refresh.shell.withhold(refresh.redaction.withheld());
+        refresh.shell.adopt_background(self.shell.background());
         refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
         let stored = match &self.settings.blobs {
@@ -1646,6 +1676,7 @@ impl Session {
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
         self.shell = refresh.shell;
+        self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
         self.hooks.set_redaction(&self.redaction);
@@ -1905,6 +1936,9 @@ impl Session {
         if std::mem::replace(&mut self.ended, true) {
             return Ok(());
         }
+        // A plugin's session-end hook learns that this is a real close rather
+        // than the removal of its hooks during a reload.
+        self.hooks.set_ending(true);
         // Before the hooks, because this is the expensive one: a shim outlives the
         // `bash` call that started it, and a command still running is waited for
         // while the writer is still here to record its `command.finished`.
@@ -1919,6 +1953,12 @@ impl Session {
                 None,
             )
             .await;
+        // Core's sweep does not depend on the jobs plugin being installed, enabled,
+        // reloaded cleanly, or finishing inside its hook timeout.
+        let swept = match self.shell.background() {
+            Some(background) => background.stop_all().await,
+            None => Ok(()),
+        };
         self.emitter
             .end_telemetry(
                 reason.as_str(),
@@ -1929,7 +1969,11 @@ impl Session {
         // emitter that a plugin kept would otherwise hold the log's lock, and the
         // session could not be resumed in this process.
         self.emitter.release();
-        stopped
+        match (stopped, swept) {
+            (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+            (Ok(()), Ok(())) => Ok(()),
+        }
     }
 
     /// Stop the plugin commands this session hosts and wait for the ones still

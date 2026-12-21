@@ -248,6 +248,23 @@ pub trait SessionHandle: Send + Sync {
         None
     }
 
+    /// The session's background process service, when the host has one.
+    ///
+    /// A handle that only reproduces a stored log or a test's stub answers
+    /// `None`.
+    fn background(&self) -> Option<Arc<dyn crate::BackgroundProcesses>> {
+        None
+    }
+
+    /// `text` with what the host would scrub from it removed.
+    ///
+    /// A plugin reading its own files, such as a job log, passes what it read
+    /// through here before showing a person or the model. A handle without a
+    /// redactor returns the text unchanged.
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
+
     /// Where `plugin` keeps this session's state: `<session>/plugins/<plugin>`.
     ///
     /// The directory is not created. The host write-protects the parent from the
