@@ -166,7 +166,7 @@ mod tests {
 
     fn record(status: JobStatus) -> Record {
         Record {
-            id: "j1".to_owned(),
+            id: "1".to_owned(),
             name: None,
             argv: vec![],
             started_at_ms: 10_000,
@@ -211,7 +211,7 @@ mod tests {
         let row = Row::from_listed(&listed(job), 25_000, &id);
         let line = row.plain_line();
         let fields: Vec<_> = line.split('\t').collect();
-        assert_eq!(fields[0], "j1");
+        assert_eq!(fields[0], "1");
         assert_eq!(fields[1], "build");
         assert_eq!(fields[2], "exited 0");
         assert_eq!(fields[3], "15s");
@@ -224,7 +224,7 @@ mod tests {
     fn a_row_without_name_or_notes_stays_minimal() {
         let job = record(JobStatus::Running);
         let row = Row::from_listed(&listed(job), 10_000, &|s| s.to_owned());
-        assert_eq!(row.plain_line(), "j1\t-\trunning\t0s\t42 bytes");
+        assert_eq!(row.plain_line(), "1\t-\trunning\t0s\t42 bytes");
     }
 
     #[test]
@@ -249,7 +249,7 @@ mod tests {
         let row = Row::from_listed(&listed(job), 10_000, &|s| s.to_owned());
         let line = row.markdown_row();
         assert!(
-            line.contains("| `j1` | a\\|b | killed | 0s | 42 bytes | truncated; unverified: why |")
+            line.contains("| `1` | a\\|b | killed | 0s | 42 bytes | truncated; unverified: why |")
         );
         assert!(MARKDOWN_HEADER.contains("| ID | Name | Status | Age | Log | Notes |"));
     }

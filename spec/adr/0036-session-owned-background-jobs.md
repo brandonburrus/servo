@@ -72,8 +72,9 @@ completing`). A wake waits behind a running turn, starts a turn when the session
 is idle, and is dropped when the listener clears or the session ends. `wait` remains on the
 host service and SDK as a blocking read for callers that need one.
 
-The jobs plugin stores per-job metadata atomically under
-`<session>/plugins/jobs/<id>.json` and contributes the `job` command, `/jobs`, and
+The jobs plugin names jobs with plain decimal ids (`1`, `2`, `3`, ...), assigned in
+increasing order, stores per-job metadata atomically under
+`<session>/plugins/jobs/<id>.json`, and contributes the `job` command, `/jobs`, and
 `SessionStart`/`SessionEnd` hooks. Core owns the process, its guard, and its log; the
 plugin owns metadata and bookkeeping. A job's guard is removed by its supervisor on
 normal exit and by reconciliation after a crash. The plugin maps a stale `running`

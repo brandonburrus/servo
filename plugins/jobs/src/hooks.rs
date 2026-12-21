@@ -256,8 +256,8 @@ mod tests {
             .await
             .unwrap();
 
-        fake.put(running("j1", Some("host reason")));
-        fake.jobs.lock().unwrap().remove("j2");
+        fake.put(running("1", Some("host reason")));
+        fake.jobs.lock().unwrap().remove("2");
 
         let (ctx, warnings) = context(&session, &fake, false);
         let start = Start(Arc::new(Settings {
@@ -285,9 +285,9 @@ mod tests {
         let warnings = warnings.lock().unwrap();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert_eq!(warnings[0].0, "jobs");
-        assert!(warnings[0].1.contains("`j2`"), "{warnings:?}");
+        assert!(warnings[0].1.contains("`2`"), "{warnings:?}");
         assert!(warnings[0].1.contains("check remains"), "{warnings:?}");
-        assert!(!warnings.iter().any(|(_, text)| text.contains("j1")));
+        assert!(!warnings.iter().any(|(_, text)| text.contains("`1`")));
     }
 
     #[tokio::test]
@@ -329,7 +329,7 @@ mod tests {
         manager::start(&host2, &["echo".to_owned()], None, &work, 10)
             .await
             .unwrap();
-        fake2.jobs.lock().unwrap().remove("j1");
+        fake2.jobs.lock().unwrap().remove("1");
         fake2
             .stop_all_fails
             .store(true, std::sync::atomic::Ordering::Relaxed);

@@ -9,22 +9,22 @@ reply:
   - tool_calls:
       - name: bash
         arguments:
-          command: "job start --name pulse -- sh -c 'echo began; i=0; while [ $i -lt 205 ]; do echo line$i; i=$((i+1)); done; sleep 0.5; echo ended' && job wake j1 && echo armed-after-wake && job start --name forever -- sh -c 'while :; do echo beat >> beats.txt; sleep 0.1; done' && job list"
+          command: "job start --name pulse -- sh -c 'echo began; i=0; while [ $i -lt 205 ]; do echo line$i; i=$((i+1)); done; sleep 0.5; echo ended' && job wake 1 && echo armed-after-wake && job start --name forever -- sh -c 'while :; do echo beat >> beats.txt; sleep 0.1; done' && job list"
           description: "Start jobs and arm a wake"
   - assert:
-      last_tool_result: '(?s)wake armed for j1.*armed-after-wake.*j1\tpulse\trunning.*j2\tforever\trunning'
+      last_tool_result: '(?s)wake armed for 1.*armed-after-wake.*1\tpulse\trunning.*2\tforever\trunning'
     delay_ms: 1000
     text: "wake armed and the first turn finished"
   - assert:
-      body: '(?s)"content":"Background jobs you asked to wake on settled:.*- j1: exited 0.*"role":"developer"'
+      body: '(?s)"content":"Background jobs you asked to wake on settled:.*- 1: exited 0.*"role":"developer"'
     tool_calls:
       - name: bash
         arguments:
-          command: "echo tail-lines=$(job logs j1 | wc -l | tr -d ' ') && job logs j1 --tail 1 && job list"
+          command: "echo tail-lines=$(job logs 1 | wc -l | tr -d ' ') && job logs 1 --tail 1 && job list"
           description: "Read the settled job's log and list jobs"
   - assert:
-      last_tool_result: '(?s)tail-lines=200.*ended.*j1\tpulse\texited 0.*j2\tforever\trunning'
-    text: "the wake arrived and j1 logged its exit"
+      last_tool_result: '(?s)tail-lines=200.*ended.*1\tpulse\texited 0.*2\tforever\trunning'
+    text: "the wake arrived and job 1 logged its exit"
 actions:
   - run: ["run", "--json", "arm a job wake"]
     wait_ms: 15000
@@ -34,8 +34,8 @@ expect:
   processes:
     - exit: 0
       stdout_contains:
-        - "wake armed for j1"
+        - "wake armed for 1"
         - "armed-after-wake"
         - "wake armed and the first turn finished"
         - "tail-lines=200"
-        - "the wake arrived and j1 logged its exit"
+        - "the wake arrived and job 1 logged its exit"

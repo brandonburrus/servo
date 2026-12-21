@@ -19,10 +19,11 @@ through a shell unless the argv names one: `job start -- <command...>` executes
 the exact argv after `--`, with the caller's working directory as the job's
 working directory and null standard input.
 
-`job start` returns the job id immediately. The job's merged standard output and
-error go to a private log in the session directory. An optional `--name` labels
-the job in lists; it is not an identifier. Two jobs cannot share an id, and a job
-id names one job within its session.
+`job start` returns the job id immediately. Job ids are whole numbers assigned in
+increasing order (`1`, `2`, `3`, ...). The job's merged standard output and error
+go to a private log in the session directory. An optional `--name` labels the job
+in lists; it is not an identifier. Two jobs cannot share an id, and a job id names
+one job within its session.
 
 ## Lifecycle
 

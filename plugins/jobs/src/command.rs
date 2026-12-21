@@ -472,37 +472,37 @@ mod tests {
     #[test]
     fn logs_defaults_to_the_last_two_hundred_lines() {
         assert_eq!(
-            parse(&["logs", "j1"]).unwrap(),
+            parse(&["logs", "1"]).unwrap(),
             Request::Logs {
-                id: "j1".to_owned(),
+                id: "1".to_owned(),
                 selection: LogSelection::Tail(200),
             }
         );
         assert_eq!(
-            parse(&["logs", "--tail", "5", "j1"]).unwrap(),
+            parse(&["logs", "--tail", "5", "1"]).unwrap(),
             Request::Logs {
-                id: "j1".to_owned(),
+                id: "1".to_owned(),
                 selection: LogSelection::Tail(5),
             }
         );
         assert_eq!(
-            parse(&["logs", "j1", "--tail=0"]).unwrap(),
+            parse(&["logs", "1", "--tail=0"]).unwrap(),
             Request::Logs {
-                id: "j1".to_owned(),
+                id: "1".to_owned(),
                 selection: LogSelection::Tail(0),
             }
         );
         assert_eq!(
-            parse(&["logs", "j1", "--from", "12"]).unwrap(),
+            parse(&["logs", "1", "--from", "12"]).unwrap(),
             Request::Logs {
-                id: "j1".to_owned(),
+                id: "1".to_owned(),
                 selection: LogSelection::From(12),
             }
         );
         assert_eq!(
-            parse(&["logs", "j1", "--from=0"]).unwrap(),
+            parse(&["logs", "1", "--from=0"]).unwrap(),
             Request::Logs {
-                id: "j1".to_owned(),
+                id: "1".to_owned(),
                 selection: LogSelection::From(0),
             }
         );
@@ -512,16 +512,16 @@ mod tests {
     fn logs_refuses_bad_or_conflicting_arguments() {
         for bad in [
             vec!["logs"],
-            vec!["logs", "j1", "j2"],
-            vec!["logs", "j1", "--tail", "-1"],
-            vec!["logs", "j1", "--tail", "x"],
-            vec!["logs", "j1", "--tail"],
-            vec!["logs", "j1", "--from", "-1"],
-            vec!["logs", "j1", "--from", "1.5"],
-            vec!["logs", "j1", "--from"],
-            vec!["logs", "j1", "--from", "0", "--tail", "1"],
-            vec!["logs", "j1", "--tail", "1", "--tail", "2"],
-            vec!["logs", "j1", "--bogus"],
+            vec!["logs", "1", "2"],
+            vec!["logs", "1", "--tail", "-1"],
+            vec!["logs", "1", "--tail", "x"],
+            vec!["logs", "1", "--tail"],
+            vec!["logs", "1", "--from", "-1"],
+            vec!["logs", "1", "--from", "1.5"],
+            vec!["logs", "1", "--from"],
+            vec!["logs", "1", "--from", "0", "--tail", "1"],
+            vec!["logs", "1", "--tail", "1", "--tail", "2"],
+            vec!["logs", "1", "--bogus"],
         ] {
             assert!(parse(&bad).is_err(), "{bad:?}");
         }
@@ -548,9 +548,9 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(&["wake", "j1"]).unwrap(),
+            parse(&["wake", "1"]).unwrap(),
             Request::Wake {
-                selector: BackgroundWake::Job("j1".to_owned())
+                selector: BackgroundWake::Job("1".to_owned())
             }
         );
     }
@@ -558,8 +558,8 @@ mod tests {
     #[test]
     fn wake_refuses_extra_selectors_and_options() {
         for bad in [
-            vec!["wake", "j1", "j2"],
-            vec!["wake", "all", "j1"],
+            vec!["wake", "1", "2"],
+            vec!["wake", "all", "1"],
             vec!["wake", "--bogus"],
             vec!["wake", "--timeout", "1"],
         ] {
@@ -570,12 +570,10 @@ mod tests {
     #[test]
     fn kill_takes_exactly_one_id() {
         assert_eq!(
-            parse(&["kill", "j1"]).unwrap(),
-            Request::Kill {
-                id: "j1".to_owned(),
-            }
+            parse(&["kill", "1"]).unwrap(),
+            Request::Kill { id: "1".to_owned() }
         );
-        for bad in [vec!["kill"], vec!["kill", "j1", "j2"], vec!["kill", "--x"]] {
+        for bad in [vec!["kill"], vec!["kill", "1", "2"], vec!["kill", "--x"]] {
             assert!(parse(&bad).is_err(), "{bad:?}");
         }
     }
@@ -585,17 +583,15 @@ mod tests {
         assert_eq!(parse_slash_tokens(&[]).unwrap(), SlashRequest::List);
         assert_eq!(parse_slash_tokens(&["list"]).unwrap(), SlashRequest::List);
         assert_eq!(
-            parse_slash_tokens(&["logs", "j1", "--tail", "4"]).unwrap(),
+            parse_slash_tokens(&["logs", "1", "--tail", "4"]).unwrap(),
             SlashRequest::Logs {
-                id: "j1".to_owned(),
+                id: "1".to_owned(),
                 selection: LogSelection::Tail(4),
             }
         );
         assert_eq!(
-            parse_slash_tokens(&["kill", "j1"]).unwrap(),
-            SlashRequest::Kill {
-                id: "j1".to_owned(),
-            }
+            parse_slash_tokens(&["kill", "1"]).unwrap(),
+            SlashRequest::Kill { id: "1".to_owned() }
         );
         assert!(parse_slash_tokens(&["start", "--", "echo"]).is_err());
         assert!(parse_slash_tokens(&["list", "extra"]).is_err());

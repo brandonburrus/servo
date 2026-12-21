@@ -454,10 +454,7 @@ fn resolve(
 }
 
 fn natural_cmp(left: &str, right: &str) -> std::cmp::Ordering {
-    let key = |id: &str| {
-        id.strip_prefix('j')
-            .and_then(|rest| rest.parse::<u64>().ok())
-    };
+    let key = |id: &str| id.parse::<u64>().ok();
     match (key(left), key(right)) {
         (Some(a), Some(b)) => a.cmp(&b).then_with(|| left.cmp(right)),
         (Some(_), None) => std::cmp::Ordering::Less,
@@ -553,9 +550,28 @@ async fn allocate_id(host: &Host, background: &Arc<dyn BackgroundProcesses>) -> 
         let host = host.clone();
         in_store(move || occupied_ids(&host)).await?
     };
-    let mut number = 1u64;
+    let highest = occupied
+        .iter()
+        .filter_map(|id| id.parse::<u64>().ok())
+        .chain(
+            background
+                .active_ids()
+                .into_iter()
+                .filter_map(|id| id.parse::<u64>().ok()),
+        )
+        .chain(
+            background
+                .unverified()
+                .into_iter()
+                .filter_map(|job| job.id.parse::<u64>().ok()),
+        )
+        .max()
+        .unwrap_or(0);
+    let mut number = highest
+        .checked_add(1)
+        .ok_or_else(|| Error::Other("background job id space is exhausted".to_owned()))?;
     loop {
-        let candidate = format!("j{number}");
+        let candidate = number.to_string();
         if !occupied.contains(&candidate) && background.status(&candidate).await.is_none() {
             return Ok(candidate);
         }
@@ -904,7 +920,7 @@ pub(crate) mod tests {
 
     #[test]
     fn ids_must_be_safe_single_path_components() {
-        assert!(safe_id("j1"));
+        assert!(safe_id("1"));
         assert!(safe_id("job-1_a"));
         assert!(!safe_id(""));
         assert!(!safe_id(".."));
@@ -914,10 +930,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn natural_order_keeps_j10_after_j2() {
-        let mut ids = vec!["j10", "j2", "j1", "custom"];
+    fn natural_order_keeps_10_after_2() {
+        let mut ids = vec!["10", "2", "1", "custom"];
         ids.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(ids, ["j1", "j2", "j10", "custom"]);
+        assert_eq!(ids, ["1", "2", "10", "custom"]);
     }
 
     #[test]
@@ -925,7 +941,7 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("plugins").join("jobs");
         let record = Record {
-            id: "j1".to_owned(),
+            id: "1".to_owned(),
             name: Some("build".to_owned()),
             argv: vec!["echo".to_owned(), "hi".to_owned()],
             started_at_ms: 100,
@@ -937,8 +953,8 @@ pub(crate) mod tests {
             unverified: None,
         };
         write_record_atomic(&dir, &record).unwrap();
-        let json = dir.join("j1.json");
-        assert_eq!(read_record(&dir, "j1").unwrap(), Some(record.clone()));
+        let json = dir.join("1.json");
+        assert_eq!(read_record(&dir, "1").unwrap(), Some(record.clone()));
         assert_eq!(read_all_records(&dir).unwrap(), vec![record]);
         #[cfg(unix)]
         {
@@ -964,18 +980,18 @@ pub(crate) mod tests {
     fn corrupt_or_mismatched_records_are_skipped_by_the_directory_reader() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        fs::write(dir.join("j1.json"), b"not json").unwrap();
-        fs::write(dir.join("j2.json"), br#"{"id":"j3","status":"running"}"#).unwrap();
-        fs::write(dir.join("j4.json"), br#"{"id":"j4","status":"running"}"#).unwrap();
-        fs::write(dir.join(".j4.tmp"), b"whatever").unwrap();
+        fs::write(dir.join("1.json"), b"not json").unwrap();
+        fs::write(dir.join("2.json"), br#"{"id":"3","status":"running"}"#).unwrap();
+        fs::write(dir.join("4.json"), br#"{"id":"4","status":"running"}"#).unwrap();
+        fs::write(dir.join(".4.tmp"), b"whatever").unwrap();
         let records = read_all_records(dir).unwrap();
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].id, "j4");
+        assert_eq!(records[0].id, "4");
     }
 
     fn record_running() -> Record {
         Record {
-            id: "j1".to_owned(),
+            id: "1".to_owned(),
             name: None,
             argv: vec!["sleep".to_owned()],
             started_at_ms: 100,
@@ -992,7 +1008,7 @@ pub(crate) mod tests {
         BackgroundStatus {
             state: BackgroundState::Running,
             truncated: false,
-            log: PathBuf::from("/tmp/j1.log"),
+            log: PathBuf::from("/tmp/1.log"),
             started_at_ms: 100,
             ended_at_ms: None,
             unverified: None,
@@ -1080,7 +1096,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn put(&self, status: BackgroundStatus) {
-            self.jobs.lock().unwrap().insert("j1".to_owned(), status);
+            self.jobs.lock().unwrap().insert("1".to_owned(), status);
         }
     }
 
@@ -1299,30 +1315,30 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(first.id, "j1");
+        assert_eq!(first.id, "1");
         assert_eq!(first.status, JobStatus::Running);
         let second = start(&host, &words(&["sleep", "1"]), None, &work, 1 << 20)
             .await
             .unwrap();
-        assert_eq!(second.id, "j2");
-        assert!(host.metadata_dir().unwrap().join("j1.json").exists());
+        assert_eq!(second.id, "2");
+        assert!(host.metadata_dir().unwrap().join("1.json").exists());
 
         let listed = list(&host).await.unwrap();
         assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0].record.id, "j1");
+        assert_eq!(listed[0].record.id, "1");
         assert_eq!(listed[0].log_bytes, 13);
 
         let redact = |text: &str| text.replace("secret", "[redacted]");
-        let tail = logs(&host, "j1", LogSelection::Tail(1), &redact)
+        let tail = logs(&host, "1", LogSelection::Tail(1), &redact)
             .await
             .unwrap();
         assert_eq!(tail, "[redacted]\n");
-        let all = logs(&host, "j1", LogSelection::From(0), &redact)
+        let all = logs(&host, "1", LogSelection::From(0), &redact)
             .await
             .unwrap();
         assert_eq!(all, "hello\n[redacted]\n");
         assert!(
-            logs(&host, "j1", LogSelection::From(99), &redact)
+            logs(&host, "1", LogSelection::From(99), &redact)
                 .await
                 .is_err()
         );
@@ -1332,23 +1348,23 @@ pub(crate) mod tests {
                 .is_err()
         );
 
-        let armed = wake(&host, BackgroundWake::Job("j1".to_owned()))
+        let armed = wake(&host, BackgroundWake::Job("1".to_owned()))
             .await
             .unwrap();
-        assert_eq!(armed, WakeOutcome::Armed(vec!["j1".to_owned()]));
+        assert_eq!(armed, WakeOutcome::Armed(vec!["1".to_owned()]));
         assert_eq!(
             fake.wake_calls.lock().unwrap().as_slice(),
-            &[BackgroundWake::Job("j1".to_owned())]
+            &[BackgroundWake::Job("1".to_owned())]
         );
 
         let armed = wake(&host, BackgroundWake::All).await.unwrap();
         assert_eq!(
             armed,
-            WakeOutcome::Armed(vec!["j1".to_owned(), "j2".to_owned()])
+            WakeOutcome::Armed(vec!["1".to_owned(), "2".to_owned()])
         );
 
-        fake.wait("j1", None).await.unwrap();
-        let settled = wake(&host, BackgroundWake::Job("j1".to_owned()))
+        fake.wait("1", None).await.unwrap();
+        let settled = wake(&host, BackgroundWake::Job("1".to_owned()))
             .await
             .unwrap();
         match settled {
@@ -1360,19 +1376,40 @@ pub(crate) mod tests {
         }
         assert_eq!(
             fake.wake_calls.lock().unwrap().as_slice(),
-            &[BackgroundWake::Job("j1".to_owned()), BackgroundWake::All]
+            &[BackgroundWake::Job("1".to_owned()), BackgroundWake::All]
         );
 
-        let killed = kill(&host, "j2").await.unwrap();
+        let killed = kill(&host, "2").await.unwrap();
         assert_eq!(killed.status, JobStatus::Killed);
         assert_eq!(killed.signal, Some(15));
-        assert!(fake.killed.lock().unwrap().contains(&"j2".to_owned()));
-        let terminal = kill(&host, "j2").await.unwrap();
+        assert!(fake.killed.lock().unwrap().contains(&"2".to_owned()));
+        let terminal = kill(&host, "2").await.unwrap();
         assert_eq!(terminal, killed);
         assert_eq!(
             wake(&host, BackgroundWake::Any).await.unwrap(),
             WakeOutcome::NothingRunning
         );
+    }
+
+    #[tokio::test]
+    async fn ids_continue_after_the_highest_existing_number() {
+        let (temp, host, _) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        let dir = host.metadata_dir().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let mut record = record_running();
+        record.id = "7".to_owned();
+        write_record_atomic(dir, &record).unwrap();
+
+        let next = start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(next.id, "8");
+        let after = start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(after.id, "9");
     }
 
     #[tokio::test]
@@ -1387,8 +1424,8 @@ pub(crate) mod tests {
         let message = error.to_string();
         assert!(message.contains("spawn failed"), "{message}");
         assert!(message.contains("left in place"), "{message}");
-        assert!(host.guard_path("j1").unwrap().exists());
-        assert!(!host.metadata_dir().unwrap().join("j1.json").exists());
+        assert!(host.guard_path("1").unwrap().exists());
+        assert!(!host.metadata_dir().unwrap().join("1.json").exists());
     }
 
     #[tokio::test]
@@ -1399,13 +1436,13 @@ pub(crate) mod tests {
         start(&host, &words(&["echo"]), None, &work, 1 << 20)
             .await
             .unwrap();
-        let mut unverified = fake.status("j1").await.unwrap();
+        let mut unverified = fake.status("1").await.unwrap();
         unverified.unverified = Some("guard cannot be checked".to_owned());
         fake.put(unverified);
         let listed = list(&host).await.unwrap();
         assert_eq!(listed[0].record.status, JobStatus::Running);
         assert!(listed[0].record.unverified.is_some());
-        let error = wake(&host, BackgroundWake::Job("j1".to_owned()))
+        let error = wake(&host, BackgroundWake::Job("1".to_owned()))
             .await
             .unwrap_err();
         assert!(error.to_string().contains("unverified"), "{error}");
@@ -1428,7 +1465,7 @@ pub(crate) mod tests {
                 .is_err()
         );
         assert!(
-            logs(&host, "j1", LogSelection::Tail(1), &|text| text.to_owned())
+            logs(&host, "1", LogSelection::Tail(1), &|text| text.to_owned())
                 .await
                 .is_err()
         );
@@ -1437,10 +1474,10 @@ pub(crate) mod tests {
             WakeOutcome::NothingRunning
         );
         assert!(
-            wake(&host, BackgroundWake::Job("j1".to_owned()))
+            wake(&host, BackgroundWake::Job("1".to_owned()))
                 .await
                 .is_err()
         );
-        assert!(kill(&host, "j1").await.is_err());
+        assert!(kill(&host, "1").await.is_err());
     }
 }

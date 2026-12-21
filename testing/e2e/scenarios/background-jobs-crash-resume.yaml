@@ -10,7 +10,7 @@ reply:
   - delay_ms: 5000
     text: "never sent"
   - assert:
-      last_tool_result: "j1"
+      last_tool_result: "1"
     text: "carried on after the orphan was stopped"
 actions:
   - run: ["run", "--json", "start an orphaned job"]

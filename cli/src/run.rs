@@ -1747,7 +1747,7 @@ mod tests {
         let guards = session_dir.join("jobs").join("run");
         fs::create_dir_all(&guards).expect("the jobs directory");
         fs::write(
-            guards.join("j1.guard"),
+            guards.join("1.guard"),
             b"another-executor\t999999999\t1000\n",
         )
         .expect("a record");
@@ -1757,7 +1757,7 @@ mod tests {
         assert!(rewrite);
         assert!(!unsettled, "{recovery:?}");
         assert!(recovery.is_empty(), "{recovery:?}");
-        assert!(!guards.join("j1.guard").exists());
+        assert!(!guards.join("1.guard").exists());
         assert_eq!(
             locked.pending_reaped().expect("the outcomes"),
             vec![(Reaped::Gone, None)]

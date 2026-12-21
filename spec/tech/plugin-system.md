@@ -646,9 +646,11 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
   `grant: None`, and keeps the guard at `<session>/jobs/run/<id>.guard` and the private
   log at `<session>/jobs/<id>.log`. The plugin keeps atomic per-job metadata under
   `<session>/plugins/jobs/<id>.json`.
-- `job start` rejects an empty command, a malformed command line, or a name that is
-  empty or contains control characters with a usage error; an unknown job id or an
-  ID/log/guard collision is an ordinary error. It prints only the job id.
+- `job start` assigns the next plain decimal job id after the highest numbered
+  record or known host job it sees (`1`, `2`, `3`, ...), and rejects an empty
+  command, a malformed command line, or a name that is empty or contains control
+  characters with a usage error; an unknown job id or an ID/log/guard collision is an
+  ordinary error. It prints only the job id.
 - `job list` prints TSV rows (`id`, `name`, `status`, `age`, `N bytes`) or
   `no background jobs`. An unnamed job shows `-`; a truncated or unverified job adds a
   note with the unverified reason.
