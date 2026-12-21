@@ -4176,12 +4176,6 @@ details[open] > summary .ft-icon--open {
 }
 
 @media (max-width: 820px) {
-  .footer-inner {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-    align-items: start;
-  }
-
   .docs-footer {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -4253,6 +4247,7 @@ details[open] > summary .ft-icon--open {
 
   .footer-inner {
     padding: 20px 18px 22px;
+    gap: 12px;
   }
 
   .kv {
