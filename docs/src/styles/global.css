@@ -524,6 +524,10 @@ svg {
   color: var(--prose);
 }
 
+.wordmark:active .wordmark-mark {
+  transform: scale(0.94);
+}
+
 .wordmark-mark {
   display: inline-flex;
   align-items: center;
@@ -546,7 +550,8 @@ svg {
   border-top-color: color-mix(in srgb, var(--accent) 70%, white);
   transition:
     background-color var(--dur-fast) ease,
-    border-color var(--dur-fast) ease;
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
 }
 
 [data-theme='dark'] .wordmark-mark {
