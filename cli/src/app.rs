@@ -1343,8 +1343,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_distinct_role_keychain_secret_is_resolved_only_on_first_use() {
+    #[tokio::test]
+    async fn a_distinct_role_keychain_secret_is_resolved_only_on_first_use() {
         for role in ["summarizer", "decision"] {
             let config = format!(
                 r#"{{
@@ -1379,9 +1379,8 @@ mod tests {
                     .expect("the role provider is built lazily");
                 assert_eq!(choice.provider, "other");
                 let fail = provider
-                    .accepts_reasoning_effort(
-                        &servo_agent_sdk::ReasoningEffort::parse("low").unwrap(),
-                    )
+                    .prepare()
+                    .await
                     .expect_err("the role key resolves on first use");
                 let message = fail.to_string();
                 assert!(message.contains("provider/other"), "{message}");
@@ -1567,8 +1566,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
+    #[tokio::test]
+    async fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
         let (_dir, mut prepared) = configured(&[]);
         let mut builtins = plugins::builtins();
         builtins.push(Arc::new(LeakingProvider));
@@ -1591,7 +1590,8 @@ mod tests {
             .lazy_primary()
             .expect("the provider is built lazily");
         let fail = provider
-            .accepts_reasoning_effort(&servo_agent_sdk::ReasoningEffort::parse("low").unwrap())
+            .prepare()
+            .await
             .expect_err("the factory refuses on first use");
 
         let said = fail.to_string();

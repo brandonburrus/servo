@@ -105,6 +105,12 @@ pub trait ProviderFactory: Send + Sync {
     fn known_encoder_version(&self) -> Option<u32> {
         None
     }
+
+    /// Whether the provider this factory makes can ask for `effort` on the wire,
+    /// answered without reading any secret or building a provider.
+    fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// One endpoint dialect, encoding the canonical transcript for the wire.
@@ -146,6 +152,14 @@ pub trait Provider: Send + Sync {
     /// decide what is offered, and a dialect that has no such knob refuses
     /// before the request is built.
     fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
+
+    /// Resolve anything the provider needs before encoding or sending, such as
+    /// credentials held by a secret store. The host awaits this off the session
+    /// task before the first request so a locked store can be surfaced without
+    /// blocking interrupts or redraws. Failure is retryable.
+    async fn prepare(&self) -> Result<()> {
         Ok(())
     }
 
