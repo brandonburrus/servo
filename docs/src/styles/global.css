@@ -3810,59 +3810,77 @@ details[open] > summary .ft-icon--open {
   letter-spacing: 0.01em;
 }
 
-.changelog-picker-control {
+.changelog-picker {
   position: relative;
+}
+
+.changelog-picker summary {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--rule) 82%, transparent);
   background: color-mix(in srgb, var(--surface) 62%, transparent);
-  color: var(--dim);
-  transition:
-    border-color var(--dur-fast) ease,
-    background var(--dur-fast) ease,
-    box-shadow var(--dur-fast) ease;
-}
-
-.changelog-picker-control:hover {
-  border-color: var(--rule-strong);
-  background: color-mix(in srgb, var(--surface-strong) 84%, transparent);
-}
-
-.changelog-picker-control:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--rule));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
-}
-
-.changelog-picker-control > svg {
-  flex: none;
-  pointer-events: none;
-}
-
-.changelog-picker-control > svg:first-child {
-  color: var(--faint);
-}
-
-.changelog-picker-control .chev {
-  color: var(--dim);
-}
-
-.changelog-picker-control select {
-  appearance: none;
-  min-width: 0;
-  padding: 7px 0;
-  border: 0;
-  outline: none;
-  background: transparent;
   color: var(--prose);
   font-family: var(--mono);
   font-size: 0.79rem;
   font-weight: 550;
   letter-spacing: -0.01em;
+  list-style: none;
   cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease;
+}
+
+.changelog-picker summary::-webkit-details-marker {
+  display: none;
+}
+
+.changelog-picker summary > svg {
+  flex: none;
+}
+
+.changelog-picker summary > svg:first-child {
+  color: var(--faint);
+}
+
+.changelog-picker summary .chev {
+  color: var(--dim);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.changelog-picker[open] summary .chev {
+  transform: rotate(180deg);
+}
+
+.changelog-picker summary:hover,
+.changelog-picker[open] summary {
+  border-color: var(--rule-strong);
+  background: color-mix(in srgb, var(--surface-strong) 84%, transparent);
+}
+
+.changelog-picker[open] summary {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--rule));
+}
+
+.changelog-picker-menu {
+  top: calc(100% + 8px);
+  right: auto;
+  bottom: auto;
+  left: 0;
+}
+
+.changelog-picker .version-options a .changelog-picker-check {
+  opacity: 0;
+}
+
+.changelog-picker .version-options a[aria-current='true'] .changelog-picker-check {
+  opacity: 1;
 }
 
 .changelog-entry {

@@ -257,27 +257,59 @@ function initPage() {
   );
 
   /* ---------- Changelog release picker ---------- */
-  const releasePicker = document.getElementById('changelog-release');
-  if (releasePicker instanceof HTMLSelectElement) {
-    const syncReleasePicker = () => {
+  const releasePicker = document.querySelector('details.changelog-picker');
+  if (releasePicker) {
+    const releaseLabel = releasePicker.querySelector('.changelog-picker-current');
+    const releaseLinks = Array.from(releasePicker.querySelectorAll('.version-options a[data-release]'));
+
+    const selectRelease = (anchor) => {
+      const target = releaseLinks.find((link) => link.dataset.release === anchor);
+      if (!target) return;
+      for (const link of releaseLinks) {
+        if (link === target) link.setAttribute('aria-current', 'true');
+        else link.removeAttribute('aria-current');
+      }
+      if (releaseLabel && target.dataset.releaseLabel) {
+        releaseLabel.textContent = target.dataset.releaseLabel;
+      }
+    };
+
+    const syncReleaseFromHash = () => {
       let anchor = window.location.hash.slice(1);
       try {
         anchor = decodeURIComponent(anchor);
       } catch (error) {}
-      if (!anchor) return;
-      if (Array.from(releasePicker.options).some((option) => option.value === anchor)) {
-        releasePicker.value = anchor;
-      }
+      if (anchor) selectRelease(anchor);
     };
-    syncReleasePicker();
-    releasePicker.addEventListener(
-      'change',
-      () => {
-        if (releasePicker.value) window.location.hash = releasePicker.value;
+
+    syncReleaseFromHash();
+    for (const link of releaseLinks) {
+      link.addEventListener(
+        'click',
+        () => {
+          selectRelease(link.dataset.release ?? '');
+          releasePicker.open = false;
+        },
+        { signal },
+      );
+    }
+    window.addEventListener('hashchange', syncReleaseFromHash, { signal });
+    document.addEventListener(
+      'click',
+      (event) => {
+        if (releasePicker.open && !releasePicker.contains(event.target)) releasePicker.open = false;
       },
       { signal },
     );
-    window.addEventListener('hashchange', syncReleasePicker, { signal });
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key !== 'Escape' || !releasePicker.open) return;
+        releasePicker.open = false;
+        releasePicker.querySelector('summary')?.focus();
+      },
+      { signal },
+    );
   }
 
   /* ---------- Copy buttons ---------- */

@@ -15,12 +15,19 @@ const entries = (await getCollection('changelog')).sort((a, b) =>
   compareVersions(b.data.version, a.data.version),
 );
 const rendered = await Promise.all(
-  entries.map(async (entry) => ({
-    entry,
-    anchor: changelogAnchor(entry.data.version),
-    ...(await render(entry)),
-  })),
+  entries.map(async (entry) => {
+    const latest = entry.data.version === manifest.current;
+    return {
+      entry,
+      anchor: changelogAnchor(entry.data.version),
+      latest,
+      label: `v${entry.data.version}${latest ? ' (latest)' : ''}`,
+      ...(await render(entry)),
+    };
+  }),
 );
+const currentReleaseLabel =
+  rendered.find(({ latest }) => latest)?.label ?? `v${manifest.current} (latest)`;
 ---
 
 <BaseLayout
@@ -35,21 +42,34 @@ const rendered = await Promise.all(
       <p>Release notes for every Servo release, newest first. Jump to a release below, or open the docs for that version.</p>
     </div>
     <nav class="changelog-jump" aria-label="Releases">
-      <label class="changelog-picker-label" for="changelog-release">Jump to release</label>
-      <div class="changelog-picker-control">
-        <Icon name="history" size={15} />
-        <select id="changelog-release">
-          {rendered.map(({ entry, anchor }) => {
-            const latest = entry.data.version === manifest.current;
-            return (
-              <option value={anchor} selected={latest}>
-                v{entry.data.version}{latest ? ' (latest)' : ''}
-              </option>
-            );
-          })}
-        </select>
-        <Icon name="chevron-down" size={15} class="chev" />
-      </div>
+      <span class="changelog-picker-label" id="changelog-picker-label">Jump to release</span>
+      <details class="changelog-picker">
+        <summary
+          aria-labelledby="changelog-picker-label changelog-picker-current"
+          aria-controls="changelog-release-menu"
+        >
+          <Icon name="history" size={15} />
+          <span class="changelog-picker-current" id="changelog-picker-current">{currentReleaseLabel}</span>
+          <Icon name="chevron-down" size={15} class="chev" />
+        </summary>
+        <div class="version-menu changelog-picker-menu" id="changelog-release-menu">
+          <ul class="version-options">
+            {rendered.map(({ anchor, latest, label }) => (
+              <li>
+                <a
+                  href={`#${anchor}`}
+                  data-release={anchor}
+                  data-release-label={label}
+                  aria-current={latest ? 'true' : undefined}
+                >
+                  <span>{label}</span>
+                  <Icon name="check" size={15} class="changelog-picker-check" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
     </nav>
     {rendered.map(({ entry, anchor, Content }) => {
       const latest = entry.data.version === manifest.current;
