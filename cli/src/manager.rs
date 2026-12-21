@@ -56,8 +56,9 @@ pub(crate) struct Sessions {
     /// the handle being read-and-send-only — so the closer that came back with
     /// it is kept here, keyed by the id its handle reports.
     open: Mutex<BTreeMap<SessionId, Registered>>,
-    /// What config names as switchable, read once because `models` cannot await.
-    catalogue: Mutex<Vec<String>>,
+    /// What config names as switchable, read on first use because `models`
+    /// cannot await and startup need not pay for a listing nobody asks for.
+    catalogue: Mutex<Option<Vec<String>>>,
     /// The process's one OTLP handle, shared by every session and child.
     telemetry: TelemetryCell,
     /// The process's one local diagnostic log, shared by every session and child.
@@ -184,12 +185,9 @@ impl Sessions {
         question: Option<trust::Question>,
         frontend: Option<String>,
     ) -> Self {
-        let catalogue = app::prepare_with_policy(None, None, cwd.as_deref(), policy)
-            .map(|prepared| vec![prepared.config.model_selector()])
-            .unwrap_or_default();
         Self {
             open: Mutex::new(BTreeMap::new()),
-            catalogue: Mutex::new(catalogue),
+            catalogue: Mutex::new(None),
             telemetry: TelemetryCell::new(),
             logging: LoggingCell::new(),
             policy: Mutex::new(policy),
@@ -674,9 +672,20 @@ impl SessionManager for Sessions {
     }
 
     fn models(&self) -> Vec<String> {
-        self.catalogue
+        let mut catalogue = self
+            .catalogue
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_else(|poison| poison.into_inner());
+        catalogue
+            .get_or_insert_with(|| {
+                let policy = *self
+                    .policy
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                app::prepare_with_policy(None, None, self.cwd.as_deref(), policy)
+                    .map(|prepared| vec![prepared.config.model_selector()])
+                    .unwrap_or_default()
+            })
             .clone()
     }
 
@@ -817,13 +826,11 @@ impl SessionManager for Sessions {
             trust::TuiDecision::Continue { policy, warning } => (policy, warning),
         };
         let plugins = app::load_plugins_at_policy(self.cwd.as_deref(), policy).map_err(failed)?;
-        if let Ok(prepared) = app::prepare_with_policy(None, None, self.cwd.as_deref(), policy) {
-            *self
-                .catalogue
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) =
-                vec![prepared.config.model_selector()];
-        }
+        // The policy changed what config reads, so the next listing re-reads it.
+        *self
+            .catalogue
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = None;
         *self
             .policy
             .lock()
