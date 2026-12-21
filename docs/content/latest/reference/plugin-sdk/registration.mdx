@@ -125,6 +125,7 @@ impl Registry {
     pub fn secrets(&self) -> SecretsHandle;
     pub fn with_secrets(self, secrets: SecretsHandle) -> Self;
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
+    pub fn status(&mut self, status: Arc<dyn StatusContribution>);
     pub fn executor(&mut self, factory: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
@@ -140,9 +141,12 @@ names and aliases, frontend ids, secret stores, redactors, executor ids, provide
 `api` ids, context-policy ids, and external-command names across plugins are
 refused when the set is frozen, naming both plugins. `prompt_adornment` adds a
 prompt adornment; its slot, ordering, and rendering are described in
-[Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments).
-`Plugin::register` is called again on an explicit `/reload`, so it must be safe
-to repeat and must not rely on being called once per process.
+[Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments). A status id must have the
+shape of a command name and be unique within its plugin; two plugins may use the
+same status id, and the first non-empty status by plugin priority wins. See
+[Live statuses](/reference/plugin-sdk/statuses/). `Plugin::register` is called
+again on an explicit `/reload`, so it must be safe to repeat and must not rely on
+being called once per process.
 
 `warning` reports something about this plugin's contributions without failing
 startup, such as a configured item it skipped. The host prints it with the other
