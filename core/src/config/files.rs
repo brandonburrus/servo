@@ -212,19 +212,47 @@ pub(super) fn read_project_layer(path: &Path) -> Result<Option<ProjectLayer>, Co
     }))
 }
 
-/// Drop every gated plugin/built-in block from a project layer.
+/// Drop every gated key from a project layer: whole plugin/built-in blocks,
+/// and only `extra_body` under a provider.
 pub(super) fn strip_gated(layer: &mut ProjectLayer) {
     let Some(root) = layer.value.as_object_mut() else {
         return;
     };
     let mut roots: Vec<String> = Vec::new();
+    let mut provider_fields: Vec<(String, String)> = Vec::new();
     for path in &layer.gated {
-        let Some(id) = path.first() else {
-            continue;
-        };
-        if !roots.contains(id) {
-            roots.push(id.clone());
+        match path.as_slice() {
+            [root_key, name, field] if root_key == "providers" => {
+                let field = (name.clone(), field.clone());
+                if !provider_fields.contains(&field) {
+                    provider_fields.push(field);
+                }
+            }
+            [id, ..] => {
+                if !roots.contains(id) {
+                    roots.push(id.clone());
+                }
+            }
+            [] => {}
         }
+    }
+    for (name, field) in provider_fields {
+        if let Some(providers) = root.get_mut("providers").and_then(Value::as_object_mut)
+            && let Some(provider) = providers.get_mut(&name).and_then(Value::as_object_mut)
+        {
+            provider.remove(&field);
+            if provider.is_empty() {
+                providers.remove(&name);
+            }
+        }
+        remove_origins(&mut layer.origins, &["providers".to_owned(), name, field]);
+    }
+    if root
+        .get("providers")
+        .and_then(Value::as_object)
+        .is_some_and(serde_json::Map::is_empty)
+    {
+        root.remove("providers");
     }
     for id in roots {
         root.remove(&id);

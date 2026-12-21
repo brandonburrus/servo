@@ -5940,6 +5940,48 @@ mod tests {
     }
 
     #[test]
+    fn a_trusted_project_may_set_provider_extra_body() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"providers": {"openai": {"extra_body": {"reasoning": {"effort": "high"}}}}}"#,
+            ),
+        ]);
+        grant_project(&dir);
+        let config = load(&project_sources(&dir), None).expect("trusted project config loads");
+        assert_eq!(
+            config.endpoint.extra_body.get("reasoning"),
+            Some(&json!({"effort": "high"}))
+        );
+    }
+
+    #[test]
+    fn an_untrusted_projects_extra_body_is_refused_or_skipped() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"providers": {"openai": {"extra_body": {"reasoning": {"effort": "high"}}}}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        let gate = refused.trust_gate().expect("a typed trust refusal");
+        assert_eq!(gate.keys(), ["providers.openai.extra_body"]);
+
+        let (skipped, report) = load_with_report(
+            &project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted),
+            None,
+        )
+        .expect("an untrusted extra_body is skipped");
+        assert!(skipped.endpoint.extra_body.is_empty());
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].keys(), ["providers.openai.extra_body"]);
+    }
+
+    #[test]
     fn a_trusted_project_still_cannot_set_a_security_key() {
         let dir = tree(&[
             ("home/config.json", user_config_with_model()),

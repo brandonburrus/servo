@@ -355,6 +355,20 @@ pub(super) fn scan_project(
             _ => gated.push(vec![key.clone()]),
         }
     }
+    if let Some(providers) = root.get("providers").and_then(Value::as_object) {
+        for (name, provider) in providers {
+            if provider
+                .as_object()
+                .is_some_and(|provider| provider.contains_key("extra_body"))
+            {
+                gated.push(vec![
+                    "providers".to_owned(),
+                    name.clone(),
+                    "extra_body".to_owned(),
+                ]);
+            }
+        }
+    }
 
     walk_root(root, source, false)?;
     Ok(gated)
@@ -373,6 +387,11 @@ pub(super) fn check_trusted_project(
         let Some(id) = path.first() else {
             continue;
         };
+        // Core roots, including provider `extra_body`, were shape-checked by
+        // `scan_project`; only plugin/built-in blocks wait for trust.
+        if id == "providers" {
+            continue;
+        }
         if let Some(block) = root.get(id) {
             walk(block, &PLUGIN, id, source)?;
         }

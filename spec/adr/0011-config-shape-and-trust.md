@@ -79,7 +79,9 @@ root exception.
 
 Project config may not set any plugin/built-in block, `experimental`, endpoint
 credentials/URLs/headers, sandbox, telemetry, logging, `bash.env_strip`, or
-`tui.submit_while_running`. Plugin registration waits for the project trust
+`tui.submit_while_running`. A project's `providers.*.extra_body` is trust-gated:
+a trusted project may set it, and an untrusted project's value is refused or
+skipped. Plugin registration waits for the project trust
 contract (`F37`), which is not a config boolean. TUI rendering preferences
 (`tui.bash_verbosity`, `tui.transcript_verbosity`, future components), model roles,
 budgets, and bash limits remain project-settable. Secret values never live in
