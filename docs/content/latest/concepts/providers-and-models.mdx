@@ -143,11 +143,24 @@ anything in an image or a PDF is sent as it is.
 A request can fail because of network trouble, an HTTP error, or a stream that
 stops early. Servo records each failed attempt with its error kind, status, and
 message. Retries add `model.retry` events with the attempt number and delay, so
-every attempt stays in the record.
+every attempt stays in the record. Connect has a 15-second limit, response
+headers 120 seconds, and a stream 120 seconds without another chunk; a slow
+stream that keeps producing is not cut for total age, while a non-streaming
+reply is bounded at 600 seconds. The endpoint's `Retry-After` (including
+`retry-after-ms` and an HTTP-date) sets the wait; a hint above 60 seconds fails
+without another attempt. A 429 with code `insufficient_quota` is permanent and is
+not retried, and `context_length_exceeded` is reported as the context-limit
+error. An in-band error event is classified the same way; an unrecognized one is
+not retried.
 
 If the model still fails, the turn ends with an error. The session remains valid
 and can be inspected or resumed. The failed turn and every retry stay in its
-history.
+history. A reply that ends with a finish reason Servo does not continue, such as
+`content_filter`, records a `finish_reason` warning naming it, answers any
+unrun tool calls as interrupted, and ends the turn. `[DONE]` without a finish
+reason is a broken stream rather than a stop. A request asking for more than one
+choice (`n` above 1) is refused by the encoder instead of silently using only
+the first.
 
 ## Switching models
 

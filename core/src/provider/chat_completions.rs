@@ -40,6 +40,47 @@ pub(crate) use encoder::{
 /// Nothing in the spec pins this yet. It has to be generous: a long answer from a
 /// slow model is not a failure, and the user can always cancel.
 const REQUEST_TIMEOUT_S: u64 = 600;
+/// How long the TCP/TLS connection may take to establish.
+const CONNECT_TIMEOUT_S: u64 = 15;
+/// How long the endpoint has to send response headers. Streaming headers are
+/// mandatory even when the first token takes a while.
+const FIRST_BYTE_TIMEOUT_S: u64 = 120;
+/// How long a stream may go without sending another chunk. A slow stream that
+/// keeps producing is never cut by a total request deadline.
+const STREAM_IDLE_TIMEOUT_S: u64 = 120;
+
+/// Per-request deadlines for the built-in provider.
+///
+/// The defaults keep a silent endpoint from delaying a turn for ten minutes,
+/// while a streaming answer that keeps producing is only bounded between
+/// chunks, never in total.
+#[derive(Clone, Copy)]
+struct Timeouts {
+    request: Duration,
+    connect: Duration,
+    first_byte: Duration,
+    stream_idle: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(REQUEST_TIMEOUT_S),
+            connect: Duration::from_secs(CONNECT_TIMEOUT_S),
+            first_byte: Duration::from_secs(FIRST_BYTE_TIMEOUT_S),
+            stream_idle: Duration::from_secs(STREAM_IDLE_TIMEOUT_S),
+        }
+    }
+}
+
+fn duration_label(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if duration == Duration::from_secs(seconds) {
+        format!("{seconds}s")
+    } else {
+        format!("{}ms", duration.as_millis())
+    }
+}
 
 /// How much of an error body is kept for the transcript.
 const ERROR_BODY_BYTES: usize = 1_024;
@@ -66,6 +107,7 @@ pub struct ChatCompletions {
     headers: HeaderMap,
     secrets: servo_agent_sdk::EndpointSecrets,
     client: reqwest::Client,
+    timeouts: Timeouts,
 }
 
 impl fmt::Debug for ChatCompletions {
@@ -109,8 +151,9 @@ impl ChatCompletions {
         api_key: impl Into<String>,
     ) -> Result<Self> {
         let headers = build_headers(&endpoint.headers)?;
+        let timeouts = Timeouts::default();
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(REQUEST_TIMEOUT_S))
+            .connect_timeout(timeouts.connect)
             .build()
             .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
         let api_key = api_key.into();
@@ -129,6 +172,7 @@ impl ChatCompletions {
             headers,
             secrets,
             client,
+            timeouts,
         })
     }
 
@@ -158,6 +202,7 @@ impl Provider for ChatCompletions {
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         let url = self.url();
         let stream = streams(&wire.body);
+        let deadline = (!stream).then(|| tokio::time::Instant::now() + self.timeouts.request);
         let request = self
             .client
             .post(&url)
@@ -176,18 +221,41 @@ impl Provider for ChatCompletions {
         let response = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(cancelled()),
-            response = request.send() => response.map_err(|error| transport(error, &self.secrets))?,
+            response = tokio::time::timeout(
+                self.timeouts.first_byte,
+                request.send(),
+            ) => match response {
+                Ok(response) => response.map_err(|error| transport(error, &self.secrets))?,
+                Err(_) => {
+                    return Err(Error::Timeout(format!(
+                        "the endpoint sent no response headers within {}",
+                        duration_label(self.timeouts.first_byte)
+                    )));
+                }
+            },
         };
         let status = response.status();
         let retry_after_ms = retry_after_ms(response.headers());
         if !status.is_success() {
-            let body = read_body(response, &cancel, &self.secrets).await?;
+            let body = read_body(
+                response,
+                &cancel,
+                &self.secrets,
+                body_timeout(deadline, self.timeouts.request),
+            )
+            .await?;
             // A status alone does not say which URL earned it, and a 404 is
             // almost always the URL. Name it here, where it is known.
             let url = self.secrets.scrub(&servo_agent_sdk::redacted_url(&url));
             let raw = String::from_utf8_lossy(&body);
-            let sanitized = redact_error_text(&self.secrets, &raw);
-            let detail = excerpt(sanitized.as_bytes());
+            let parsed = serde_json::from_str::<Envelope>(&raw)
+                .ok()
+                .and_then(|envelope| envelope.error);
+            let detail = parsed
+                .as_ref()
+                .and_then(|error| error.message.as_deref())
+                .map(|message| excerpt(redact_error_text(&self.secrets, message).as_bytes()))
+                .unwrap_or_else(|| excerpt(redact_error_text(&self.secrets, &raw).as_bytes()));
             let detail = detail.trim();
             return Err(Error::Status {
                 status: status.as_u16(),
@@ -196,16 +264,30 @@ impl Provider for ChatCompletions {
                     detail => format!("{url}: {detail}"),
                 },
                 retry_after_ms,
+                error_type: parsed.as_ref().and_then(|error| error.error_type.clone()),
+                code: parsed.as_ref().and_then(|error| error.code.clone()),
+                param: parsed.as_ref().and_then(|error| error.param.clone()),
             });
         }
         if !stream {
-            let body = read_body(response, &cancel, &self.secrets).await?;
+            let body = read_body(
+                response,
+                &cancel,
+                &self.secrets,
+                body_timeout(deadline, self.timeouts.request),
+            )
+            .await?;
             let deltas = decode_body(&body).map_err(|error| redact_error(error, &self.secrets))?;
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
                 as BoxStream<'static, Result<ModelDelta>>);
         }
         Ok(Box::pin(futures::stream::unfold(
-            Events::new(response, cancel, self.secrets.clone()),
+            Events::new(
+                response,
+                cancel,
+                self.secrets.clone(),
+                self.timeouts.stream_idle,
+            ),
             |mut events| async move {
                 let item = events.next().await;
                 item.map(|item| (item, events))
@@ -225,22 +307,32 @@ fn streams(body: &[u8]) -> bool {
         .unwrap_or(true)
 }
 
+fn body_timeout(deadline: Option<tokio::time::Instant>, fallback: Duration) -> Duration {
+    deadline
+        .map(|deadline| deadline.saturating_duration_since(tokio::time::Instant::now()))
+        .unwrap_or(fallback)
+}
+
 async fn read_body(
     response: reqwest::Response,
     cancel: &CancellationToken,
     secrets: &servo_agent_sdk::EndpointSecrets,
+    limit: Duration,
 ) -> Result<Vec<u8>> {
     tokio::select! {
         biased;
         () = cancel.cancelled() => Err(cancelled()),
-        body = response.bytes() => body
-            .map(|body| body.to_vec())
-            .map_err(|error| {
-                Error::Stream(redact_error_text(
-                    secrets,
-                    &format!("reading the reply body: {error}"),
-                ))
-            }),
+        body = tokio::time::timeout(limit, response.bytes()) => match body {
+            Ok(Ok(body)) => Ok(body.to_vec()),
+            Ok(Err(error)) => Err(Error::Stream(redact_error_text(
+                secrets,
+                &format!("reading the reply body: {error}"),
+            ))),
+            Err(_) => Err(Error::Timeout(format!(
+                "reading the reply body took longer than {}",
+                duration_label(limit)
+            ))),
+        },
     }
 }
 
@@ -265,6 +357,7 @@ struct Events {
     body: reqwest::Response,
     cancel: CancellationToken,
     secrets: servo_agent_sdk::EndpointSecrets,
+    idle: Duration,
     buffer: Vec<u8>,
     ready: std::collections::VecDeque<Result<ModelDelta>>,
     ending: Ending,
@@ -305,11 +398,13 @@ impl Events {
         response: reqwest::Response,
         cancel: CancellationToken,
         secrets: servo_agent_sdk::EndpointSecrets,
+        idle: Duration,
     ) -> Self {
         Self {
             body: response,
             cancel,
             secrets,
+            idle,
             buffer: Vec::new(),
             ready: std::collections::VecDeque::new(),
             ending: Ending::default(),
@@ -338,7 +433,20 @@ impl Events {
             let outcome = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => None,
-                chunk = self.body.chunk() => Some(chunk),
+                chunk = tokio::time::timeout(
+                    self.idle,
+                    self.body.chunk(),
+                ) => match chunk {
+                    Ok(chunk) => Some(chunk),
+                    Err(_) => {
+                        self.done = true;
+                        self.fail(Error::Timeout(format!(
+                            "the reply stream was idle for {}",
+                            duration_label(self.idle)
+                        )));
+                        continue;
+                    }
+                },
             };
             let Some(outcome) = outcome else {
                 self.done = true;
@@ -373,8 +481,7 @@ impl Events {
                 }
                 Err(error) => {
                     self.done = true;
-                    let error = Error::Stream(format!("reading the reply stream: {error}"));
-                    self.fail(error);
+                    self.fail(Error::Stream(format!("reading the reply stream: {error}")));
                 }
             }
         }
@@ -445,7 +552,13 @@ impl Events {
         };
         if data.trim() == "[DONE]" {
             self.done = true;
-            self.finish();
+            if self.ending.finish_reason.is_some() {
+                self.finish();
+            } else {
+                self.fail(Error::Stream(
+                    "the reply ended without a completion signal".to_owned(),
+                ));
+            }
             return;
         }
         let chunk: Chunk = match serde_json::from_str(&data) {
@@ -460,10 +573,7 @@ impl Events {
         };
         if let Some(error) = chunk.error {
             self.done = true;
-            self.fail(Error::Decode(format!(
-                "the endpoint reported an error: {}",
-                error.message.as_deref().unwrap_or("no detail")
-            )));
+            self.fail(in_band_error(error));
             return;
         }
         for choice in chunk.choices {
@@ -671,16 +781,40 @@ fn transport(error: reqwest::Error, secrets: &servo_agent_sdk::EndpointSecrets) 
     }
 }
 
-/// `Retry-After` in milliseconds, when it is the whole-seconds form. The
-/// HTTP-date form is rare enough that pacing it by backoff is a better answer
-/// than parsing a date here.
+/// How long the endpoint asked the caller to wait, in milliseconds, from
+/// `retry-after-ms` (milliseconds), `Retry-After` seconds, or an HTTP-date.
 fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
-    value
-        .trim()
-        .parse::<u64>()
-        .ok()
-        .map(|seconds| seconds.saturating_mul(1_000))
+    retry_after_ms_at(headers, std::time::SystemTime::now())
+}
+
+fn retry_after_ms_at(headers: &HeaderMap, now: std::time::SystemTime) -> Option<u64> {
+    if let Some(value) = headers
+        .get(HeaderName::from_static("retry-after-ms"))
+        .and_then(|value| value.to_str().ok())
+    {
+        if let Ok(milliseconds) = value.trim().parse::<u64>() {
+            return Some(milliseconds);
+        }
+        if let Ok(milliseconds) = value.trim().parse::<f64>()
+            && milliseconds.is_finite()
+            && milliseconds >= 0.0
+        {
+            return Some(milliseconds.ceil().min(u64::MAX as f64) as u64);
+        }
+    }
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(seconds.saturating_mul(1_000));
+    }
+    if let Ok(seconds) = value.parse::<f64>()
+        && seconds.is_finite()
+        && seconds >= 0.0
+    {
+        return Some((seconds * 1_000.0).ceil().min(u64::MAX as f64) as u64);
+    }
+    let date = httpdate::parse_http_date(value).ok()?;
+    let wait = date.duration_since(now).unwrap_or_default();
+    Some(wait.as_millis().try_into().unwrap_or(u64::MAX))
 }
 
 /// Remove the endpoint's credentials and shared credential patterns from text
@@ -700,10 +834,16 @@ fn redact_error(error: Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Err
             status,
             message,
             retry_after_ms,
+            error_type,
+            code,
+            param,
         } => Error::Status {
             status,
             message: clean(&message),
             retry_after_ms,
+            error_type: error_type.map(|text| clean(&text)),
+            code: code.map(|text| clean(&text)),
+            param: param.map(|text| clean(&text)),
         },
         Error::Stream(text) => Error::Stream(clean(&text)),
         Error::Decode(text) => Error::Decode(clean(&text)),
@@ -737,10 +877,7 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         Error::Decode(format!("the reply is not chat_completions json: {error}"))
     })?;
     if let Some(error) = envelope.error {
-        return Err(Error::Decode(format!(
-            "the endpoint reported an error: {}",
-            error.message.as_deref().unwrap_or("no detail")
-        )));
+        return Err(in_band_error(error));
     }
     let Some(choice) = envelope.choices.into_iter().next() else {
         return Err(Error::Decode("the reply carried no choices".to_owned()));
@@ -760,7 +897,7 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     for (index, call) in choice.message.tool_calls.into_iter().enumerate() {
         deltas.push(ModelDelta::ToolCall {
             index: u32::try_from(index).unwrap_or(u32::MAX),
-            id: Some(CallId::new(call.id)),
+            id: call.id.map(CallId::new),
             name: Some(call.function.name),
             arguments: Some(call.function.arguments),
         });
@@ -818,7 +955,8 @@ struct WireMessage {
 
 #[derive(Deserialize)]
 struct WireCall {
-    id: String,
+    #[serde(default)]
+    id: Option<String>,
     function: WireFunction,
 }
 
@@ -912,6 +1050,61 @@ fn carries_call(call: &ChunkFunction) -> bool {
 struct WireError {
     #[serde(default)]
     message: Option<String>,
+    #[serde(default, rename = "type")]
+    error_type: Option<String>,
+    #[serde(default, deserialize_with = "string_or_number")]
+    code: Option<String>,
+    #[serde(default)]
+    param: Option<String>,
+}
+
+fn string_or_number<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        Value::String(text) => Some(text),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }))
+}
+
+/// Give an endpoint's in-band error the same typed status classification as an
+/// HTTP error, retaining its envelope fields for the caller.
+fn in_band_error(error: WireError) -> Error {
+    let code = error.code.as_deref();
+    let status = match (error.error_type.as_deref(), code) {
+        (_, Some("context_length_exceeded")) => 400,
+        (Some("context_length_exceeded"), _) => 400,
+        (_, Some("insufficient_quota" | "rate_limit_exceeded")) => 429,
+        (Some("insufficient_quota" | "rate_limit_error"), _) => 429,
+        (_, Some("server_error")) => 500,
+        (_, Some("overloaded_error")) => 503,
+        (Some("server_error"), _) => 500,
+        (Some("overloaded_error"), _) => 503,
+        (Some("invalid_request_error"), _) => 400,
+        (Some("authentication_error"), _) => 401,
+        (Some("permission_error"), _) => 403,
+        (Some("not_found_error"), _) => 404,
+        _ => {
+            return Error::Decode(format!(
+                "the endpoint reported an error: {}",
+                error.message.as_deref().unwrap_or("no detail")
+            ));
+        }
+    };
+    Error::Status {
+        status,
+        message: format!(
+            "the endpoint reported an error: {}",
+            error.message.as_deref().unwrap_or("no detail")
+        ),
+        retry_after_ms: None,
+        error_type: error.error_type,
+        code: error.code,
+        param: error.param,
+    }
 }
 
 /// The usage object, with the three spellings gateways give a prompt cache.
@@ -1604,13 +1797,23 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(RETRY_AFTER, "2".parse().expect("a header value"));
         assert_eq!(retry_after_ms(&headers), Some(2_000));
+        headers.insert(RETRY_AFTER, "2.5".parse().expect("a header value"));
+        assert_eq!(retry_after_ms(&headers), Some(2_500));
         headers.insert(
             RETRY_AFTER,
             "Wed, 21 Oct 2015 07:28:00 GMT"
                 .parse()
                 .expect("a header value"),
         );
-        assert_eq!(retry_after_ms(&headers), None);
+        let before = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_478);
+        assert_eq!(retry_after_ms_at(&headers, before), Some(2_000));
+        let after = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_500);
+        assert_eq!(retry_after_ms_at(&headers, after), Some(0));
+        headers.insert(
+            HeaderName::from_static("retry-after-ms"),
+            "1250".parse().expect("a header value"),
+        );
+        assert_eq!(retry_after_ms(&headers), Some(1_250));
         assert_eq!(retry_after_ms(&HeaderMap::new()), None);
     }
 
@@ -2161,7 +2364,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_done_without_a_blank_line_after_it_ends_the_reply_once() {
-        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]";
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]";
         let (base_url, _server) = serve_once(format!(
             "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -2178,6 +2381,33 @@ mod tests {
             "{:?}",
             deltas[1]
         );
+    }
+
+    #[tokio::test]
+    async fn a_done_without_a_finish_reason_fails_instead_of_inventing_stop() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]";
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let first = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("a delta")
+            .expect("a delta");
+        assert_eq!(first, ModelDelta::Text { text: "hi".into() });
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the reply never named its ending");
+        assert!(!error.is_retryable(), "{error}");
+        assert!(format!("{error}").contains("completion signal"), "{error}");
     }
 
     #[tokio::test]
@@ -2225,7 +2455,13 @@ mod tests {
             socket.write_all(body.as_bytes()).await.expect("writes");
             socket.flush().await.expect("flushes");
         });
-        let provider = served(&format!("http://{address}"));
+        let mut provider = served(&format!("http://{address}"));
+        provider.timeouts = Timeouts {
+            request: Duration::from_millis(30),
+            connect: Duration::from_secs(1),
+            first_byte: Duration::from_secs(1),
+            stream_idle: Duration::from_millis(200),
+        };
         let wire = provider.encode(&request()).expect("encodes");
         let deltas = collect(provider, wire).await;
         assert_eq!(
@@ -2670,6 +2906,251 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_quota_status_error_keeps_the_envelope_and_is_permanent() {
+        let (base_url, server) = serve_once(post(
+            r#"{"error":{"type":"insufficient_quota","code":"insufficient_quota","message":"quota spent","param":"model"}}"#,
+        ))
+        .await;
+        let provider = served(&base_url);
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let wire = provider.encode(&request).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        assert!(
+            matches!(error, Error::Status { status: 429, .. }),
+            "{error:?}"
+        );
+        assert_eq!(error.error_type(), Some("insufficient_quota"));
+        assert_eq!(error.code(), Some("insufficient_quota"));
+        assert_eq!(error.param(), Some("model"));
+        assert!(!error.is_retryable());
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_context_length_error_is_typed_and_carries_its_code() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too many tokens","param":"messages"}}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the endpoint reported context overflow");
+        assert!(
+            matches!(error, Error::Status { status: 400, .. }),
+            "{error:?}"
+        );
+        assert!(error.is_context_length_exceeded());
+        assert_eq!(error.code(), Some("context_length_exceeded"));
+        assert_eq!(error.param(), Some("messages"));
+        assert!(!error.is_retryable());
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_server_error_chunk_is_a_typed_retryable_status() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"error":{"type":"server_error","code":500,"message":"upstream failed"}}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the endpoint reported an error");
+        assert!(
+            matches!(error, Error::Status { status: 500, .. }),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), Some("500"));
+        assert!(error.is_retryable());
+        server.await.expect("the server finishes");
+    }
+
+    #[test]
+    fn a_whole_reply_call_id_is_optional() {
+        let deltas = decode_body(
+            br#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"bash","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+        )
+        .expect("decodes");
+        assert!(matches!(
+            &deltas[0],
+            ModelDelta::ToolCall { id: None, name: Some(name), .. } if name == "bash"
+        ));
+    }
+
+    fn short_timeouts() -> Timeouts {
+        Timeouts {
+            request: Duration::from_millis(120),
+            connect: Duration::from_secs(1),
+            first_byte: Duration::from_millis(80),
+            stream_idle: Duration::from_millis(80),
+        }
+    }
+
+    async fn hanging_response(
+        response_head: String,
+        first_chunk: Option<Vec<u8>>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address = listener.local_addr().expect("has an address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4_096];
+            loop {
+                let read = socket.read(&mut chunk).await.expect("reads");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+                if String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            socket
+                .write_all(response_head.as_bytes())
+                .await
+                .expect("writes headers");
+            if let Some(chunk) = first_chunk {
+                socket.write_all(&chunk).await.expect("writes chunk");
+                socket.flush().await.expect("flushes");
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            drop(socket);
+        });
+        (format!("http://{address}"), server)
+    }
+
+    #[tokio::test]
+    async fn a_silent_endpoint_times_out_waiting_for_headers() {
+        let (base_url, server) = hanging_response(String::new(), None).await;
+        let mut provider = served(&base_url);
+        provider.timeouts = short_timeouts();
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        assert!(matches!(error, Error::Timeout(_)), "{error:?}");
+        assert!(error.is_retryable());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_goes_idle_between_chunks_times_out_retryably() {
+        let head =
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        let event = b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n".to_vec();
+        let (base_url, server) = hanging_response(head.to_owned(), Some(event)).await;
+        let mut provider = served(&base_url);
+        provider.timeouts = short_timeouts();
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        assert_eq!(
+            futures::StreamExt::next(&mut stream)
+                .await
+                .expect("a delta")
+                .expect("a delta"),
+            ModelDelta::Text { text: "hi".into() }
+        );
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the stream went idle");
+        assert!(matches!(error, Error::Other(_)), "{error:?}");
+        assert!(!error.is_retryable());
+        assert!(format!("{error}").contains("idle for 80ms"), "{error}");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_goes_idle_before_its_first_delta_times_out_retryably() {
+        let head =
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        let (base_url, server) = hanging_response(head.to_owned(), None).await;
+        let mut provider = served(&base_url);
+        provider.timeouts = short_timeouts();
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the stream went idle");
+        assert!(matches!(error, Error::Timeout(_)), "{error:?}");
+        assert!(error.is_retryable());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_whole_reply_times_out_after_headers_with_no_body() {
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 10\r\nconnection: close\r\n\r\n";
+        let (base_url, server) = hanging_response(head.to_owned(), None).await;
+        let mut provider = served(&base_url);
+        provider.timeouts = short_timeouts();
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let wire = provider.encode(&request).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        assert!(matches!(error, Error::Timeout(_)), "{error:?}");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_keeps_sending_chunks_is_not_cut_by_a_total_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address = listener.local_addr().expect("has an address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4_096];
+            while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.expect("reads");
+                if read == 0 {
+                    return;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await.expect("headers");
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                socket
+                    .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n")
+                    .await
+                    .expect("chunk");
+                socket.flush().await.expect("flush");
+            }
+            socket
+                .write_all(b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+                .await
+                .expect("finish");
+            socket.flush().await.expect("flush");
+            drop(socket);
+        });
+        let provider = served(&format!("http://{address}"));
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas.len(), 11, "{deltas:?}");
+        assert!(matches!(&deltas[10], ModelDelta::Finish { .. }));
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
     async fn an_unreachable_endpoint_is_a_connect_error() {
         // Bind and drop, so the port is a real one that nothing answers.
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
@@ -2730,7 +3211,7 @@ mod tests {
     fn the_encoder_version_is_pinned() {
         // Changing this without changing the bytes, or the other way round, makes
         // stored `body_sha256` values uninterpretable.
-        assert_eq!(subject(Map::new()).encoder_version(), 4);
+        assert_eq!(subject(Map::new()).encoder_version(), 5);
         assert_eq!(subject(Map::new()).id(), "chat_completions");
     }
 

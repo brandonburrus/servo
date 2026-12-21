@@ -1182,10 +1182,16 @@ impl RedactionBoundary {
                 status,
                 message,
                 retry_after_ms,
+                error_type,
+                code,
+                param,
             } => Error::Status {
                 status,
                 message: redact(message),
                 retry_after_ms,
+                error_type: error_type.map(redact),
+                code: code.map(redact),
+                param: param.map(redact),
             },
             Error::Stream(message) => Error::Stream(redact(message)),
             Error::Decode(message) => Error::Decode(redact(message)),
@@ -3137,13 +3143,22 @@ mod tests {
             status: 429,
             message: "rate limited with pattern-secret".to_owned(),
             retry_after_ms: Some(1500),
+            error_type: Some("rate_limit_error".to_owned()),
+            code: None,
+            param: None,
         });
         match error {
             Error::Status {
                 status,
                 message,
                 retry_after_ms,
+                error_type,
+                code,
+                param,
             } => {
+                assert_eq!(error_type.as_deref(), Some("rate_limit_error"));
+                assert_eq!(code, None);
+                assert_eq!(param, None);
                 assert_eq!(status, 429);
                 assert_eq!(retry_after_ms, Some(1500));
                 assert!(!message.contains("pattern-secret"), "{message}");

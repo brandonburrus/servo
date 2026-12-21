@@ -2376,7 +2376,8 @@ impl Session {
             // makes it the turn's last: from the moment the inbox is shut an input
             // queues instead, and until then one already accepted is read before
             // the turn may end. A reply with calls is never the last.
-            let last = reply.calls().is_empty() && self.steering.close_if_empty();
+            let unenumerated = finish.is_unenumerated();
+            let last = (reply.calls().is_empty() || unenumerated) && self.steering.close_if_empty();
             let calls = self.record_response(reply, false, &turn_id, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
@@ -2388,6 +2389,22 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
+                    stopped_by: None,
+                });
+            }
+
+            if unenumerated {
+                self.emitter.commit(EventPayload::Warning {
+                    code: "finish_reason".to_owned(),
+                    message: format!(
+                        "the reply ended with an unenumerated finish_reason `{}`; the turn ends here",
+                        finish.as_str()
+                    ),
+                });
+                self.answer_unrun_calls(&calls, false);
+                self.turn_finished(&turn_id, TurnReason::Completed, None);
+                return Ok(Turn {
+                    reason: TurnReason::Completed,
                     stopped_by: None,
                 });
             }
@@ -8433,6 +8450,87 @@ mod tests {
         assert!(message.contains("output token limit"), "{message}");
     }
 
+    /// An endpoint can end a reply with a reason servo does not continue, such as
+    /// a content filter: the turn ends there and says why, rather than reading as
+    /// an empty stop.
+    #[tokio::test]
+    async fn an_unenumerated_finish_reason_ends_the_turn_with_a_named_warning() {
+        for reason in ["content_filter", "future_reason"] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([saying("a stopped thought", reason)]);
+            let mut session = session_with(&cwd, &keeps, provider.clone());
+            let turn = session
+                .send("say something", &CancellationToken::new())
+                .await
+                .expect("an unenumerated ending is not a model error");
+
+            assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+            assert_eq!(provider.asked().len(), 1, "the turn is not continued");
+            let warnings = committed_of(&keeps, on_warning);
+            let [servo_agent_sdk::EventPayload::Warning { code, message }] = &warnings[..] else {
+                panic!("one warning for {reason}: {warnings:?}");
+            };
+            assert_eq!(code, "finish_reason");
+            assert!(message.contains(reason), "{message}");
+        }
+    }
+
+    /// Calls announced by a filtered reply never run: each gets a result so the
+    /// transcript stays valid, and the warning ends the turn without a tool start.
+    #[tokio::test]
+    async fn calls_on_a_filtered_reply_get_interrupted_results_without_running() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::from("call_1")),
+                name: Some("bash".to_owned()),
+                arguments: Some(
+                    serde_json::json!({
+                        "command": "printf ran",
+                        "description": "a command that must not run",
+                    })
+                    .to_string(),
+                ),
+            }),
+            finishing("content_filter"),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let turn = session
+            .send("run a command", &CancellationToken::new())
+            .await
+            .expect("a filtered reply is not a model error");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let warnings = committed_of(&keeps, on_warning);
+        assert!(matches!(
+            &warnings[..],
+            [servo_agent_sdk::EventPayload::Warning { code, message }]
+                if code == "finish_reason" && message.contains("content_filter")
+        ));
+        let results = committed_of(&keeps, on_result);
+        let [
+            servo_agent_sdk::EventPayload::ToolFinished {
+                call_id,
+                interrupted,
+                output_inline,
+                ..
+            },
+        ] = &results[..]
+        else {
+            panic!("one synthesized result: {results:?}");
+        };
+        assert_eq!(call_id.as_str(), "call_1");
+        assert!(*interrupted);
+        assert!(output_inline.is_empty(), "{output_inline}");
+        let starts = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ToolStarted { .. })
+        });
+        assert!(starts.is_empty(), "the call never ran: {starts:?}");
+    }
+
     /// A stream that breaks off is retried, and a reply that never says why it
     /// stopped is a broken stream: after the attempts are spent the turn fails and
     /// what did arrive is still recorded.
@@ -8578,6 +8676,9 @@ mod tests {
                 status: 503,
                 message: "the endpoint is busy".to_owned(),
                 retry_after_ms: None,
+                error_type: None,
+                code: None,
+                param: None,
             })],
             saying("done", FinishReason::STOP),
         ]);
@@ -10103,6 +10204,9 @@ mod tests {
             status: 400,
             message: "rejected session-secret".to_owned(),
             retry_after_ms: Some(250),
+            error_type: None,
+            code: None,
+            param: None,
         })]]);
         let mut session = session_with(&cwd, &keeps, provider);
         session.set_redaction(test_redaction());
@@ -10116,6 +10220,9 @@ mod tests {
                 status,
                 message,
                 retry_after_ms,
+                error_type: None,
+                code: None,
+                param: None,
             } => {
                 assert_eq!(*status, 400);
                 assert_eq!(*retry_after_ms, Some(250));
@@ -10725,6 +10832,9 @@ mod tests {
             status: 400,
             message: "image input is not supported".to_owned(),
             retry_after_ms: None,
+            error_type: None,
+            code: None,
+            param: None,
         })]]);
         let mut session = attaching(&cwd, &keeps, &captures, provider, None);
 
@@ -10755,6 +10865,9 @@ mod tests {
                 status: 400,
                 message: "bad request".to_owned(),
                 retry_after_ms: None,
+                error_type: None,
+                code: None,
+                param: None,
             })]])
         };
 
@@ -10794,6 +10907,9 @@ mod tests {
             status: 401,
             message: "bad key".to_owned(),
             retry_after_ms: None,
+            error_type: None,
+            code: None,
+            param: None,
         })]]);
         let mut session = attaching(&cwd, &keeps, &captures, provider, None);
         session

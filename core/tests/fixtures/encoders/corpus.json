@@ -46,6 +46,9 @@
         },
         "4": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },
@@ -136,6 +139,9 @@
         },
         "4": {
           "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         }
       }
     },
@@ -191,6 +197,9 @@
         },
         "4": {
           "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },
@@ -226,6 +235,9 @@
           "error": "Invalid: image/png image input is not supported by this encoder yet"
         },
         "4": {
+          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
+        },
+        "5": {
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
         }
       }
@@ -268,6 +280,47 @@
         },
         "4": {
           "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        },
+        "5": {
+          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        }
+      }
+    },
+    {
+      "name": "n above one is refused by the current encoder",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {
+          "n": 2
+        }
+      },
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":false}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "error": "Invalid: this encoder returns only one choice; `n` above 1 is refused"
         }
       }
     }

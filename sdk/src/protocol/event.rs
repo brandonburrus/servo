@@ -165,6 +165,10 @@ impl ErrorKind {
     pub const CONNECT: &'static str = "connect";
     pub const TIMEOUT: &'static str = "timeout";
     pub const HTTP_STATUS: &'static str = "http_status";
+    /// A status the endpoint returned that trying again cannot change.
+    pub const HTTP_PERMANENT: &'static str = "http_permanent";
+    /// The endpoint refused the prompt for exceeding the context window.
+    pub const CONTEXT_LENGTH: &'static str = "context_length";
     pub const STREAM: &'static str = "stream";
     pub const DECODE: &'static str = "decode";
     /// A failure the provider could not classify. Never retried.

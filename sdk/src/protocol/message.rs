@@ -174,6 +174,17 @@ impl FinishReason {
     pub fn is_length(&self) -> bool {
         self.0 == Self::LENGTH
     }
+
+    /// Whether servo enumerates this ending and knows how to continue it. An
+    /// endpoint's `content_filter` and any reason servo does not know end the turn
+    /// with a warning rather than reading as an empty stop.
+    #[must_use]
+    pub fn is_unenumerated(&self) -> bool {
+        !matches!(
+            self.0.as_str(),
+            Self::STOP | Self::LENGTH | Self::TOOL_CALLS | Self::ERROR
+        )
+    }
 }
 
 /// How hard a model should think before answering, when its endpoint offers a
@@ -444,6 +455,12 @@ mod tests {
     fn finish_reason_is_an_open_string() {
         assert!(FinishReason::new(FinishReason::LENGTH).is_length());
         assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_length());
+        assert!(!FinishReason::new(FinishReason::STOP).is_unenumerated());
+        assert!(!FinishReason::new(FinishReason::LENGTH).is_unenumerated());
+        assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_unenumerated());
+        assert!(!FinishReason::new(FinishReason::ERROR).is_unenumerated());
+        assert!(FinishReason::new("content_filter").is_unenumerated());
+        assert!(FinishReason::new("something_new").is_unenumerated());
         assert_eq!(
             serde_json::to_value(FinishReason::new("content_filter")).unwrap(),
             serde_json::json!("content_filter")

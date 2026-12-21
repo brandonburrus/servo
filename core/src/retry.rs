@@ -57,8 +57,9 @@ impl RetryPolicy {
     /// The wait after attempt number `attempt` (1-based) failed.
     ///
     /// Full jitter, so concurrent sessions do not retry in lockstep. An endpoint
-    /// that names a `Retry-After` waits at least that long, unless that exceeds
-    /// the ceiling — waiting ten minutes is worse than failing the turn.
+    /// that names a `Retry-After` is a floor, clamped here to `max_wait`;
+    /// `attempt_with_retry` refuses a hint over `max_wait` before calling this,
+    /// so an outage the endpoint already says is long is not retried.
     #[must_use]
     pub fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         self.delay_with(attempt, retry_after, random_below)
@@ -101,7 +102,9 @@ pub fn error_kind(error: &Error) -> ErrorKind {
     ErrorKind::new(match error {
         Error::Connect(_) => ErrorKind::CONNECT,
         Error::Timeout(_) => ErrorKind::TIMEOUT,
-        Error::Status { .. } => ErrorKind::HTTP_STATUS,
+        Error::Status { .. } if error.is_context_length_exceeded() => ErrorKind::CONTEXT_LENGTH,
+        Error::Status { .. } if error.is_retryable() => ErrorKind::HTTP_STATUS,
+        Error::Status { .. } => ErrorKind::HTTP_PERMANENT,
         Error::Stream(_) => ErrorKind::STREAM,
         Error::Decode(_) => ErrorKind::DECODE,
         _ => ErrorKind::OTHER,
@@ -157,6 +160,14 @@ where
             Err(error) => error,
         };
         if !error.is_retryable() || tried >= policy.max_attempts.max(1) {
+            return Err(error);
+        }
+        // Waiting longer than the policy allows would hide a long outage behind
+        // one clamped attempt; the turn fails now instead.
+        if error
+            .retry_after()
+            .is_some_and(|wait| wait > policy.max_wait)
+        {
             return Err(error);
         }
         let notice = RetryNotice {
@@ -311,6 +322,9 @@ mod tests {
             status,
             message: "no".to_owned(),
             retry_after_ms: None,
+            error_type: None,
+            code: None,
+            param: None,
         }
     }
 
@@ -370,6 +384,112 @@ mod tests {
         assert!(matches!(outcome, Err(Error::Status { status: 503, .. })));
         assert_eq!(trip.attempts.get(), 3);
         assert_eq!(trip.notices().len(), 2, "no wait before the last try");
+    }
+
+    #[tokio::test]
+    async fn a_quota_status_is_permanent_and_not_retried() {
+        let trip = Trip::new(vec![Error::Status {
+            status: 429,
+            message: "quota spent".into(),
+            retry_after_ms: Some(0),
+            error_type: Some("insufficient_quota".into()),
+            code: Some("insufficient_quota".into()),
+            param: None,
+        }]);
+        let outcome = attempt_with_retry(
+            &RetryPolicy::immediate(),
+            &CancellationToken::new(),
+            || trip.attempt(),
+            |notice| trip.notice(notice),
+        )
+        .await;
+        assert!(matches!(outcome, Err(Error::Status { status: 429, .. })));
+        assert_eq!(trip.attempts.get(), 1);
+        assert!(trip.notices().is_empty());
+        assert_eq!(error_kind(&status(400)).as_str(), ErrorKind::HTTP_PERMANENT);
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_over_the_policy_ceiling_fails_without_retrying() {
+        let trip = Trip::new(vec![
+            Error::Status {
+                status: 429,
+                message: "later".into(),
+                retry_after_ms: Some(120_000),
+                error_type: None,
+                code: None,
+                param: None,
+            },
+            status(429),
+        ]);
+        let outcome = attempt_with_retry(
+            &RetryPolicy::immediate(),
+            &CancellationToken::new(),
+            || trip.attempt(),
+            |notice| trip.notice(notice),
+        )
+        .await;
+        assert!(matches!(outcome, Err(Error::Status { status: 429, .. })));
+        assert_eq!(trip.attempts.get(), 1, "waiting two minutes is not clamped");
+        assert!(trip.notices().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_after_inside_the_ceiling_is_honored() {
+        let trip = Trip::new(vec![Error::Status {
+            status: 429,
+            message: "later".into(),
+            retry_after_ms: Some(5_000),
+            error_type: None,
+            code: None,
+            param: None,
+        }]);
+        let policy = RetryPolicy {
+            base: Duration::from_millis(1),
+            max_wait: Duration::from_secs(60),
+            ..RetryPolicy::default()
+        };
+        let started = tokio::time::Instant::now();
+        let outcome = attempt_with_retry(
+            &policy,
+            &CancellationToken::new(),
+            || trip.attempt(),
+            |notice| trip.notice(notice),
+        )
+        .await
+        .expect("the second attempt succeeds");
+        assert!(outcome.is_some());
+        assert_eq!(trip.notices()[0].retry_in, Duration::from_secs(5));
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        assert_eq!(trip.notices()[0].kind().as_str(), ErrorKind::HTTP_STATUS);
+    }
+
+    #[tokio::test]
+    async fn permanent_quota_and_context_length_have_distinct_log_kinds() {
+        let quota = Error::Status {
+            status: 429,
+            message: "quota".into(),
+            retry_after_ms: None,
+            error_type: Some("insufficient_quota".into()),
+            code: None,
+            param: None,
+        };
+        assert!(!quota.is_retryable());
+        assert_eq!(error_kind(&quota).as_str(), ErrorKind::HTTP_PERMANENT);
+        let context = Error::Status {
+            status: 400,
+            message: "too long".into(),
+            retry_after_ms: None,
+            error_type: Some("invalid_request_error".into()),
+            code: Some("context_length_exceeded".into()),
+            param: Some("messages".into()),
+        };
+        assert!(context.is_context_length_exceeded());
+        assert_eq!(error_kind(&context).as_str(), ErrorKind::CONTEXT_LENGTH);
+        assert_eq!(
+            error_kind(&Error::Timeout("slow".into())).as_str(),
+            ErrorKind::TIMEOUT
+        );
     }
 
     #[tokio::test]

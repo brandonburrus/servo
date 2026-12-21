@@ -194,9 +194,12 @@ body, unless the only extra field was `reasoning_effort`: that key is stripped
 when no canonical effort is set and replaced by the canonical effort when one
 is, so replay reproduces the body exactly. For the same key, request params
 override `extra_body`, so a request that set that key in params replays exactly.
-Encoder version 4 added the canonical `reasoning_effort` behavior. Replay keeps
-frozen encoders for versions 1 through 4, so logs written by older versions of
-the same API still verify; an unsupported version is refused.
+Encoder version 4 added the canonical `reasoning_effort` behavior, and version
+5 refuses a request that asks for more than one choice (`n` above 1). Replay
+keeps frozen encoders for versions 1 through 5, so logs written by older versions
+of the same API still verify; an unsupported version is refused. A request `n`
+above 1 is refused from version 5; earlier versions encoded it while decoding
+only the first choice.
 
 ## Recovery closes an open turn
 

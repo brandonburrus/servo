@@ -962,7 +962,7 @@ mod tests {
 
         let replayed = seeded.replay(seq).expect("the record replays");
         assert!(replayed.verified());
-        assert_eq!(replayed.encoder_version, 4);
+        assert_eq!(replayed.encoder_version, 5);
         let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
         assert_eq!(body["reasoning_effort"], "high");
     }
