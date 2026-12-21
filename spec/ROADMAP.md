@@ -754,7 +754,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F121 — Code review remediation** (P1) ([review](CODE_REVIEW.md))
     - [ ] **S477** — Re-verify every finding at current HEAD, close fixed findings with evidence, and record the BLD-1 owner decision that `Dependency audit`, `macOS`, and `Docs` stay advisory.
     - [ ] **S478** — Add nextest containment, invariant checks in blocking CI and an `Invariants` job, supply-chain hardening, resolved-edge plugin dependency checks, an `otlp` feature, an e2e library harness without the unused testkit dependency, and CI job-duration review.
-    - [ ] **S479** — Make the manifests define the published set, derive and pre-flight publishing, add the `dist` profile, mark shipped ADRs Accepted, scope the Docs archive rebuild, and pin tool versions and deny targets.
+    - [x] **S479** — Make the manifests define the published set, derive and pre-flight publishing, add the `dist` profile, mark shipped ADRs Accepted, scope the Docs archive rebuild, and pin tool versions and deny targets.
     - [ ] **S480** — Triage every unverified lead in §12 with a reproducing test or an ADR-recorded residual risk.
     - [ ] **S481** — Make the immediate independent fixes: `extra_body` project trust, broker refusal before DNS, `/dev/tty` write denial, git option injection and timeout, MCP plain-HTTP opt-in, the `bash` tool-name check, the `session` config arm, broken-pipe-safe CLI output, and complete context-file tag matching.
     - [ ] **S482** — Bind trust to content hashes, narrow plugin-declared config keys and comparators, and stop projects raising command limits or unpriced cost caps.
