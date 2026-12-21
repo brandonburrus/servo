@@ -296,6 +296,7 @@ impl Surface {
     /// The approval box ignores `Enter` until it has been open for a moment, so
     /// a test that pressed it once had to sleep first. Repeating it while the box
     /// stays up waits for the same state without betting on a fixed delay.
+    #[cfg(target_os = "macos")]
     fn press_until_gone(&mut self, key: &str, unwanted: &str) {
         let deadline = Instant::now() + PATIENCE;
         while self.screen.text().contains(unwanted) {
