@@ -26,7 +26,6 @@
   --surface-strong: #f3f6fa;
   --band: #e5e9f0;
   --selected: #dce8e7;
-  --hover-bg: color-mix(in srgb, var(--surface) 93%, #000);
 
   --prose: #1c2430;
   --dim: #566173;
@@ -34,6 +33,8 @@
 
   --accent: #0e746b;
   --accent-soft: #cfe6e2;
+  --hover-bg: color-mix(in srgb, var(--accent-soft) 62%, transparent);
+  --hover-border: color-mix(in srgb, var(--accent) 46%, var(--rule));
   --on-accent: #f3fbf9;
 
   --rule: #d3dae4;
@@ -94,7 +95,6 @@
   --surface-strong: #1e2530;
   --band: #1c222c;
   --selected: #1f3436;
-  --hover-bg: color-mix(in srgb, var(--surface) 88%, #000);
 
   --prose: #e7ecf3;
   --dim: #a3adbc;
@@ -102,6 +102,8 @@
 
   --accent: #31b6a7;
   --accent-soft: #1e3d3d;
+  --hover-bg: color-mix(in srgb, var(--accent-soft) 62%, transparent);
+  --hover-border: color-mix(in srgb, var(--accent) 46%, var(--rule));
   --on-accent: #0c1a1a;
 
   --rule: #2a333f;
@@ -560,6 +562,9 @@ html[data-theme='dark']:has(.docs-shell, .standalone, .not-found-page) {
   display: inline-flex;
   align-items: center;
   gap: 9px;
+  padding: 4px 8px 4px 10px;
+  margin: -4px -8px -4px -10px;
+  border-radius: 10px;
   color: var(--prose);
   font-weight: 650;
   font-size: 1rem;
@@ -753,6 +758,10 @@ html.menu-open body {
   background: color-mix(in srgb, var(--surface) 62%, transparent);
 }
 
+.mobile-nav-controls .theme-toggle:hover {
+  border-color: var(--hover-border);
+}
+
 .mobile-nav-controls .theme-label {
   display: inline;
   font-size: 0.8rem;
@@ -803,8 +812,12 @@ html.menu-open body {
 }
 
 .search-trigger:hover {
-  border-color: var(--rule-strong);
-  background: var(--hover-bg);
+  border-color: var(--hover-border);
+  background: color-mix(in srgb, var(--surface) 93%, #000);
+}
+
+[data-theme='dark'] .search-trigger:hover {
+  background: color-mix(in srgb, var(--surface) 88%, #000);
 }
 
 .search-trigger:hover svg {
@@ -1013,8 +1026,8 @@ html.menu-open body {
 
 .button:hover {
   color: var(--prose);
-  background: color-mix(in srgb, var(--surface-strong) 86%, transparent);
-  border-color: var(--rule-strong);
+  background: var(--hover-bg);
+  border-color: var(--hover-border);
 }
 
 .button-cog {
@@ -1091,7 +1104,8 @@ html.menu-open body {
 
 .copy-button:hover {
   color: var(--prose);
-  border-color: var(--rule-strong);
+  background: var(--hover-bg);
+  border-color: var(--hover-border);
 }
 
 .copy-button .check-icon {
@@ -1306,8 +1320,8 @@ body.has-no-chrome {
 
 .area-card:hover {
   color: var(--prose);
-  background: color-mix(in srgb, var(--surface-strong) 86%, transparent);
-  border-color: var(--rule-strong);
+  background: color-mix(in srgb, var(--accent-soft) 34%, color-mix(in srgb, var(--surface-strong) 86%, transparent));
+  border-color: var(--hover-border);
   -webkit-backdrop-filter: blur(18px) saturate(1.3);
   backdrop-filter: blur(18px) saturate(1.3);
 }
@@ -1618,10 +1632,7 @@ body.has-no-chrome {
 
 .docs-toc li a:hover {
   color: var(--prose);
-}
-
-[data-theme='light'] .docs-toc li a:hover {
-  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  background: var(--hover-bg);
 }
 
 .docs-toc li a[data-active='true'] {
@@ -3207,7 +3218,7 @@ details[open] > summary .ft-icon--open {
 .pager-link:hover {
   color: var(--prose);
   background: var(--hover-bg);
-  border-color: var(--rule-strong);
+  border-color: var(--hover-border);
 }
 
 .pager-link--next {
@@ -3291,7 +3302,8 @@ details[open] > summary .ft-icon--open {
 }
 
 .footer-theme-toggle:hover {
-  border-color: var(--rule-strong);
+  background: var(--hover-bg);
+  border-color: var(--hover-border);
 }
 
 .version-switcher {
@@ -3313,6 +3325,10 @@ details[open] > summary .ft-icon--open {
   list-style: none;
   user-select: none;
   white-space: nowrap;
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
 }
 
 .version-switcher summary::-webkit-details-marker {
@@ -3328,14 +3344,16 @@ details[open] > summary .ft-icon--open {
   transform: rotate(180deg);
 }
 
-.version-switcher[open] summary {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--rule));
+.version-switcher[open] summary,
+.version-switcher[open] summary:hover {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--rule));
   background: color-mix(in srgb, var(--surface-strong) 74%, transparent);
 }
 
 .version-switcher summary:hover {
   color: var(--prose);
-  border-color: var(--rule-strong);
+  border-color: var(--hover-border);
+  background: var(--hover-bg);
 }
 
 .version-switcher--header .version-menu {
@@ -3769,7 +3787,7 @@ html.has-liquid-glass .install-bar {
 .search-close:hover {
   color: var(--prose);
   background: var(--hover-bg);
-  border-color: var(--rule-strong);
+  border-color: var(--hover-border);
 }
 
 .search-filters {
@@ -3810,8 +3828,8 @@ html.has-liquid-glass .install-bar {
 }
 
 .search-filters select:hover {
-  border-color: var(--rule-strong);
-  background: color-mix(in srgb, var(--surface-strong) 96%, transparent);
+  border-color: var(--hover-border);
+  background: var(--hover-bg);
 }
 
 #search-count {
@@ -3866,7 +3884,7 @@ html.has-liquid-glass .install-bar {
 
 .search-result:hover {
   background: var(--hover-bg);
-  border-color: color-mix(in srgb, var(--rule) 72%, transparent);
+  border-color: var(--hover-border);
 }
 
 .search-result[data-selected='true'] {
@@ -3945,7 +3963,7 @@ html.has-liquid-glass .install-bar {
 
 .search-more:hover {
   background: var(--hover-bg);
-  border-color: var(--rule-strong);
+  border-color: var(--hover-border);
 }
 
 .search-more:focus-visible {
@@ -4127,14 +4145,15 @@ html.has-liquid-glass .install-bar {
   transform: rotate(180deg);
 }
 
-.changelog-picker summary:hover,
-.changelog-picker[open] summary {
-  border-color: var(--rule-strong);
-  background: color-mix(in srgb, var(--surface-strong) 84%, transparent);
+.changelog-picker summary:hover {
+  border-color: var(--hover-border);
+  background: var(--hover-bg);
 }
 
-.changelog-picker[open] summary {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--rule));
+.changelog-picker[open] summary,
+.changelog-picker[open] summary:hover {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--rule));
+  background: color-mix(in srgb, var(--surface-strong) 84%, transparent);
 }
 
 .changelog-picker-menu {
@@ -4258,7 +4277,7 @@ html.has-liquid-glass .install-bar {
 .changelog-docs-link:hover {
   color: var(--prose);
   background: var(--hover-bg);
-  border-color: var(--rule-strong);
+  border-color: var(--hover-border);
 }
 
 .changelog-docs-link svg {
