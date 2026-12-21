@@ -23,6 +23,14 @@ actions:
     env: { SERVO_BASH: "1" }
   - run: ["config", "list"]
     env: { SERVO_BASH: "1" }
+  - run: ["session", "resume", "--help"]
+    env: { SERVO_BASH: "1" }
+  - run: ["help", "session", "resume"]
+    env: { SERVO_BASH: "1" }
+  - run: ["secret", "bogus"]
+    env: { SERVO_BASH: "1" }
+  - run: ["--", "secret", "bogus"]
+    env: { SERVO_BASH: "1" }
   - run: ["session", "lst"]
 expect:
   requests: 1
@@ -55,6 +63,30 @@ expect:
     - exit: 2
       stderr_contains:
         - "Error: servo config is not available from a bash tool call"
+    - exit: 2
+      stderr_contains:
+        - "Error: servo session resume opens the terminal frontend, which is not available from a bash tool call"
+      stderr_absent:
+        - "Usage: servo session resume"
+        - "Resume a session in the terminal"
+    - exit: 2
+      stderr_contains:
+        - "Error: servo session resume opens the terminal frontend, which is not available from a bash tool call"
+      stderr_absent:
+        - "Usage: servo session resume"
+        - "Resume a session in the terminal"
+    - exit: 2
+      stderr_contains:
+        - "Error: servo secret is not available from a bash tool call"
+      stderr_absent:
+        - "sub-commands are"
+        - "ls, set, get, and rm"
+    - exit: 2
+      stderr_contains:
+        - "Error: servo secret is not available from a bash tool call"
+      stderr_absent:
+        - "sub-commands are"
+        - "ls, set, get, and rm"
     - exit: 2
       stderr_contains:
         - "Error: session lst is not a sub-command"

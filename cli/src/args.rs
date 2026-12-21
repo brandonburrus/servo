@@ -89,62 +89,59 @@ impl Access {
             return None;
         }
         match command {
-            Command::Tui => Some(Fail::new(
-                "`servo` opens an interactive session, which is not available from a bash tool call",
-                "use `servo run <task>` for a headless task",
-            )),
-            Command::Session(SessionArgs::Resume { .. }) => Some(Fail::new(
-                "`servo session resume` opens the terminal frontend, which is not available from a \
-                 bash tool call",
-                "use `servo run --resume` to continue a session headlessly",
-            )),
-            Command::Secret(_) => Some(Fail::new(
-                "`servo secret` is not available from a bash tool call",
-                "ask a person to manage secrets, or use `servo run <task>`",
-            )),
-            Command::Help(topic) if topic.is_secret() => Some(Fail::new(
-                "`servo secret` is not available from a bash tool call",
-                "ask a person to manage secrets, or use `servo run <task>`",
-            )),
-            // A command must not be able to widen its own session's sandbox.
-            Command::Run(RunArgs {
-                approve: Some(ApprovalPolicy::Always),
-                ..
-            }) => Some(Fail::new(
-                "`--approve always` is not available from a bash tool call",
-                "drop the flag; refused commands are not rerun",
-            )),
-            // A checkout outside the workspace is host-side work the sandbox
-            // refuses, and the flag is how a command would reach around it.
-            Command::Run(RunArgs {
-                worktree: WorktreeChoice::New(_),
-                ..
-            }) => Some(Fail::new(
-                "`--worktree` is not available from a bash tool call",
-                "drop the flag; the run works in this directory",
-            )),
-            Command::Trust(_) => Some(Fail::new(
-                "`servo trust` is not available from a bash tool call",
-                "ask a person to trust or revoke a project",
-            )),
-            Command::Help(topic) if topic.is_trust() => Some(Fail::new(
-                "`servo trust` is not available from a bash tool call",
-                "ask a person to trust or revoke a project",
-            )),
-            Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. }) => {
-                Some(plugin_toggle_denied())
-            }
-            Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
-            Command::Mcp(
+            Command::Tui => Some(verbs::Denial::Interactive.fail()),
+            Command::Run(args) => match args {
+                // A command must not be able to widen its own session's sandbox.
+                RunArgs {
+                    approve: Some(ApprovalPolicy::Always),
+                    ..
+                } => Some(Fail::new(
+                    "`--approve always` is not available from a bash tool call",
+                    "drop the flag; refused commands are not rerun",
+                )),
+                // A checkout outside the workspace is host-side work the sandbox
+                // refuses, and the flag is how a command would reach around it.
+                RunArgs {
+                    worktree: WorktreeChoice::New(_),
+                    ..
+                } => Some(Fail::new(
+                    "`--worktree` is not available from a bash tool call",
+                    "drop the flag; the run works in this directory",
+                )),
+                _ => None,
+            },
+            Command::Session(session) => match session {
+                SessionArgs::Resume { .. } => Some(verbs::Denial::SessionResume.fail()),
+                SessionArgs::Ls { .. }
+                | SessionArgs::Fork { .. }
+                | SessionArgs::Rename { .. }
+                | SessionArgs::Inspect(_) => None,
+            },
+            Command::Secret(_) => Some(verbs::Denial::Secret.fail()),
+            Command::Trust(_) => Some(verbs::Denial::Trust.fail()),
+            Command::Plugin(plugin) => match plugin {
+                PluginArgs::Ls { .. } => None,
+                PluginArgs::Enable { .. } | PluginArgs::Disable { .. } => {
+                    Some(verbs::Denial::PluginToggle.fail())
+                }
+            },
+            Command::Sandbox(SandboxArgs::Status { .. }) => None,
+            Command::Mcp(mcp) => match mcp {
+                McpArgs::Ls { .. } | McpArgs::Tools { .. } => None,
                 McpArgs::Add(_)
                 | McpArgs::Rm { .. }
                 | McpArgs::Login { .. }
-                | McpArgs::Approve { .. },
-            ) => Some(mcp_admin_denied()),
-            Command::Help(topic) if topic.is_mcp_admin() => Some(mcp_admin_denied()),
-            Command::Config(_) => Some(config_denied()),
-            Command::Help(topic) if topic.is_config() => Some(config_denied()),
-            _ => None,
+                | McpArgs::Approve { .. } => Some(verbs::Denial::McpAdmin.fail()),
+            },
+            Command::Skill(skill) => match skill {
+                SkillArgs::Ls { .. } | SkillArgs::Load { .. } => None,
+            },
+            Command::Usage(_) => None,
+            Command::Config(_) => Some(verbs::Denial::Config.fail()),
+            Command::Help(topic) => verbs::topic_access(*topic)
+                .unwrap_or(verbs::AgentAccess::Denied(verbs::Denial::Undocumented))
+                .refusal(Self::AgentBash),
+            Command::Version => None,
         }
     }
 
@@ -158,34 +155,6 @@ impl Access {
             )
         })
     }
-}
-
-/// The refusal for reading or writing config: the file names endpoints and
-/// headers, and a write could widen the sandbox the command runs in.
-fn config_denied() -> Fail {
-    Fail::new(
-        "`servo config` is not available from a bash tool call",
-        "ask a person to read or change the config",
-    )
-}
-
-/// The refusal for changing which plugins load: an agent that could disable one
-/// could turn off the redaction or the sandbox its own session depends on.
-fn plugin_toggle_denied() -> Fail {
-    Fail::new(
-        "`servo plugin enable|disable` is not available from a bash tool call",
-        "ask a person to change plugins; `servo plugin ls` shows what is on",
-    )
-}
-
-/// The refusal for changing which MCP servers run, approving one, or logging in:
-/// a server is a program that runs on the host outside the sandbox, so an agent
-/// that could add or approve one could run anything, and a login is interactive.
-fn mcp_admin_denied() -> Fail {
-    Fail::new(
-        "`servo mcp add`, `rm`, `login`, and `approve` are not available from a bash tool call",
-        "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
-    )
 }
 
 /// `servo session`: what to do with stored sessions.
@@ -347,55 +316,6 @@ pub(crate) enum HelpTopic {
     ConfigList,
     ConfigUnset,
     ConfigEdit,
-}
-
-impl HelpTopic {
-    /// Whether this page documents a command an agent must not invoke or read
-    /// about.
-    fn is_secret(self) -> bool {
-        matches!(
-            self,
-            Self::Secret | Self::SecretLs | Self::SecretSet | Self::SecretGet | Self::SecretRm
-        )
-    }
-
-    /// Whether this page documents project-trust commands an agent must not
-    /// invoke or read about.
-    fn is_trust(self) -> bool {
-        matches!(
-            self,
-            Self::Trust | Self::TrustStatus | Self::TrustGrant | Self::TrustRevoke
-        )
-    }
-
-    /// Whether this page documents a command that changes which plugins load,
-    /// which an agent must not invoke or read about.
-    fn is_plugin_toggle(self) -> bool {
-        matches!(self, Self::PluginEnable | Self::PluginDisable)
-    }
-
-    /// Whether this page documents a command that changes which MCP servers run, or
-    /// logs in to one, which an agent must not invoke or read about.
-    fn is_mcp_admin(self) -> bool {
-        matches!(
-            self,
-            Self::McpAdd | Self::McpRm | Self::McpLogin | Self::McpApprove
-        )
-    }
-
-    /// Whether this page documents reading or writing config, which an agent
-    /// must not invoke or read about.
-    fn is_config(self) -> bool {
-        matches!(
-            self,
-            Self::Config
-                | Self::ConfigGet
-                | Self::ConfigSet
-                | Self::ConfigList
-                | Self::ConfigUnset
-                | Self::ConfigEdit
-        )
-    }
 }
 
 /// `servo run`: one task, headless.
@@ -1796,44 +1716,78 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
     };
     match access {
         Access::Human => text.to_owned(),
-        Access::AgentBash => match topic {
+        Access::AgentBash => {
+            if !matches!(
+                verbs::topic_access(topic),
+                Some(verbs::AgentAccess::Allowed)
+            ) {
+                return String::new();
+            }
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(
-                text,
-                &[
-                    "(none)",
-                    "secret <cmd>",
-                    "trust <cmd>",
-                    "config <cmd>",
-                    "-c <key>",
-                ],
-            )
-            .replace("List, enable, or disable plugins", "List plugins")
-            .replace(
-                "List, add, or remove MCP servers, or log in to one",
-                "List MCP servers and their tools",
-            ),
-            HelpTopic::Session => without_lines(text, &["resume [id]"]),
-            HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
-            HelpTopic::Run => without_options(text, &["--worktree", "--no-worktree"]),
-            HelpTopic::Mcp => without_lines(
-                text,
-                &["add <name>", "rm <name>", "login <name>", "approve <name>"],
-            ),
-            _ => text.to_owned(),
-        },
+            let text = hide_denied_commands(text, topic);
+            match topic {
+                HelpTopic::Root => without_options(&text, &["-c"])
+                    .replace("List, enable, or disable plugins", "List plugins")
+                    .replace(
+                        "List, add, or remove MCP servers, or log in to one",
+                        "List MCP servers and their tools",
+                    ),
+                HelpTopic::Run => without_options(&text, &["--worktree", "--no-worktree"]),
+                _ => text,
+            }
+        }
     }
 }
 
-/// A help page with the lines that begin with one of `prefixes` removed.
+/// A help page with command-list rows this caller may not invoke, or read
+/// about, removed along with their wrapped descriptions.
 ///
-/// The text stays written out in one place; hiding is a filter over the reviewed
-/// page rather than a second copy that could drift.
-fn without_lines(text: &str, prefixes: &[&str]) -> String {
+/// Which rows are hidden follows each verb's [`verbs::AgentAccess`] in the
+/// table, so a new verb cannot be listed to an agent without an explicit
+/// decision. Bare `servo` starts the terminal frontend and has no verb row.
+fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
     let mut kept = String::with_capacity(text.len());
+    let mut in_commands = false;
+    let mut dropping: Option<usize> = None;
     for line in text.lines() {
         let trimmed = line.trim_start();
-        if prefixes.iter().any(|prefix| trimmed.starts_with(prefix)) {
+        let indent = line.len() - trimmed.len();
+        if let Some(depth) = dropping {
+            if !trimmed.is_empty() && indent > depth {
+                continue;
+            }
+            dropping = None;
+        }
+        if indent == 0 {
+            in_commands = matches!(trimmed, "Commands:" | "Sub-commands:" | "Subjects:");
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        if !in_commands {
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        if trimmed.is_empty() {
+            in_commands = false;
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        if indent > 2 {
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        let name = trimmed.split_whitespace().next().unwrap_or("");
+        let hidden = (topic == HelpTopic::Root && name == "(none)")
+            || matches!(
+                verbs::resolve(topic, name).map(|verb| verb.access),
+                Some(verbs::AgentAccess::Denied(_))
+            );
+        if hidden {
+            dropping = Some(indent);
             continue;
         }
         kept.push_str(line);

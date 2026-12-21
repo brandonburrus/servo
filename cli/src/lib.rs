@@ -60,12 +60,17 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         let argv: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         return as_command(&name, &argv);
     }
+    let raw_args: Vec<std::ffi::OsString> = args.collect();
     let access = args::Access::from_env();
-    let args::Invocation { overrides, command } =
-        match args::parse_invocation(std::env::args_os().skip(1)) {
-            Ok(invocation) => invocation,
-            Err(fail) => return usage(fail),
-        };
+    // Refuse a denied verb path from the raw command line, before parsing can
+    // answer with help or usage that names hidden sub-commands.
+    if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
+        return usage(fail);
+    }
+    let args::Invocation { overrides, command } = match args::parse_invocation(raw_args) {
+        Ok(invocation) => invocation,
+        Err(fail) => return usage(fail),
+    };
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
     if let Some(fail) = access

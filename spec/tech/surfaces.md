@@ -105,11 +105,13 @@ resume. A missing feature and a typo must not look alike.
 
 When `SERVO_BASH` is set, the process was started by a command the agent's bash tool
 spawned. Commands that would cause the agent trouble or expose sensitive information
-are hidden from help and refused immediately, before configuration or a surface is
-read: bare `servo`, `servo session resume`, every `servo secret`, `servo trust`,
-and `servo config` command, `servo plugin enable|disable`, and `servo mcp add|rm|login|approve`
-(each including its help pages) exit 2 with an `error:`/`hint:` pair, and so does any
-`-c` override, so a command cannot rerun `servo` with its own sandbox or endpoint. The
+are hidden from help and refused by their verb path before argument parsing,
+configuration, or a surface is read: bare `servo`, `servo session resume`, every
+`servo secret`, `servo trust`, and `servo config` command, `servo plugin enable|disable`,
+and `servo mcp add|rm|login|approve` (each including its help pages and `servo help`
+subjects) exit 2 with an `error:`/`hint:` pair even when remaining arguments or help
+flags would not parse, and so does any `-c` override, so a command cannot rerun `servo`
+with its own sandbox or endpoint. The
 root help omits the `secret`, `trust`, and `config` rows and the `-c` option and
 offers `plugin` and `mcp` for listing only, `servo plugin --help` omits `enable` and
 `disable`, and `servo mcp --help` omits `add`, `rm`, `login`, and `approve`. `servo plugin ls`,
@@ -157,9 +159,12 @@ thing; `config unset`, `trust revoke`, and `plugin disable` are other operations
 one spelling. `ls` leads on every page and `list` is its alias.
 
 Two checks hold this in place rather than review. On the command line every verb
-is declared once, in a table with its aliases and the help page it opens
-(`cli/src/verbs.rs`), and the parser and `servo help <path>` both resolve a word
-through it, so a spelling the parser takes is a spelling the table names. Help pages
+is declared once, in a table with its aliases, the help page it opens, and whether an
+agent bash call may reach it (`cli/src/verbs.rs`), and the parser, the pre-parse
+verb-path access gate, and `servo help <path>` all resolve a word through it, so a
+spelling the parser takes is a spelling the table names and its agent access is decided
+once per topic. A help page for a denied topic is withheld under `SERVO_BASH`, and the
+pages that remain hide denied rows from their tables. Help pages
 stay written out, and mark an alias on the parent's row (`(alias: list)` or
 `(aliases: remove, delete)`) and on the verb's own page (`Aliases: ...`). One
 inventory test walks that table and the slash commands of the linked build: every verb

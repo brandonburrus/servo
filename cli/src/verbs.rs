@@ -6,7 +6,82 @@
 //! The help pages themselves stay written out in [`crate::args`], because their
 //! wording is product surface; the test holds the two to each other.
 
-use crate::args::HelpTopic;
+use std::ffi::OsString;
+
+use crate::args::{Access, Fail, HelpTopic};
+
+/// Whether a verb is available to a bash tool call.
+///
+/// Every verb carries this decision in the table below. A new verb chooses
+/// explicitly whether an agent may invoke it; there is no default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentAccess {
+    Allowed,
+    Denied(Denial),
+}
+
+/// Why a verb is unavailable to a bash tool call, and the refusal it prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Denial {
+    Interactive,
+    SessionResume,
+    Secret,
+    Trust,
+    Config,
+    PluginToggle,
+    McpAdmin,
+    Undocumented,
+}
+
+impl Denial {
+    pub(crate) fn fail(self) -> Fail {
+        match self {
+            Self::Interactive => Fail::new(
+                "`servo` opens an interactive session, which is not available from a bash tool call",
+                "use `servo run <task>` for a headless task",
+            ),
+            Self::SessionResume => Fail::new(
+                "`servo session resume` opens the terminal frontend, which is not available from a \
+                 bash tool call",
+                "use `servo run --resume` to continue a session headlessly",
+            ),
+            Self::Secret => Fail::new(
+                "`servo secret` is not available from a bash tool call",
+                "ask a person to manage secrets, or use `servo run <task>`",
+            ),
+            Self::Trust => Fail::new(
+                "`servo trust` is not available from a bash tool call",
+                "ask a person to trust or revoke a project",
+            ),
+            Self::Config => Fail::new(
+                "`servo config` is not available from a bash tool call",
+                "ask a person to read or change the config",
+            ),
+            Self::PluginToggle => Fail::new(
+                "`servo plugin enable|disable` is not available from a bash tool call",
+                "ask a person to change plugins; `servo plugin ls` shows what is on",
+            ),
+            Self::McpAdmin => Fail::new(
+                "`servo mcp add`, `rm`, `login`, and `approve` are not available from a bash tool call",
+                "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
+            ),
+            Self::Undocumented => Fail::new(
+                "`servo help` is not available from a bash tool call",
+                "ask a person to check the command's documentation",
+            ),
+        }
+    }
+}
+
+impl AgentAccess {
+    /// The refusal for this decision under `access`, if any.
+    pub(crate) fn refusal(self, access: Access) -> Option<Fail> {
+        match self {
+            Self::Allowed => None,
+            Self::Denied(denial) => (access == Access::AgentBash).then(|| denial.fail()),
+        }
+    }
+}
 
 /// One verb: a command (`servo plugin`) or a sub-command (`servo plugin ls`).
 pub(crate) struct Verb {
@@ -18,6 +93,8 @@ pub(crate) struct Verb {
     pub(crate) aliases: &'static [&'static str],
     /// The page `servo help <path>` and `servo <path> --help` open.
     pub(crate) topic: HelpTopic,
+    /// Whether a bash tool call may invoke this verb or read its page.
+    pub(crate) access: AgentAccess,
 }
 
 const fn verb(
@@ -25,12 +102,14 @@ const fn verb(
     name: &'static str,
     aliases: &'static [&'static str],
     topic: HelpTopic,
+    access: AgentAccess,
 ) -> Verb {
     Verb {
         parent,
         name,
         aliases,
         topic,
+        access,
     }
 }
 
@@ -41,63 +120,300 @@ const REMOVE: &[&str] = &["remove", "delete"];
 
 /// Every verb the command line has. A new one is added here first.
 pub(crate) const VERBS: &[Verb] = &[
-    verb(HelpTopic::Root, "run", &[], HelpTopic::Run),
-    verb(HelpTopic::Root, "session", &[], HelpTopic::Session),
-    verb(HelpTopic::Root, "secret", &[], HelpTopic::Secret),
-    verb(HelpTopic::Root, "trust", &[], HelpTopic::Trust),
-    verb(HelpTopic::Root, "plugin", &[], HelpTopic::Plugin),
-    verb(HelpTopic::Root, "sandbox", &[], HelpTopic::Sandbox),
-    verb(HelpTopic::Root, "mcp", &[], HelpTopic::Mcp),
-    verb(HelpTopic::Root, "skill", &[], HelpTopic::Skill),
-    verb(HelpTopic::Root, "usage", &[], HelpTopic::Usage),
-    verb(HelpTopic::Root, "config", &[], HelpTopic::Config),
-    verb(HelpTopic::Root, "help", &[], HelpTopic::Root),
-    verb(HelpTopic::Session, "ls", LIST, HelpTopic::SessionLs),
-    verb(HelpTopic::Session, "resume", &[], HelpTopic::SessionResume),
-    verb(HelpTopic::Session, "fork", &[], HelpTopic::SessionFork),
-    verb(HelpTopic::Session, "rename", &[], HelpTopic::SessionRename),
+    verb(
+        HelpTopic::Root,
+        "run",
+        &[],
+        HelpTopic::Run,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "session",
+        &[],
+        HelpTopic::Session,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "secret",
+        &[],
+        HelpTopic::Secret,
+        AgentAccess::Denied(Denial::Secret),
+    ),
+    verb(
+        HelpTopic::Root,
+        "trust",
+        &[],
+        HelpTopic::Trust,
+        AgentAccess::Denied(Denial::Trust),
+    ),
+    verb(
+        HelpTopic::Root,
+        "plugin",
+        &[],
+        HelpTopic::Plugin,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "sandbox",
+        &[],
+        HelpTopic::Sandbox,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "mcp",
+        &[],
+        HelpTopic::Mcp,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "skill",
+        &[],
+        HelpTopic::Skill,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "usage",
+        &[],
+        HelpTopic::Usage,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Root,
+        "config",
+        &[],
+        HelpTopic::Config,
+        AgentAccess::Denied(Denial::Config),
+    ),
+    verb(
+        HelpTopic::Root,
+        "help",
+        &[],
+        HelpTopic::Root,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Session,
+        "ls",
+        LIST,
+        HelpTopic::SessionLs,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Session,
+        "resume",
+        &[],
+        HelpTopic::SessionResume,
+        AgentAccess::Denied(Denial::SessionResume),
+    ),
+    verb(
+        HelpTopic::Session,
+        "fork",
+        &[],
+        HelpTopic::SessionFork,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Session,
+        "rename",
+        &[],
+        HelpTopic::SessionRename,
+        AgentAccess::Allowed,
+    ),
     verb(
         HelpTopic::Session,
         "inspect",
         &[],
         HelpTopic::SessionInspect,
+        AgentAccess::Allowed,
     ),
     verb(
         HelpTopic::SessionInspect,
         "request",
         &[],
         HelpTopic::SessionInspectRequest,
+        AgentAccess::Allowed,
     ),
     verb(
         HelpTopic::SessionInspect,
         "response",
         &[],
         HelpTopic::SessionInspectResponse,
+        AgentAccess::Allowed,
     ),
-    verb(HelpTopic::Secret, "ls", LIST, HelpTopic::SecretLs),
-    verb(HelpTopic::Secret, "set", &[], HelpTopic::SecretSet),
-    verb(HelpTopic::Secret, "get", &[], HelpTopic::SecretGet),
-    verb(HelpTopic::Secret, "rm", REMOVE, HelpTopic::SecretRm),
-    verb(HelpTopic::Trust, "status", &[], HelpTopic::TrustStatus),
-    verb(HelpTopic::Trust, "grant", &[], HelpTopic::TrustGrant),
-    verb(HelpTopic::Trust, "revoke", &[], HelpTopic::TrustRevoke),
-    verb(HelpTopic::Plugin, "ls", LIST, HelpTopic::PluginLs),
-    verb(HelpTopic::Plugin, "enable", &[], HelpTopic::PluginEnable),
-    verb(HelpTopic::Plugin, "disable", &[], HelpTopic::PluginDisable),
-    verb(HelpTopic::Sandbox, "status", &[], HelpTopic::SandboxStatus),
-    verb(HelpTopic::Mcp, "ls", LIST, HelpTopic::McpLs),
-    verb(HelpTopic::Mcp, "tools", &[], HelpTopic::McpTools),
-    verb(HelpTopic::Mcp, "add", &[], HelpTopic::McpAdd),
-    verb(HelpTopic::Mcp, "rm", REMOVE, HelpTopic::McpRm),
-    verb(HelpTopic::Mcp, "login", &[], HelpTopic::McpLogin),
-    verb(HelpTopic::Mcp, "approve", &[], HelpTopic::McpApprove),
-    verb(HelpTopic::Skill, "ls", LIST, HelpTopic::SkillLs),
-    verb(HelpTopic::Skill, "load", &[], HelpTopic::SkillLoad),
-    verb(HelpTopic::Config, "get", &[], HelpTopic::ConfigGet),
-    verb(HelpTopic::Config, "set", &[], HelpTopic::ConfigSet),
-    verb(HelpTopic::Config, "ls", LIST, HelpTopic::ConfigList),
-    verb(HelpTopic::Config, "unset", &[], HelpTopic::ConfigUnset),
-    verb(HelpTopic::Config, "edit", &[], HelpTopic::ConfigEdit),
+    verb(
+        HelpTopic::Secret,
+        "ls",
+        LIST,
+        HelpTopic::SecretLs,
+        AgentAccess::Denied(Denial::Secret),
+    ),
+    verb(
+        HelpTopic::Secret,
+        "set",
+        &[],
+        HelpTopic::SecretSet,
+        AgentAccess::Denied(Denial::Secret),
+    ),
+    verb(
+        HelpTopic::Secret,
+        "get",
+        &[],
+        HelpTopic::SecretGet,
+        AgentAccess::Denied(Denial::Secret),
+    ),
+    verb(
+        HelpTopic::Secret,
+        "rm",
+        REMOVE,
+        HelpTopic::SecretRm,
+        AgentAccess::Denied(Denial::Secret),
+    ),
+    verb(
+        HelpTopic::Trust,
+        "status",
+        &[],
+        HelpTopic::TrustStatus,
+        AgentAccess::Denied(Denial::Trust),
+    ),
+    verb(
+        HelpTopic::Trust,
+        "grant",
+        &[],
+        HelpTopic::TrustGrant,
+        AgentAccess::Denied(Denial::Trust),
+    ),
+    verb(
+        HelpTopic::Trust,
+        "revoke",
+        &[],
+        HelpTopic::TrustRevoke,
+        AgentAccess::Denied(Denial::Trust),
+    ),
+    verb(
+        HelpTopic::Plugin,
+        "ls",
+        LIST,
+        HelpTopic::PluginLs,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Plugin,
+        "enable",
+        &[],
+        HelpTopic::PluginEnable,
+        AgentAccess::Denied(Denial::PluginToggle),
+    ),
+    verb(
+        HelpTopic::Plugin,
+        "disable",
+        &[],
+        HelpTopic::PluginDisable,
+        AgentAccess::Denied(Denial::PluginToggle),
+    ),
+    verb(
+        HelpTopic::Sandbox,
+        "status",
+        &[],
+        HelpTopic::SandboxStatus,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Mcp,
+        "ls",
+        LIST,
+        HelpTopic::McpLs,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Mcp,
+        "tools",
+        &[],
+        HelpTopic::McpTools,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Mcp,
+        "add",
+        &[],
+        HelpTopic::McpAdd,
+        AgentAccess::Denied(Denial::McpAdmin),
+    ),
+    verb(
+        HelpTopic::Mcp,
+        "rm",
+        REMOVE,
+        HelpTopic::McpRm,
+        AgentAccess::Denied(Denial::McpAdmin),
+    ),
+    verb(
+        HelpTopic::Mcp,
+        "login",
+        &[],
+        HelpTopic::McpLogin,
+        AgentAccess::Denied(Denial::McpAdmin),
+    ),
+    verb(
+        HelpTopic::Mcp,
+        "approve",
+        &[],
+        HelpTopic::McpApprove,
+        AgentAccess::Denied(Denial::McpAdmin),
+    ),
+    verb(
+        HelpTopic::Skill,
+        "ls",
+        LIST,
+        HelpTopic::SkillLs,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Skill,
+        "load",
+        &[],
+        HelpTopic::SkillLoad,
+        AgentAccess::Allowed,
+    ),
+    verb(
+        HelpTopic::Config,
+        "get",
+        &[],
+        HelpTopic::ConfigGet,
+        AgentAccess::Denied(Denial::Config),
+    ),
+    verb(
+        HelpTopic::Config,
+        "set",
+        &[],
+        HelpTopic::ConfigSet,
+        AgentAccess::Denied(Denial::Config),
+    ),
+    verb(
+        HelpTopic::Config,
+        "ls",
+        LIST,
+        HelpTopic::ConfigList,
+        AgentAccess::Denied(Denial::Config),
+    ),
+    verb(
+        HelpTopic::Config,
+        "unset",
+        &[],
+        HelpTopic::ConfigUnset,
+        AgentAccess::Denied(Denial::Config),
+    ),
+    verb(
+        HelpTopic::Config,
+        "edit",
+        &[],
+        HelpTopic::ConfigEdit,
+        AgentAccess::Denied(Denial::Config),
+    ),
 ];
 
 /// The verb `word` names under `parent`, by its own spelling or by an alias.
@@ -105,6 +421,74 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
     VERBS
         .iter()
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
+}
+
+/// The access decision a help page inherits from its verb.
+pub(crate) fn topic_access(topic: HelpTopic) -> Option<AgentAccess> {
+    VERBS
+        .iter()
+        .find(|verb| verb.topic == topic)
+        .map(|verb| verb.access)
+}
+
+/// Refuse a denied verb path from the raw command line, before argument
+/// parsing can answer with help or usage that names hidden sub-commands.
+///
+/// Only root options (`-c key=value`, `-cvalue`) may precede the verb. Once a
+/// word resolves through [`VERBS`], a denied verb stops the scan immediately;
+/// an unknown spelling or a flag leaves parsing to report the usage error.
+pub(crate) fn denied_before_parse(access: Access, args: &[OsString]) -> Option<Fail> {
+    if access != Access::AgentBash {
+        return None;
+    }
+    let mut index = 0;
+    let mut options_ended = false;
+    let first = loop {
+        let arg = args.get(index)?;
+        index += 1;
+        let word = arg.to_str()?;
+        if !options_ended {
+            if word == "--" {
+                options_ended = true;
+                continue;
+            }
+            if word == "-c" {
+                args.get(index)?;
+                index += 1;
+                continue;
+            }
+            if word.starts_with("-c") && word.len() > 2 {
+                continue;
+            }
+            if word.starts_with('-') {
+                return None;
+            }
+        }
+        break word;
+    };
+    let mut parent = HelpTopic::Root;
+    let mut word = first;
+    loop {
+        let verb = resolve(parent, word)?;
+        if let AgentAccess::Denied(denial) = verb.access {
+            return Some(denial.fail());
+        }
+        parent = verb.topic;
+        let next = loop {
+            let arg = args.get(index)?;
+            index += 1;
+            let next = arg.to_str()?;
+            if next == "--" && !options_ended {
+                options_ended = true;
+                continue;
+            }
+            break next;
+        };
+        if next.starts_with('-') {
+            return None;
+        }
+        word = next;
+    }
 }
 
 #[cfg(test)]
@@ -381,6 +765,7 @@ mod tests {
             name: "remove",
             aliases: &[],
             topic: HelpTopic::SecretRm,
+            access: AgentAccess::Denied(Denial::Secret),
         }];
         let found = problems(&lone);
         for lacking in ["`rm`", "`delete`"] {
@@ -403,6 +788,7 @@ mod tests {
             name: "wipe",
             aliases: &[],
             topic: HelpTopic::SecretRm,
+            access: AgentAccess::Denied(Denial::Secret),
         }];
         let found = problems(&unlisted);
         assert!(
@@ -451,5 +837,214 @@ mod tests {
             "(aliases: remove, delete)"
         );
         assert_eq!(alias_line(&["list"]), "Aliases: `list`.");
+    }
+
+    fn all_help_topics() -> Vec<HelpTopic> {
+        let topics = vec![
+            HelpTopic::Root,
+            HelpTopic::Run,
+            HelpTopic::Session,
+            HelpTopic::SessionLs,
+            HelpTopic::SessionResume,
+            HelpTopic::SessionFork,
+            HelpTopic::SessionRename,
+            HelpTopic::SessionInspect,
+            HelpTopic::SessionInspectRequest,
+            HelpTopic::SessionInspectResponse,
+            HelpTopic::Secret,
+            HelpTopic::SecretLs,
+            HelpTopic::SecretSet,
+            HelpTopic::SecretGet,
+            HelpTopic::SecretRm,
+            HelpTopic::Trust,
+            HelpTopic::TrustStatus,
+            HelpTopic::TrustGrant,
+            HelpTopic::TrustRevoke,
+            HelpTopic::Plugin,
+            HelpTopic::PluginLs,
+            HelpTopic::PluginEnable,
+            HelpTopic::PluginDisable,
+            HelpTopic::Sandbox,
+            HelpTopic::SandboxStatus,
+            HelpTopic::Mcp,
+            HelpTopic::McpLs,
+            HelpTopic::McpTools,
+            HelpTopic::McpAdd,
+            HelpTopic::McpRm,
+            HelpTopic::McpLogin,
+            HelpTopic::McpApprove,
+            HelpTopic::Skill,
+            HelpTopic::SkillLs,
+            HelpTopic::SkillLoad,
+            HelpTopic::Usage,
+            HelpTopic::Config,
+            HelpTopic::ConfigGet,
+            HelpTopic::ConfigSet,
+            HelpTopic::ConfigList,
+            HelpTopic::ConfigUnset,
+            HelpTopic::ConfigEdit,
+        ];
+        let mut names = BTreeSet::new();
+        for topic in &topics {
+            // Exhaustive so a new help topic cannot miss the inventory below.
+            let name = match topic {
+                HelpTopic::Root => "root",
+                HelpTopic::Run => "run",
+                HelpTopic::Session => "session",
+                HelpTopic::SessionLs => "session ls",
+                HelpTopic::SessionResume => "session resume",
+                HelpTopic::SessionFork => "session fork",
+                HelpTopic::SessionRename => "session rename",
+                HelpTopic::SessionInspect => "session inspect",
+                HelpTopic::SessionInspectRequest => "session inspect request",
+                HelpTopic::SessionInspectResponse => "session inspect response",
+                HelpTopic::Secret => "secret",
+                HelpTopic::SecretLs => "secret ls",
+                HelpTopic::SecretSet => "secret set",
+                HelpTopic::SecretGet => "secret get",
+                HelpTopic::SecretRm => "secret rm",
+                HelpTopic::Trust => "trust",
+                HelpTopic::TrustStatus => "trust status",
+                HelpTopic::TrustGrant => "trust grant",
+                HelpTopic::TrustRevoke => "trust revoke",
+                HelpTopic::Plugin => "plugin",
+                HelpTopic::PluginLs => "plugin ls",
+                HelpTopic::PluginEnable => "plugin enable",
+                HelpTopic::PluginDisable => "plugin disable",
+                HelpTopic::Sandbox => "sandbox",
+                HelpTopic::SandboxStatus => "sandbox status",
+                HelpTopic::Mcp => "mcp",
+                HelpTopic::McpLs => "mcp ls",
+                HelpTopic::McpTools => "mcp tools",
+                HelpTopic::McpAdd => "mcp add",
+                HelpTopic::McpRm => "mcp rm",
+                HelpTopic::McpLogin => "mcp login",
+                HelpTopic::McpApprove => "mcp approve",
+                HelpTopic::Skill => "skill",
+                HelpTopic::SkillLs => "skill ls",
+                HelpTopic::SkillLoad => "skill load",
+                HelpTopic::Usage => "usage",
+                HelpTopic::Config => "config",
+                HelpTopic::ConfigGet => "config get",
+                HelpTopic::ConfigSet => "config set",
+                HelpTopic::ConfigList => "config list",
+                HelpTopic::ConfigUnset => "config unset",
+                HelpTopic::ConfigEdit => "config edit",
+            };
+            assert!(names.insert(name), "duplicate help topic: {name}");
+        }
+        topics
+    }
+
+    #[test]
+    fn every_help_topic_has_one_verb_access_decision() {
+        for topic in all_help_topics() {
+            let owners: Vec<&Verb> = VERBS.iter().filter(|verb| verb.topic == topic).collect();
+            assert_eq!(
+                owners.len(),
+                1,
+                "help topic {topic:?} must be owned by exactly one verb, found {}",
+                owners.len()
+            );
+            assert_eq!(topic_access(topic), Some(owners[0].access));
+        }
+        for verb in VERBS {
+            assert!(
+                all_help_topics().contains(&verb.topic),
+                "verb `{}` opens an unknown help topic",
+                verb.name
+            );
+        }
+    }
+
+    #[test]
+    fn help_pages_and_help_commands_follow_each_topics_access_decision() {
+        for topic in all_help_topics() {
+            let decision = topic_access(topic).expect("every topic has a verb");
+            let human_page = args::help(topic, Access::Human);
+            assert!(!human_page.is_empty(), "{topic:?} has no page");
+            match decision {
+                AgentAccess::Allowed => {
+                    assert!(
+                        Access::AgentBash.denied(&Command::Help(topic)).is_none(),
+                        "{topic:?} is available"
+                    );
+                    assert!(!args::help(topic, Access::AgentBash).is_empty());
+                }
+                AgentAccess::Denied(denial) => {
+                    assert_eq!(
+                        Access::AgentBash.denied(&Command::Help(topic)),
+                        Some(denial.fail()),
+                        "{topic:?} must be refused"
+                    );
+                    assert_eq!(
+                        args::help(topic, Access::AgentBash),
+                        "",
+                        "{topic:?} must not leak a hidden page"
+                    );
+                }
+            }
+        }
+    }
+
+    fn raw(words: &[&str]) -> Vec<OsString> {
+        words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
+        for argv in [
+            &["session", "resume", "--help"][..],
+            &["help", "session", "resume"][..],
+            &["secret", "bogus"][..],
+            &["help", "secret"][..],
+            &["trust", "status"][..],
+            &["config", "set", "sandbox.mode", "none"][..],
+            &["plugin", "enable", "secrets"][..],
+            &["help", "plugin", "enable"][..],
+            &["mcp", "add"][..],
+            &["mcp", "approve", "x", "--help"][..],
+            &["-c", "x=y", "secret", "bogus"][..],
+            &["-cx=y", "secret", "bogus"][..],
+            &["--", "secret", "bogus"][..],
+            &["--", "help", "session", "resume"][..],
+            &["help", "--", "session", "resume"][..],
+            &["session", "--", "resume"][..],
+        ] {
+            let fail = denied_before_parse(Access::AgentBash, &raw(argv))
+                .unwrap_or_else(|| panic!("{argv:?} should be refused before parsing"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+            assert!(
+                denied_before_parse(Access::Human, &raw(argv)).is_none(),
+                "a person may run {argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_before_parse_gate_leaves_allowed_and_possible_commands_to_the_parser() {
+        for argv in [
+            &["session", "ls", "--help"][..],
+            &["plugin", "ls"][..],
+            &["mcp", "ls"][..],
+            &["mcp", "tools", "x"][..],
+            &["run", "--approve", "never", "task"][..],
+            &["help", "usage"][..],
+            &["--help"][..],
+            &["--version"][..],
+            &["session", "fork", "resume"][..],
+            &["run", "secret"][..],
+            &["-c", "x=y", "run", "task"][..],
+            &["-c"][..],
+        ] {
+            assert!(
+                denied_before_parse(Access::AgentBash, &raw(argv)).is_none(),
+                "{argv:?} should be left to the parser"
+            );
+        }
     }
 }
