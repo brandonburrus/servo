@@ -10,8 +10,11 @@ A session hosts the plugin commands it exposes. The shim a command runs through 
 
 A session hosts the plugin commands it exposes. Each is a symlink in
 `<session>/bin/` pointing at the `servo` binary, and the directory is prepended
-to `PATH` in session shells. `argv[0]`'s basename names the command. The shim
-connects to the host session over a Unix domain socket at `SERVO_SOCKET`.
+to `PATH` in session shells. The binary acts as a shim only when `SERVO_SOCKET`
+is set and `argv[0]` is an executable in that first `PATH` directory;
+`argv[0]`'s basename names the command. A renamed or symlinked `servo` install
+elsewhere runs the normal CLI. The shim connects to the host session over a Unix
+domain socket at `SERVO_SOCKET`.
 
 ```text
 $SERVO_HOME/run/servo-<uid>/<ulid>.sock

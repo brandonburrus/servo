@@ -72,8 +72,10 @@ spreading features across a tool list the model must learn.
 A command contributed by a plugin has a name, a one-line summary for the prompt
 index, and full `--help` text. At session start, Servo installs one symlink per
 command in `<session>/bin/` pointing at the `servo` binary, then prepends that
-directory to the session's `PATH`. `argv[0]`'s basename selects the command, and
-the shim forwards the invocation to the running Servo process over a local Unix
+directory to the session's `PATH`. `argv[0]`'s basename selects the command only
+when `SERVO_SOCKET` is set and `argv[0]` resolves into that first `PATH`
+directory, so a renamed or symlinked install elsewhere still runs the normal CLI.
+The shim forwards the invocation to the running Servo process over a local Unix
 socket. The plugin implementation runs inside the host process.
 
 Two details follow:

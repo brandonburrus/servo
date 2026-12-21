@@ -13,6 +13,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
@@ -29,19 +30,52 @@ use servo_agent_sdk::{
 /// `EX_UNAVAILABLE`: the command exists, but what would run it is not here.
 pub(crate) const UNREACHABLE: u8 = 69;
 
-/// The name this binary was started under, or `None` when that name is the
-/// program's own.
+/// The name this binary was started under as a session shim, or `None` when it
+/// is the harness itself.
 ///
-/// The session's shims are symlinks to this executable, so `argv[0]` is the only
-/// thing that says which command was asked for.
+/// A shim runs only inside a session with `SERVO_SOCKET` set, under a name that
+/// resolves to an executable in the first directory on `PATH`: the session's
+/// `bin/`, which a session prepends to its `PATH`. A renamed or symlinked
+/// install elsewhere is the harness and must not be mistaken for a shim just
+/// because its file name differs from the program's own.
 #[must_use]
 pub(crate) fn invoked_as(argv0: &OsStr, program: &str) -> Option<String> {
-    let name = Path::new(argv0).file_name()?.to_str()?;
-    if name == program {
-        None
-    } else {
-        Some(name.to_owned())
+    let socket = std::env::var_os("SERVO_SOCKET");
+    let path = std::env::var_os("PATH");
+    invoked_as_in(argv0, program, socket.as_deref(), path.as_deref())
+}
+
+fn invoked_as_in(
+    argv0: &OsStr,
+    program: &str,
+    socket: Option<&OsStr>,
+    path: Option<&OsStr>,
+) -> Option<String> {
+    socket.filter(|value| !value.is_empty())?;
+    let bin = std::env::split_paths(path?).next()?;
+    if bin.as_os_str().is_empty() {
+        return None;
     }
+    let requested = Path::new(argv0);
+    let name = requested.file_name()?.to_str()?;
+    if name == program {
+        return None;
+    }
+    let candidate = if requested.components().count() > 1 {
+        requested.to_path_buf()
+    } else {
+        bin.join(name)
+    };
+    let bin = std::fs::canonicalize(bin).ok()?;
+    let parent = std::fs::canonicalize(candidate.parent()?).ok()?;
+    if parent != bin {
+        return None;
+    }
+    let metadata = std::fs::metadata(&candidate).ok()?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+        return None;
+    }
+    Some(name.to_owned())
 }
 
 /// A shim that could not hand back an exit code.
@@ -368,22 +402,36 @@ mod tests {
             invoked_as(OsStr::new("/usr/local/bin/servo"), "servo"),
             None
         );
-        assert_eq!(
-            invoked_as(OsStr::new("/home/me/.servo/sessions/01/bin/hello"), "servo").as_deref(),
-            Some("hello")
-        );
         assert_eq!(invoked_as(OsStr::new("servo"), "servo"), None);
+        assert_eq!(
+            invoked_as(OsStr::new("/tmp/hello"), "servo"),
+            None,
+            "outside a session every name is the harness"
+        );
     }
 
     /// A test build named something else is still the harness under its own name.
     #[test]
     fn the_expected_program_name_is_not_read_as_a_command() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        let fixture = bin.join("servo-fixture");
+        std::fs::write(&fixture, b"").expect("fixture");
+        std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o755))
+            .expect("executable fixture");
+        let hello = bin.join("hello");
+        std::fs::write(&hello, b"").expect("command");
+        std::fs::set_permissions(&hello, std::fs::Permissions::from_mode(0o755))
+            .expect("executable command");
+        let path = std::env::join_paths([&bin]).expect("joined PATH");
+        let socket = Some(OsStr::new("/run/servo-501/session.sock"));
         assert_eq!(
-            invoked_as(OsStr::new("/target/debug/servo-fixture"), "servo-fixture"),
+            invoked_as_in(fixture.as_os_str(), "servo-fixture", socket, Some(&path)),
             None
         );
         assert_eq!(
-            invoked_as(OsStr::new("/tmp/hello"), "servo-fixture").as_deref(),
+            invoked_as_in(hello.as_os_str(), "servo-fixture", socket, Some(&path)).as_deref(),
             Some("hello")
         );
     }
@@ -745,19 +793,95 @@ mod tests {
         }
     }
 
-    /// `argv[0]` is the only thing that says which command was asked for, and a
-    /// name that is not a file name or not text names no command.
+    /// A shim is an executable in the session's bin directory, which the
+    /// session puts first on `PATH`, and only runs when `SERVO_SOCKET` is set.
+    /// A renamed or symlinked install elsewhere is the harness itself.
     #[test]
-    fn a_name_that_cannot_be_read_is_not_a_shim_name() {
+    fn a_shim_is_a_command_in_the_sessions_bin_directory() {
         use std::os::unix::ffi::OsStringExt as _;
 
+        let dir = tempfile::tempdir().expect("temp dir");
+        let bin = dir.path().join("bin");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        std::fs::create_dir_all(&other).expect("other dir");
+        let hello = bin.join("hello");
+        std::fs::write(&hello, b"").expect("command");
+        std::fs::set_permissions(&hello, std::fs::Permissions::from_mode(0o755))
+            .expect("executable command");
+        let sv = other.join("sv");
+        std::fs::write(&sv, b"").expect("renamed install");
+        std::fs::set_permissions(&sv, std::fs::Permissions::from_mode(0o755))
+            .expect("executable install");
+        let servo_nightly = other.join("servo-nightly");
+        std::os::unix::fs::symlink(&sv, &servo_nightly).expect("symlinked install");
+        let not_executable = bin.join("not-executable");
+        std::fs::write(&not_executable, b"").expect("file");
+        let path = std::env::join_paths([&bin, Path::new("/usr/bin")]).expect("joined PATH");
+        let socket = Some(OsStr::new("/run/servo-501/session.sock"));
+
         assert_eq!(
-            invoked_as(OsStr::new("/"), "servo"),
+            invoked_as_in(OsStr::new("hello"), "servo", socket, Some(&path)),
+            Some("hello".to_owned()),
+            "a bare command name resolves in the session bin directory"
+        );
+        assert_eq!(
+            invoked_as_in(hello.as_os_str(), "servo", socket, Some(&path)),
+            Some("hello".to_owned()),
+            "an absolute path to the session command is the shim too"
+        );
+        assert_eq!(
+            invoked_as_in(sv.as_os_str(), "servo", socket, Some(&path)),
+            None,
+            "a renamed install outside the session bin directory is the harness"
+        );
+        assert_eq!(
+            invoked_as_in(servo_nightly.as_os_str(), "servo", socket, Some(&path)),
+            None,
+            "a symlinked install outside the session bin directory is the harness"
+        );
+        assert_eq!(
+            invoked_as_in(OsStr::new("sv"), "servo", socket, Some(&path)),
+            None,
+            "a bare name is a shim only if it is in the session bin directory"
+        );
+        assert_eq!(
+            invoked_as_in(OsStr::new("not-executable"), "servo", socket, Some(&path)),
+            None,
+            "a file that is not executable cannot be a command"
+        );
+        assert_eq!(
+            invoked_as_in(OsStr::new("servo"), "servo", socket, Some(&path)),
+            None,
+            "the harness's own name is never a shim"
+        );
+        assert_eq!(
+            invoked_as_in(OsStr::new("hello"), "servo", None, Some(&path)),
+            None,
+            "without SERVO_SOCKET the process is the harness"
+        );
+        assert_eq!(
+            invoked_as_in(
+                OsStr::new("hello"),
+                "servo",
+                Some(OsStr::new("")),
+                Some(&path)
+            ),
+            None,
+            "an empty SERVO_SOCKET names no session"
+        );
+        assert_eq!(
+            invoked_as_in(OsStr::new("/"), "servo", socket, Some(&path)),
             None,
             "no file name to read"
         );
         assert_eq!(
-            invoked_as(&OsString::from_vec(b"/bin/h\xffello".to_vec()), "servo"),
+            invoked_as_in(
+                &OsString::from_vec(b"/bin/h\xffello".to_vec()),
+                "servo",
+                socket,
+                Some(&path)
+            ),
             None,
             "a name that is not text names no command"
         );

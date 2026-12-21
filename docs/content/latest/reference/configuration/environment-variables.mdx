@@ -50,7 +50,7 @@ inherited values:
 | `SESSION` | The session directory. |
 | `TMPDIR` | The session's private `tmp/` directory (in `bash` commands). |
 | `SERVO_SESSION_ID` | The session id. |
-| `SERVO_SOCKET` | The dispatcher's Unix socket. |
+| `SERVO_SOCKET` | The dispatcher's Unix socket; with `argv[0]` in the session `bin/`, selects shim mode. |
 | `SERVO_TOKEN` | The dispatcher's per-session token. |
 | `PAGER`, `GIT_PAGER` | `cat` |
 | `TERM` | `dumb` |

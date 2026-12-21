@@ -219,7 +219,7 @@ A command is the unit of model-facing capability. Plugins register `CommandSpec 
 - **summary**: one line in the prompt index, ≤60 words (soft cap, warned). It says *when* to use the command, in the style of a skill description.
 - **help**: full usage text. The core answers `<name> --help` and `<name> -h` from it with no plugin code involved.
 - **kind**:
-  - `Hosted`: the command is implemented in-process. The core creates `<session>/bin/<name>` as a symlink to the running `servo` executable. When invoked, the binary sees `argv[0] = <name>` and runs in **shim-client mode**: blocking std I/O and no tokio. It connects to `SERVO_SOCKET`, sends `command.invoke`, streams output, and exits with the returned code. Wire format: [protocols.md](protocols.md#dispatcher-protocol).
+  - `Hosted`: the command is implemented in-process. The core creates `<session>/bin/<name>` as a symlink to the running `servo` executable. When invoked with `SERVO_SOCKET` set and `argv[0]` resolving to the executable in the session's `bin/`, the binary sees `argv[0] = <name>` and runs in **shim-client mode**: blocking std I/O and no tokio. It connects to `SERVO_SOCKET`, sends `command.invoke`, streams output, and exits with the returned code. A renamed or symlinked install elsewhere runs the normal CLI instead. Wire format: [protocols.md](protocols.md#dispatcher-protocol).
   - `External { path }`: an existing executable, symlinked into `bin/` as-is. The plugin contributes only the index line and help. For example, a plugin can make `gh` discoverable with curated guidance.
 
 Rules:
