@@ -235,7 +235,7 @@ async fn a_truncated_reply_with_calls_runs_them_without_a_warning() {
     assert_eq!(turn.reason, TurnReason::Completed);
     let types = sink.types();
     assert!(
-        !types.contains(&"warning".to_owned()),
+        !types.contains(&"session.warning".to_owned()),
         "a reply that asks for its work is not truncated, got {types:?}"
     );
     assert_eq!(
@@ -333,7 +333,7 @@ async fn a_truncated_reply_warns_on_its_way_out() {
     assert_eq!(turn.reason, TurnReason::Completed);
     let types = sink.types();
     assert!(
-        types.contains(&"warning".to_owned()),
+        types.contains(&"session.warning".to_owned()),
         "expected a warning, got {types:?}"
     );
 }

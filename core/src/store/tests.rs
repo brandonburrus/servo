@@ -1147,7 +1147,7 @@ fn a_v1_warning_record_is_upgraded_on_read() {
     let forked = store.fork(&id, None).expect("fork v1 warning");
     let fork_dir = store.dir(&forked.id).expect("fork path");
     let fork_log = fs::read(fork_dir.join(EVENTS_FILE)).expect("fork log");
-    assert!(fork_log.ends_with(warning));
+    assert!(fork_log.ends_with(&[&warning[..], b"\n"].concat()));
     assert!(matches!(
         store.committed(&forked.id).expect("read fork")[7].payload,
         EventPayload::Warning { .. }
