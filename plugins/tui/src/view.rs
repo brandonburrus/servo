@@ -611,6 +611,11 @@ const THOUGHT: char = '◌';
 /// after it on the one terminal that does.
 const REMARK: char = '~';
 
+/// The mark a harness wake takes: `↩` (LEFTWARDS ARROW WITH HOOK, U+21A9), the
+/// harness returning to the conversation after something it was waiting on
+/// settled. Neutral width, so it stays one cell beside the other marks.
+const ACTIVATED: char = '↩';
+
 /// The mark the surface takes when it is waiting on the person: `?` (QUESTION
 /// MARK, U+003F), ASCII and one cell.
 const ASKED: char = '?';
@@ -1514,6 +1519,7 @@ struct Ink {
     mark: Style,
     prose: Style,
     dim: Style,
+    steer: Style,
     accent: Style,
     alert: Style,
     warn: Style,
@@ -1533,6 +1539,7 @@ impl Ink {
             mark: palette.style(Role::User),
             prose: palette.style(Role::Prose),
             dim: palette.style(Role::Dim),
+            steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
@@ -3391,20 +3398,21 @@ fn block_lines_stream(
         Block::Note { kind, text } => {
             // The mark names the kind and the tone says how much it matters: `~`
             // for the machine's own working, `?` while the surface waits on an
-            // answer, `!` amber for something to look twice at. Only a failure
-            // gets the lighter shape, because only a failure stopped what was
-            // asked for.
-            let (mark, style) = match kind {
-                NoteKind::Remark => (REMARK, ink.dim),
-                NoteKind::Question => (ASKED, ink.accent),
-                NoteKind::Warning => (FAULT, ink.warn),
+            // answer, `!` amber for something to look twice at, and `↩` in blue
+            // italic for the harness waking itself. Only a failure gets the
+            // lighter shape, because only a failure stopped what was asked for.
+            let (mark, mark_style, style) = match kind {
+                NoteKind::Remark => (REMARK, ink.dim, ink.dim),
+                NoteKind::Question => (ASKED, ink.accent, ink.accent),
+                NoteKind::Warning => (FAULT, ink.warn, ink.warn),
+                NoteKind::Wake => (ACTIVATED, ink.steer, ink.dim.add_modifier(Modifier::ITALIC)),
             };
             // A note cannot be expanded and the transcript does not scroll
             // sideways, so each of its lines is wrapped to what the row has left
             // after the marker. A provider's complaint is usually longer than the
             // terminal is wide, and its end is the part that says what to do.
             for line in prompt_lines(text, width.saturating_sub(MARK).max(1)) {
-                let mut spans = lead(mark, style);
+                let mut spans = lead(mark, mark_style);
                 spans.push(Span::styled(line, style));
                 out.push(Line::from(spans));
             }
@@ -7105,6 +7113,10 @@ mod tests {
                 kind: NoteKind::Warning,
                 text: "the log has a gap".to_owned(),
             },
+            Block::Note {
+                kind: NoteKind::Wake,
+                text: "Servo activated from 1 background job completing".to_owned(),
+            },
         ];
         let frame = probe_at(&view(&blocks, &Status::Idle), 80, 16);
         let at = |words: &str| {
@@ -7147,6 +7159,21 @@ mod tests {
             "a warning is amber"
         );
         assert_eq!(frame.hue(body, y), hue(Role::Warn));
+
+        let (mark, y, body) = at("Servo activated");
+        assert_eq!(mark, ACTIVATED, "a wake's mark");
+        assert_eq!(
+            frame.hue(MARK - 2, y),
+            hue(Role::Steer),
+            "a wake's mark is blue"
+        );
+        assert_eq!(frame.hue(body, y), hue(Role::Dim), "a wake's words are dim");
+        assert!(
+            frame.styles[y * frame.width + body]
+                .add_modifier
+                .contains(Modifier::ITALIC),
+            "a wake's words are italic"
+        );
     }
 
     /// A row cannot be recoloured after it is written, so the failure is decided

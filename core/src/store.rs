@@ -1378,6 +1378,9 @@ impl LogSink {
                 meta.api = api.clone();
                 meta.updated_at = now.clone();
             }),
+            // A developer message is conversation activity, but not words a
+            // person typed: it never supplies or replaces the title.
+            EventPayload::DeveloperMessage { .. } => self.set(|meta| meta.updated_at = now),
             EventPayload::UserMessage { content, .. } => {
                 let title = first_text(content);
                 self.set(|meta| {
@@ -3661,6 +3664,28 @@ mod tests {
             }
             other => panic!("expected NothingToResume, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_developer_message_updates_time_without_deriving_the_title() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        let developer = Event::committed(
+            2,
+            "2026-12-09T10:00:01.000Z",
+            EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("msg_1"),
+                content: "a background job settled".to_owned(),
+                trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            },
+        );
+        events.write(developer).expect("write");
+        let meta = open.meta();
+        assert_eq!(meta.title, None);
+        assert_eq!(meta.updated_at, "2026-12-09T10:00:01.000Z");
     }
 
     #[test]

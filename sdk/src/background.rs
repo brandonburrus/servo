@@ -100,6 +100,16 @@ pub struct BackgroundWakeEvent {
     pub jobs: Vec<(String, BackgroundStatus)>,
 }
 
+impl BackgroundWakeEvent {
+    /// What activated this wake, for the transcript that shows it.
+    #[must_use]
+    pub fn trigger(&self) -> crate::WakeTrigger {
+        crate::WakeTrigger::BackgroundJobs {
+            count: self.jobs.len(),
+        }
+    }
+}
+
 /// What a session's host calls when a [`BackgroundWake`] request is satisfied.
 pub type BackgroundWakeListener = Arc<dyn Fn(BackgroundWakeEvent) + Send + Sync>;
 

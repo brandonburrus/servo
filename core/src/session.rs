@@ -23,7 +23,7 @@ use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
     Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
     ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage,
+    ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -513,6 +513,17 @@ impl Drop for QuestionCleanup {
     }
 }
 
+/// Who supplied the input a turn runs.
+///
+/// A person's turn is a user message, with `UserMessage` hooks and title
+/// derivation. A turn the harness wakes itself for carries a developer message
+/// instead: the model reads it as conversation, but it is not someone typing.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum TurnOrigin {
+    User,
+    Developer { trigger: Option<WakeTrigger> },
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
@@ -544,9 +555,10 @@ pub struct Session {
     /// Whether this turn already said it left attachments out of a request, so a
     /// turn of many rounds says it once.
     degrade_noted: AtomicBool,
-    /// The ids a `user.message` or `model.response` committed: the ones a reader
-    /// of the log can resolve, and so the only ones a request may cite. A tool
-    /// message carries its `tool_call_id` instead and is not among them.
+    /// The ids a `user.message`, `developer.message`, or `model.response`
+    /// committed: the ones a reader of the log can resolve, and so the only ones
+    /// a request may cite. A tool message carries its `tool_call_id` instead and
+    /// is not among them.
     logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
@@ -1242,6 +1254,7 @@ impl Session {
             logged += 1;
             let (role, bytes) = match message {
                 Message::User { .. } => ("user", message.text().len()),
+                Message::Developer { .. } => ("developer", message.text().len()),
                 Message::Assistant {
                     content,
                     tool_calls,
@@ -1824,13 +1837,65 @@ impl Session {
         // Before the turn is open or `session.created` is written: a refusal here
         // must leave nothing behind but a blob no record cites.
         let attachments = self.prepare_attachments(attachments)?;
+        self.begin_turn(turn_id, input, attachments, TurnOrigin::User, cancel)
+            .await
+    }
+
+    /// Take a message the harness composed on its own.
+    ///
+    /// `trigger` names what activated the harness for a transcript to show; a
+    /// developer message that is not a wake leaves it `None`.
+    pub async fn send_developer(
+        &mut self,
+        input: &str,
+        trigger: Option<WakeTrigger>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        let turn_id = TurnId::from(self.mint("turn"));
+        self.send_developer_as(turn_id, input, trigger, cancel)
+            .await
+    }
+
+    /// Take a message the harness sends the model on its own, as the turn
+    /// `turn_id` names.
+    ///
+    /// It is a developer message: the model reads it as part of the
+    /// conversation, but it did not come from a person. It runs no
+    /// `UserMessage` hooks, takes no attachments, and does not name the session.
+    pub(crate) async fn send_developer_as(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        trigger: Option<WakeTrigger>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(
+            turn_id,
+            input,
+            Vec::new(),
+            TurnOrigin::Developer { trigger },
+            cancel,
+        )
+        .await
+    }
+
+    async fn begin_turn(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        attachments: Vec<ContentPart>,
+        origin: TurnOrigin,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
         self.ensure_created();
         // Open from the first moment the turn is running, start hooks included,
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
         self.steering.open(turn_id.clone());
         self.announce_start().await;
-        let outcome = self.run_turn(turn_id, input, attachments, cancel).await;
+        let outcome = self
+            .run_turn(turn_id, input, attachments, origin, cancel)
+            .await;
         if let Some(error) = self.emitter.failure() {
             return Err(store_error(error));
         }
@@ -2168,6 +2233,33 @@ impl Session {
         text
     }
 
+    /// Commit `text` as a developer message: words the harness put in the
+    /// conversation, such as a settled job's wake-up. Redacted and recorded like
+    /// any other message, but not steered and with no attachments of its own.
+    fn record_developer_message(
+        &mut self,
+        mut text: String,
+        trigger: Option<WakeTrigger>,
+    ) -> String {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        let msg_id = MsgId::from(self.mint("msg"));
+        self.emitter.commit(EventPayload::DeveloperMessage {
+            msg_id: msg_id.clone(),
+            content: text.clone(),
+            trigger,
+        });
+        self.logged.push(msg_id.clone());
+        self.transcript.push((
+            msg_id,
+            Message::Developer {
+                content: text.clone(),
+            },
+        ));
+        text
+    }
+
     /// Check each attachment, then store it and keep its bytes for the requests
     /// that will cite it.
     ///
@@ -2321,6 +2413,7 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         attachments: Vec<ContentPart>,
+        origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.last_reply_truncated = false;
@@ -2346,25 +2439,35 @@ impl Session {
             }
         }
 
-        let mut text = input.to_owned();
-        if self.hooks.has(HookPoint::UserMessage) {
-            let verdict = self
-                .hooks
-                .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
-                .await;
-            if verdict.is_stop() {
-                return Ok(self.stop_turn(&turn_id, &verdict));
+        match origin {
+            TurnOrigin::User => {
+                let mut text = input.to_owned();
+                if self.hooks.has(HookPoint::UserMessage) {
+                    let verdict = self
+                        .hooks
+                        .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                        .await;
+                    if verdict.is_stop() {
+                        return Ok(self.stop_turn(&turn_id, &verdict));
+                    }
+                }
+                // A session with no message from a person yet starts its title
+                // here, even if a developer turn ran first: a resume or a fork
+                // brings a person's history with it and keeps the title it has.
+                let first = !self
+                    .transcript
+                    .iter()
+                    .any(|(_, message)| matches!(message, Message::User { .. }));
+                let text = self.record_user_message(text, attachments, false);
+                if first {
+                    self.title_from(&text);
+                } else {
+                    self.auto_title = false;
+                }
             }
-        }
-
-        // A transcript that is empty is a session that starts here: a resume or a
-        // fork brings its history with it and keeps the title it has.
-        let first = self.transcript.is_empty();
-        let text = self.record_user_message(text, attachments, false);
-        if first {
-            self.title_from(&text);
-        } else {
-            self.auto_title = false;
+            TurnOrigin::Developer { trigger } => {
+                self.record_developer_message(input.to_owned(), trigger);
+            }
         }
 
         self.turn_started(&turn_id);
@@ -8019,6 +8122,135 @@ mod tests {
             "the input was never committed"
         );
         assert_eq!(committed_of(&keeps, on_closing).len(), 1);
+    }
+
+    /// A harness wake is conversation for the model, but no person typed it:
+    /// it closes no user hooks, takes no user identity, and records a developer
+    /// message instead of a user one.
+    #[tokio::test]
+    async fn a_developer_turn_skips_user_hooks_and_commits_a_developer_message() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("woken reply", FinishReason::STOP)]);
+        let turn_starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let user_hooks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let started = Arc::clone(&turn_starts);
+        let user = Arc::clone(&user_hooks);
+        let hooks = vec![
+            pointed(
+                "watcher",
+                servo_agent_sdk::HookPoint::TurnStart,
+                move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                    assert!(matches!(
+                        event,
+                        servo_agent_sdk::HookEvent::TurnStart { .. }
+                    ));
+                    started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(servo_agent_sdk::HookOutcome::Continue)
+                },
+            ),
+            pointed(
+                "filter",
+                servo_agent_sdk::HookPoint::UserMessage,
+                move |_event: &mut servo_agent_sdk::HookEvent<'_>| {
+                    user.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(servo_agent_sdk::HookOutcome::Stop {
+                        reason: "a person did not say this".to_owned(),
+                    })
+                },
+            ),
+        ];
+        let mut set = settings(&cwd);
+        set.hooks = hooks;
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        let trigger = servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 };
+        let turn = session
+            .send_developer_as(
+                servo_agent_sdk::TurnId::from("turn_wake"),
+                "a job settled",
+                Some(trigger.clone()),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the wake runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            turn_starts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "turn lifecycle hooks still run"
+        );
+        assert_eq!(
+            user_hooks.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "user hooks never see a harness wake"
+        );
+        assert_eq!(
+            committed_of(&keeps, on_input).len(),
+            0,
+            "the wake is not a user message"
+        );
+        let developer = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::DeveloperMessage { .. }
+            )
+        });
+        assert!(
+            matches!(
+                developer.as_slice(),
+                [servo_agent_sdk::EventPayload::DeveloperMessage { content, trigger: event_trigger, .. }]
+                    if content == "a job settled" && *event_trigger == Some(trigger.clone())
+            ),
+            "one developer message names the wake: {developer:?}"
+        );
+        assert_eq!(provider.asked().len(), 1);
+        assert!(matches!(
+            provider.asked()[0].messages.as_slice(),
+            [Message::Developer { content }] if content == "a job settled"
+        ));
+    }
+
+    /// A wake that runs before the person says anything must not consume the
+    /// session's one generated title.
+    #[tokio::test]
+    async fn a_developer_turn_leaves_the_first_user_message_to_title_the_session() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([
+            saying("woken reply", FinishReason::STOP),
+            saying("human reply", FinishReason::STOP),
+        ]);
+        let summarizer = Plays::new([saying("Human title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main);
+        session.set_auto_title(true);
+
+        session
+            .send_developer_as(
+                servo_agent_sdk::TurnId::from("turn_wake"),
+                "a job settled",
+                None,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the wake runs");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            generated(&keeps).is_empty(),
+            "a harness wake does not title the session"
+        );
+        assert!(summarizer.asked().is_empty());
+
+        session
+            .send("a person speaking", &CancellationToken::new())
+            .await
+            .expect("the human turn runs");
+        until_titled(&keeps).await;
+        assert_eq!(generated(&keeps), vec!["Human title".to_owned()]);
+        assert_eq!(summarizer.asked().len(), 1);
     }
 
     /// A `model.request` hook runs after the input is committed, so a turn it stops

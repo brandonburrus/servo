@@ -2,7 +2,8 @@
 # (the last 200 lines by default), lists jobs, and leaves a running job for the
 # session to stop when it ends. The wake arms without waiting: the command
 # returns while the job runs, the session finishes its current turn, and then
-# the settled job wakes a synthetic turn. `quiet` proves the job that outlived
+# the settled job wakes the session with a developer message and activation
+# notice. `quiet` proves the job that outlived
 # its command did not outlive the session.
 reply:
   - tool_calls:
@@ -15,7 +16,7 @@ reply:
     delay_ms: 1000
     text: "wake armed and the first turn finished"
   - assert:
-      body: 'Background jobs you asked to wake on settled:.*- j1: exited 0'
+      body: '(?s)"content":"Background jobs you asked to wake on settled:.*- j1: exited 0.*"role":"developer"'
     tool_calls:
       - name: bash
         arguments:

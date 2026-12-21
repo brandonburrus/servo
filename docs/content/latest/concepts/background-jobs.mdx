@@ -50,10 +50,12 @@ do other work while the selected jobs run. A job id that has already stopped
 prints its final status immediately and does not arm a wake. When no job matches
 `all` or `any`, the command prints `no background jobs are running`.
 
-When the selected jobs settle, the host wakes the session with a synthetic turn
-describing each job's final status and telling the model to continue with `job
-list` and `job logs`. If a turn is already running, the wake waits behind it; if
-the session is idle, the wake starts a turn of its own. A job that settles as
+When the selected jobs settle, the host wakes the session with a developer
+message describing each job's final status and telling the model to continue with
+`job list` and `job logs`. It is not shown or sent as user input: the terminal
+draws it as a blue `↩` activation note, `Servo activated from N background job(s)
+completing`, in italic dim text. If a turn is already running, the wake waits
+behind it; if the session is idle, the wake starts a turn of its own. A job that settles as
 unverified is reported as unverified in the wake rather than left pending, and
 closing the session clears the wake listener.
 

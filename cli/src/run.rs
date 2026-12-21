@@ -225,7 +225,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     watch_interrupt(cancel.clone());
 
     // A background job armed with `job wake` can wake this headless run into a
-    // synthetic turn too. The listener is installed before the first turn so a job
+    // developer turn too. The listener is installed before the first turn so a job
     // that settles while it runs is already heard.
     let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
     let background = session.background();
@@ -238,13 +238,13 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     // The session is over either way, so `session.end` hooks run on both paths: a
     // plugin that wrote a file at `session.start` cleans it up here, and only the
     // reason tells it why. `run` drives one task to completion: its first turn may
-    // arm jobs, and settled jobs may wake it for synthetic turns before it ends.
+    // arm jobs, and settled jobs may wake it for developer turns before it ends.
     let mut next_input = Some(task);
     let mut next_attachments = Some(attachments);
     let mut outcome = (0, EndReason::Completed, false);
     loop {
-        let input = match next_input.take() {
-            Some(input) => input,
+        let (input, turn_attachments, wake) = match next_input.take() {
+            Some(input) => (input, next_attachments.take().unwrap_or_default(), None),
             None => {
                 let event = match wake_rx.try_recv() {
                     Ok(event) => Some(event),
@@ -254,17 +254,23 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
                     Err(_) => wake_rx.try_recv().ok(),
                 };
                 match event {
-                    Some(event) => wake_prompt(&event),
+                    Some(event) => {
+                        let trigger = event.trigger();
+                        (wake_prompt(&event), Vec::new(), Some(trigger))
+                    }
                     None => break,
                 }
             }
         };
-        let turn_attachments = next_attachments.take().unwrap_or_default();
         // Where this turn starts, so its answer is the one printed: a turn a hook
         // stopped before the input was committed adds nothing, and the newest
         // assistant message is then the previous turn's.
         let before = session.messages().len();
-        match session.send_with(&input, turn_attachments, &cancel).await {
+        let result = match wake {
+            Some(trigger) => session.send_developer(&input, Some(trigger), &cancel).await,
+            None => session.send_with(&input, turn_attachments, &cancel).await,
+        };
+        match result {
             Ok(turn) => {
                 if !json {
                     print_answer(&session, before, &sink);
@@ -704,18 +710,19 @@ fn answer_since(messages: &[Message], before: usize) -> Option<String> {
 
 /// The newest assistant text in the turn the transcript ends in.
 ///
-/// The scan starts after the last user message, not at the start of the
-/// transcript: a resume restores the answers of every earlier turn, so searching
-/// the whole thing would print the previous turn's answer when this turn's
-/// request was cancelled before it replied. A turn can have several assistant
-/// messages — one per tool round — and the newest is the one the model settled
-/// on. A turn with no user message at all is scanned whole, which is only what
-/// `start` produces before the task is sent.
+/// The scan starts after the last user or developer message, not at the start
+/// of the transcript: a resume restores the answers of every earlier turn, so
+/// searching the whole thing would print the previous turn's answer when this
+/// turn's request was cancelled before it replied. A developer wake opens a turn
+/// of its own too. A turn can have several assistant messages — one per tool
+/// round — and the newest is the one the model settled on. A turn with no user
+/// or developer message at all is scanned whole, which is only what `start`
+/// produces before the task is sent.
 fn turn_answer(messages: &[Message]) -> Option<String> {
     let turn = messages
         .iter()
-        .rposition(|message| matches!(message, Message::User { .. }))
-        .map_or(0, |last_user| last_user + 1);
+        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))
+        .map_or(0, |last_asked| last_asked + 1);
     messages[turn..]
         .iter()
         .rev()
@@ -1675,6 +1682,16 @@ mod tests {
             },
         ];
         assert_eq!(turn_answer(&transcript).as_deref(), Some("the answer"));
+    }
+
+    #[test]
+    fn a_developer_wake_closes_the_answer_window_like_a_user_message() {
+        let transcript = [
+            Message::user("the question"),
+            Message::assistant("the answer"),
+            Message::developer("a background job settled"),
+        ];
+        assert_eq!(turn_answer(&transcript), None);
     }
 
     /// A record another executor wrote shares the process executor's format, so

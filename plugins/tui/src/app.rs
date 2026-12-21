@@ -12,7 +12,7 @@ use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
     InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion,
-    ToolCallDelta, TurnId, TurnReason, Usage,
+    ToolCallDelta, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
@@ -73,6 +73,8 @@ pub(crate) enum NoteKind {
     Question,
     /// Something to look twice at, where the surface carried on regardless.
     Warning,
+    /// The harness activated itself, such as when a background job settled.
+    Wake,
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -1127,6 +1129,20 @@ pub(crate) struct App {
     job_starts: HashMap<InvocationId, CallId>,
 }
 
+/// The transcript's words for what activated the harness.
+fn wake_caption(trigger: &WakeTrigger) -> String {
+    match trigger {
+        WakeTrigger::BackgroundJobs { count } => {
+            let jobs = if *count == 1 {
+                "background job"
+            } else {
+                "background jobs"
+            };
+            format!("Servo activated from {count} {jobs} completing")
+        }
+    }
+}
+
 impl App {
     /// A surface for a session on `model`, with whatever the session already said.
     pub(crate) fn new(model: String, history: History) -> Self {
@@ -1799,6 +1815,21 @@ impl App {
                 ..
             } => {
                 self.effort = None;
+                true
+            }
+            EventPayload::DeveloperMessage {
+                content, trigger, ..
+            } => {
+                // A harness wake is not a line the person typed: it has no user
+                // mark, carries no attachments or slash commands, and is drawn
+                // as what activated the harness rather than as the full prompt
+                // the model received.
+                let (kind, text) = match trigger {
+                    Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
+                    None => (NoteKind::Remark, content),
+                };
+                self.push_block(Block::Note { kind, text });
+                self.reply = None;
                 true
             }
             EventPayload::UserMessage {
@@ -6093,6 +6124,32 @@ mod tests {
             }],
             steered,
         })
+    }
+
+    /// A background-job wake tells the person what activated the harness and
+    /// not the internal prompt the model was handed to resume itself.
+    #[test]
+    fn a_wake_is_shown_as_what_activated_the_harness() {
+        for (count, caption) in [
+            (1, "Servo activated from 1 background job completing"),
+            (2, "Servo activated from 2 background jobs completing"),
+        ] {
+            let mut app = app();
+            assert!(app.apply(event(EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("m_wake".to_owned()),
+                content: "Background jobs you asked to wake on settled: - build".to_owned(),
+                trigger: Some(WakeTrigger::BackgroundJobs { count }),
+            })));
+            assert_eq!(notes(&app), [caption]);
+            assert!(matches!(
+                app.blocks.as_slice(),
+                [Block::Note {
+                    kind: NoteKind::Wake,
+                    ..
+                }]
+            ));
+            assert!(user_blocks(&app).is_empty());
+        }
     }
 
     fn user_blocks(app: &App) -> Vec<&str> {

@@ -233,6 +233,13 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::User { content });
             }
+            EventPayload::DeveloperMessage {
+                msg_id, content, ..
+            } => {
+                snapshot.last_message_id = Some(msg_id.clone());
+                snapshot.ids.push(Some(msg_id));
+                snapshot.messages.push(Message::Developer { content });
+            }
             EventPayload::ModelResponse {
                 msg_id,
                 reasoning,
@@ -823,6 +830,23 @@ mod tests {
             tool_result_text(None, Some(9), true, false, 120_000, ""),
             "exit=137 signal=9 timeout 120.0s"
         );
+    }
+
+    #[test]
+    fn a_developer_message_folds_to_a_developer_message() {
+        let snapshot = fold([committed(
+            1,
+            EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("msg_5"),
+                content: "a background job settled".to_owned(),
+                trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            },
+        )]);
+        assert_eq!(
+            snapshot.messages,
+            [Message::developer("a background job settled")]
+        );
+        assert_eq!(snapshot.last_message_id, Some(MsgId::from("msg_5")));
     }
 
     #[test]

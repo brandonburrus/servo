@@ -64,9 +64,12 @@ status immediately without arming; `all` and `any` skip unverified jobs when a
 verified job runs and refuse when none is verified. When the selected jobs settle,
 the service calls the installed wake listener with their statuses, including an
 unverified settlement reported as unverified. Core turns each wake event into a
-synthetic model turn describing the statuses and pointing at `job list` and `job
-logs`; a wake waits behind a running turn, starts a turn when the session is idle,
-and is dropped when the listener clears or the session ends. `wait` remains on the
+developer turn describing the statuses and pointing at `job list` and `job logs`:
+the canonical log gains a `developer.message` carrying a `WakeTrigger`, the model
+reads it as a developer-role message rather than user input, and a terminal surface
+shows it as an activation note (`↩ Servo activated from N background job(s)
+completing`). A wake waits behind a running turn, starts a turn when the session
+is idle, and is dropped when the listener clears or the session ends. `wait` remains on the
 host service and SDK as a blocking read for callers that need one.
 
 The jobs plugin stores per-job metadata atomically under

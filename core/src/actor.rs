@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason, Error,
     EventStream, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, Result, SessionHandle,
-    Spawned, TurnOutcome,
+    Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -69,7 +69,7 @@ enum Call {
         reply: oneshot::Sender<Result<ReasoningInfo>>,
     },
     /// A turn the session woke itself for after a background job settled.
-    Wake { input: String },
+    Wake { input: String, trigger: WakeTrigger },
     /// A command for the person, run outside any turn and named once it started.
     Shell {
         command: String,
@@ -132,7 +132,7 @@ pub struct Started {
     pub closer: Closer,
 }
 
-/// Hand a settled-job event to an idle session as a synthetic turn.
+/// Hand a settled-job event to an idle session as a developer turn.
 ///
 /// The idle count is taken before the mailbox send so a frontend waiting on the
 /// session is not told it went idle while the wake is still on its way.
@@ -141,9 +141,14 @@ fn deliver_wake(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, event: &Ba
         return;
     }
     let input = wake_prompt(event);
-    let delivered = calls
-        .upgrade()
-        .is_some_and(|calls| calls.send(Call::Wake { input }).is_ok());
+    let delivered = calls.upgrade().is_some_and(|calls| {
+        calls
+            .send(Call::Wake {
+                input,
+                trigger: event.trigger(),
+            })
+            .is_ok()
+    });
     if !delivered {
         idle.finish(None);
     }
@@ -529,8 +534,20 @@ fn gone(what: &impl fmt::Display) -> Error {
 struct Pending {
     turn: TurnId,
     input: String,
+    source: TurnSource,
     /// The caller waiting for this turn's answer, when it asked rather than sent.
     answer: Option<oneshot::Sender<Result<String>>>,
+}
+
+/// Who supplied the input a queued turn will run.
+///
+/// A person's input opens a user message. A wake the harness scheduled names
+/// settled background jobs, so it is a developer message: the model reads it,
+/// but hooks and title derivation do not mistake it for someone typing.
+#[derive(Clone)]
+enum TurnSource {
+    User,
+    Developer { trigger: Option<WakeTrigger> },
 }
 
 /// Queue a turn and hand its id back at once.
@@ -540,7 +557,7 @@ fn enqueue(
     queue: &mut VecDeque<Pending>,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
-    let turn = queued(input, ids, queue);
+    let turn = queued(input, ids, queue, TurnSource::User);
     let _ = reply.send(Ok(turn));
 }
 
@@ -552,16 +569,17 @@ fn enqueue_steered(
     queue: &mut VecDeque<Pending>,
     reply: oneshot::Sender<Result<Delivery>>,
 ) {
-    let turn = queued(input, ids, queue);
+    let turn = queued(input, ids, queue, TurnSource::User);
     let _ = reply.send(Ok(Delivery::Queued(turn)));
 }
 
 /// Put `input` at the back of the queue and name the turn it will run as.
-fn queued(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) -> TurnId {
+fn queued(input: String, ids: &Ids, queue: &mut VecDeque<Pending>, source: TurnSource) -> TurnId {
     let turn = TurnId::from(ids.next("turn"));
     queue.push_back(Pending {
         turn: turn.clone(),
         input,
+        source,
         answer: None,
     });
     turn
@@ -569,8 +587,15 @@ fn queued(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) -> TurnId {
 
 /// Queue a turn the session woke itself for. Its idle count was taken before
 /// the call was sent, so it is not taken again here.
-fn enqueue_wake(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) {
-    let _ = queued(input, ids, queue);
+fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &mut VecDeque<Pending>) {
+    let _ = queued(
+        input,
+        ids,
+        queue,
+        TurnSource::Developer {
+            trigger: Some(trigger),
+        },
+    );
 }
 
 /// Queue a turn whose caller waits for the answer instead of the name.
@@ -584,6 +609,7 @@ fn enqueue_ask(
     queue.push_back(Pending {
         turn,
         input: task,
+        source: TurnSource::User,
         answer: Some(reply),
     });
 }
@@ -899,6 +925,7 @@ async fn run(
     let Pending {
         turn,
         input,
+        source,
         answer,
     } = pending;
     let cancel = CancellationToken::new();
@@ -910,7 +937,16 @@ async fn run(
 
     let mut left = false;
     let outcome = {
-        let sending = session.send_as(turn.clone(), &input, &cancel);
+        let sending = async {
+            match source {
+                TurnSource::User => session.send_as(turn.clone(), &input, &cancel).await,
+                TurnSource::Developer { trigger } => {
+                    session
+                        .send_developer_as(turn.clone(), &input, trigger, &cancel)
+                        .await
+                }
+            }
+        };
         futures::pin_mut!(sending);
         loop {
             if left {
@@ -951,6 +987,7 @@ async fn run(
         queue.push_front(Pending {
             turn: TurnId::from(ids.next("turn")),
             input,
+            source: TurnSource::User,
             answer: None,
         });
     }
@@ -1090,8 +1127,8 @@ fn serve_while_running(
         }
         // A background wake is a turn of its own, queued behind this one. Its
         // idle count was taken when the wake arrived.
-        Call::Wake { input } => {
-            enqueue_wake(input, ids, queue);
+        Call::Wake { input, trigger } => {
+            enqueue_wake(input, trigger, ids, queue);
             None
         }
         // Idle-only too: a command's result is committed as a message, and one
@@ -1294,8 +1331,8 @@ async fn serve(
             let _ = reply.send(session.set_reasoning(effort.as_deref()));
             Served::Continue
         }
-        Call::Wake { input } => {
-            enqueue_wake(input, ids, queue);
+        Call::Wake { input, trigger } => {
+            enqueue_wake(input, trigger, ids, queue);
             Served::Continue
         }
         // Run by `serve_idle`, which holds what a command needs, and never reaches
@@ -3334,12 +3371,22 @@ mod tests {
         }
 
         fn latest_user_text(request: &ModelRequest) -> String {
+            latest_text(request, |message| matches!(message, Message::User { .. }))
+        }
+
+        fn latest_developer_text(request: &ModelRequest) -> String {
+            latest_text(request, |message| {
+                matches!(message, Message::Developer { .. })
+            })
+        }
+
+        fn latest_text(request: &ModelRequest, wanted: impl Fn(&Message) -> bool) -> String {
             request
                 .messages
                 .iter()
                 .rev()
                 .find_map(|message| match message {
-                    Message::User { content } => Some(
+                    Message::User { content } if wanted(message) => Some(
                         content
                             .iter()
                             .filter_map(|part| match part {
@@ -3348,6 +3395,7 @@ mod tests {
                             })
                             .collect::<String>(),
                     ),
+                    Message::Developer { content } if wanted(message) => Some(content.clone()),
                     _ => None,
                 })
                 .unwrap_or_default()
@@ -3439,7 +3487,13 @@ mod tests {
             deliver_wake(&calls.downgrade(), &idle, &event);
             assert_eq!(idle.busy(), 1);
             match mailbox.try_recv().expect("the wake is sent") {
-                Call::Wake { input } => assert!(input.contains("- build: still running")),
+                Call::Wake { input, trigger } => {
+                    assert!(input.contains("- build: still running"));
+                    assert_eq!(
+                        trigger,
+                        servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }
+                    );
+                }
                 _ => panic!("unexpected call"),
             }
             idle.finish(None);
@@ -3447,7 +3501,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_settled_job_wakes_an_idle_session_with_a_synthetic_turn() {
+        async fn a_settled_job_wakes_an_idle_session_with_a_developer_message() {
             let dir = tempfile::tempdir().expect("a temporary directory");
             let work = dir.path().join("work");
             let release = work.join("release");
@@ -3480,10 +3534,26 @@ mod tests {
 
             let requests = provider.requests();
             assert_eq!(requests.len(), 1);
-            let prompt = latest_user_text(&requests[0]);
+            assert!(
+                latest_user_text(&requests[0]).is_empty(),
+                "a wake is not a user message"
+            );
+            let prompt = latest_developer_text(&requests[0]);
             assert!(prompt.contains("Background jobs you asked to wake on settled:"));
             assert!(prompt.contains("- build: exited 0"));
             assert!(prompt.contains("Use `job list` or `job logs <id>`"));
+            let events = driven.keeps.events();
+            assert!(events.iter().any(|event| matches!(
+                &event.payload,
+                EventPayload::DeveloperMessage { content, trigger: Some(trigger), .. }
+                    if content.contains("- build: exited 0")
+                        && *trigger == servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }
+            )));
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event.payload, EventPayload::UserMessage { .. }))
+            );
 
             driven
                 .closer
@@ -3540,7 +3610,16 @@ mod tests {
             let requests = provider.requests();
             assert_eq!(requests.len(), 2);
             assert_eq!(latest_user_text(&requests[0]), "first");
-            let woke = latest_user_text(&requests[1]);
+            assert_eq!(
+                requests[1]
+                    .messages
+                    .iter()
+                    .filter(|message| matches!(message, Message::User { .. }))
+                    .count(),
+                1,
+                "the wake adds no user message"
+            );
+            let woke = latest_developer_text(&requests[1]);
             assert!(woke.contains("- build: exited 0"), "{woke}");
 
             driven

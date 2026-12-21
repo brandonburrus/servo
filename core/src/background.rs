@@ -75,7 +75,7 @@ struct WakeState {
     tasks: Vec<JoinHandle<()>>,
 }
 
-/// The synthetic turn input a background wake sends the model.
+/// The developer message input a background wake sends the model.
 #[must_use]
 pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
     let mut input = String::from("Background jobs you asked to wake on settled:\n");

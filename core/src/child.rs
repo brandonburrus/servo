@@ -425,7 +425,7 @@ impl SharedContext {
                         let _ = writeln!(text, "result: {}", shortened(content));
                     }
                 }
-                Message::User { .. } | Message::Assistant { .. } => {
+                Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
                     reading = ids.contains(id);
                     if !reading {
                         continue;
@@ -436,6 +436,10 @@ impl SharedContext {
                     match message {
                         Message::User { .. } => {
                             let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Developer { .. } => {
+                            let _ =
+                                writeln!(text, "[{id} developer]\n{}", shortened(&message.text()));
                         }
                         Message::Assistant {
                             content,
@@ -1394,13 +1398,14 @@ pub(crate) fn answered(
 /// what a caller waiting on a session wants.
 ///
 /// Sliced at the length the transcript had before the turn was sent, and then at
-/// the message the turn asked: a turn a hook stopped asked nothing, so it has no
-/// answer -- and one it does not have must not be taken from an earlier turn.
+/// the message the turn asked: a user message or a developer wake, since both
+/// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
+/// one it does not have must not be taken from an earlier turn.
 pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String> {
     let asked = messages
         .get(before..)?
         .iter()
-        .rposition(|message| matches!(message, Message::User { .. }))?;
+        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))?;
     messages[before + asked + 1..]
         .iter()
         .rev()
@@ -3701,6 +3706,10 @@ mod tests {
         shared.sync_transcript(&[
             ("msg_2".into(), Message::user("go")),
             (
+                "msg_3".into(),
+                Message::developer("a background job settled"),
+            ),
+            (
                 "msg_4".into(),
                 Message::Assistant {
                     content: String::new(),
@@ -3727,10 +3736,14 @@ mod tests {
             },
         };
         let text = long
-            .context_text(&["msg_4".into()])
+            .context_text(&["msg_3".into(), "msg_4".into()])
             .await
             .expect("readable");
         assert!(text.len() < 10_000, "{}", text.len());
+        assert!(
+            text.contains("[msg_3 developer]\na background job settled"),
+            "{text}"
+        );
         assert!(text.contains("more bytes"), "says it cut: {text}");
         std::fs::remove_dir_all(&dir).ok();
     }

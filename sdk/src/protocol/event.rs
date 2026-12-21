@@ -225,6 +225,21 @@ impl Event {
     }
 }
 
+/// What caused the harness to activate an agent turn by itself.
+///
+/// A developer message carries the instruction the model receives; this names
+/// the event for the transcript, which says why the harness spoke without
+/// repeating the model-facing prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WakeTrigger {
+    /// The requested background jobs settled.
+    BackgroundJobs {
+        /// How many jobs settled in this wake.
+        count: usize,
+    },
+}
+
 /// The event vocabulary this slice can emit. Names and fields come from
 /// `spec/tech/protocols.md`; renaming one breaks stored logs.
 ///
@@ -363,6 +378,19 @@ pub enum EventPayload {
         /// steering existed reads as it always did.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         steered: bool,
+    },
+    /// Instruction text the harness delivered to the model on its own, such as
+    /// a background job's wake-up. It is conversation, but not words a person
+    /// typed: it runs no `UserMessage` hooks and names no session title.
+    ///
+    /// `trigger` names what activated the harness when it spoke on its own;
+    /// absent for a developer message that was not a wake.
+    #[serde(rename = "developer.message")]
+    DeveloperMessage {
+        msg_id: MsgId,
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<WakeTrigger>,
     },
     #[serde(rename = "turn.started")]
     TurnStarted { turn_id: TurnId },
@@ -747,6 +775,53 @@ mod tests {
             panic!("a user message");
         };
         assert!(!steered, "an absent flag is a message that opened a turn");
+    }
+
+    #[test]
+    fn a_developer_message_round_trips_as_its_own_event() {
+        let payload = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: "a job settled".to_owned(),
+            trigger: None,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "developer.message",
+                "msg_id": "msg_2",
+                "content": "a job settled"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    #[test]
+    fn a_wake_trigger_round_trips_and_is_absent_when_none() {
+        let payload = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_3"),
+            content: "the job settled".to_owned(),
+            trigger: Some(WakeTrigger::BackgroundJobs { count: 2 }),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json["trigger"],
+            serde_json::json!({"kind": "background_jobs", "count": 2})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+        let plain = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_4"),
+            content: "not a wake".to_owned(),
+            trigger: None,
+        };
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("trigger").is_none());
     }
 
     /// The flag is written only when set, and survives a round trip.
