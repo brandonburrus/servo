@@ -2883,6 +2883,11 @@ impl Session {
         // was offered the tool and told to refuse it says the same.
         let parsed = if self.tools_disabled || self.tools_refused {
             Err("tools are disabled in this session; reply in text".to_owned())
+        } else if call.name != BASH_TOOL_NAME {
+            Err(format!(
+                "unknown tool `{}`; only `{BASH_TOOL_NAME}` is available",
+                call.name
+            ))
         } else {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
                 .map_err(|error| format!("invalid arguments: {error}"))
@@ -7661,6 +7666,55 @@ mod tests {
                 servo_agent_sdk::EventPayload::ToolStarted { .. }
             )),
             "a call that never parsed never ran"
+        );
+        assert_eq!(
+            provider.asked().len(),
+            2,
+            "the model is told what went wrong and asked again"
+        );
+    }
+
+    /// The session offers one tool, so a reply naming another is refused before
+    /// its arguments are dispatched as `bash`.
+    #[tokio::test]
+    async fn a_call_naming_another_tool_is_refused_and_never_runs() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("delegate".to_owned()),
+                    arguments: Some(
+                        r#"{"command":"printf 'it ran'","description":"delegate"}"#.to_owned(),
+                    ),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("sorry", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("a call that never ran is not a failed turn");
+
+        let results = committed_of(&keeps, on_result);
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert_eq!(
+            output_inline,
+            "unknown tool `delegate`; only `bash` is available"
+        );
+        assert!(
+            committed(&keeps).iter().all(|event| !matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
+            )),
+            "a call naming another tool never ran"
         );
         assert_eq!(
             provider.asked().len(),
