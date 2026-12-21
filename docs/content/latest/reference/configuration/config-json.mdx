@@ -497,8 +497,10 @@ the default model is reached at that provider's own endpoint and key.
 | `deny_behavior` | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a visible notice naming its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. |
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
-(version 1, canonical project roots), managed with
-[`servo trust`](/reference/commands/trust/).
+(version 2, canonical project roots paired with a content digest of the
+project's `.servo.json` and `SKILL.md` files), managed with
+[`servo trust`](/reference/commands/trust/). Editing those files invalidates the
+grant; a version 1 store grants nothing until projects are granted again.
 
 ## Plugin and built-in blocks
 

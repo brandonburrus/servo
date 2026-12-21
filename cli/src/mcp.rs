@@ -356,7 +356,7 @@ mod tests {
     use std::sync::Mutex;
 
     use serde_json::json;
-    use servo_agent_core::{ProjectRoot, TrustStore};
+    use servo_agent_core::{ProjectContent, TrustStore};
     use servo_agent_plugin_mcp::{AddRequest, RowStatus};
     use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue};
 
@@ -615,10 +615,9 @@ mod tests {
 
         fn trust(&self) {
             let sources = self.sources();
-            let root = ProjectRoot::resolve(&sources.cwd).expect("a root");
             TrustStore::for_env(&sources.env)
                 .expect("a store")
-                .grant(&root)
+                .grant(&ProjectContent::resolve(&sources.cwd).expect("content"))
                 .expect("granted");
         }
     }

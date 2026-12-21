@@ -88,8 +88,9 @@ ignores the prefix.
 
 The worktree is created after the task is read, so an empty task leaves no
 checkout. One line on stderr names the worktree's path, its branch, and what it
-was branched from; `-q` drops it. The new worktree takes this directory's trust
-decision, so a trusted project's config applies there too.
+was branched from; `-q` drops it. The new worktree inherits this directory's
+trust only when its `.servo.json` and `SKILL.md` content matches the source's
+digest, so tracked project config of a trusted project applies there too.
 
 With [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees)
 on, a run without `--resume` gets a worktree the same way without the flag. When

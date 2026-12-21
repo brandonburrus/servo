@@ -122,4 +122,6 @@ pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
 pub use title::NameRefusal;
-pub use trust::{ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore};
+pub use trust::{
+    ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore,
+};

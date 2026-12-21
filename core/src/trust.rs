@@ -1,10 +1,11 @@
 //! Project trust decisions, stored outside config in a versioned user file.
 //!
-//! A project's identity is its canonical local root: symlink aliases share a
-//! decision, while clones and worktrees remain separate. The only trust state
-//! is `$SERVO_HOME/trust.json`; config can never grant trust.
+//! A project's identity is its canonical local root plus the content of the
+//! project-owned files that can change host behavior (`.servo.json` and project
+//! `SKILL.md` files). Changing either invalidates trust and asks again. The only
+//! trust state is `$SERVO_HOME/trust.json`; config can never grant trust.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -16,12 +17,17 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Value};
+use servo_agent_sdk::Sha256Hex;
+use sha2::{Digest as _, Sha256};
 
 /// The trust store filename under Servo's home directory.
 pub const TRUST_FILE: &str = "trust.json";
 
-/// The only trust store format this build reads or writes.
-pub const TRUST_VERSION: u64 = 1;
+/// The trust store format this build writes.
+pub const TRUST_VERSION: u64 = 2;
+
+/// The maximum number of directories walked while fingerprinting a project.
+const MAX_PROJECT_DIRS: usize = 100_000;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -119,6 +125,143 @@ impl fmt::Display for ProjectRoot {
     }
 }
 
+/// A project root and the digest of its trust-relevant content.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectContent {
+    root: ProjectRoot,
+    digest: Sha256Hex,
+}
+
+impl ProjectContent {
+    /// Resolve the project root containing `cwd` and fingerprint every
+    /// `.servo.json` and `SKILL.md` in that project.
+    pub fn resolve(cwd: &Path) -> Result<Self, TrustError> {
+        let root = ProjectRoot::resolve(cwd)?;
+        let digest = project_digest(root.as_path())?;
+        Ok(Self { root, digest })
+    }
+
+    pub fn root(&self) -> &ProjectRoot {
+        &self.root
+    }
+
+    pub fn digest(&self) -> &Sha256Hex {
+        &self.digest
+    }
+}
+
+/// Fingerprint the project files whose content can affect host behavior.
+///
+/// The path and exact bytes of every `.servo.json` and `SKILL.md` below the root
+/// are hashed in sorted order, skipping only `.git`. Symlinked files and
+/// directories are followed with cycle detection so an out-of-tree target cannot
+/// change under a trusted path unnoticed. Unreadable matching content fails
+/// closed rather than producing a digest that omits it.
+fn project_digest(root: &Path) -> Result<Sha256Hex, TrustError> {
+    let mut files = Vec::new();
+    let mut ancestors = BTreeSet::new();
+    if let Ok(canonical) = fs::canonicalize(root) {
+        ancestors.insert(canonical);
+    }
+    let mut directories = 0;
+    collect_project_files(
+        root,
+        Path::new(""),
+        &mut ancestors,
+        &mut directories,
+        &mut files,
+    )?;
+    files.sort();
+    files.dedup();
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"servo-project-content-v1\0");
+    for relative in files {
+        let path = root.join(&relative);
+        let bytes = fs::read(&path).map_err(|error| content_error(&path, error))?;
+        let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
+        hasher.update(length.to_be_bytes());
+        hasher.update(relative.as_bytes());
+        let content_length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        hasher.update(content_length.to_be_bytes());
+        hasher.update(&bytes);
+    }
+    Ok(Sha256Hex::new(hex(&hasher.finalize())))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{byte:02x}"));
+    }
+    out
+}
+
+fn content_error(path: &Path, error: std::io::Error) -> TrustError {
+    TrustError::new(
+        format!(
+            "could not read the project content at `{}`: {error}",
+            path.display()
+        ),
+        "check that the project's `.servo.json` and `SKILL.md` files and directories are readable",
+    )
+}
+
+fn collect_project_files(
+    root: &Path,
+    relative: &Path,
+    ancestors: &mut BTreeSet<PathBuf>,
+    directories: &mut usize,
+    files: &mut Vec<String>,
+) -> Result<(), TrustError> {
+    let directory = root.join(relative);
+    *directories += 1;
+    if *directories > MAX_PROJECT_DIRS {
+        return Err(TrustError::new(
+            format!(
+                "the project at `{}` has too many directories to verify its trust content",
+                root.display()
+            ),
+            "remove generated directory trees from the project or keep the repository smaller",
+        ));
+    }
+    let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| content_error(&directory, error))?;
+        let name = entry.file_name();
+        if name == ".git" {
+            continue;
+        }
+        let child_relative = relative.join(&name);
+        let path = entry.path();
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(content_error(&path, error)),
+        };
+        if metadata.is_dir() {
+            let canonical = fs::canonicalize(&path).map_err(|error| content_error(&path, error))?;
+            if !ancestors.insert(canonical.clone()) {
+                continue;
+            }
+            collect_project_files(root, &child_relative, ancestors, directories, files)?;
+            ancestors.remove(&canonical);
+        } else if metadata.is_file() && (name == ".servo.json" || name == "SKILL.md") {
+            let relative = child_relative.to_str().ok_or_else(|| {
+                TrustError::new(
+                    format!(
+                        "the project file `{}` has a path that is not valid UTF-8",
+                        path.display()
+                    ),
+                    "rename the project path so its bytes are valid UTF-8",
+                )
+            })?;
+            files.push(relative.to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// The on-disk trust store. Reads are lock-free because writes replace the file
 /// atomically; mutations take an exclusive lock and rewrite it atomically.
 #[derive(Clone, Debug)]
@@ -156,31 +299,41 @@ impl TrustStore {
         &self.path
     }
 
-    /// Whether `root` is trusted. A missing store trusts nothing; a malformed
-    /// or unreadable store is an error, so callers fail closed.
-    pub fn status(&self, root: &ProjectRoot) -> Result<bool, TrustError> {
-        Ok(self.roots()?.binary_search(root).is_ok())
+    /// Whether this exact project content is trusted. A missing store trusts
+    /// nothing; a malformed or unreadable store is an error, so callers fail
+    /// closed. A version 1 store is read without error but grants no trust.
+    pub fn status(&self, content: &ProjectContent) -> Result<bool, TrustError> {
+        Ok(self
+            .read_grants()?
+            .get(content.root.as_path())
+            .is_some_and(|digest| digest == content.digest.as_str()))
     }
 
     pub fn roots(&self) -> Result<Vec<ProjectRoot>, TrustError> {
-        Ok(self.read_roots()?.into_iter().map(ProjectRoot).collect())
+        Ok(self.read_grants()?.into_keys().map(ProjectRoot).collect())
     }
 
-    /// Record trust for `root`. Returns whether the store changed.
-    pub fn grant(&self, root: &ProjectRoot) -> Result<bool, TrustError> {
-        self.mutate(|roots| roots.insert(root.0.clone()))
+    /// Record trust for this root and content digest. Returns whether the store
+    /// changed.
+    pub fn grant(&self, content: &ProjectContent) -> Result<bool, TrustError> {
+        self.mutate(|grants| {
+            let digest = content.digest.as_str().to_owned();
+            grants.insert(content.root.0.clone(), digest)
+                != Some(content.digest.as_str().to_owned())
+        })
     }
 
-    /// Remove trust for `root`. Returns whether the store changed.
+    /// Remove trust for `root`, whatever content it was granted for. Returns
+    /// whether the store changed.
     pub fn revoke(&self, root: &ProjectRoot) -> Result<bool, TrustError> {
-        self.mutate(|roots| roots.remove(&root.0))
+        self.mutate(|grants| grants.remove(&root.0).is_some())
     }
 
-    fn read_roots(&self) -> Result<BTreeSet<PathBuf>, TrustError> {
+    fn read_grants(&self) -> Result<BTreeMap<PathBuf, String>, TrustError> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(BTreeSet::new());
+                return Ok(BTreeMap::new());
             }
             Err(error) => {
                 return Err(TrustError::new(
@@ -197,7 +350,7 @@ impl TrustStore {
 
     fn mutate(
         &self,
-        change: impl FnOnce(&mut BTreeSet<PathBuf>) -> bool,
+        change: impl FnOnce(&mut BTreeMap<PathBuf, String>) -> bool,
     ) -> Result<bool, TrustError> {
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
         create_private_dir(parent).map_err(|error| {
@@ -234,37 +387,32 @@ impl TrustStore {
             )
         })?;
 
-        let mut roots = self.read_roots()?;
-        if !change(&mut roots) {
+        let mut grants = self.read_grants()?;
+        if !change(&mut grants) {
             return Ok(false);
         }
-        self.write_roots(&roots)?;
+        self.write_grants(&grants)?;
         Ok(true)
     }
 
-    fn write_roots(&self, roots: &BTreeSet<PathBuf>) -> Result<(), TrustError> {
+    fn write_grants(&self, grants: &BTreeMap<PathBuf, String>) -> Result<(), TrustError> {
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
-        let display_roots: Vec<&str> = roots
-            .iter()
-            .map(|path| path.to_str())
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
+        let mut serialized = Vec::new();
+        for (root, digest) in grants {
+            let root = root.to_str().ok_or_else(|| {
                 TrustError::new(
                     "could not serialize the trust store",
                     "remove non-UTF-8 paths from the trust store",
                 )
             })?;
+            let mut entry = Map::new();
+            entry.insert("root".to_owned(), Value::String(root.to_owned()));
+            entry.insert("content_sha256".to_owned(), Value::String(digest.clone()));
+            serialized.push(Value::Object(entry));
+        }
         let mut object = Map::new();
         object.insert("version".to_owned(), Value::from(TRUST_VERSION));
-        object.insert(
-            "trusted_roots".to_owned(),
-            Value::Array(
-                display_roots
-                    .into_iter()
-                    .map(|root| Value::String(root.to_owned()))
-                    .collect(),
-            ),
-        );
+        object.insert("trusted".to_owned(), Value::Array(serialized));
         let mut text = serde_json::to_string_pretty(&Value::Object(object)).map_err(|error| {
             TrustError::new(
                 format!("could not serialize the trust store: {error}"),
@@ -284,6 +432,8 @@ impl TrustStore {
             file.sync_all()?;
             drop(file);
             fs::rename(&temp_path, &self.path)?;
+            let directory = fs::File::open(parent)?;
+            directory.sync_all()?;
             Ok(())
         })();
         if let Err(error) = write_result {
@@ -300,7 +450,7 @@ impl TrustStore {
     }
 }
 
-fn parse_store(text: &str, path: &Path) -> Result<BTreeSet<PathBuf>, TrustError> {
+fn parse_store(text: &str, path: &Path) -> Result<BTreeMap<PathBuf, String>, TrustError> {
     let invalid = |detail: String| {
         TrustError::new(
             format!("the trust store `{}` is invalid: {detail}", path.display()),
@@ -312,16 +462,32 @@ fn parse_store(text: &str, path: &Path) -> Result<BTreeSet<PathBuf>, TrustError>
     let object = value
         .as_object()
         .ok_or_else(|| invalid("the top level is not an object".to_owned()))?;
-    if let Some(key) = object
-        .keys()
-        .find(|key| !matches!(key.as_str(), "version" | "trusted_roots"))
-    {
-        return Err(invalid(format!("unknown field `{key}`")));
-    }
     let version = object
         .get("version")
         .and_then(Value::as_u64)
         .ok_or_else(|| invalid("`version` is missing or not a whole number".to_owned()))?;
+    if version == 1 {
+        if let Some(key) = object
+            .keys()
+            .find(|key| !matches!(key.as_str(), "version" | "trusted_roots"))
+        {
+            return Err(invalid(format!("unknown field `{key}`")));
+        }
+        let entries = object
+            .get("trusted_roots")
+            .and_then(Value::as_array)
+            .ok_or_else(|| invalid("`trusted_roots` is missing or not an array".to_owned()))?;
+        for entry in entries {
+            let value = entry
+                .as_str()
+                .ok_or_else(|| invalid("a trusted root is not a string".to_owned()))?;
+            ProjectRoot::from_stored(value)
+                .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
+        }
+        // Root-only grants from version 1 are not upgraded to content-bound
+        // trust: the project must be granted again under the content digest.
+        return Ok(BTreeMap::new());
+    }
     if version != TRUST_VERSION {
         return Err(TrustError::new(
             format!(
@@ -331,20 +497,55 @@ fn parse_store(text: &str, path: &Path) -> Result<BTreeSet<PathBuf>, TrustError>
             "upgrade servo, or remove the trust store to start over",
         ));
     }
-    let entries = object
-        .get("trusted_roots")
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("`trusted_roots` is missing or not an array".to_owned()))?;
-    let mut roots = BTreeSet::new();
-    for entry in entries {
-        let value = entry
-            .as_str()
-            .ok_or_else(|| invalid("a trusted root is not a string".to_owned()))?;
-        let root = ProjectRoot::from_stored(value)
-            .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
-        roots.insert(root.0);
+    if let Some(key) = object
+        .keys()
+        .find(|key| !matches!(key.as_str(), "version" | "trusted"))
+    {
+        return Err(invalid(format!("unknown field `{key}`")));
     }
-    Ok(roots)
+    let entries = object
+        .get("trusted")
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("`trusted` is missing or not an array".to_owned()))?;
+    let mut grants = BTreeMap::new();
+    for entry in entries {
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| invalid("a trusted entry is not an object".to_owned()))?;
+        if let Some(key) = entry
+            .keys()
+            .find(|key| !matches!(key.as_str(), "root" | "content_sha256"))
+        {
+            return Err(invalid(format!("unknown field `{key}` in a trusted entry")));
+        }
+        let root = entry.get("root").and_then(Value::as_str).ok_or_else(|| {
+            invalid("a trusted entry's `root` is missing or not a string".to_owned())
+        })?;
+        let root = ProjectRoot::from_stored(root)
+            .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
+        let digest = entry
+            .get("content_sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                invalid("a trusted entry's `content_sha256` is missing or not a string".to_owned())
+            })?;
+        if digest.len() != 64
+            || !digest
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        {
+            return Err(invalid(format!(
+                "the content hash `{digest}` is not 64 lowercase hex digits"
+            )));
+        }
+        if grants.contains_key(root.as_path()) {
+            return Err(invalid(format!(
+                "the project root `{root}` appears more than once"
+            )));
+        }
+        grants.insert(root.0, digest.to_owned());
+    }
+    Ok(grants)
 }
 
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
@@ -393,23 +594,27 @@ fn open_new_private(path: &Path) -> std::io::Result<fs::File> {
 /// registration must pass through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectTrust {
-    root: ProjectRoot,
+    content: ProjectContent,
     trusted: bool,
 }
 
 impl ProjectTrust {
     pub fn resolve(cwd: &Path, store: &TrustStore) -> Result<Self, TrustError> {
-        let root = ProjectRoot::resolve(cwd)?;
-        let trusted = store.status(&root)?;
-        Ok(Self { root, trusted })
+        let content = ProjectContent::resolve(cwd)?;
+        let trusted = store.status(&content)?;
+        Ok(Self { content, trusted })
     }
 
-    pub fn new(root: ProjectRoot, trusted: bool) -> Self {
-        Self { root, trusted }
+    pub fn new(content: ProjectContent, trusted: bool) -> Self {
+        Self { content, trusted }
     }
 
     pub fn root(&self) -> &ProjectRoot {
-        &self.root
+        self.content.root()
+    }
+
+    pub fn content(&self) -> &ProjectContent {
+        &self.content
     }
 
     pub fn is_trusted(&self) -> bool {
@@ -424,11 +629,11 @@ impl ProjectTrust {
         Err(TrustError::new(
             format!(
                 "{feature} is project-scoped, but `{}` is not trusted",
-                self.root
+                self.root()
             ),
             format!(
                 "run `servo trust grant` in `{}` to trust its project config",
-                self.root
+                self.root()
             ),
         ))
     }
@@ -455,6 +660,10 @@ mod tests {
 
     fn canonical(path: &std::path::Path) -> ProjectRoot {
         ProjectRoot::resolve(path).expect("canonical root")
+    }
+
+    fn content(path: &std::path::Path) -> ProjectContent {
+        ProjectContent::resolve(path).expect("project content")
     }
 
     #[test]
@@ -516,33 +725,34 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         assert_eq!(store.roots().expect("roots"), Vec::<ProjectRoot>::new());
-        assert!(!store.status(&canonical(dir.path())).expect("status"));
+        assert!(!store.status(&content(dir.path())).expect("status"));
     }
 
     #[test]
     fn grant_status_and_revoke_round_trip() {
         let dir = tempfile::tempdir().expect("temp dir");
         let project = repo();
-        let root = canonical(project.path());
+        let content = content(project.path());
+        let root = content.root().clone();
         let store = store(dir.path());
 
-        assert!(!store.status(&root).expect("before"));
-        assert!(store.grant(&root).expect("grant"));
-        assert!(store.status(&root).expect("after"));
-        assert!(!store.grant(&root).expect("idempotent grant"));
+        assert!(!store.status(&content).expect("before"));
+        assert!(store.grant(&content).expect("grant"));
+        assert!(store.status(&content).expect("after"));
+        assert!(!store.grant(&content).expect("idempotent grant"));
         assert!(store.revoke(&root).expect("revoke"));
-        assert!(!store.status(&root).expect("revoked"));
+        assert!(!store.status(&content).expect("revoked"));
         assert!(!store.revoke(&root).expect("idempotent revoke"));
     }
 
     #[test]
-    fn the_store_keeps_roots_sorted_and_deduped() {
+    fn the_store_keeps_roots_sorted_and_writes_version_two() {
         let dir = tempfile::tempdir().expect("temp dir");
         let one = repo();
         let two = repo();
-        let a = canonical(one.path());
-        let b = canonical(two.path());
-        let (low, high) = if a < b {
+        let a = content(one.path());
+        let b = content(two.path());
+        let (low, high) = if a.root() < b.root() {
             (a.clone(), b.clone())
         } else {
             (b.clone(), a.clone())
@@ -554,16 +764,113 @@ mod tests {
 
         let text = fs::read_to_string(store.path()).expect("store file");
         let value: serde_json::Value = serde_json::from_str(&text).expect("json");
-        assert_eq!(value["version"], 1);
-        let roots: Vec<&str> = value["trusted_roots"]
-            .as_array()
-            .expect("array")
-            .iter()
-            .map(|value| value.as_str().expect("string"))
-            .collect();
-        let low = low.as_path().to_str().expect("utf8");
-        let high = high.as_path().to_str().expect("utf8");
-        assert_eq!(roots, vec![low, high]);
+        assert_eq!(value["version"], 2);
+        let trusted = value["trusted"].as_array().expect("array");
+        assert_eq!(trusted.len(), 2);
+        let low_root = low.root().as_path().to_str().expect("utf8");
+        let high_root = high.root().as_path().to_str().expect("utf8");
+        assert_eq!(trusted[0]["root"], low_root);
+        assert_eq!(trusted[0]["content_sha256"], low.digest().as_str());
+        assert_eq!(trusted[1]["root"], high_root);
+        assert_eq!(trusted[1]["content_sha256"], high.digest().as_str());
+    }
+
+    #[test]
+    fn changing_project_config_or_a_skill_invalidates_trust() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let store = store(dir.path());
+        fs::write(
+            project.path().join(".servo.json"),
+            r#"{"ui":{"theme":"a"}}"#,
+        )
+        .expect("config");
+        let before = content(project.path());
+        store.grant(&before).expect("grant");
+        assert!(store.status(&content(project.path())).expect("status"));
+
+        fs::write(
+            project.path().join(".servo.json"),
+            r#"{"ui":{"theme":"b"}}"#,
+        )
+        .expect("config");
+        let changed = content(project.path());
+        assert_ne!(before.digest(), changed.digest());
+        assert!(!store.status(&changed).expect("changed status"));
+        assert!(store.grant(&changed).expect("regrant"));
+        assert!(store.status(&changed).expect("regranted status"));
+
+        fs::create_dir_all(project.path().join(".servo/skills/demo")).expect("skill dir");
+        fs::write(
+            project.path().join(".servo/skills/demo/SKILL.md"),
+            "---\nname: demo\n---\n",
+        )
+        .expect("skill");
+        let with_skill = content(project.path());
+        assert_ne!(changed.digest(), with_skill.digest());
+        assert!(!store.status(&with_skill).expect("skill status"));
+    }
+
+    #[test]
+    fn identical_content_in_a_different_root_hashes_the_same() {
+        let one = repo();
+        let two = repo();
+        fs::write(one.path().join(".servo.json"), r#"{"ui":{}}"#).expect("config");
+        fs::write(two.path().join(".servo.json"), r#"{"ui":{}}"#).expect("config");
+        assert_eq!(content(one.path()).digest(), content(two.path()).digest());
+        fs::write(two.path().join("other.txt"), "ignored").expect("other");
+        assert_eq!(content(one.path()).digest(), content(two.path()).digest());
+    }
+
+    #[test]
+    fn a_version_one_store_grants_nothing_and_is_not_upgraded() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let store = store(dir.path());
+        fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        let text = format!(
+            r#"{{"version":1,"trusted_roots":["{}"]}}"#,
+            project.path().display()
+        );
+        fs::write(store.path(), &text).expect("write");
+        assert!(!store.status(&content(project.path())).expect("v1 status"));
+        assert!(store.roots().expect("v1 roots").is_empty());
+        assert_eq!(fs::read_to_string(store.path()).expect("unchanged"), text);
+
+        store.grant(&content(project.path())).expect("grant");
+        assert!(store.status(&content(project.path())).expect("v2 status"));
+        let upgraded = fs::read_to_string(store.path()).expect("upgraded");
+        assert!(upgraded.contains(r#""version": 2"#), "{upgraded}");
+        assert!(!upgraded.contains("trusted_roots"), "{upgraded}");
+    }
+
+    #[test]
+    fn malformed_version_two_entries_fail_closed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let store = store(dir.path());
+        fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        let root = project.path().display().to_string();
+        let cases = [
+            format!(r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"ABC"}}]}}"#),
+            format!(
+                r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"{}","extra":1}}]}}"#,
+                "0".repeat(64)
+            ),
+            format!(
+                r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"{}"}},{{"root":"{root}","content_sha256":"{}"}}]}}"#,
+                "0".repeat(64),
+                "1".repeat(64)
+            ),
+            format!(
+                r#"{{"version":2,"trusted":[{{"root":"{root}","content_sha256":"{}"}}]}}"#,
+                "A".repeat(64)
+            ),
+        ];
+        for case in cases {
+            fs::write(store.path(), &case).expect("write");
+            assert!(store.status(&content(project.path())).is_err(), "{case}");
+        }
     }
 
     #[cfg(unix)]
@@ -574,7 +881,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let project = repo();
         let store = store(dir.path());
-        store.grant(&canonical(project.path())).expect("grant");
+        store.grant(&content(project.path())).expect("grant");
 
         let file = fs::metadata(store.path())
             .expect("metadata")
@@ -593,8 +900,8 @@ mod tests {
         let store = store(dir.path());
         fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
         fs::write(store.path(), "{ not json").expect("write");
-        assert!(store.status(&canonical(dir.path())).is_err());
-        assert!(store.grant(&canonical(dir.path())).is_err());
+        assert!(store.status(&content(dir.path())).is_err());
+        assert!(store.grant(&content(dir.path())).is_err());
     }
 
     #[test]
@@ -602,7 +909,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
-        fs::write(store.path(), r#"{"version":2,"trusted_roots":[]}"#).expect("write");
+        fs::write(store.path(), r#"{"version":3,"trusted":[]}"#).expect("write");
         let error = store.roots().expect_err("newer version refused");
         assert!(error.problem().contains("version"), "{error}");
     }
@@ -612,6 +919,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        fs::write(store.path(), r#"{"version":2,"trusted":[],"extra":true}"#).expect("write");
+        assert!(store.roots().is_err());
         fs::write(
             store.path(),
             r#"{"version":1,"trusted_roots":[],"extra":true}"#,
@@ -625,6 +934,15 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        let digest = "0".repeat(64);
+        fs::write(
+            store.path(),
+            format!(
+                r#"{{"version":2,"trusted":[{{"root":"relative/path","content_sha256":"{digest}"}}]}}"#
+            ),
+        )
+        .expect("write");
+        assert!(store.roots().is_err());
         fs::write(
             store.path(),
             r#"{"version":1,"trusted_roots":["relative/path"]}"#,
@@ -638,7 +956,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         fs::create_dir_all(store.path()).expect("directory at trust path");
-        assert!(store.status(&canonical(dir.path())).is_err());
+        assert!(store.status(&content(dir.path())).is_err());
     }
 
     #[test]
@@ -646,24 +964,26 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         let projects: Vec<tempfile::TempDir> = (0..12).map(|_| repo()).collect();
-        let roots: Vec<ProjectRoot> = projects
+        let contents: Vec<ProjectContent> = projects
             .iter()
-            .map(|project| canonical(project.path()))
+            .map(|project| content(project.path()))
             .collect();
-        let barrier = std::sync::Arc::new(Barrier::new(roots.len()));
-        let failures = std::sync::Arc::new(AtomicUsize::new(0));
-        let mut expected = roots.clone();
-        expected.sort();
-        let handles: Vec<_> = roots
+        let mut expected: Vec<ProjectRoot> = contents
             .iter()
-            .map(|root| {
-                let root = root.clone();
+            .map(|content| content.root().clone())
+            .collect();
+        expected.sort();
+        let barrier = std::sync::Arc::new(Barrier::new(contents.len()));
+        let failures = std::sync::Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = contents
+            .into_iter()
+            .map(|content| {
                 let store = store.clone();
                 let barrier = barrier.clone();
                 let failures = failures.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    if store.grant(&root).is_err() {
+                    if store.grant(&content).is_err() {
                         failures.fetch_add(1, Ordering::SeqCst);
                     }
                 })
@@ -684,6 +1004,31 @@ mod tests {
                 .all(|name| name != "trust.json.tmp" && !name.to_string_lossy().contains(".tmp")),
             "temporary files remain: {files:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_project_files_and_cycles_are_fingerprinted_without_looping() {
+        use std::os::unix::fs::symlink;
+
+        let project = repo();
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("outside.json");
+        fs::write(&secret, r#"{"ui":{}}"#).expect("outside config");
+        symlink(&secret, project.path().join(".servo.json")).expect("file link");
+        symlink(project.path(), project.path().join("loop")).expect("directory loop");
+        let before = content(project.path());
+        fs::write(&secret, r#"{"ui":{"theme":"changed"}}"#).expect("change");
+        let after = content(project.path());
+        assert_ne!(before.digest(), after.digest());
+    }
+
+    #[test]
+    fn git_internal_skill_files_are_ignored() {
+        let project = repo();
+        let before = content(project.path());
+        fs::write(project.path().join(".git/SKILL.md"), "changed").expect("write");
+        assert_eq!(content(project.path()).digest(), before.digest());
     }
 
     #[test]
@@ -708,19 +1053,21 @@ mod tests {
     fn project_trust_reports_and_guards_registration() {
         let dir = tempfile::tempdir().expect("temp dir");
         let project = repo();
-        let root = canonical(project.path());
         let store = store(dir.path());
+        let content = content(project.path());
+        let root = content.root().clone();
 
         let untrusted = ProjectTrust::resolve(project.path(), &store).expect("untrusted");
         assert!(!untrusted.is_trusted());
         assert_eq!(untrusted.root(), &root);
+        assert_eq!(untrusted.content(), &content);
         let error = untrusted
             .authorize_registration("project commands")
             .expect_err("untrusted registration refused");
         assert!(error.problem().contains("project commands"), "{error}");
         assert!(error.hint().contains("servo trust grant"), "{error}");
 
-        store.grant(&root).expect("grant");
+        store.grant(&content).expect("grant");
         let trusted = ProjectTrust::resolve(project.path(), &store).expect("trusted");
         assert!(trusted.is_trusted());
         trusted

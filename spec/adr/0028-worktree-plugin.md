@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust
 
-**Status**: Accepted
+**Status**: Accepted, amended by [ADR-0036](0036-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md)

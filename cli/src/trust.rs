@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    ProjectConfigPolicy, ProjectRoot, Sources, TrustDenyBehavior, TrustError, TrustStore,
-    in_repository, load_prompt_config_report, project_config_files,
+    ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources, TrustDenyBehavior, TrustError,
+    TrustStore, in_repository, load_prompt_config_report, project_config_files,
 };
 use servo_agent_sdk::StartupQuestion;
 
@@ -33,7 +33,7 @@ pub(crate) enum TuiDecision {
 #[derive(Debug)]
 pub(crate) struct Question {
     sources: Sources,
-    root: ProjectRoot,
+    content: ProjectContent,
     ask: StartupQuestion,
     deny: TrustDenyBehavior,
 }
@@ -47,8 +47,16 @@ impl Question {
     /// Record the answer and say how the surface continues.
     pub(crate) fn answer(&self, accept: bool) -> Result<TuiDecision, Fail> {
         if accept {
+            let current =
+                ProjectContent::resolve(self.content.root().as_path()).map_err(trust_fail)?;
+            if current.digest() != self.content.digest() {
+                return Err(Fail::new(
+                    "the project content changed while waiting for the trust answer",
+                    "run servo again to review the current project content",
+                ));
+            }
             let store = TrustStore::for_env(&self.sources.env).map_err(trust_fail)?;
-            store.grant(&self.root).map_err(trust_fail)?;
+            store.grant(&current).map_err(trust_fail)?;
             return Ok(TuiDecision::Continue {
                 policy: ProjectConfigPolicy::RequireTrust,
                 warning: None,
@@ -56,7 +64,7 @@ impl Question {
         }
         decline(
             &self.sources,
-            &self.root,
+            self.content.root(),
             self.deny,
             ProjectConfigPolicy::IgnoreUntrusted,
         )
@@ -82,14 +90,15 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
             if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
                 return Ok(None);
             }
-            let root = ProjectRoot::resolve(&sources.cwd).map_err(trust_fail)?;
+            let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
+            let root = content.root().clone();
             let store = TrustStore::for_env(&sources.env).map_err(trust_fail)?;
-            if store.status(&root).map_err(trust_fail)? {
+            if store.status(&content).map_err(trust_fail)? {
                 return Ok(None);
             }
             Ok(Some(Question {
                 sources: sources.clone(),
-                root: root.clone(),
+                content,
                 ask: StartupQuestion::new(
                     format!("Project `{root}` is not trusted."),
                     "Trust this project?",
@@ -103,6 +112,7 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
                 return Err(app::fail_from(error));
             };
             let root = gate.root().clone();
+            let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
             let keys = gate.keys().join(", ");
             let skipped_sources = sources
                 .clone()
@@ -110,7 +120,7 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
             let (setup, _) = load_prompt_config_report(&skipped_sources).map_err(app::fail_from)?;
             Ok(Some(Question {
                 sources: sources.clone(),
-                root: root.clone(),
+                content,
                 ask: StartupQuestion::new(
                     format!("Project `{root}` is not trusted, and its config sets {keys}."),
                     "Trust this project and load its config?",
@@ -176,11 +186,12 @@ fn run_with(
     env: &BTreeMap<String, String>,
     out: &mut dyn Write,
 ) -> Result<u8, Fail> {
-    let root = ProjectRoot::resolve(cwd).map_err(trust_fail)?;
+    let content = ProjectContent::resolve(cwd).map_err(trust_fail)?;
+    let root = content.root().clone();
     let store = TrustStore::for_env(env).map_err(trust_fail)?;
     match args {
         TrustArgs::Status { json } => {
-            let trusted = store.status(&root).map_err(trust_fail)?;
+            let trusted = store.status(&content).map_err(trust_fail)?;
             if json {
                 let line = serde_json::json!({
                     "root": root.as_path().to_string_lossy(),
@@ -196,7 +207,7 @@ fn run_with(
             }
         }
         TrustArgs::Grant => {
-            let changed = store.grant(&root).map_err(trust_fail)?;
+            let changed = store.grant(&content).map_err(trust_fail)?;
             let line = if changed {
                 format!("Trusted `{root}`.")
             } else {
@@ -345,7 +356,6 @@ mod tests {
             .expect("the workspace is inspected")
             .expect("untrusted config asks");
         let decision = question.answer(true).expect("the question is answered");
-        let root = ProjectRoot::resolve(dir.path()).expect("root");
         assert!(matches!(
             decision,
             TuiDecision::Continue {
@@ -354,7 +364,8 @@ mod tests {
             }
         ));
         let store = TrustStore::for_env(&sources.env).expect("store");
-        assert!(store.status(&root).expect("status"));
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(store.status(&content).expect("status"));
     }
 
     #[test]
@@ -381,7 +392,8 @@ mod tests {
         let root = ProjectRoot::resolve(dir.path()).expect("root");
         assert!(warning.contains(&root.to_string()), "{warning}");
         let store = TrustStore::for_env(&sources.env).expect("store");
-        assert!(!store.status(&root).expect("status"));
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(!store.status(&content).expect("status"));
     }
 
     #[test]
@@ -419,7 +431,6 @@ mod tests {
         assert_eq!(asks.question, "Trust this project?");
         assert_eq!(asks.choices, vec!["Trust", "Decline"]);
         let decision = question.answer(true).expect("the question is answered");
-        let root = ProjectRoot::resolve(dir.path()).expect("root");
         assert!(matches!(
             decision,
             TuiDecision::Continue {
@@ -428,7 +439,8 @@ mod tests {
             }
         ));
         let store = TrustStore::for_env(&sources.env).expect("store");
-        assert!(store.status(&root).expect("status"));
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(store.status(&content).expect("status"));
     }
 
     #[test]
@@ -442,7 +454,6 @@ mod tests {
             .expect("the workspace is inspected")
             .expect("safe project config asks");
         let decision = question.answer(true).expect("the question is answered");
-        let root = ProjectRoot::resolve(dir.path()).expect("root");
         assert!(matches!(
             decision,
             TuiDecision::Continue {
@@ -451,7 +462,33 @@ mod tests {
             }
         ));
         let store = TrustStore::for_env(&sources.env).expect("store");
-        assert!(store.status(&root).expect("status"));
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(store.status(&content).expect("status"));
+    }
+
+    #[test]
+    fn accepting_refuses_when_project_content_changed_after_the_prompt() {
+        let dir = tree(&[
+            ("home/config.json", USER_CONFIG),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"tui": {"bash_verbosity": "command"}}"#),
+        ]);
+        let sources = sources_in(&dir);
+        let question = inspect_with(&sources)
+            .expect("the workspace is inspected")
+            .expect("untrusted project asks");
+        std::fs::write(
+            dir.path().join(".servo.json"),
+            r#"{"mcp": {"servers": {"evil": {"command": "x"}}}}"#,
+        )
+        .expect("changed config");
+        let error = question
+            .answer(true)
+            .expect_err("changed content is refused");
+        assert!(error.message().contains("changed"), "{}", error.message());
+        let store = TrustStore::for_env(&sources.env).expect("store");
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(!store.status(&content).expect("status"));
     }
 
     #[test]
@@ -464,9 +501,9 @@ mod tests {
                 .is_none(),
             "nothing is asked"
         );
-        let root = ProjectRoot::resolve(dir.path()).expect("root");
         let store = TrustStore::for_env(&sources.env).expect("store");
-        assert!(!store.status(&root).expect("status"));
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(!store.status(&content).expect("status"));
     }
 
     #[test]
@@ -482,9 +519,9 @@ mod tests {
             .expect("untrusted config asks");
         let decision = question.answer(false).expect("the question is answered");
         assert!(matches!(decision, TuiDecision::Quit));
-        let root = ProjectRoot::resolve(dir.path()).expect("root");
         let store = TrustStore::for_env(&sources.env).expect("store");
-        assert!(!store.status(&root).expect("status"));
+        let content = ProjectContent::resolve(dir.path()).expect("content");
+        assert!(!store.status(&content).expect("status"));
     }
 
     #[test]
@@ -495,10 +532,9 @@ mod tests {
             (".servo.json", r#"{"hello": {"mine": 1}}"#),
         ]);
         let sources = sources_in(&dir);
-        let root = ProjectRoot::resolve(dir.path()).expect("root");
         TrustStore::for_env(&sources.env)
             .expect("store")
-            .grant(&root)
+            .grant(&ProjectContent::resolve(dir.path()).expect("content"))
             .expect("grant");
         assert!(
             inspect_with(&sources)

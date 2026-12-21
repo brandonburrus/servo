@@ -9,7 +9,7 @@ generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0029: Publish the budgeting plugin, and let it rebuild its totals from the session log
 
-**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)
+**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md) and [ADR-0036](0036-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
@@ -79,17 +79,21 @@ prices and the model additively.
   `TurnOutcome` in the SDK, which becomes `#[non_exhaustive]` so the next field is not
   another break). The exit code keys on the plugin id and not on the reason's text,
   which is prose and free to change; any other plugin's stop keeps exiting `0`.
-- **A project only tightens:** core narrows a trusted project's `budgeting` block
-  against what is already in effect, as it narrows `sandbox`: a project may add a
-  limit or lower one and may turn `predictive_stopping` on, and raising a limit,
-  removing one (a `null`, or any value that is not a number no greater than the one
-  in effect, over a limit the user set as a number), replacing the whole `limits`
-  object, or turning `predictive_stopping` off is a config error naming the file
-  and key. A repository must not lift a cap its owner wrote, and the merge lets a
-  `null` replace a number while the plugin reads a `null` as no limit, so a limit
-  is only kept by a number that is no greater. `-c` is the person's own command line and is not
-  narrowed. Core does this because it is where project layers are merged; the
-  plugin sees only the result.
+- **A project only tightens:** core enforces the narrow rules the `budgeting`
+  manifest declares against what is already in effect, as amended by
+  [ADR-0036](0036-content-bound-trust-and-host-enforced-narrowing.md): the
+  manifest declares `limits.turns`, `limits.requests`, `limits.tokens`, and
+  `limits.cost` as `Limit` rules and `predictive_stopping` as a `DefaultOn`
+  rule, and core applies them per project layer before registration. A project
+  may add a limit or lower one and may turn `predictive_stopping` on, and raising
+  a limit, removing one (a `null`, or any value that is not a number no greater
+  than the one in effect, over a limit the user set as a number), replacing the
+  whole `limits` object, or turning `predictive_stopping` off is a config error
+  naming the file and key. A repository must not lift a cap its owner wrote, and
+  the merge lets a `null` replace a number while the plugin reads a `null` as no
+  limit, so a limit is only kept by a number that is no greater. `-c` is the
+  person's own command line and is not narrowed. Core does this because it is
+  where project layers are merged; the plugin sees only the result.
 - **Fail closed:** a log that cannot be read stops the turn with the reason, rather
   than letting a spend cap lapse because its input was unreadable. A missing log is
   a session that has not started, and counts as nothing. The plugin reads the log by

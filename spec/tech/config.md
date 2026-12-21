@@ -164,10 +164,12 @@ The setting arrives with background jobs (`F33`).
   `sandbox.network.mode` (`off < allowlist < open`), may only keep allow rules
   that a user allow rule covers, and may append deny rules subject to that
   rejection. Choosing a confined executor where the user allowed `none` is
-  narrower; widening the network is user-only. A trusted project's `budgeting`
-  block is narrowed the same way (see **Plugins and built-ins**). The executor contract and denial
-  audit are in [executors](executors.md#macos-containment). An absent
-  `telemetry.otlp` disables tracing and exports nothing.
+  narrower; widening the network is user-only. Plugin and built-in blocks are
+  narrowed by rules each manifest declares (see **Manifest-declared narrowing**
+  below and [plugin system](plugin-system.md#what-the-host-enforces-at-startup)).
+  The executor contract and denial audit are in
+  [executors](executors.md#macos-containment). An absent `telemetry.otlp`
+  disables tracing and exports nothing.
 - **Permissions.** `permissions.approval.headless` is `never` (default) or
   `always`: how a request to rerun a command the sandbox refused is answered when
   there is nobody to ask, child sessions included. `always` grants only the narrow
@@ -217,8 +219,9 @@ The setting arrives with background jobs (`F33`).
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
-  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
-- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean: the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) is recorded in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config. The file is `{"version": 1, "trusted_roots": [sorted absolute roots]}`, written owner-only (`0600` on Unix) through a temp file and rename under an exclusive lock. A missing store trusts nothing; a corrupt store, unknown version, or relative entry fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Once trusted, the project's plugin blocks are shape-validated and loaded, except that a project may only tighten `budgeting`: it may add a `budgeting.limits.<key>` the user left unset or lower one, and turn `budgeting.predictive_stopping` on, but raising a limit, removing one the user set (a `null` or any value that is not a number no greater than it, or a `limits` that is not an object), or turning `predictive_stopping` off while it is on (unset counts as on), is an error naming the file and key, because a repository must not lift a cap its owner wrote. The comparison is against the effective value so far, so a nearer project file can only tighten what a farther one left; `-c` is the person's own command line and is not narrowed. Security-owned keys in the list above remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. A trusted project may also set `providers.*.extra_body`; an untrusted project's `extra_body` is refused when trust is enforced and stripped in the `no_config` fallback, while every user-only key above stays a hard error regardless of trust. See [ADR-0017](../adr/0017-project-trust-store.md). A trusted project's `mcp` entries start programs on the host, outside the sandbox ([MCP client](mcp.md#containment)), so a trust grant covers them.
+  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn. A project may set the `bash` limit keys `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, and `bash.inline_output_lines` only to keep or lower the effective value: it may not raise what user config, defaults, or an earlier project layer set, and a raised limit is a config error naming the file and key. A non-numeric project value still fails shape validation, and `-c` is exempt as the person's own command line.
+- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean. A trust identity is the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) plus a SHA-256 digest of the project's trust-relevant content: every `.servo.json` and `SKILL.md` below the root, excluding `.git` directories, hashed in sorted order with each relative path and its exact bytes length-prefixed under the domain tag `servo-project-content-v1\0`. Symlinks are followed with cycle detection, and more than 100,000 directories or any unreadable entry fails closed. The root path itself is not hashed. The grant is stored in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config, as `{"version": 2, "trusted": [{"root": "<absolute root>", "content_sha256": "<64 lowercase hex>"}]}` with one entry per root, sorted by root. A missing store trusts nothing; a corrupt store, unknown version, malformed digest, relative root, or unknown field fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. A version 1 store is read without error but grants nothing until each project is granted again. Writes are atomic (`0600` on Unix, parent directory synced) under an exclusive lock. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. The question re-resolves the content when answered and refuses a grant if it changed while open. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Every trust decision re-resolves the current digest, so editing, pulling, checking out, or letting git plumbing write a `.servo.json` or `SKILL.md` changes the content and makes the project untrusted again. `servo trust grant` records the current digest and `servo trust revoke` removes the root; `servo trust status --json` keeps `{"root", "trusted"}`. A new worktree inherits the source's grant only when the source is trusted and the worktree's digest matches the source's; otherwise the new worktree root is revoked, and removing a worktree revokes its root. Once trusted, the project's plugin blocks are shape-validated and loaded, subject to the manifest-declared narrowing below, and `providers.*.extra_body` may be set; an untrusted project's `extra_body` is refused when trust is enforced and stripped in the `no_config` fallback, while every user-only key above stays a hard error regardless of trust. Security-owned keys remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. A trusted project's `mcp` entries start programs on the host, outside the sandbox ([MCP client](mcp.md#containment)), so a trust grant covers them. See [ADR-0017](../adr/0017-project-trust-store.md) and [ADR-0036](../adr/0036-content-bound-trust-and-host-enforced-narrowing.md).
+- **Manifest-declared narrowing.** Core enforces the narrow rules each installed plugin manifest declares (`Manifest::narrow`, in the SDK) over every parsed layer, including for a disabled plugin, before registration. `Limit` lets a project layer add a numeric cap where the effective value is unset or non-numeric, or set one no greater than the effective number; it refuses raising a numeric cap, replacing a non-empty parent object with a non-object, or erasing a numeric cap with `null` or another non-number. `DefaultOn` treats an unset, `null`, or non-boolean value as on and refuses a project layer setting it to `false` while it is on. User layers establish the effective base; each project layer is then compared against the effective result so far, so a nearer project file can only tighten what a farther one left, and `-c` is the person's own command line and is exempt. An error names the file and key and hints to remove it from the project file or set it in `~/.servo/config.json`. The `budgeting` manifest declares `Limit` rules for `limits.turns`, `limits.requests`, `limits.tokens`, and `limits.cost`, and a `DefaultOn` rule for `predictive_stopping`; core no longer hard-codes that plugin's id or keys. A plugin block that is not an object is refused by the shape check every trusted project block gets.
 - **`tui` and `sandbox` are shared blocks.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
@@ -629,8 +632,12 @@ Future domains, owned by existing roadmap slices, are:
   sent at least one model request, `requests` are model rounds (a retry of one round
   is not another), `tokens` are input plus output as the provider reports them,
   and `cost` is priced per request at the model's price: its `pricing`, else the models.dev
-  catalog's (`F118`/`S447`), at the cache rates of `S468` (a request on a model with no known
-  price adds nothing to `cost`, and a warning names the model once). A reply's cost is its
+  catalog's (`F118`/`S447`), at the cache rates of `S468`. With a `cost` limit set, a turn
+  stops before its first request, and before any later request, when the session's model
+  has no known price (or no model is known), with a reason starting `budget cannot be
+  checked:` naming the model when one is known; an explicitly priced zero-cost model is
+  priced and allowed, and without a `cost` limit an unpriced model runs with the other
+  limits. A reply's cost is its
   fresh input at the input rate, its cached tokens at the cache read rate, its written tokens
   at the cache write rate, and its output at the output rate, all at the rates of the
   tier its `input_tokens` falls in; the estimate behind `predictive_stopping` cannot know
@@ -654,19 +661,15 @@ Future domains, owned by existing roadmap slices, are:
   refused only after a limit is reached. The model is never told its budget:
   no setting restates what is left to it, and a stop ends the turn without adding
   to the transcript. A value outside these ranges, or a key the plugin does not
-  have, stops the build naming the key. A trusted project
-  file may only tighten both: it may add a limit the user left unset, lower one
-  (an equal value is allowed), or turn `predictive_stopping` on; raising a limit
-  (`cost` compared as a number, the others as whole counts), removing one (a
-  `null`, a string, a flag, an array, an object, or a negative number where the
-  user set a number), replacing the whole `limits` object where limits are in
-  effect, or turning `predictive_stopping` off is a config error naming the file
-  and the key, with a hint to remove it or set it in `~/.servo/config.json`. A
-  `budgeting` that is not an object is refused by the shape check every trusted
-  plugin block gets. `predictive_stopping: null` means the default, which is on,
-  so it is allowed. Where the user set no number for a limit there is nothing to
-  remove, so a `null` there is harmless and any other value is left to the plugin,
-  which refuses it. `compaction.auto` (default `false`)
+  have, stops the build naming the key. The budgeting manifest declares `Limit`
+  rules for `limits.turns`, `limits.requests`, `limits.tokens`, and `limits.cost`,
+  and a `DefaultOn` rule for `predictive_stopping`, which core enforces over
+  project layers (see **Manifest-declared narrowing**). An equal limit is allowed;
+  raising a limit, removing one, replacing the whole `limits` object where limits
+  are in effect, or turning `predictive_stopping` off while it is on is a config
+  error naming the file and key. `predictive_stopping: null` means the default,
+  which is on, so it is allowed, and where the user set no number for a limit
+  there is nothing to remove. `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true; both ship
   with `F11` and a value outside the range stops the build naming the key),
@@ -737,9 +740,11 @@ Future domains, owned by existing roadmap slices, are:
   provider/executor in use, or the secret store a provider key in
   use is read from) happen before the file is touched, and
   the candidate plugin set is validated before writing.
-- **Trust is not a config boolean.** Project trust (`F37`) records canonical project
-  roots in `$SERVO_HOME/trust.json` via `servo trust status [--json] | grant | revoke`,
-  or through the TUI's startup trust question. Config only adds the user-only `trust.deny_behavior`
-  (`quit` default, `no_config`) that chooses what the TUI does after a decline;
-  headless runs always refuse with the grant hint. See
-  [ADR-0017](../adr/0017-project-trust-store.md).
+- **Trust is not a config boolean.** Project trust (`F37`, amended by `S482`) records
+  each canonical project root and its current content digest in `$SERVO_HOME/trust.json`
+  via `servo trust status [--json] | grant | revoke`, or through the TUI's startup
+  trust question. Config only adds the user-only `trust.deny_behavior` (`quit`
+  default, `no_config`) that chooses what the TUI does after a decline; headless
+  runs always refuse with the grant hint. See
+  [ADR-0017](../adr/0017-project-trust-store.md) and
+  [ADR-0036](../adr/0036-content-bound-trust-and-host-enforced-narrowing.md).

@@ -170,3 +170,192 @@ fn a_corrupt_trust_store_only_fails_when_a_project_config_is_gated() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(mock.requests().len(), 1);
 }
+
+/// Trust binds the project's content, not its path: editing `.servo.json` or a
+/// tracked project skill revokes the next run until it is granted again.
+#[test]
+fn changing_project_content_invalidates_trust() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let (home, project) = project(&scratch);
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    let mock = Mock::start(Vec::new());
+    let trust = |args: &[&str]| -> std::process::Output {
+        harness::command(&project, &mock.base_url())
+            .env("HOME", &home)
+            .env("SERVO_HOME", &home)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("servo trust runs")
+    };
+    let grant = trust(&["trust", "grant"]);
+    assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+
+    std::fs::write(
+        project.join(".servo.json"),
+        r#"{"secrets": {"changed": true}}"#,
+    )
+    .expect("changed config");
+    let status = trust(&["trust", "status", "--json"]);
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(value["trusted"], false, "{value}");
+
+    let run = harness::command(&project, &mock.base_url())
+        .env("HOME", &home)
+        .env("SERVO_HOME", &home)
+        .args(["run", "--json", "hi"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+    assert_eq!(run.status.code(), Some(2), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("not trusted"),
+        "{run:?}"
+    );
+
+    let stores = std::fs::read_to_string(home.join("trust.json")).expect("store");
+    let store: serde_json::Value = serde_json::from_str(&stores).expect("store json");
+    assert_eq!(store["version"], 2, "{store}");
+    assert_eq!(
+        store["trusted"][0]["content_sha256"]
+            .as_str()
+            .expect("digest")
+            .len(),
+        64
+    );
+}
+
+/// A version 1 store is read but grants nothing; root-only trust never upgrades
+/// silently to content-bound trust.
+#[test]
+fn a_version_one_store_does_not_grant_trust() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let (home, project) = project(&scratch);
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    let root = project.canonicalize().expect("canonical project");
+    let store = serde_json::json!({"version": 1, "trusted_roots": [root.to_string_lossy()]});
+    std::fs::write(home.join("trust.json"), store.to_string()).expect("a v1 store");
+    let mock = Mock::start(Vec::new());
+    let out = harness::command(&project, &mock.base_url())
+        .env("HOME", &home)
+        .env("SERVO_HOME", &home)
+        .args(["run", "--json", "hi"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("not trusted"),
+        "{out:?}"
+    );
+    let unchanged = std::fs::read_to_string(home.join("trust.json")).expect("store");
+    assert!(unchanged.contains("trusted_roots"), "{unchanged}");
+}
+
+/// Git plumbing can commit a `.servo.json` without writing it in the source
+/// working tree; a checkout or reset that writes it is untrusted until granted.
+#[test]
+fn a_config_written_by_git_checkout_is_not_trusted() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let (home, project) = project(&scratch);
+    let root = project.canonicalize().expect("canonical project");
+    let git = |args: &[&str], input: Option<&str>| -> String {
+        use std::io::Write as _;
+        use std::process::Command;
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Servo Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Servo Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("git starts");
+        if let Some(input) = input {
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(input.as_bytes())
+                .expect("stdin write");
+        }
+        let output = child.wait_with_output().expect("git finishes");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    git(&["init", "--quiet", "--initial-branch=main"], None);
+    std::fs::write(project.join("README"), "hi\n").expect("readme");
+    git(&["add", "README"], None);
+    git(&["commit", "--quiet", "-m", "initial"], None);
+
+    let mock = Mock::start(Vec::new());
+    let grant = harness::command(&root, &mock.base_url())
+        .env("HOME", &home)
+        .env("SERVO_HOME", &home)
+        .args(["trust", "grant"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("grant");
+    assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+
+    let blob = git(
+        &["hash-object", "-w", "--stdin"],
+        Some(r#"{"secrets": {}}"#),
+    );
+    git(
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},.servo.json"),
+        ],
+        None,
+    );
+    git(&["commit", "--quiet", "-m", "plant"], None);
+
+    let status = harness::command(&root, &mock.base_url())
+        .env("HOME", &home)
+        .env("SERVO_HOME", &home)
+        .args(["trust", "status", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("status");
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(
+        value["trusted"], true,
+        "source working tree is unchanged: {value}"
+    );
+
+    git(&["checkout", "--quiet", "--", ".servo.json"], None);
+    let status = harness::command(&root, &mock.base_url())
+        .env("HOME", &home)
+        .env("SERVO_HOME", &home)
+        .args(["trust", "status", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("status");
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(
+        value["trusted"], false,
+        "checkout wrote untrusted content: {value}"
+    );
+
+    let run = harness::command(&root, &mock.base_url())
+        .env("HOME", &home)
+        .env("SERVO_HOME", &home)
+        .args(["run", "--json", "hi"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+    assert_eq!(run.status.code(), Some(2), "{run:?}");
+}

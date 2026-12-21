@@ -13,7 +13,7 @@ use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
-    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot, Prompt,
+    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot, ProjectTrust, Prompt,
     Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
     render, render_with, resolve_key, today,
 };
@@ -184,8 +184,8 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     }
     if let Ok(root) = ProjectRoot::resolve(&sources.cwd) {
         let trusted = TrustStore::for_env(&sources.env)
-            .and_then(|store| store.status(&root))
-            .unwrap_or(false);
+            .and_then(|store| ProjectTrust::resolve(&sources.cwd, &store))
+            .is_ok_and(|trust| trust.is_trusted());
         host = host.with_project(root.as_path(), trusted);
     }
     host
@@ -1091,10 +1091,10 @@ mod tests {
         let servo_home = dir.path().join("servo");
         let sources = Sources::new(dir.path().join("repo"))
             .with_env("SERVO_HOME", servo_home.to_str().expect("utf-8"));
-        let root = ProjectRoot::resolve(&sources.cwd).expect("a root");
+        let content = servo_agent_core::ProjectContent::resolve(&sources.cwd).expect("content");
         TrustStore::for_env(&sources.env)
             .expect("a store")
-            .grant(&root)
+            .grant(&content)
             .expect("a grant");
 
         assert!(host_context(&sources).project_trusted());

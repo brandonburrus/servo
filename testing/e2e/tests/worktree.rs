@@ -347,6 +347,27 @@ fn a_worktree_takes_the_trust_decision_of_its_source() {
     );
 }
 
+/// Trust is copied only when the checked-out project content matches the
+/// source: an untracked config in the source is absent from the worktree, so
+/// the worktree does not inherit the grant.
+#[test]
+fn a_worktree_with_different_content_does_not_inherit_trust() {
+    let tree = Tree::new();
+    std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    let mock = Mock::start(vec![answer("different")]);
+    let grant = tree.servo(&tree.repo, &mock, &["trust", "grant"]);
+    assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=diff", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let status = tree.servo(
+        &tree.worktree("diff"),
+        &mock,
+        &["trust", "status", "--json"],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(value["trusted"], false, "{value}");
+}
+
 /// A worktree is discarded, branch included, when the step after it is made
 /// fails: here the source's own config passes because the gated file was never
 /// committed to its working directory, but `git worktree add` still checks it

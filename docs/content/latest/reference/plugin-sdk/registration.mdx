@@ -79,8 +79,8 @@ Project layers appear only for a trusted project. The host attaches layers with
 a plugin given none should contribute as if nothing were there. Read the
 workspace from it, never from the process: a resumed or child session runs
 somewhere other than where the process started. `project_trusted()` is the trust
-store's answer for the project root; register content from the project's own
-files only when it is true.
+store's answer for the project root and its current content digest; register
+content from the project's own files only when it is true.
 
 `HostContext::pricing()` returns the `PriceTable` the user's config and the cached
 models.dev catalog state, empty when neither states a price. Prices are user-only, so a

@@ -40,7 +40,8 @@ A directory that is not a git checkout is reported as one.
 Creates a worktree at `<worktree.root>/<repo>/<name>` on a new branch
 `servo/<name>`, branched from the session's HEAD, then opens a fresh session in it
 and switches to it. The session you leave closes once the switch finishes. The new
-worktree takes the trust decision of the session's checkout.
+worktree inherits the session checkout's trust only when its `.servo.json` and
+`SKILL.md` content matches the source's digest; otherwise it starts untrusted.
 
 The name follows the [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes):
 a lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or

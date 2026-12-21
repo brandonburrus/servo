@@ -4059,7 +4059,9 @@ mod tests {
     fn grant_project(dir: &tempfile::TempDir) {
         let store = TrustStore::at(dir.path().join("servo-home").join(TRUST_FILE));
         let root = ProjectRoot::resolve(dir.path()).expect("root");
-        store.grant(&root).expect("grant");
+        store
+            .grant(&crate::trust::ProjectContent::resolve(&root.as_path()).expect("content"))
+            .expect("grant");
     }
 
     #[test]

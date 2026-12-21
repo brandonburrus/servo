@@ -81,10 +81,12 @@ already has checked out.
 
 [Trust](/docs/concepts/configuration-and-trust/) is decided per project root, and a
 linked worktree is a root of its own. Rather than asking you to trust every
-worktree Servo creates on your behalf, it copies the decision from the checkout
-the worktree came from: a worktree of a project you trust is trusted too, and
-one of a project you have not is not. You are only ever asked once, for the
-source.
+worktree Servo creates on your behalf, it copies the trust decision from the
+checkout the worktree came from only when the new worktree's `.servo.json` and
+`SKILL.md` content matches that source's digest. An untracked `.servo.json` that
+is absent from the fresh checkout makes the content differ, so the new worktree
+starts untrusted and Servo asks for that one. Removing a worktree revokes its
+root.
 
 ## Cleaning up
 

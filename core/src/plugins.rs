@@ -3457,7 +3457,7 @@ mod tests {
     #[test]
     fn a_plugin_is_handed_the_layers_of_the_files_that_were_really_read() {
         use crate::config::{Sources, load_sandbox_config};
-        use crate::trust::{ProjectRoot, TRUST_FILE, TrustStore};
+        use crate::trust::{ProjectContent, TRUST_FILE, TrustStore};
 
         let dir = tempfile::tempdir().expect("temp dir");
         let user = dir.path().join("home/config.json");
@@ -3475,7 +3475,7 @@ mod tests {
         )
         .unwrap();
         TrustStore::at(dir.path().join("servo-home").join(TRUST_FILE))
-            .grant(&ProjectRoot::resolve(dir.path()).expect("root"))
+            .grant(&ProjectContent::resolve(dir.path()).expect("content"))
             .expect("grant");
         let sources = Sources::new(dir.path()).with_user_config(&user).with_env(
             "SERVO_HOME",

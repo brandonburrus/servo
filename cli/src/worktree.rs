@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{PluginSettings, ProjectRoot, TRUST_FILE, TrustError, TrustStore};
+use servo_agent_core::{
+    PluginSettings, ProjectContent, ProjectRoot, TRUST_FILE, TrustError, TrustStore,
+};
 use servo_agent_plugin_worktree::git;
 use servo_agent_plugin_worktree::{ID, Settings};
 use servo_agent_sdk::{PluginConfig, SessionId, WorktreeChoice, WorktreeRemoved};
@@ -320,9 +322,8 @@ impl Worktrees {
         let root = self.root()?;
         // Read before anything is created: a trust store that cannot be read
         // fails closed, and it should fail before it leaves a checkout behind.
-        let trusted = ProjectRoot::resolve(source)
-            .and_then(|root| self.trust.status(&root))
-            .map_err(trust_fail)?;
+        let source_content = ProjectContent::resolve(source).map_err(trust_fail)?;
+        let trusted = self.trust.status(&source_content).map_err(trust_fail)?;
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
         let prefix = self
@@ -332,11 +333,11 @@ impl Worktrees {
         let created = git::add(source, &root, name, prefix).map_err(refused)?;
         // Written either way, so a grant an earlier worktree at this path left in
         // the store is replaced rather than inherited.
-        let set = ProjectRoot::resolve(&created.path).and_then(|root| {
-            if trusted {
-                self.trust.grant(&root)
+        let set = ProjectContent::resolve(&created.path).and_then(|target| {
+            if trusted && target.digest() == source_content.digest() {
+                self.trust.grant(&target)
             } else {
-                self.trust.revoke(&root)
+                self.trust.revoke(target.root())
             }
         });
         if let Err(error) = set {
@@ -524,7 +525,7 @@ mod tests {
 
         fn trusted(&self, dir: &Path) -> bool {
             self.trust
-                .status(&ProjectRoot::resolve(dir).expect("root"))
+                .status(&ProjectContent::resolve(dir).expect("content"))
                 .expect("status")
         }
     }
@@ -555,13 +556,31 @@ mod tests {
         let fixture = Fixture::new(false);
         fixture
             .trust
-            .grant(&ProjectRoot::resolve(&fixture.repo).expect("root"))
+            .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
             .expect("grant");
         let made = fixture
             .worktrees(false)
             .create(&fixture.repo, Some("fix"))
             .expect("created");
         assert!(fixture.trusted(&made.created.path));
+    }
+
+    /// Only identical project content inherits trust: an untracked config in the
+    /// source is absent from the fresh checkout, so the target stays untrusted.
+    #[test]
+    fn a_worktree_with_different_project_content_does_not_inherit_trust() {
+        let fixture = Fixture::new(false);
+        fs::write(fixture.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("config");
+        fixture
+            .trust
+            .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
+            .expect("grant");
+        let made = fixture
+            .worktrees(false)
+            .create(&fixture.repo, Some("fix"))
+            .expect("created");
+        assert!(fixture.trusted(&fixture.repo));
+        assert!(!fixture.trusted(&made.created.path));
     }
 
     /// A grant an earlier worktree at the same path left behind is not inherited
@@ -573,7 +592,7 @@ mod tests {
         fs::create_dir_all(&path).expect("an earlier checkout");
         fixture
             .trust
-            .grant(&ProjectRoot::resolve(&path).expect("root"))
+            .grant(&ProjectContent::resolve(&path).expect("content"))
             .expect("grant");
         fs::remove_dir_all(&path).expect("removed outside servo");
 
@@ -654,7 +673,7 @@ mod tests {
         let fixture = Fixture::new(false);
         fixture
             .trust
-            .grant(&ProjectRoot::resolve(&fixture.repo).expect("root"))
+            .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
             .expect("grant");
         let worktrees = fixture.worktrees(false);
         let made = worktrees
@@ -979,7 +998,7 @@ mod tests {
         let fixture = Fixture::new(false);
         fixture
             .trust
-            .grant(&ProjectRoot::resolve(&fixture.repo).expect("root"))
+            .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
             .expect("grant");
         let worktrees = fixture.worktrees(false);
         let path = worktrees
