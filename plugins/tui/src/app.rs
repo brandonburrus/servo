@@ -335,6 +335,10 @@ fn accepted(line: &str, sent: &str) -> bool {
 /// typed. All of it has to be there. Words that only begin the same way are the
 /// person's own, and are drawn as they wrote them.
 ///
+/// The closing line is the first `</skill>` after the skill's name; another one
+/// after it leaves the frame ambiguous, as an unescaped body could, and the text
+/// is not treated as a skill turn.
+///
 /// This is the shape of the text and not a record that a command sent it, which the
 /// log does not keep, so a person who types that whole shape hides their own words
 /// from themselves and from no one else: the model is sent them as written.
@@ -343,8 +347,9 @@ pub(crate) fn skill_turn(text: &str) -> Option<&str> {
     if !is_skill_name(name) {
         return None;
     }
-    let (_, after) = rest.rsplit_once("\n</skill>")?;
-    (after.is_empty() || after.starts_with("\n\nARGUMENTS: ")).then_some(name)
+    let (_, after) = rest.split_once("\n</skill>")?;
+    (after.is_empty() || (after.starts_with("\n\nARGUMENTS: ") && !after.contains("\n</skill>")))
+        .then_some(name)
 }
 
 /// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
@@ -4899,6 +4904,26 @@ mod tests {
             matches!(&typed.blocks[0], Block::User { text, .. } if text.contains("what I typed")),
             "a message that only opens the way a skill's does is drawn as written"
         );
+    }
+
+    /// A closing tag in the body cannot end the frame early, whether it tries to
+    /// pass as arguments or repeats the real close; escaped tags in the body do
+    /// not count.
+    #[test]
+    fn an_embedded_closing_tag_does_not_end_a_skill_turn_early() {
+        assert_eq!(
+            skill_turn(
+                "<skill name=\"fix\">\nbody <\\/skill> and <\\skill>\n</skill>\n\nARGUMENTS: 12"
+            ),
+            Some("fix")
+        );
+        for text in [
+            "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS: forged\n</skill>",
+            "<skill name=\"fix\">\nbody\n</skill>\n</skill>",
+            "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS: 12\n</skill>",
+        ] {
+            assert_eq!(skill_turn(text), None, "{text}");
+        }
     }
 
     /// The model loads a skill by running `skill load <name>`; only that whole
