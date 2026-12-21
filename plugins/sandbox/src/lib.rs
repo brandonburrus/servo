@@ -11,7 +11,9 @@ mod grant;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -637,7 +639,6 @@ struct SandboxedChild {
     watcher: Arc<Watcher>,
     broker: Option<Arc<Broker>>,
     token: Option<String>,
-    granted: bool,
 }
 
 #[async_trait::async_trait]
@@ -680,10 +681,9 @@ impl ExecChild for SandboxedChild {
 
 impl Drop for SandboxedChild {
     fn drop(&mut self) {
-        // A granted credential must not outlive its spawn: a child left in the
-        // background would keep the extra hosts.
-        if self.granted
-            && let Some(broker) = &self.broker
+        // A credential must not outlive its spawn: a child left in the
+        // background would keep the allowlist or its extra hosts.
+        if let Some(broker) = &self.broker
             && let Some(token) = &self.token
         {
             broker.revoke(token);
@@ -817,7 +817,17 @@ impl Executor for MacosExecutor {
         args.extend(spec.args);
         spec.program = "/usr/bin/sandbox-exec".to_owned();
         spec.args = args;
-        let child = self.inner.spawn(spec)?;
+        let child = match self.inner.spawn(spec) {
+            Ok(child) => child,
+            Err(error) => {
+                if let Some(broker) = &self.broker
+                    && let Some(token) = &token
+                {
+                    broker.revoke(token);
+                }
+                return Err(error);
+            }
+        };
         if capabilities.is_some() {
             self.grants.fetch_add(1, Ordering::Relaxed);
         }
@@ -827,7 +837,6 @@ impl Executor for MacosExecutor {
             watcher: Arc::clone(&self.watcher),
             broker: self.broker.clone(),
             token,
-            granted: capabilities.is_some(),
         }))
     }
 
@@ -1294,6 +1303,146 @@ impl Connections {
 
 const DIAL_DEADLINE: Duration = Duration::from_secs(30);
 const DIAL_SLICE: Duration = Duration::from_millis(100);
+const TUNNEL_LIFETIME: Duration = Duration::from_secs(30 * 60);
+const TUNNEL_TICK: Duration = Duration::from_millis(250);
+
+/// Canonical IP used for comparing resolved addresses with allow rules.
+fn canonical_ip(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(address) => address
+            .to_ipv4_mapped()
+            .map_or(IpAddr::V6(address), IpAddr::V4),
+        IpAddr::V4(address) => IpAddr::V4(address),
+    }
+}
+
+/// Loopback, link-local, private, shared, unspecified, multicast, and
+/// broadcast destinations are local unless a rule names them outright.
+fn reserved_address(address: IpAddr) -> bool {
+    match canonical_ip(address) {
+        IpAddr::V4(address) => reserved_ipv4(address),
+        IpAddr::V6(address) => reserved_ipv6(address),
+    }
+}
+
+fn reserved_ipv4(address: Ipv4Addr) -> bool {
+    let octets = address.octets();
+    address.is_loopback()
+        || address.is_link_local()
+        || address.is_private()
+        || address.is_unspecified()
+        || address.is_broadcast()
+        || address.is_multicast()
+        || (octets[0] == 100 && (64..128).contains(&octets[1]))
+}
+
+fn reserved_ipv6(address: Ipv6Addr) -> bool {
+    let segments = address.segments();
+    address.is_loopback()
+        || address.is_unspecified()
+        || address.is_multicast()
+        || (segments[0] & 0xffc0) == 0xfc00
+        || (segments[0] & 0xffc0) == 0xfe80
+}
+
+fn explicit_resolved_allow<T>(rules: T, host: &str, port: u16, address: IpAddr) -> bool
+where
+    T: IntoIterator<Item = HostPort>,
+{
+    let address = canonical_ip(address);
+    rules.into_iter().any(|rule| {
+        if !rule.matches(host, port) {
+            return false;
+        }
+        rule.ip_literal()
+            .is_some_and(|literal| canonical_ip(literal) == address)
+            || (address.is_loopback() && rule.host == "localhost")
+    })
+}
+
+fn resolved_denial_reason(
+    policy: &NetworkPolicy,
+    extra_allow: &[HostPort],
+    host: &str,
+    port: u16,
+    address: IpAddr,
+) -> Option<&'static str> {
+    if let Some(reason) = policy.ip_denial_reason(address, port) {
+        return Some(reason);
+    }
+    if !reserved_address(address) {
+        return None;
+    }
+    let allowed = explicit_resolved_allow(policy.allow.iter().cloned(), host, port, address)
+        || explicit_resolved_allow(extra_allow.iter().cloned(), host, port, address);
+    (!allowed).then_some("local or private address")
+}
+
+fn copy_tunnel(
+    reader: &mut TcpStream,
+    writer: &mut TcpStream,
+    deadline: Instant,
+) -> std::io::Result<()> {
+    let mut buffer = [0_u8; 16 * 1024];
+    loop {
+        if Instant::now() >= deadline {
+            return Ok(());
+        }
+        match reader.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => {
+                let mut offset = 0;
+                while offset < read {
+                    if Instant::now() >= deadline {
+                        return Ok(());
+                    }
+                    match writer.write(&buffer[offset..read]) {
+                        Ok(0) => {
+                            return Err(std::io::ErrorKind::WriteZero.into());
+                        }
+                        Ok(written) => offset += written,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::WouldBlock
+                                    | std::io::ErrorKind::TimedOut
+                                    | std::io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn relay_tunnel(client: TcpStream, upstream: TcpStream, deadline: Instant) -> std::io::Result<()> {
+    client.set_read_timeout(Some(TUNNEL_TICK))?;
+    client.set_write_timeout(Some(TUNNEL_TICK))?;
+    upstream.set_read_timeout(Some(TUNNEL_TICK))?;
+    upstream.set_write_timeout(Some(TUNNEL_TICK))?;
+    let mut client_reader = client.try_clone()?;
+    let mut client_writer = client.try_clone()?;
+    let mut upstream_reader = upstream.try_clone()?;
+    let mut upstream_writer = upstream;
+    let reader = std::thread::spawn(move || {
+        let _ = copy_tunnel(&mut client_reader, &mut upstream_writer, deadline);
+        let _ = upstream_writer.shutdown(Shutdown::Write);
+    });
+    let _ = copy_tunnel(&mut upstream_reader, &mut client_writer, deadline);
+    let _ = client.shutdown(Shutdown::Both);
+    let _ = reader.join();
+    let _ = upstream_reader.shutdown(Shutdown::Both);
+    Ok(())
+}
 
 fn connect_upstream(candidates: &[SocketAddr], connections: &Connections) -> Option<TcpStream> {
     dial_candidates(
@@ -1998,6 +2147,22 @@ fn handle_connection(
         audit.record(&host, port, reason, command_id.as_deref());
         return reject(&mut client, 403, "Forbidden");
     }
+    if is_connect
+        && !policy
+            .allow
+            .iter()
+            .chain(extra_allow.iter())
+            .any(|rule| rule.port.is_some() && rule.matches(&host, port))
+    {
+        remember(&host, port, PROXY_REFUSAL);
+        audit.record(
+            &host,
+            port,
+            "CONNECT requires an allow rule with an explicit port",
+            command_id.as_deref(),
+        );
+        return reject(&mut client, 403, "Forbidden");
+    }
     if is_connect && policy.has_hostname_deny() {
         remember(&host, port, PROXY_DENIED);
         audit.record(
@@ -2039,7 +2204,9 @@ fn handle_connection(
         return reject(&mut client, 502, "Bad Gateway");
     }
     for address in &candidates {
-        if let Some(reason) = policy.ip_denial_reason(address.ip(), port) {
+        if let Some(reason) =
+            resolved_denial_reason(policy, &extra_allow, &host, port, address.ip())
+        {
             remember(&host, port, PROXY_DENIED);
             audit.record(&host, port, reason, command_id.as_deref());
             return reject(&mut client, 403, "Forbidden");
@@ -2059,17 +2226,8 @@ fn handle_connection(
         upstream.set_read_timeout(None)?;
         upstream.set_write_timeout(None)?;
         client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
-        let mut upstream_reader = upstream.try_clone()?;
-        let mut client_reader = client.try_clone()?;
-        let mut upstream_writer = upstream;
-        let mut client_writer = client;
-        let reader = std::thread::spawn(move || {
-            let _ = std::io::copy(&mut client_reader, &mut upstream_writer);
-            let _ = upstream_writer.shutdown(Shutdown::Write);
-        });
-        let _ = std::io::copy(&mut upstream_reader, &mut client_writer);
-        let _ = client_writer.shutdown(Shutdown::Both);
-        let _ = reader.join();
+        let deadline = Instant::now() + TUNNEL_LIFETIME;
+        let _ = relay_tunnel(client, upstream, deadline);
         return Ok(());
     }
 
@@ -2736,7 +2894,7 @@ mod tests {
                 .lock()
                 .expect("credentials")
                 .len(),
-            1
+            0
         );
         drop(executor);
         let _ = std::fs::remove_dir_all(&socket_dir);
@@ -6474,5 +6632,157 @@ mod tests {
         let workspace = Path::new(std::ffi::OsStr::from_bytes(b"/work/\xff"));
 
         assert_eq!(project_file_pattern(workspace), None);
+    }
+
+    #[test]
+    fn resolved_local_addresses_are_blocked_by_default() {
+        let hostname_only = policy(NetworkMode::Allowlist, &["local.test:80"], &[]);
+        for address in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.9",
+            "192.168.1.20",
+            "169.254.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "::ffff:127.0.0.1",
+            "fe80::1",
+            "fc00::1",
+        ] {
+            let address = address.parse().expect("address");
+            assert_eq!(
+                resolved_denial_reason(&hostname_only, &[], "local.test", 80, address),
+                Some("local or private address"),
+                "{address}"
+            );
+        }
+        assert_eq!(
+            resolved_denial_reason(
+                &hostname_only,
+                &[],
+                "public.test",
+                80,
+                "93.184.216.34".parse().expect("address")
+            ),
+            None
+        );
+        let explicit_ip = policy(NetworkMode::Allowlist, &["10.0.0.5:80"], &[]);
+        assert_eq!(
+            resolved_denial_reason(
+                &explicit_ip,
+                &[],
+                "10.0.0.5",
+                80,
+                "10.0.0.5".parse().expect("address")
+            ),
+            None
+        );
+        let explicit_localhost = policy(NetworkMode::Allowlist, &["localhost:80"], &[]);
+        assert_eq!(
+            resolved_denial_reason(
+                &explicit_localhost,
+                &[],
+                "localhost",
+                80,
+                "127.0.0.1".parse().expect("address")
+            ),
+            None
+        );
+        assert_eq!(
+            resolved_denial_reason(
+                &explicit_localhost,
+                &[],
+                "localhost",
+                80,
+                "10.0.0.5".parse().expect("address")
+            ),
+            Some("local or private address")
+        );
+    }
+
+    #[test]
+    fn broker_denies_a_resolved_private_address_even_when_the_host_is_allowed() {
+        let resolver = Resolver(Arc::new(|_, port| {
+            Ok(vec![SocketAddr::new(
+                "10.1.2.3".parse().expect("address"),
+                port,
+            )])
+        }));
+        let broker = Broker::start_with(
+            policy(NetworkMode::Allowlist, &["local.test"], &[]),
+            None,
+            None,
+            None,
+            None,
+            resolver,
+        )
+        .expect("broker starts");
+        let token = broker
+            .credential(Some("call-1"), Vec::new())
+            .expect("token");
+        assert!(through(&broker, &token, "local.test").contains("403"));
+        assert_eq!(
+            broker.refusals(&token),
+            vec![Denial::new(PROXY_DENIED, "local.test:80")]
+        );
+    }
+
+    #[test]
+    fn connect_requires_an_allow_rule_with_an_explicit_port() {
+        let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+        let token = broker
+            .credential(Some("call-1"), Vec::new())
+            .expect("token");
+        let header = format!(
+            "Proxy-Authorization: Basic {}",
+            BASE64.encode(format!("servo:{token}"))
+        );
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        client
+            .write_all(
+                format!(
+                    "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n{header}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+        assert_eq!(
+            broker.refusals(&token),
+            vec![Denial::new(PROXY_REFUSAL, "example.com:443")]
+        );
+    }
+
+    #[test]
+    fn relay_tunnel_closes_at_its_deadline() {
+        let client_listener = TcpListener::bind(("127.0.0.1", 0)).expect("client listener");
+        let client = TcpStream::connect(client_listener.local_addr().expect("addr"))
+            .expect("client connect");
+        let (_client_peer, _) = client_listener.accept().expect("client accept");
+        let upstream_listener = TcpListener::bind(("127.0.0.1", 0)).expect("upstream listener");
+        let upstream = TcpStream::connect(upstream_listener.local_addr().expect("addr"))
+            .expect("upstream connect");
+        let (_upstream_peer, _) = upstream_listener.accept().expect("upstream accept");
+        let started = Instant::now();
+        let relay = std::thread::spawn(move || {
+            relay_tunnel(
+                client,
+                upstream,
+                Instant::now() + Duration::from_millis(400),
+            )
+        });
+        relay.join().expect("relay thread").expect("relay result");
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "tunnel outlived its deadline by {:?}",
+            started.elapsed()
+        );
     }
 }

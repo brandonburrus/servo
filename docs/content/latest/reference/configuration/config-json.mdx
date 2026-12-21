@@ -368,9 +368,14 @@ credentials named by `api_key_env` are always stripped.
   redacted before recording; the audit file is written to a real `0700`
   directory and `0600` file opened without following symlinks. A failed append
   emits a `warning` event with code `sandbox.audit` carrying a redacted message.
-  `CONNECT` is refused with `403` whenever the policy has any non-IP-literal deny
+  Each command's credential is revoked when the command exits or fails to
+  spawn. Resolved loopback, link-local, private, shared, unspecified, multicast,
+  and broadcast addresses are denied unless a rule names that IP literal (or
+  `localhost` for loopback). `CONNECT` requires an allow rule with an explicit
+  port and is refused with `403` whenever the policy has any non-IP-literal deny
   rule, because a tunnel cannot inspect the hostname inside TLS; IP-literal deny
-  rules are checked against every resolved address before connecting. Plain HTTP
+  rules are checked against every resolved address before connecting. Tunnels
+  close after 30 minutes. Plain HTTP
   requests validate and rewrite `Host` to the checked destination, strip
   hop-by-hop and client proxy headers, forward `Content-Length` or chunked
   bodies, reject conflicting or unsupported framing, and handle one request per
