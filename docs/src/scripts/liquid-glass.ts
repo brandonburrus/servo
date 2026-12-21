@@ -18,6 +18,7 @@ interface GlassLook {
   highlight: number;
   shadowAlpha: number;
   shadowSpread: number;
+  shadowInset: number;
   shadowOffsetY: number;
   accentRing?: boolean;
 }
@@ -27,6 +28,7 @@ type Rgb = [number, number, number];
 interface Palette {
   tint: Rgb;
   accent: Rgb;
+  shadow: Rgb;
 }
 
 interface GlassTarget {
@@ -72,7 +74,9 @@ interface PanelParams {
   highlight: number;
   shadowAlpha: number;
   shadowSpread: number;
+  shadowInset: number;
   shadowOffsetY: number;
+  shadowColor: Rgb;
   hover: number;
 }
 
@@ -106,6 +110,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       highlight: 0.38,
       shadowAlpha: 0.12,
       shadowSpread: 14,
+      shadowInset: 0,
       shadowOffsetY: 2,
     },
     dark: {
@@ -120,6 +125,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       highlight: 0.07,
       shadowAlpha: 0.16,
       shadowSpread: 12,
+      shadowInset: 0,
       shadowOffsetY: 2,
     },
   },
@@ -136,6 +142,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       highlight: 0.38,
       shadowAlpha: 0.1,
       shadowSpread: 14,
+      shadowInset: 0,
       shadowOffsetY: 2,
     },
     dark: {
@@ -150,6 +157,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       highlight: 0.07,
       shadowAlpha: 0.14,
       shadowSpread: 12,
+      shadowInset: 0,
       shadowOffsetY: 2,
     },
   },
@@ -165,9 +173,10 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 20,
       radius: 18,
       highlight: 0.42,
-      shadowAlpha: 0.14,
-      shadowSpread: 18,
-      shadowOffsetY: 6,
+      shadowAlpha: 0.18,
+      shadowSpread: 38,
+      shadowInset: 26,
+      shadowOffsetY: 16,
       accentRing: true,
     },
     dark: {
@@ -181,9 +190,10 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 20,
       radius: 18,
       highlight: 0.11,
-      shadowAlpha: 0.14,
-      shadowSpread: 16,
-      shadowOffsetY: 4,
+      shadowAlpha: 0.2,
+      shadowSpread: 38,
+      shadowInset: 26,
+      shadowOffsetY: 16,
       accentRing: true,
     },
   },
@@ -198,9 +208,10 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 14,
       radius: 14,
       highlight: 0.42,
-      shadowAlpha: 0.14,
-      shadowSpread: 14,
-      shadowOffsetY: 4,
+      shadowAlpha: 0.12,
+      shadowSpread: 26,
+      shadowInset: 18,
+      shadowOffsetY: 10,
     },
     dark: {
       tint: 0.4,
@@ -212,9 +223,10 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 14,
       radius: 14,
       highlight: 0.11,
-      shadowAlpha: 0.14,
-      shadowSpread: 12,
-      shadowOffsetY: 3,
+      shadowAlpha: 0.18,
+      shadowSpread: 26,
+      shadowInset: 18,
+      shadowOffsetY: 10,
     },
   },
   search: {
@@ -229,8 +241,9 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       radius: 22,
       highlight: 0.4,
       shadowAlpha: 0.22,
-      shadowSpread: 22,
-      shadowOffsetY: 10,
+      shadowSpread: 32,
+      shadowInset: 18,
+      shadowOffsetY: 14,
     },
     dark: {
       tint: 0.82,
@@ -242,9 +255,10 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 18,
       radius: 22,
       highlight: 0.08,
-      shadowAlpha: 0.24,
-      shadowSpread: 20,
-      shadowOffsetY: 8,
+      shadowAlpha: 0.26,
+      shadowSpread: 32,
+      shadowInset: 18,
+      shadowOffsetY: 14,
     },
   },
 };
@@ -310,7 +324,9 @@ uniform float u_lens;
 uniform float u_highlight;
 uniform float u_shadowAlpha;
 uniform float u_shadowSpread;
+uniform float u_shadowInset;
 uniform float u_shadowOffsetY;
+uniform vec3 u_shadowColor;
 uniform float u_hover;
 varying vec2 v_px;
 
@@ -364,11 +380,13 @@ void main() {
   color = mix(color, u_accent, ring * u_hover * 0.9);
 
   vec2 shadowPoint = p - vec2(0.0, u_shadowOffsetY);
-  float shadowSdf = sdRoundBox(shadowPoint, halfSize, r);
+  vec2 shadowHalf = max(halfSize - vec2(u_shadowInset), vec2(0.0));
+  float shadowRadius = min(r, min(shadowHalf.x, shadowHalf.y));
+  float shadowSdf = sdRoundBox(shadowPoint, shadowHalf, shadowRadius);
   float shadow = 1.0 - smoothstep(-1.0, u_shadowSpread + 1.0, shadowSdf);
   shadow = shadow * shadow * u_shadowAlpha;
 
-  vec3 outColor = mix(vec3(0.0), color, inside);
+  vec3 outColor = mix(u_shadowColor * shadow, color, inside);
   float outAlpha = shadow + inside * (1.0 - shadow);
   gl_FragColor = vec4(outColor, outAlpha);
 }
@@ -405,6 +423,7 @@ function readPalette(): Palette {
       dark ? [0.118, 0.145, 0.188] : [0.953, 0.965, 0.98],
     ),
     accent: parseColor(styles.getPropertyValue('--accent'), dark ? [0.192, 0.714, 0.655] : [0.055, 0.455, 0.42]),
+    shadow: parseColor(styles.getPropertyValue('--glass-shadow'), dark ? [0.0, 0.0, 0.0] : [0.11, 0.14, 0.19]),
   };
 }
 
@@ -551,7 +570,9 @@ class GlassRenderer {
       'u_highlight',
       'u_shadowAlpha',
       'u_shadowSpread',
+      'u_shadowInset',
       'u_shadowOffsetY',
+      'u_shadowColor',
       'u_hover',
     ];
     this.panelUniforms = {};
@@ -676,7 +697,9 @@ class GlassRenderer {
     gl.uniform1f(u.u_highlight, params.highlight);
     gl.uniform1f(u.u_shadowAlpha, params.shadowAlpha);
     gl.uniform1f(u.u_shadowSpread, params.shadowSpread);
+    gl.uniform1f(u.u_shadowInset, params.shadowInset);
     gl.uniform1f(u.u_shadowOffsetY, params.shadowOffsetY);
+    gl.uniform3f(u.u_shadowColor, params.shadowColor[0], params.shadowColor[1], params.shadowColor[2]);
     gl.uniform1f(u.u_hover, params.hover);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.bgTexture);
@@ -1164,7 +1187,9 @@ async function boot(): Promise<void> {
       highlight: look.highlight,
       shadowAlpha: look.shadowAlpha,
       shadowSpread: look.shadowSpread,
+      shadowInset: look.shadowInset,
       shadowOffsetY: look.shadowOffsetY,
+      shadowColor: palette.shadow,
       hover: look.accentRing && hovered ? 1 : 0,
     });
   }
