@@ -582,13 +582,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if tool.state == ToolState::Ok => {
+                let mut ordinary = true;
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
-                } else if tool.questions > 0 {
+                    ordinary = false;
+                }
+                if tool.questions > 0 {
                     summary.questions += tool.questions;
-                } else if tool.background_jobs > 0 {
+                    ordinary = false;
+                }
+                if tool.background_jobs > 0 {
                     summary.background_jobs += tool.background_jobs;
-                } else {
+                    ordinary = false;
+                }
+                if ordinary {
                     summary.commands += 1;
                 }
             }
@@ -1097,8 +1104,11 @@ pub(crate) struct App {
     pub(crate) dirty: usize,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
-    /// How many idle ticks the surface has seen, for the spinner's own cadence.
+    /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
+    /// How many ticks the surface has seen, for prompt adornments; unlike the
+    /// transcript's spinners, these advance while the session is idle.
+    pub(crate) adornment_ticks: u64,
     reply: Option<usize>,
     /// The calls of the round in flight, as the model writes them.
     ///
@@ -1125,6 +1135,9 @@ pub(crate) struct App {
     pub(crate) background_jobs: usize,
     /// Whether the pop-up asking to force-stop them is open.
     pub(crate) force_stop: bool,
+    /// Whether the last draw actually showed the force-stop question, so Enter
+    /// cannot confirm a prompt the reader has not seen.
+    pub(crate) force_stop_shown: bool,
     /// Nested `job start` invocations waiting for their completion, by call.
     job_starts: HashMap<InvocationId, CallId>,
 }
@@ -1140,6 +1153,7 @@ fn wake_caption(trigger: &WakeTrigger) -> String {
             };
             format!("Servo activated from {count} {jobs} completing")
         }
+        WakeTrigger::Unknown { .. } => "Servo activated".to_owned(),
     }
 }
 
@@ -1207,6 +1221,7 @@ impl App {
             dirty: 0,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
+            adornment_ticks: 0,
             reply: None,
             composing: Vec::new(),
             turn_since: None,
@@ -1214,6 +1229,7 @@ impl App {
             turn_ms: None,
             background_jobs: 0,
             force_stop: false,
+            force_stop_shown: false,
             job_starts: HashMap::new(),
         }
     }
@@ -1224,6 +1240,7 @@ impl App {
         self.background_jobs = count;
         if count == 0 {
             self.force_stop = false;
+            self.force_stop_shown = false;
         }
     }
 
@@ -1369,14 +1386,11 @@ impl App {
             open.tick();
         }
         self.clock();
-        let idle_with_jobs = !self.status.busy() && self.background_jobs > 0;
-        if !self.status.busy() && !idle_with_jobs {
-            return;
-        }
-        self.ticks = self.ticks.wrapping_add(1);
+        self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if !self.status.busy() {
             return;
         }
+        self.ticks = self.ticks.wrapping_add(1);
         let now = Instant::now();
         // The thought the model is having, counted while it has it. This is the
         // number the row reads once the thinking stops, so the tick is the
@@ -1561,6 +1575,7 @@ impl App {
             self.frozen_high = settled.high;
             self.unseen = settled.unseen;
         }
+        self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         self.dirty = self.blocks.len();
     }
 
@@ -3237,10 +3252,19 @@ impl App {
         }
         if self.force_stop {
             let action = keymap.force_stop(&key);
-            self.force_stop = false;
             return match action {
-                Some(KeyAction::ForceStopConfirm) => Action::ForceStop,
-                _ => Action::None,
+                Some(KeyAction::ForceStopConfirm) if self.force_stop_shown => {
+                    self.force_stop = false;
+                    self.force_stop_shown = false;
+                    Action::ForceStop
+                }
+                // A question that has not been drawn cannot be confirmed.
+                Some(KeyAction::ForceStopConfirm) => Action::None,
+                _ => {
+                    self.force_stop = false;
+                    self.force_stop_shown = false;
+                    Action::None
+                }
             };
         }
         if let Some(open) = &mut self.aside {
@@ -3678,7 +3702,10 @@ impl App {
             KeyAction::Edit => return self.edit(),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
-            KeyAction::Cancel if self.background_jobs > 0 => self.force_stop = true,
+            KeyAction::Cancel if self.background_jobs > 0 => {
+                self.force_stop = true;
+                self.force_stop_shown = false;
+            }
             KeyAction::Cancel => self.collapse(),
             KeyAction::ToggleOutput => self.toggle_output(),
             // Scrolling, in the three steps a reader reaches for: a page for the
@@ -5315,6 +5342,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -5461,6 +5489,7 @@ mod tests {
                 frozen: None,
                 unseen: 0,
                 high: 0,
+                force_stop_shown: false,
             });
             let built = app.blocks.len();
             add(app);
@@ -5739,6 +5768,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let settled = app.dirty;
         app.spin();
@@ -6152,6 +6182,29 @@ mod tests {
         }
     }
 
+    /// A wake trigger this build does not know still shows that Servo was
+    /// activated, rather than being refused or shown as nothing.
+    #[test]
+    fn an_unknown_wake_trigger_is_shown_generically() {
+        let mut app = app();
+        assert!(app.apply(event(EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("m_wake".to_owned()),
+            content: "A future wake prompt".to_owned(),
+            trigger: Some(WakeTrigger::Unknown {
+                kind: "future_trigger".to_owned(),
+                fields: std::collections::BTreeMap::new(),
+            }),
+        })));
+        assert_eq!(notes(&app), ["Servo activated"]);
+        assert!(matches!(
+            app.blocks.as_slice(),
+            [Block::Note {
+                kind: NoteKind::Wake,
+                ..
+            }]
+        ));
+    }
+
     fn user_blocks(app: &App) -> Vec<&str> {
         app.blocks
             .iter()
@@ -6516,6 +6569,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -6533,6 +6587,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
@@ -6554,6 +6609,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
         app.key(key('u'));
@@ -6590,6 +6646,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let notch = |kind| MouseEvent {
             kind,
@@ -6635,6 +6692,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta("the new reply"));
         assert_eq!(
@@ -7085,6 +7143,7 @@ last line\n",
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -8281,6 +8340,7 @@ last line\n",
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         key(&mut app, KeyCode::PageUp);
         assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -8700,6 +8760,7 @@ last line\n",
                 frozen: app.frozen.clone(),
                 unseen: app.unseen,
                 high: app.frozen_high,
+                force_stop_shown: false,
             };
             terminal
                 .draw(|frame| {
@@ -9080,6 +9141,28 @@ last line\n",
         let summary = summary_stats(&app.blocks).expect("something to say");
         assert_eq!(summary.background_jobs, 1);
         assert_eq!(summary.commands, 0);
+    }
+
+    #[test]
+    fn a_call_that_starts_a_job_and_asks_a_question_counts_both() {
+        let mut app = app();
+        app.apply(started("call_q"));
+        app.apply(command_started(Some("call_q"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(owner_question("q1", "Run the rest too?"));
+        app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(finished("call_q", Some(0), "job-1\n"));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 1);
+        assert_eq!(summary.questions, 1);
+        assert_eq!(
+            summary.commands, 0,
+            "a call that both started a job and asked a question is neither kind of command"
+        );
     }
 
     #[test]
@@ -9603,12 +9686,14 @@ last line\n",
         }
 
         app.force_stop = true;
+        app.force_stop_shown = true;
         assert_eq!(
             pressed(&mut app, KeyCode::Enter),
             Action::ForceStop,
             "Enter is the way to stop them"
         );
         assert!(!app.force_stop, "the question closes on its answer");
+        assert!(!app.force_stop_shown, "the shown state closes with it");
 
         app.force_stop = true;
         app.status = Status::Thinking;
@@ -9617,24 +9702,97 @@ last line\n",
         assert_eq!(pressed(&mut app, KeyCode::Esc), Action::Interrupt);
     }
 
-    /// The spinner keeps turning beside the job count while an idle session has
-    /// background jobs running, and rests once nothing is left.
+    /// Enter confirms the force-stop question only after a frame drew it, so a
+    /// terminal too small to show the pop-up cannot stop jobs unseen.
     #[test]
-    fn background_jobs_keep_the_spinner_turning_while_the_session_is_idle() {
+    fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
+        let mut app = app();
+        app.set_background_jobs(1);
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(app.force_stop, "an idle Esc asks to stop the running job");
+
+        app.settle(crate::view::Settled {
+            top: 0,
+            bottom: 0,
+            window: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+            force_stop_shown: false,
+        });
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::None,
+            "a question no frame showed cannot be confirmed"
+        );
+        assert!(app.force_stop, "the unseen question stays open");
+        assert_eq!(app.input.text(), "", "Enter is not typed while it waits");
+
+        app.settle(crate::view::Settled {
+            top: 0,
+            bottom: 0,
+            window: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+            force_stop_shown: true,
+        });
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ForceStop,
+            "once drawn, Enter stops the jobs"
+        );
+        assert!(!app.force_stop);
+        assert!(!app.force_stop_shown);
+    }
+
+    /// Prompt adornments advance on every tick, including while the session is
+    /// idle with background jobs, while the transcript's spinner and clocks only
+    /// turn during a turn.
+    #[test]
+    fn prompt_adornments_turn_while_idle_and_the_transcript_waits_for_a_turn() {
         let mut app = app();
         let resting = app.ticks;
+        let resting_adornments = app.adornment_ticks;
         app.spin();
-        assert_eq!(app.ticks, resting, "an idle surface with no jobs rests");
+        assert_eq!(app.ticks, resting, "an idle transcript rests");
+        assert_eq!(
+            app.adornment_ticks,
+            resting_adornments + 1,
+            "an idle surface still advances prompt adornments"
+        );
 
         app.set_background_jobs(1);
         app.spin();
-        assert_eq!(app.ticks, resting + 1, "a job keeps the spinner moving");
-        app.spin();
-        assert_eq!(app.ticks, resting + 2);
+        assert_eq!(
+            app.ticks, resting,
+            "a running job does not turn the idle transcript"
+        );
+        assert_eq!(
+            app.adornment_ticks,
+            resting_adornments + 2,
+            "the job's adornment spinner keeps moving while idle"
+        );
 
         app.set_background_jobs(0);
         app.spin();
-        assert_eq!(app.ticks, resting + 2, "settling stops the spinner");
+        assert_eq!(app.ticks, resting);
+        assert_eq!(app.adornment_ticks, resting_adornments + 3);
+
+        app.apply(turn_started("t1"));
+        app.spin();
+        assert_eq!(app.ticks, resting + 1, "a busy transcript turns");
+        assert_eq!(app.adornment_ticks, resting_adornments + 4);
+        app.set_background_jobs(1);
+        app.spin();
+        assert_eq!(app.ticks, resting + 2, "both turn while busy with jobs");
+        assert_eq!(app.adornment_ticks, resting_adornments + 5);
     }
 
     /// When the last job settles while the question is up there is nothing left

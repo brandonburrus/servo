@@ -152,9 +152,12 @@ pub(crate) struct View<'a> {
     pub(crate) shown: Option<&'a std::cell::Cell<usize>>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
-    /// How many ticks the surface has counted, which is where the wide spinner's
-    /// position comes from.
+    /// How many ticks the surface has counted while busy, which is where the
+    /// transcript's spinner positions come from.
     pub(crate) ticks: u64,
+    /// How many ticks the surface has counted, including while idle, which is
+    /// where prompt adornments' spinners come from.
+    pub(crate) adornment_ticks: u64,
     /// The tones every mark on the surface is drawn from.
     pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
@@ -226,6 +229,7 @@ impl<'a> From<&'a App> for View<'a> {
             hide_timers: app.question.is_some() && app.approval.is_none() && app.startup.is_none(),
             shown: app.approval.as_ref().map(|approval| &approval.shown),
             ticks: app.ticks,
+            adornment_ticks: app.adornment_ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
@@ -271,6 +275,8 @@ pub(crate) struct Settled {
     pub(crate) unseen: usize,
     /// Highest live row count already counted in `unseen`.
     pub(crate) high: usize,
+    /// Whether this draw actually showed the force-stop question.
+    pub(crate) force_stop_shown: bool,
 }
 
 impl Default for Settled {
@@ -285,6 +291,7 @@ impl Default for Settled {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         }
     }
 }
@@ -384,7 +391,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     .split(area);
 
     draw_title(frame, layout[0], view);
-    let settled = draw_transcript(frame, layout[1], view);
+    let mut settled = draw_transcript(frame, layout[1], view);
     draw_dock(frame, layout[2], view);
     draw_activity(frame, layout[3], view);
     if let Some(open) = &view.menu {
@@ -431,7 +438,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
     }
     if view.force_stop {
-        draw_force_stop(frame, layout[1], view);
+        settled.force_stop_shown = draw_force_stop(frame, layout[1], view);
     }
     settled
 }
@@ -1235,6 +1242,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         frozen: freeze,
         unseen,
         high,
+        force_stop_shown: false,
     }
 }
 
@@ -1281,7 +1289,7 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
         busy: view.status.busy(),
         turn_ms: view.turn_ms,
         background_jobs: view.background_jobs,
-        tick: view.ticks,
+        tick: view.adornment_ticks,
     };
     let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
         .adornments
@@ -1396,63 +1404,105 @@ fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'
 }
 
 /// Draw the pop-up asking whether to force-stop the background jobs still running
-/// an idle session, over the transcript band.
-fn draw_force_stop(frame: &mut Frame<'_>, band: Rect, view: &View<'_>) {
-    if band.height < 3 || band.width < 12 {
-        return;
-    }
+/// an idle session, over the transcript band. Returns whether the question and
+/// its confirm key were actually shown.
+fn draw_force_stop(frame: &mut Frame<'_>, band: Rect, view: &View<'_>) -> bool {
     let palette = view.palette;
-    let keys = {
-        let first = |action: KeyAction| view.keys.first(action).map(|key| key.caps().join("+"));
-        [
-            first(KeyAction::ForceStopConfirm).map(|keys| format!("{keys} force-stop")),
-            first(KeyAction::ForceStopCancel).map(|keys| format!("{keys} cancel")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
+    let label = |action: KeyAction, verb: &str| {
+        view.keys
+            .first(action)
+            .map(|key| format!("{} {verb}", key.caps().join("+")))
     };
+    let confirm = label(KeyAction::ForceStopConfirm, "force-stop")
+        .unwrap_or_else(|| "Enter force-stop".to_owned());
+    let cancel =
+        label(KeyAction::ForceStopCancel, "cancel").unwrap_or_else(|| "Esc cancel".to_owned());
+    let keys = format!("{confirm} \u{b7} {cancel}");
     let title = "Stop background jobs?";
-    let count = view.background_jobs;
-    let body = format!(
-        "{count} background job{} still running",
-        if count == 1 { "" } else { "s" }
-    );
-    let width = (list::cells(title) + list::cells(&keys) + 10)
-        .max(list::cells(&body) + 6)
-        .max(22)
-        .min(band.width as usize);
+    if band.height >= 3 && band.width >= 12 {
+        let count = view.background_jobs;
+        let body = format!(
+            "{count} background job{} still running",
+            if count == 1 { "" } else { "s" }
+        );
+        let width = (list::cells(title) + list::cells(&keys) + 10)
+            .max(list::cells(&body) + 6)
+            .max(22)
+            .min(band.width as usize);
+        let area = Rect {
+            x: band.x + band.width.saturating_sub(width as u16) / 2,
+            y: band.y + band.height.saturating_sub(3) / 2,
+            width: width as u16,
+            height: 3,
+        };
+        frame.render_widget(Clear, area);
+        frame.buffer_mut().set_style(area, palette.page_style());
+        let top = picker::seam(
+            '╭',
+            '╮',
+            vec![
+                Span::raw(" "),
+                Span::styled(title.to_owned(), palette.style(Role::Prose)),
+            ],
+            vec![Span::raw(" "), Span::styled(keys, palette.style(Role::Dim))],
+            width,
+            palette,
+        );
+        let text = list::fit(&body, width.saturating_sub(3));
+        let pad = width.saturating_sub(3 + list::cells(&text));
+        let line = Line::from(vec![
+            Span::styled("│", palette.style(Role::Dim)),
+            Span::raw(" "),
+            Span::styled(text, palette.style(Role::Prose)),
+            Span::raw(" ".repeat(pad)),
+            Span::styled("│", palette.style(Role::Dim)),
+        ]);
+        let bottom = picker::bottom(width, None, palette);
+        frame.render_widget(Paragraph::new(vec![top, line, bottom]), area);
+        return true;
+    }
+
+    if band.width == 0 || band.height == 0 {
+        return false;
+    }
+    let width = band.width as usize;
+    let lines = if band.height == 1 {
+        if list::cells(&keys) <= width {
+            vec![keys]
+        } else {
+            return false;
+        }
+    } else if list::cells(title) <= width && list::cells(&keys) <= width {
+        vec![title.to_owned(), keys]
+    } else if list::cells(&confirm) <= width && list::cells(&cancel) <= width {
+        vec![confirm, cancel]
+    } else {
+        return false;
+    };
+    let height = lines.len() as u16;
     let area = Rect {
-        x: band.x + band.width.saturating_sub(width as u16) / 2,
-        y: band.y + band.height.saturating_sub(3) / 2,
-        width: width as u16,
-        height: 3,
+        x: band.x,
+        y: band.y + band.height.saturating_sub(height) / 2,
+        width: band.width,
+        height,
     };
     frame.render_widget(Clear, area);
     frame.buffer_mut().set_style(area, palette.page_style());
-    let top = picker::seam(
-        '╭',
-        '╮',
-        vec![
-            Span::raw(" "),
-            Span::styled(title.to_owned(), palette.style(Role::Prose)),
-        ],
-        vec![Span::raw(" "), Span::styled(keys, palette.style(Role::Dim))],
-        width,
-        palette,
-    );
-    let text = list::fit(&body, width.saturating_sub(3));
-    let pad = width.saturating_sub(3 + list::cells(&text));
-    let line = Line::from(vec![
-        Span::styled("│", palette.style(Role::Dim)),
-        Span::raw(" "),
-        Span::styled(text, palette.style(Role::Prose)),
-        Span::raw(" ".repeat(pad)),
-        Span::styled("│", palette.style(Role::Dim)),
-    ]);
-    let bottom = picker::bottom(width, None, palette);
-    frame.render_widget(Paragraph::new(vec![top, line, bottom]), area);
+    let lines = lines
+        .into_iter()
+        .map(|line| {
+            let cells = list::cells(&line);
+            let pad = width.saturating_sub(cells) / 2;
+            let trail = width.saturating_sub(pad + cells);
+            Line::from(vec![
+                Span::raw(" ".repeat(pad)),
+                Span::styled(line, palette.style(Role::Prose)),
+                Span::raw(" ".repeat(trail)),
+            ])
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines), area);
+    true
 }
 
 /// The transcript as it was last drawn, block by block.
@@ -4341,6 +4391,7 @@ mod tests {
             shown: None,
             startup_pick: 0,
             ticks: 0,
+            adornment_ticks: 0,
             palette: palette(),
             cache: None,
             dirty: 0,
@@ -4774,6 +4825,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         };
         terminal
             .draw(|frame| settled = draw(frame, &view))
@@ -4973,6 +5025,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         };
         terminal
             .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
@@ -5115,6 +5168,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         };
         let mut chosen = 0;
         for scroll in 0..40 {
@@ -7927,6 +7981,7 @@ mod tests {
         running.turn_ms = Some(65_000);
         running.background_jobs = 2;
         running.ticks = 0;
+        running.adornment_ticks = 0;
         let frame = probe_at(&running, 80, 24);
         let readout = (1..23)
             .map(|y| frame.row(y))
@@ -7949,7 +8004,7 @@ mod tests {
         let mark = spinner(0);
         assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
 
-        running.ticks = WEDGE;
+        running.adornment_ticks = WEDGE;
         let turned = probe_at(&running, 80, 24);
         let readout = (1..23)
             .map(|y| turned.row(y))
@@ -8225,7 +8280,7 @@ mod tests {
         running.effort = Some("high");
         running.background_jobs = 4;
         running.turn_ms = Some(1_500);
-        running.ticks = 7;
+        running.adornment_ticks = 7;
         running.adornments = &list;
         let pieces = prompt_adornment_pieces(&running, PromptAdornmentSlot::AboveLeft);
         assert_eq!(pieces.len(), 2);
@@ -8319,6 +8374,77 @@ mod tests {
         let status = frame.row(23);
         assert!(status.contains("Force-stop"), "{status}");
         assert!(status.contains("Cancel"), "{status}");
+        let (_, settled) = drawn_settled(&view, 80, 24);
+        assert!(
+            settled.force_stop_shown,
+            "the full pop-up reports that it was shown"
+        );
+    }
+
+    /// Draw just the force-stop question over a band of `band`, returning what
+    /// the buffer says and whether the question was reported as shown.
+    fn force_stop_frame(band: ratatui::layout::Rect, view: &View<'_>) -> (String, bool) {
+        let mut terminal = Terminal::new(TestBackend::new(band.width.max(1), band.height.max(1)))
+            .expect("a buffer");
+        let mut shown = false;
+        terminal
+            .draw(|frame| {
+                shown = draw_force_stop(frame, band, view);
+            })
+            .expect("the frame renders");
+        let buffer = terminal.backend().buffer();
+        let mut lines = Vec::new();
+        for y in 0..buffer.area.height {
+            let mut line = String::new();
+            for x in 0..buffer.area.width {
+                line.push_str(buffer[(x, y)].symbol());
+            }
+            lines.push(line.trim_end().to_owned());
+        }
+        (lines.join("\n"), shown)
+    }
+
+    /// A transcript band too short or narrow for the full force-stop box still
+    /// shows the question or its confirm and cancel keys when they fit, and
+    /// reports that it was not shown when nothing legible fits.
+    #[test]
+    fn a_small_band_shows_a_compact_force_stop_question_when_it_can() {
+        let blocks = vec![turn("run the tests")];
+        let mut view = view(&blocks, &Status::Idle);
+        view.background_jobs = 2;
+        view.force_stop = true;
+
+        let band = |width, height| ratatui::layout::Rect::new(0, 0, width, height);
+
+        let (text, shown) = force_stop_frame(band(80, 2), &view);
+        assert!(
+            shown,
+            "a two-row band shows the title and both keys: {text}"
+        );
+        assert!(text.contains("Stop background jobs?"), "{text}");
+        assert!(text.contains("Enter force-stop"), "{text}");
+        assert!(text.contains("Esc cancel"), "{text}");
+
+        let (text, shown) = force_stop_frame(band(16, 2), &view);
+        assert!(shown, "a narrow two-row band still shows both keys: {text}");
+        assert!(text.contains("Enter force-stop"), "{text}");
+        assert!(text.contains("Esc cancel"), "{text}");
+
+        let (text, shown) = force_stop_frame(band(80, 1), &view);
+        assert!(shown, "a one-row band shows both keys together: {text}");
+        assert!(text.contains("Enter force-stop"), "{text}");
+        assert!(text.contains("Esc cancel"), "{text}");
+
+        let (text, shown) = force_stop_frame(band(10, 2), &view);
+        assert!(!shown, "too narrow for the confirm key: {text:?}");
+        assert!(text.trim().is_empty(), "{text:?}");
+
+        let (text, shown) = force_stop_frame(band(20, 1), &view);
+        assert!(!shown, "one row too narrow for both keys: {text:?}");
+        assert!(text.trim().is_empty(), "{text:?}");
+
+        let (text, shown) = force_stop_frame(band(0, 0), &view);
+        assert!(!shown, "an empty band draws nothing: {text:?}");
     }
 
     /// Every mark on the surface sits in one column, on every block type: a fourth
