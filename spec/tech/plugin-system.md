@@ -187,6 +187,10 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 pub trait Hook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;                 // which point it is for
     fn priority(&self) -> i32 { 0 }               // lower runs first
+    fn timeout(&self) -> Option<Duration> { None }
+    fn configured_handler(&self) -> bool { false }
+    fn handler_id(&self) -> Option<String> { None }
+    async fn call_payload(&self, payload: &HookPayload, ctx: &SessionCtx) -> Result<HookOutcome>;
     async fn call(&self, ev: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome>;
 }
 
@@ -200,20 +204,175 @@ pub enum HookEvent<'a> {
     ModelResponse { reply: &'a ModelReply },       // what the model said, verbatim
     ToolBefore    { call: &'a mut BashCall },       // args + call_id
     ToolAfter     { output: &'a mut BashOutput },
+    Observed      { payload: &'a HookPayload },    // every other point
 }
 
-pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String } }
+#[non_exhaustive]
+pub enum HookOutcome {
+    Continue,
+    Stop { reason: String },
+    Deny { reason: String },
+    Allow { reason: String },
+    Ask { reason: String },
+    Block { reason: String },
+}
 ```
+
+There are **21 hook points**; configure handlers for **18 events**. `turn_start`,
+`model_request`, and `model_response` are internal-only plugin seams and are not
+configurable.
 
 | Point | Mutable | Decisions allowed | Typical use |
 |---|---|---|---|
-| `SessionStart` / `SessionEnd` | no | none | Setup, teardown, job cleanup |
+| `SessionStart` | no | none | Setup, bookkeeping |
+| `SessionEnd` | no | none | Teardown, job cleanup |
 | `TurnStart` | no | `Stop` | Spend and length limits |
 | `UserMessage` | input | `Stop` | Redacting secrets from the input |
 | `ModelRequest` | request | `Stop` | Spend and length limits, request params injection, reasoning effort rewrite |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
 | `ToolAfter` | output | none | Context meter, output rewriting |
+| `Headless` | no | none | Observe a session starting with nobody to ask |
+| `InstructionsLoaded` | no | none | Record or inspect loaded instructions |
+| `TurnEnd` | no | none | Record how a turn ended |
+| `Interrupt` | no | none | Record that a running turn was interrupted |
+| `PreCompaction` | no | `Block` | Veto a compaction (manual reports reason, automatic skips) |
+| `PostCompaction` | no | none | Record a committed compaction |
+| `PermissionRequest` | no | `Allow`, `Deny`, `Ask` (`Continue` defers to owner) | Answer or route an approval request |
+| `WorktreeCreate` | no | `Block` | Veto worktree creation |
+| `WorktreeRemove` | no | `Block` | Veto worktree removal |
+| `PreModelSwitch` | no | `Block` | Veto a model switch |
+| `PostModelSwitch` | no | none | Observe a committed model switch |
+| `McpElicitation` | no | `Deny` (`Block` also declines) | Decline an MCP elicitation from a hook |
+| `McpElicitationResult` | no | none | Record or inspect the elicitation verdict |
+
+### Configured user handlers (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md))
+
+The `hooks` built-in plugin (`servo-agent-plugin-hooks`) reads `hooks.handlers`
+from config and registers one configured `Hook` per entry. Its handler id is
+`command#<index>` or `http#<index>`, indexed within the merged handler list.
+Handlers receive a redacted, read-only `HookPayload` on stdin (command) or as a
+JSON POST body (HTTP); the payload's `hook_event_name` is the point's wire name.
+A configured handler can observe or return a decision, but never mutates the
+event.
+
+The 18 configurable events, their matcher subject, and the verdict they accept:
+
+| Event | Matcher subject | Accepted verdicts |
+|---|---|---|
+| `headless` | `approval_policy` | observe only |
+| `instructions_loaded` | `path` | observe only |
+| `session_start` | `source` | observe only |
+| `session_end` | `reason` | observe only |
+| `user_message` | redacted prompt | block prompt |
+| `turn_end` | `reason` | observe only |
+| `interrupt` | `source` | observe only |
+| `tool_before` | tool name | deny |
+| `tool_after` | tool name | observe only |
+| `pre_compaction` | `trigger` | block |
+| `post_compaction` | `trigger` | observe only |
+| `permission_request` | `kind` | allow, deny, ask, or defer |
+| `worktree_create` | name, or `"auto"` | block |
+| `worktree_remove` | path | block |
+| `pre_model_switch` | target `provider/model` | block |
+| `post_model_switch` | target `provider/model` | observe only |
+| `mcp_elicitation` | server | decline only |
+| `mcp_elicitation_result` | server | observe only |
+
+A matcher is a regular expression over the subject; an absent matcher matches
+every event of that type. Decision JSON is read from a handler's JSON output:
+`decision: "block"` with `reason` (block-capable events), or
+`hookSpecificOutput.permissionDecision` (`allow|deny|ask|defer`) with
+`permissionDecisionReason` on `permission_request`, `deny` on `tool_before`, and
+`permissionDecision: "deny"` on `mcp_elicitation`; `continue: false` with
+`stopReason` also blocks block-capable events. `additionalContext`,
+`updatedInput`, `systemMessage`, and unknown fields are ignored. A non-object
+answer, or an object with no recognized decision field, is a no-op; a recognized
+field with an invalid value is a handler error. Observational events ignore
+decision fields. A permission `allow` grants only the exact offered
+`Capabilities` once (`AllowOnce`) and never grants unsandboxed access; with no
+offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
+fall through to the owner, or to the headless policy when there is no owner.
+Failure never allows.
+
+- **Transport contract.** Command handlers run the configured absolute
+  `command` directly with `args` and no shell, receive the payload as JSON on
+  stdin, and get the allowlisted environment (`PATH`, `HOME`, `TMPDIR`, `TMP`,
+  `TEMP`, `USER`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `SYSTEMROOT`, `PATHEXT`).
+  Exit 0 parses JSON stdout (blank or non-JSON stdout is success); exit 2 on a
+  block-capable event blocks with a bounded stderr reason, and any other exit is
+  a non-blocking handler error. HTTP handlers POST the redacted payload to an
+  `https` URL or a loopback `http` URL with only configured headers, ignore proxy
+  environment variables and redirects, parse JSON on 2xx, and treat non-2xx or
+  transport failures as non-blocking handler errors. `headers` values are either
+  literal strings or `{"secret": "<name>"}` resolved through the secret store.
+  stdout, stderr, and HTTP bodies are capped at 1 MiB; overflow is a
+  non-blocking handler error.
+- **Validation and trust.** Unknown keys and invalid handler entries fail naming
+  the config file and key for active layers. `timeout_s` is 1–600 seconds
+  (default 30); host-owned `hooks.hook_timeout_s` caps every handler and is
+  refused in project config. An untrusted project's `hooks` block is skipped
+  whole. Active layers append user handlers then project handlers, using
+  `PluginConfig::layers()`. Each handler is invoked at most once per event
+  occurrence, in order, and the first blocking verdict short-circuits remaining
+  configured handlers.
+- **Runtime ordering and completion.** Internal plugin hooks run first in
+  ascending priority then plugin id; configured handlers run afterward on
+  read-only serialized copies. A non-`Continue` internal answer short-circuits
+  the configured pass. Whenever a configured handler is invoked — including
+  no-ops, errors, and timeouts — the host records `hook.completed` with the
+  point, handler id, outcome (`continued|stopped|denied|allowed|asked|error|timeout`),
+  duration, and an optional redacted reason before acting on the verdict.
+  Internal plugin faults instead record one
+  `plugin.error { plugin, point, message }` and disable that plugin for the
+  session.
+- **Lifecycle and reload.** Startup or resume announces `headless` (when there
+  is no person to ask, including `servo run`, headless sessions, and children),
+  one `instructions_loaded` per source, then `session_start`. A turn fires
+  `user_message` before committing the prompt, then the internal `turn_start`.
+  An interrupt fires `interrupt`, then the terminal turn commit, then `turn_end`;
+  normal and error exits commit then fire `turn_end`. While a turn is running,
+  ending fires `interrupt`/`turn_end` before `session_end`; an idle session fires
+  only `session_end`. A reload fires an internal `session_end` for the old
+  wiring, rebuilds the prompt, then fires `instructions_loaded` with trigger
+  `reload` and `session_start` with source `reload`; the user-visible
+  `session_end` does not fire on reload. Canceled operations abort in-flight
+  handlers; terminal events (`interrupt`, `turn_end`, `session_end`) run after
+  cancellation with their own timeout.
+- **Fault policy.** Core owns per-handler timeout, cancellation, and completion.
+  A timeout or panic disables only that configured handler until reload; a
+  spawn, exit, transport, non-2xx, or schema error fails open for that
+  invocation and leaves the handler enabled. Handlers run sequentially per
+  event. Reentrant seams avoid mailbox deadlock: `SessionCtx::hook_runner()`
+  exposes `HookRunner::fire`/`elicit`, and auto-compaction at turn start uses
+  them. Operation cancellation aborts in-flight handlers; a reload clears the
+  disabled handler set.
+- **Point semantics.** Compaction fires `pre_compaction` before summarizing and
+  `post_compaction` only after a committed `Compacted` edit, never for
+  `Nothing` or errors. Worktree placement fires `worktree_create` before
+  `user_message`; `worktree_remove` fires after confirmation and safety checks
+  and blocking retains the worktree and branch. Pre-session CLI worktree
+  creation is out of scope for hooks. Model switching is asynchronous at the
+  session/actor boundary: resolution, validation, and no-ops happen first; a
+  `pre_model_switch` veto leaves the model unchanged; every production switch
+  path fires the hooks.
+- **MCP elicitation.** The MCP client advertises form and URL elicitation. An
+  incoming request logs `mcp.elicitation.requested` (redacted message), then runs
+  `mcp_elicitation` hooks (a deny or block declines with source `hook`), then
+  routes to the owner or the no-owner policy (`no_owner`), unsupported modes
+  (`unsupported_mode`), URL requests without a URL (`missing_url`), or invalid
+  or unsupported schemas (`invalid_schema`/`unsupported_schema`). URL mode asks
+  accept/decline without launching a browser. Form mode supports string
+  (`minLength`/`maxLength`), number/integer (`minimum`/`maximum`), boolean, enum
+  (`enum`/`enumNames`/`oneOf` const), title/description, and propertyOrder; three
+  invalid answers retry then resolve with policy `invalid_answer`, and accepted
+  answers carry field names only (`accepted_fields`). Resolution logs
+  `mcp.elicitation.resolved` with server, request id, mode, action
+  (`accept|decline|cancel`), source (`user|hook|policy|cancel`), and optional
+  reason, then fires `mcp_elicitation_result`. Dropping, interrupting, dropping a
+  surface, or resuming/forking cancels open requests with reason `cancelled` (or
+  the log-failure reason); recovery closes open requested events as cancel, and
+  forks treat hook and elicitation events as non-transcript.
 
 - **The event is the permission.** A variant that hands out `&mut` is the point's permission to change that thing; `HookEvent` is `#[non_exhaustive]`, so a new point is not a breaking change for a plugin that matches on it.
 - **`UserMessage` is not where `@file` mentions are read.** The hook sees every message that opens or joins a turn, including the ones a plugin or a `delegate` child sends, and it runs on the host outside the executor's sandbox, so a hook that read files named in the text would read them for the model's own words too. The terminal surface reads the files a person typed `@` mentions for when the line is sent, inside the workspace ([surfaces](surfaces.md)), and the session receives one ordinary message.
@@ -221,7 +380,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **A `ModelRequest` hook may set or clear `reasoning_effort`**, and the core validates the canonical effort after the hooks return and before it builds or sends anything: the level must be one of the model's declared levels and be accepted by the provider's encoder. A hook cannot inject an undeclared level, and a refused round sends nothing to the provider.
 - **`ModelResponse` is read-only.** A reply is what the model said; a plugin that rewrote it would be putting words in the model's mouth in the transcript.
 - **`ToolAfter` may rewrite the output the model reads** through `BashOutput::set_text`, which keeps `output_bytes`/`output_lines`/`binary` honest. A truncated output's counts describe the file, not the tail, and a binary output's describe bytes the text never showed, so both are left alone. `truncated` is the shell's verdict on the output, not whether the full text reached a file: a run with no output directory, or one whose spill failed, still hands the hooks a shortened view. The rewritten text is what the record and the transcript both carry, so a resume replays the same conversation the live model saw.
-- **An unhonourable answer is a fault, not a refusal.** Only `TurnStart`, `UserMessage`, and `ModelRequest` may `Stop`; only `ToolBefore` may `Deny`. Answering anything else is treated exactly like an `Err`.
+- **An unhonourable answer is a fault, not a refusal.** Only `TurnStart`, `UserMessage`, and `ModelRequest` may `Stop`; only `ToolBefore` may `Deny`; only `PermissionRequest` may `Allow`, `Deny`, or `Ask`; only the block-capable points may `Block`; only `McpElicitation` may `Deny`/`Block`. Answering anything else is treated exactly like an `Err`.
 - **`SessionStart` fires lazily** on the first `send` (the constructors are sync and hooks are async), and `SessionEnd` fires once, only if the session started: a session that never ran a turn never began, so it never ends.
 - **A reload keeps what a session built up with its plugins.** Plugin state and the set of faulted-off plugins belong to the session, so a reload that rebuilds the hook chain keeps both, including for a plugin removed and added back: off means off for the rest of the session. Once a session has announced its start, a plugin the reload adds is asked `SessionStart` and one it removes is asked `SessionEnd` (reason `completed`), after the new wiring is in place, so each plugin sees a matching pair; before that, a reload asks nothing and the first `send` announces the reloaded set. "Added" and "removed" mean a plugin gaining its first hook or losing its last.
 - **A `Stop` at `TurnStart` or `UserMessage` commits no user message.** An input with no reply is not a conversation, so the log does not claim a message the model never saw. The turn still gets `turn.started` and a `turn.finished { reason: "stopped", stopped_by }`.
@@ -242,9 +401,9 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 
 **Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and the TUI `/plugin` command. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, frontends, secret stores, redactors, executors, providers, context policies, and external commands — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: the host falls back to the next one at the next reload), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
 
-**Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
+**Ordering:** ascending `priority`, then plugin id. The first `Stop`, `Deny`, `Allow`, `Ask`, or `Block` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
-**Fault isolation:** a hook gets 5s by default, or the plugin's own `Manifest::hook_timeout_s` when it declares one (`compaction` declares 120s because its hook waits on a summarizer child, and `checkpoints` declares 30s because its first snapshot hashes the whole checkout), and either is overridable as `<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
+**Fault isolation:** a hook gets 5s by default, or the plugin's own `Manifest::hook_timeout_s` when it declares one (`compaction` declares 120s because its hook waits on a summarizer child, and `checkpoints` declares 30s because its first snapshot hashes the whole checkout), and either is overridable as `<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. A plugin whose manifest declares `hook_timeout_s` (the `hooks` plugin declares 600s) caps configured handlers at the host value; each handler's own timeout is bounded by `hooks.hook_timeout_s`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
 
 ## Other contribution traits
 
@@ -638,7 +797,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
 | `btw` | servo-agent-plugin-btw | `/btw` slash command: a question asked of an ephemeral fork and shown in an aside |
 | `budgeting` | servo-agent-plugin-budgeting | `TurnStart`/`ModelRequest`/`ModelResponse` hooks only: none touches a tool result or the transcript, so the model is never told its budget; registers none when no `budgeting.limits` key is set. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, and the `Report` it returns, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
-| `hooks` | servo-plugin-hooks | User script hooks from config |
+| `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
 | `anthropic`, `openai-responses` | own crates | Providers |
 | `external` | servo-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 

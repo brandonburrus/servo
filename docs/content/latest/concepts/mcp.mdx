@@ -114,9 +114,25 @@ whatever its tools return. If a call goes wrong, the command prints an `error:`
 line and a `hint:` line on stderr and exits non-zero, so the model can read the
 failure and adjust.
 
+## Elicitation
+
+Servo advertises form and URL elicitation to an MCP server. When a server asks,
+the session logs `mcp.elicitation.requested`, then offers the request to
+`mcp_elicitation` hooks; a handler may decline it with source `hook`. Otherwise
+the owner is asked when one is attached, and with no owner the request is
+declined by policy. Servo never accepts an elicitation automatically.
+
+Form mode supports strings, numbers and integers, booleans, and string enums
+within bounds, with labels and descriptions. URL mode asks the owner to accept or
+decline and never opens a browser. A pending request is cancelled when its
+connection drops or the session ends. Every resolution logs
+`mcp.elicitation.resolved` with its action, source, and optional reason, then
+fires `mcp_elicitation_result`. Accepted content is never logged, only its field
+names.
+
 ## Where to go next
 
-- [MCP plugin reference](/reference/built-in-plugins/mcp/) covers every config key, the command's arguments and exit codes, transports, OAuth, and containment.
+- [MCP plugin reference](/reference/built-in-plugins/mcp/) covers every config key, the command's arguments and exit codes, transports, OAuth, elicitation, and containment.
 - [`servo mcp`](/reference/commands/mcp/) and [`/mcp`](/reference/slash-commands/mcp/) list, add, remove, and log in to servers.
 - [Configuration](/docs/concepts/configuration-and-trust/) explains project trust.
 - [Secrets](/docs/concepts/secrets/) explains how secret references and stored logins work.

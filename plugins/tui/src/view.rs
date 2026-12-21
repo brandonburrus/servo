@@ -10430,6 +10430,7 @@ mod tests {
             title.map(str::to_owned),
             choices.iter().map(|choice| (*choice).to_owned()).collect(),
             multiple,
+            false,
         )
     }
 

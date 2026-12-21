@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::context::ContextInfo;
+use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, QuestionId, QuestionReply,
     SessionId, SessionSnapshot, StoppedBy, TurnId, TurnReason,
@@ -296,6 +297,18 @@ pub trait SessionHandle: Send + Sync {
     /// nothing rather than guessing; a live session reports its executor's posture.
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
+    }
+
+    /// Fire a hook point from inside a plugin without going through the
+    /// session mailbox, which would refuse the reentrant call.
+    async fn fire_hook(&self, _payload: HookPayload) -> HookOutcome {
+        HookOutcome::Continue
+    }
+
+    /// Ask the session to resolve an MCP elicitation request from inside a
+    /// plugin hook without going through the session mailbox.
+    async fn elicit(&self, _request: ElicitationRequest) -> ElicitationOutcome {
+        ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
     }
 
     /// How this session answers approval requests, when the handle can say.

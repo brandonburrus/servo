@@ -66,7 +66,8 @@ The default view maps each event to at most one message:
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
-| `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
+| `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. A `permission_request` hook may decide one with `by: "hook"`. |
+| `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | No message. Hook outcomes, refused steers, and MCP elicitation records are bookkeeping. |
 | `question.requested`, `question.resolved` | No message. These record a model-authored question to the owner and its outcome on a plane separate from approvals; the answer and context reach the model only as the hosting command's output. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
@@ -212,6 +213,8 @@ next turn:
   `deny` by `policy`, and the result of its call says it was not rerun,
 - every question request with no resolution receives `question.resolved` with
   `cancelled`, and the result of its call says no answer was given,
+- every open MCP elicitation receives `mcp.elicitation.resolved` with action
+  `cancel`, source `cancel`, and reason `cancelled`,
 - every tool call with no result receives a tool result,
 - every started tool call without an ending receives `tool.finished` marked
   interrupted, and every `shell.started` without a `shell.finished` receives

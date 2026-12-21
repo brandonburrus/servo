@@ -1734,6 +1734,100 @@ fn reload_and_plugin_work_from_the_surface() {
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
 }
 
+/// A configured hook handler runs at startup, again on `/reload` without a
+/// `session_end` between, and its `session_end` fires once when the surface quits.
+#[test]
+fn hook_handlers_follow_the_surface_through_reload_and_quit() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let payloads = scratch.path().join("hook-payloads.jsonl");
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("the config directory"))
+        .expect("a config directory");
+    let script = "cat >> \"$1\"; printf '\\n' >> \"$1\"";
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "hooks": { "handlers": [
+                {
+                    "event": "session_start",
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": ["-c", script, "sh", payloads.to_string_lossy()],
+                },
+                {
+                    "event": "session_end",
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": ["-c", script, "sh", payloads.to_string_lossy()],
+                },
+            ]}
+        })
+        .to_string(),
+    )
+    .expect("the user config");
+
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("hello from the model".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    let written = || {
+        std::fs::read_to_string(&payloads)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+
+    surface.type_at("hello\r");
+    surface.wait_for("hello from the model");
+    surface.wait_for(SETTLED);
+    let deadline = Instant::now() + PATIENCE;
+    while written().is_empty() {
+        assert!(Instant::now() < deadline, "startup hook never wrote");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    let deadline = Instant::now() + PATIENCE;
+    while written().len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "reload hook never wrote: {:?}",
+            written()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let lines = written();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[0].contains(r#""hook_event_name":"session_start""#)
+            && lines[0].contains(r#""source":"startup""#),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].contains(r#""hook_event_name":"session_start""#)
+            && lines[1].contains(r#""source":"reload""#),
+        "{lines:?}"
+    );
+    assert!(
+        lines[2].contains(r#""hook_event_name":"session_end""#),
+        "{lines:?}"
+    );
+    assert_eq!(mock.received(), 1, "only the first turn reached the model");
+}
+
 /// `/config` reads and writes the user config from the surface: a set is written
 /// with the file's comments kept and says when it applies, a refused value
 /// leaves the file alone, and an unset takes the key back out. None of it is a
@@ -3385,12 +3479,12 @@ fn mcp_ls_and_tools_in_the_surface_report_the_configured_server() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp ls\r");
-    surface.wait_for("│ fixture │ stdio │ user  │ ready  │ 12");
+    surface.wait_for("│ fixture │ stdio │ user  │ ready  │ 13");
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp tools fixture\r");
     surface.wait_for("Return the text it is given.");
-    surface.wait_for("Add two integers.");
+    surface.wait_for("Return structured content and no text.");
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp tools nope\r");
@@ -3430,7 +3524,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     surface.wait_for("contributions, commands, provider");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
-    surface.wait_for("│ added │ stdio │ user  │ ready  │ 12");
+    surface.wait_for("│ added │ stdio │ user  │ ready  │ 13");
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp rm added\r");

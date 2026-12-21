@@ -11,7 +11,7 @@ use rmcp::transport::TokioChildProcess;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{ChildStderr, Command};
 
-use crate::client::{self, Client, StartError};
+use crate::client::{self, Client, ElicitationBridge, StartError};
 
 /// How many of a server's last stderr lines are kept to explain a failure.
 const TAIL_LINES: usize = 20;
@@ -45,6 +45,7 @@ impl StderrTail {
 /// The program runs with this process's environment plus `env`, in `cwd`, as the leader
 /// of its own process group so stopping it stops what it launched too. Its stderr
 /// is read line by line into the returned tail and the debug log.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn start(
     server: &str,
     program: &str,
@@ -52,6 +53,7 @@ pub(crate) async fn start(
     env: &[(String, String)],
     cwd: &Path,
     stale: Arc<AtomicBool>,
+    elicitation: Arc<ElicitationBridge>,
 ) -> Result<(Client, Arc<StderrTail>), StartError> {
     let mut command = Command::new(program);
     command
@@ -65,7 +67,7 @@ pub(crate) async fn start(
     let tail = Arc::new(StderrTail::default());
     let draining =
         stderr.map(|stderr| tokio::spawn(drain(server.to_owned(), stderr, Arc::clone(&tail))));
-    match client::serve(transport, stale).await {
+    match client::serve(transport, server, stale, elicitation).await {
         Ok(client) => Ok((client, tail)),
         Err(StartError::Failed(detail) | StartError::Permanent(detail)) => {
             // The program's own message is the best explanation, and it is
@@ -157,6 +159,7 @@ mod tests {
             &[],
             Path::new("."),
             Arc::default(),
+            Arc::new(ElicitationBridge::default()),
         )
         .await
         .expect_err("fails");
@@ -175,6 +178,7 @@ mod tests {
             &[],
             Path::new("."),
             Arc::default(),
+            Arc::new(ElicitationBridge::default()),
         )
         .await
         .expect_err("fails");

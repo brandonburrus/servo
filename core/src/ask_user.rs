@@ -128,6 +128,7 @@ impl AskUser {
             title,
             choices,
             multiple,
+            allow_blank: false,
         }
         .validate()
         .map_err(|error| error.to_string())

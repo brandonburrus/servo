@@ -1,0 +1,8 @@
+---
+source: core/src/logging.rs
+expression: read_log(&dir)
+---
+2026-05-28T20:26:40.000Z INFO hook.completed event="tool_before" handler="command#0" outcome="denied" duration_ms=12 reason="not this command" session_id="ses_test"
+2026-05-28T20:26:40.000Z INFO approval.resolved approval_id="apr_1" decision="deny" by="hook" session_id="ses_test"
+2026-05-28T20:26:40.000Z INFO mcp.elicitation.requested server="fixture" request_id="answer" mode="form" message="Need your name" session_id="ses_test"
+2026-05-28T20:26:40.000Z INFO mcp.elicitation.resolved server="fixture" request_id="answer" mode="form" action="decline" source="policy" reason="no_owner" session_id="ses_test"

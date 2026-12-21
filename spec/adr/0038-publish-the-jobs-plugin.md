@@ -13,6 +13,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md)
+**Amended by**: [ADR-0040](0040-user-hooks-and-mcp-elicitation.md)
 
 ## Context
 

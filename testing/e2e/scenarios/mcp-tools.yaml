@@ -17,7 +17,7 @@ reply:
           command: "mcp-fixture"
           description: "List the fixture server's tools"
   - assert:
-      last_tool_result: '(?s)^exit=0 .*\nfixture: stdio server, 12 tools\n\nadd +Add two integers\.\n.*\necho +Return the text it is given\.\n'
+      last_tool_result: '(?s)^exit=0 .*\nfixture: stdio server, 13 tools\n\nadd +Add two integers\.\n.*\necho +Return the text it is given\.\n'
       # Only the first line of a description is listed.
       body_not: "A second line the listing does not show"
     tool_calls:

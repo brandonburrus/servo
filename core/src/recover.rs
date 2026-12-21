@@ -221,6 +221,7 @@ pub fn recovery_with(
     let mut recovery = turn_recovery(events, leftover, descendants);
     close_shells(events, leftover, descendants, &mut recovery);
     close_unanswered_questions(events, &mut recovery);
+    close_unanswered_elicitations(events, &mut recovery);
     recovery
 }
 
@@ -254,6 +255,53 @@ fn close_unanswered_questions(events: &[Event], recovery: &mut Recovery) {
             recovery.repair.push(EventPayload::QuestionResolved {
                 question_id: question_id.clone(),
                 outcome: QuestionOutcome::Cancelled,
+            });
+        }
+    }
+}
+
+/// Resolve every MCP elicitation the log leaves open as cancelled.
+///
+/// A request the client never answered, because the process died while the owner
+/// was reading the form or a hook was running, has no owner to wake when the
+/// session resumes. It closes as cancelled without replaying the hook or asking
+/// again.
+fn close_unanswered_elicitations(events: &[Event], recovery: &mut Recovery) {
+    let mut pending: Vec<(String, String, String)> = Vec::new();
+    for event in events {
+        match &event.payload {
+            EventPayload::McpElicitationRequested {
+                server,
+                request_id,
+                mode,
+                ..
+            } => pending.push((server.clone(), request_id.clone(), mode.clone())),
+            EventPayload::McpElicitationResolved {
+                server, request_id, ..
+            } => {
+                pending.retain(|(open_server, open_id, _)| {
+                    open_server != server || open_id != request_id
+                });
+            }
+            _ => {}
+        }
+    }
+    for (server, request_id, mode) in pending {
+        let settled = recovery.repair.iter().any(|payload| {
+            matches!(
+                payload,
+                EventPayload::McpElicitationResolved { server: done_server, request_id: done_id, .. }
+                if done_server == &server && done_id == &request_id
+            )
+        });
+        if !settled {
+            recovery.repair.push(EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action: "cancel".to_owned(),
+                source: "cancel".to_owned(),
+                reason: Some("cancelled".to_owned()),
             });
         }
     }
@@ -879,6 +927,7 @@ mod tests {
             title: None,
             choices: Vec::new(),
             multiple: false,
+            allow_blank: false,
         }
     }
 
@@ -971,6 +1020,90 @@ mod tests {
                 .iter()
                 .any(|payload| matches!(payload, EventPayload::QuestionResolved { .. })),
             "{repair:?}"
+        );
+    }
+
+    fn elicitation_requested(server: &str, request_id: &str, mode: &str) -> EventPayload {
+        EventPayload::McpElicitationRequested {
+            server: server.to_owned(),
+            request_id: request_id.to_owned(),
+            mode: mode.to_owned(),
+            message: "Please answer".to_owned(),
+        }
+    }
+
+    fn elicitation_resolved(server: &str, request_id: &str, mode: &str) -> EventPayload {
+        EventPayload::McpElicitationResolved {
+            server: server.to_owned(),
+            request_id: request_id.to_owned(),
+            mode: mode.to_owned(),
+            action: "accept".to_owned(),
+            source: "user".to_owned(),
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn an_elicitation_left_open_is_closed_as_cancelled() {
+        let events = vec![
+            committed(1, created()),
+            committed(2, elicitation_requested("fixture", "7", "form")),
+        ];
+
+        let repair = recovery(&events).repair;
+
+        assert_eq!(
+            repair,
+            [EventPayload::McpElicitationResolved {
+                server: "fixture".to_owned(),
+                request_id: "7".to_owned(),
+                mode: "form".to_owned(),
+                action: "cancel".to_owned(),
+                source: "cancel".to_owned(),
+                reason: Some("cancelled".to_owned()),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_answered_elicitation_is_not_closed_again_on_recovery() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, elicitation_requested("fixture", "7", "form")),
+            committed(3, elicitation_resolved("fixture", "7", "form")),
+            committed(4, finished("turn_1", TurnReason::Completed)),
+        ];
+
+        let repair = recovery(&events).repair;
+
+        assert!(
+            !repair
+                .iter()
+                .any(|payload| matches!(payload, EventPayload::McpElicitationResolved { .. })),
+            "{repair:?}"
+        );
+    }
+
+    #[test]
+    fn the_same_request_id_from_another_server_stays_open() {
+        let events = vec![
+            committed(1, elicitation_requested("alpha", "7", "form")),
+            committed(2, elicitation_requested("beta", "7", "url")),
+            committed(3, elicitation_resolved("alpha", "7", "form")),
+        ];
+
+        let repair = recovery(&events).repair;
+
+        assert_eq!(
+            repair,
+            [EventPayload::McpElicitationResolved {
+                server: "beta".to_owned(),
+                request_id: "7".to_owned(),
+                mode: "url".to_owned(),
+                action: "cancel".to_owned(),
+                source: "cancel".to_owned(),
+                reason: Some("cancelled".to_owned()),
+            }]
         );
     }
 

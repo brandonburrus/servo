@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
 
-use crate::compact::{Outcome, compact};
+use crate::compact::{Outcome, Trigger, compact};
 
 /// What the plugin keeps for a session.
 #[derive(Debug, Default)]
@@ -79,8 +79,11 @@ impl Hook for AutoCompact {
         let Some(session) = ctx.session() else {
             return Ok(HookOutcome::Continue);
         };
-        match compact(&*session).await {
+        match compact(&*session, Trigger::Auto).await {
             Ok(Outcome::Nothing) => {}
+            // A hook declined before anything was read or committed: the context
+            // is exactly as it was, so the reading still describes it.
+            Ok(Outcome::Blocked { .. }) => {}
             Ok(compacted) => {
                 // The count described the context before it was replaced; the next
                 // reply measures the new one.
@@ -116,7 +119,10 @@ mod tests {
     }
 
     fn rig(window: Option<u64>, summarizer: Summarizer) -> Rig {
-        let fake = Fake::new(conversation(), summarizer);
+        rig_with(Fake::new(conversation(), summarizer), window)
+    }
+
+    fn rig_with(fake: Arc<Fake>, window: Option<u64>) -> Rig {
         let state = SessionState::new();
         state.set_context_window(window);
         let handle: Arc<dyn SessionHandle> = fake.clone();
@@ -336,6 +342,63 @@ mod tests {
         .expect("the hook answers");
 
         assert_eq!(outcome, HookOutcome::Continue);
+    }
+
+    #[tokio::test]
+    async fn auto_compaction_fires_both_hooks_with_the_auto_trigger() {
+        let rig = rig(
+            Some(8000),
+            Summarizer::Answers("the work so far".to_owned()),
+        );
+        replied(&rig.ctx, 6500).await;
+
+        turn_starts(&rig, 80).await;
+
+        let hooks = rig.fake.hooks.lock().unwrap().clone();
+        let points: Vec<_> = hooks.iter().map(|payload| payload.point).collect();
+        assert_eq!(
+            points,
+            [HookPoint::PreCompaction, HookPoint::PostCompaction]
+        );
+        assert_eq!(hooks[0].trigger.as_deref(), Some("auto"));
+        assert_eq!(hooks[0].tokens_before, Some(7000));
+        assert_eq!(hooks[1].trigger.as_deref(), Some("auto"));
+        assert_eq!(hooks[1].replaced, Some(4));
+    }
+
+    #[tokio::test]
+    async fn a_blocked_pre_compaction_is_skipped_silently_and_leaves_the_context_alone() {
+        let mut fake = Fake::new(
+            conversation(),
+            Summarizer::Answers("the work so far".to_owned()),
+        );
+        Arc::get_mut(&mut fake).unwrap().pre_verdict = HookOutcome::Block {
+            reason: "freeze window".to_owned(),
+        };
+        let rig = rig_with(fake, Some(8000));
+        replied(&rig.ctx, 7900).await;
+
+        let outcome = turn_starts(&rig, 80).await;
+
+        assert_eq!(outcome, HookOutcome::Continue);
+        assert!(!compacted(&rig), "no edit was committed");
+        assert!(rig.fake.specs.lock().unwrap().is_empty());
+        assert!(
+            rig.warnings.lock().unwrap().is_empty(),
+            "auto compaction skips silently: {:?}",
+            rig.warnings.lock().unwrap()
+        );
+        assert_eq!(
+            rig.fake.hook_points(),
+            [HookPoint::PreCompaction],
+            "no post_compaction after a block"
+        );
+        assert_eq!(
+            rig.ctx
+                .with_state(|reading: &mut Reading| reading.input_tokens),
+            Some(7900),
+            "the reading still describes the unchanged context"
+        );
     }
 
     #[test]

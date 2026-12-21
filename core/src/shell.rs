@@ -89,6 +89,17 @@ impl CallClocks {
             .get(call_id)
             .cloned()
     }
+
+    /// Pause active timing on every running call, returning the guards that
+    /// resume them once dropped.
+    pub(crate) fn pause_all(&self) -> Vec<ClockPause> {
+        self.clocks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter_map(|clock| clock.pause())
+            .collect()
+    }
 }
 
 /// Keeps a call's clock registered until the call is over.

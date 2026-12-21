@@ -443,6 +443,11 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         steered: bool,
     },
+    /// A steered input was refused by a `user_message` hook before it was
+    /// committed. The surface drops that input from its steering dock; what was
+    /// queued behind it remains for the task that drives the session to queue.
+    #[serde(rename = "steer.refused")]
+    SteerRefused { turn_id: TurnId },
     /// Instruction text the harness delivered to the model on its own, such as
     /// a background job's wake-up. It is conversation, but not words a person
     /// typed: it runs no `UserMessage` hooks and names no session title.
@@ -654,6 +659,35 @@ pub enum EventPayload {
         point: HookPoint,
         message: String,
     },
+    /// One configured hook handler finished its invocation.
+    #[serde(rename = "hook.completed")]
+    HookCompleted {
+        event: HookPoint,
+        handler: String,
+        outcome: String,
+        duration_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// An MCP server asked the session to elicit input.
+    #[serde(rename = "mcp.elicitation.requested")]
+    McpElicitationRequested {
+        server: String,
+        request_id: String,
+        mode: String,
+        message: String,
+    },
+    /// An MCP elicitation was resolved.
+    #[serde(rename = "mcp.elicitation.resolved")]
+    McpElicitationResolved {
+        server: String,
+        request_id: String,
+        mode: String,
+        action: String,
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// A plugin started a child session. Not a transcript event: the child has its
     /// own log, and the parent records only that it exists.
     #[serde(rename = "child.spawned")]
@@ -749,6 +783,9 @@ pub enum EventPayload {
         choices: Vec<String>,
         #[serde(default)]
         multiple: bool,
+        /// Whether a free-form answer may be empty or whitespace-only.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        allow_blank: bool,
     },
     /// The pending question was answered, declined, or cancelled.
     #[serde(rename = "question.resolved")]
@@ -1369,6 +1406,23 @@ mod tests {
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["type"], "model.changed");
         assert_eq!(json["model"], "gpt-5");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    /// A refused steer names the turn it left; there is no message to fold.
+    #[test]
+    fn a_refused_steer_names_its_turn_and_round_trips() {
+        let payload = EventPayload::SteerRefused {
+            turn_id: TurnId::from("t1".to_owned()),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "steer.refused", "turn_id": "t1"})
+        );
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
             payload

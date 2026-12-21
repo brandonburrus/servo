@@ -338,6 +338,7 @@ impl ChildSessions {
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
         session.set_session_handle(handle);
+        hosting.set_hook_runner(session.hook_runner());
         if spec.no_tools {
             session.disable_tools();
         }
