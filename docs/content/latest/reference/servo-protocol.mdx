@@ -22,8 +22,12 @@ is available, the socket falls back to `/tmp/servo-<uid>/<ulid>.sock`. `SERVO_SO
 carries the actual path.
 
 One connection per invocation, JSON-RPC 2.0 over newline-delimited UTF-8, one
-message per line. Every request carries the session `token`, whose value is in
-`SERVO_TOKEN`.
+message per line. The socket is owner-only (`0600`). At most 64 connections are
+served at once; a connection beyond the cap is closed without a frame, and an
+idle connection is closed if its request line does not arrive within 5 seconds.
+Every request carries the session `token`, whose value is in `SERVO_TOKEN`. The
+token is checked before the rest of the request is decoded, and one token covers
+every command the session exposes.
 
 ### `command.invoke` (client → server, request)
 
@@ -50,7 +54,10 @@ same allowlist again. A plugin registers an allowlist with
 `CommandSpec::with_env_allowlist`; entries must be valid variable names, unique,
 and not start with `SERVO_`. Values never appear in filter errors or logs.
 The host sets `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
-`SERVO_BASH=1` itself on every invocation, over whatever the caller sent.
+`SERVO_BASH=1` itself on every invocation, over whatever the caller sent, and
+always drops a caller's `SERVO_SESSION_ID`, `SERVO_HOME`, and `SERVO_CONFIG`. A
+caller-supplied `cwd` must be an absolute path to an existing directory, or the
+invocation is refused before the command is spawned.
 `stdin_b64` is non-null only when
 the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both cap
 it at 8 MiB, and the shim refuses larger input locally with exit `2`.

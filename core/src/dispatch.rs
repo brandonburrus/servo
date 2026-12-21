@@ -48,6 +48,16 @@ use crate::shell::BASH_ENV;
 /// else can guess, and the socket's permissions are the other half of the gate.
 const TOKEN_BYTES: usize = 32;
 
+/// How many connections the dispatcher serves at once. A shim connects, sends
+/// its one request, and leaves; a client that opens connections without using
+/// them must not be able to exhaust the session's tasks or memory.
+const MAX_CONNECTIONS: usize = 64;
+
+/// How long a connection may take to send its request line. The shim has the
+/// whole request in memory before it connects, so a line that has not arrived by
+/// now is a client that is not following the protocol.
+const FIRST_LINE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The longest `sun_path` a Unix socket may have, with room for the terminating
 /// NUL. A path over this is refused by the kernel, so it is what picks the
 /// fallback directory.
@@ -435,7 +445,20 @@ impl Dispatcher {
                 "this is where a session's plugin commands arrive; check the runtime directory",
             )
         })?;
-        let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
+        if let Err(error) =
+            std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
+        {
+            // A socket others can reach is no better than no private directory:
+            // remove it rather than leave it behind for a later start to trust.
+            let _ = std::fs::remove_file(&socket);
+            return Err(DispatchError::new(
+                format!(
+                    "the dispatcher socket {} could not be restricted to this user: {error}",
+                    socket.display()
+                ),
+                "the runtime directory has to allow owner-only socket permissions",
+            ));
+        }
 
         let warnings = match &bin {
             Some(bin) => match install_shims(bin, &commands) {
@@ -1132,6 +1155,7 @@ impl AsyncWrite for Channel {
 }
 
 async fn accept(listener: UnixListener, server: Arc<Server>) {
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (stream, _) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -1145,8 +1169,15 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
                 continue;
             }
         };
+        let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+            // The shim is refused by the close, as if the session were gone;
+            // holding this connection would only take room from the next one.
+            drop(stream);
+            continue;
+        };
         let server = server.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             // A connection's failure is the shim's: it is already gone, or it went
             // away. Nothing about it may stop the session.
             let _ = serve(stream, server).await;
@@ -1178,7 +1209,12 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
 
     let mut reader = BufReader::new(read.take(REQUEST_LIMIT as u64));
     let mut line = String::new();
-    let read = reader.read_line(&mut line).await;
+    let read = match tokio::time::timeout(FIRST_LINE_TIMEOUT, reader.read_line(&mut line)).await {
+        Ok(read) => read,
+        // The client did not send even a first line in time. Close the
+        // connection the same way an empty one is closed.
+        Err(_) => Ok(0),
+    };
 
     // Every path closes the frame stream and waits for the writer, so the shim
     // sees a whole answer and not a truncated one.
@@ -1186,22 +1222,40 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
         // A connection that says nothing costs nothing.
         Ok(0) => Ok(()),
         Err(error) => Err(error),
-        Ok(_) => match parse(&line) {
-            Parsed::Request(id, request) => {
-                // A shim that disconnects has nothing left to read, so the one
-                // thing its command is still running for is gone.
-                let hung_up = hung_up(reader.into_inner().into_inner());
-                server
-                    .invoke(id, &request.params, &frames, &output, hung_up)
-                    .await
-            }
-            Parsed::Malformed(id, reason) => {
+        Ok(_) => match precheck(&line, &server.token) {
+            Precheck::Unreadable => Ok(()),
+            Precheck::Malformed(id, reason) => {
                 reply(&frames, refuse(id, Refusal::Malformed, reason));
                 Ok(())
             }
-            // Nothing to answer, so nothing to send: the shim is not following
-            // the protocol and will report its own failure.
-            Parsed::Unreadable => Ok(()),
+            Precheck::Unauthorized(id) => {
+                reply(
+                    &frames,
+                    refuse(
+                        id,
+                        Refusal::Unauthorized,
+                        "the session token does not match",
+                    ),
+                );
+                Ok(())
+            }
+            Precheck::Authorized => match parse(&line) {
+                Parsed::Request(id, request) => {
+                    // A shim that disconnects has nothing left to read, so the one
+                    // thing its command is still running for is gone.
+                    let hung_up = hung_up(reader.into_inner().into_inner());
+                    server
+                        .invoke(id, &request.params, &frames, &output, hung_up)
+                        .await
+                }
+                Parsed::Malformed(id, reason) => {
+                    reply(&frames, refuse(id, Refusal::Malformed, reason));
+                    Ok(())
+                }
+                // Nothing to answer, so nothing to send: the shim is not following
+                // the protocol and will report its own failure.
+                Parsed::Unreadable => Ok(()),
+            },
         },
     };
 
@@ -1221,18 +1275,6 @@ impl Server {
     ) -> io::Result<()> {
         if self.closed.load(Ordering::SeqCst) {
             reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
-            return Ok(());
-        }
-        let matches: bool = self.token.as_bytes().ct_eq(params.token.as_bytes()).into();
-        if !matches {
-            reply(
-                frames,
-                refuse(
-                    id,
-                    Refusal::Unauthorized,
-                    "the session token does not match",
-                ),
-            );
             return Ok(());
         }
         let stdin = match decode_stdin(params) {
@@ -1536,6 +1578,92 @@ fn emit(frames: &mpsc::UnboundedSender<Frame>, stream: Stream, bytes: Vec<u8>) {
     reply(frames, frame);
 }
 
+/// What a request line says before its parameters are decoded.
+///
+/// The token is read from a lightweight envelope first, so an unauthenticated
+/// line cannot make the dispatcher allocate a megabyte of argv or stdin before
+/// discovering that it is not allowed to run anything.
+enum Precheck {
+    Authorized,
+    Malformed(u64, String),
+    Unauthorized(u64),
+    Unreadable,
+}
+
+#[derive(serde::Deserialize)]
+struct AuthRequest<'a> {
+    #[serde(default)]
+    jsonrpc: Option<&'a str>,
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    method: Option<&'a str>,
+    #[serde(default)]
+    params: Option<AuthParams<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct AuthParams<'a> {
+    #[serde(default)]
+    token: Option<&'a str>,
+}
+
+/// The id alone, for a line whose shape is not a valid request: the shim still
+/// needs to know which request was refused.
+#[derive(serde::Deserialize)]
+struct IdOnly {
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+/// Read the envelope and check the token before parsing the rest of the line.
+fn precheck(line: &str, expected: &str) -> Precheck {
+    let auth = match serde_json::from_str::<AuthRequest<'_>>(line) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return match serde_json::from_str::<IdOnly>(line) {
+                Ok(IdOnly { id: Some(id) }) => Precheck::Malformed(
+                    id,
+                    "the request is not a well-formed command.invoke".to_owned(),
+                ),
+                _ => Precheck::Unreadable,
+            };
+        }
+    };
+    let Some(id) = auth.id else {
+        return Precheck::Unreadable;
+    };
+    let Some(given) = auth.params.and_then(|params| params.token) else {
+        return Precheck::Malformed(
+            id,
+            "the request is not a well-formed command.invoke".to_owned(),
+        );
+    };
+    let matches: bool = expected.as_bytes().ct_eq(given.as_bytes()).into();
+    if !matches {
+        return Precheck::Unauthorized(id);
+    }
+    if auth.jsonrpc != Some(VERSION) {
+        return Precheck::Malformed(id, format!("this socket speaks JSON-RPC {VERSION}"));
+    }
+    match auth.method {
+        Some(METHOD_INVOKE) => {}
+        Some(other) => {
+            return Precheck::Malformed(
+                id,
+                format!("`{other}` is not the method this socket answers"),
+            );
+        }
+        None => {
+            return Precheck::Malformed(
+                id,
+                "the request is not a well-formed command.invoke".to_owned(),
+            );
+        }
+    }
+    Precheck::Authorized
+}
+
 /// What one connection's line turned out to be.
 enum Parsed {
     Request(u64, Request<InvokeParams>),
@@ -1630,7 +1758,26 @@ fn invocation_for(
         std::env::current_dir()
             .map_err(|error| format!("the session directory is unavailable: {error}"))?
     } else {
-        PathBuf::from(&params.cwd)
+        let path = PathBuf::from(&params.cwd);
+        if !path.is_absolute() {
+            return Err(format!(
+                "the working directory `{}` is not absolute",
+                params.cwd
+            ));
+        }
+        let metadata = std::fs::metadata(&path).map_err(|error| {
+            format!(
+                "the working directory `{}` is unavailable: {error}",
+                params.cwd
+            )
+        })?;
+        if !metadata.is_dir() {
+            return Err(format!(
+                "the working directory `{}` is not a directory",
+                params.cwd
+            ));
+        }
+        path
     };
     // The host is authoritative about what a command may see: the shim forwards
     // the caller's environment, and only `SERVO_*` plus the command's allowlist
@@ -1638,10 +1785,14 @@ fn invocation_for(
     //
     // The session wiring is never the caller's to choose: an executor grants
     // socket access to whatever `SERVO_SOCKET` names.
+    // The host's own configuration and home are not the caller's to redirect.
     let mut env: BTreeMap<String, String> = params
         .env
         .iter()
-        .filter(|(key, _)| granted(spec, key) && *key != SESSION_ID_ENV)
+        .filter(|(key, _)| {
+            granted(spec, key)
+                && !matches!(key.as_str(), SESSION_ID_ENV | "SERVO_HOME" | "SERVO_CONFIG")
+        })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     env.extend(host_env.iter().cloned());
@@ -2592,6 +2743,23 @@ pub(crate) mod tests {
         assert_eq!(frames.len(), 1, "no output for a refused request");
     }
 
+    /// The token is checked before the rest of the line is decoded, so a request
+    /// that cannot be read as an invocation is still refused as unauthorized.
+    #[tokio::test]
+    async fn an_unauthorized_request_is_refused_before_its_parameters_are_decoded() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let line = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"{METHOD_INVOKE}","params":{{"token":"not-the-token","name":"echo","argv":"not-an-array"}}}}"#
+        );
+        let answer = raw(&dispatcher, &line).await;
+        let frame: serde_json::Value = serde_json::from_str(answer.trim()).expect("a frame");
+        assert_eq!(frame["error"]["code"], -32001, "{answer}");
+        assert!(
+            refusal(&answer).contains("token does not match"),
+            "{answer}"
+        );
+    }
+
     #[tokio::test]
     async fn an_unknown_command_is_refused_with_127() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
@@ -2964,6 +3132,57 @@ pub(crate) mod tests {
         let mut text = String::new();
         read.read_to_string(&mut text).await.unwrap();
         assert!(text.is_empty(), "{text}");
+    }
+
+    /// A client that connects and says nothing holds a connection only until the
+    /// first-line timeout: it does not keep a task waiting forever.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_sends_nothing_is_closed_after_the_timeout() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let stream = UnixStream::connect(dispatcher.socket()).await.unwrap();
+        let (mut read, write) = stream.into_split();
+        let mut text = String::new();
+        tokio::time::timeout(
+            FIRST_LINE_TIMEOUT + Duration::from_secs(1),
+            read.read_to_string(&mut text),
+        )
+        .await
+        .expect("the connection closes after the first-line timeout")
+        .expect("read");
+        assert!(text.is_empty(), "{text}");
+        drop(write);
+    }
+
+    /// A client that opens more connections than the dispatcher serves has the
+    /// next one closed instead of taking more room from the session.
+    #[tokio::test]
+    async fn a_connection_over_the_cap_is_closed_without_a_frame() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let mut idle = Vec::with_capacity(MAX_CONNECTIONS);
+        for _ in 0..MAX_CONNECTIONS {
+            idle.push(
+                UnixStream::connect(dispatcher.socket())
+                    .await
+                    .expect("the socket is listening"),
+            );
+        }
+        // Let the listener accept every connection before asking for one more.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let stream = UnixStream::connect(dispatcher.socket())
+            .await
+            .expect("the socket is still listening");
+        let (mut read, mut write) = stream.into_split();
+        let _ = write
+            .write_all(request_line(invoke_params("echo", dispatcher.token())).as_bytes())
+            .await;
+        let mut text = String::new();
+        tokio::time::timeout(Duration::from_secs(2), read.read_to_string(&mut text))
+            .await
+            .expect("the over-cap connection is closed")
+            .expect("read");
+        assert!(text.is_empty(), "the dispatcher sent no frames: {text}");
+        drop(idle);
     }
 
     /// A child is built inside a command, so the runtime that is ambient while it
@@ -3885,6 +4104,31 @@ pub(crate) mod tests {
         assert_eq!(outputs(&frames)[0].1, "/tmp");
     }
 
+    /// A caller cannot point a command at a directory that is not an existing
+    /// absolute directory: the check happens before the command is spawned.
+    #[tokio::test]
+    async fn a_working_directory_that_is_not_an_existing_directory_is_refused() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let file = home.path().join("file");
+        std::fs::write(&file, b"a file").expect("write");
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Here)]);
+        for cwd in [
+            "relative/path".to_owned(),
+            "/path/that/does/not/exist".to_owned(),
+            file.display().to_string(),
+        ] {
+            let mut params = invoke_params("here", dispatcher.token());
+            params.cwd = cwd.clone();
+            let answer = raw(&dispatcher, &request_line(params)).await;
+            let frame: serde_json::Value = serde_json::from_str(answer.trim()).expect("a frame");
+            assert_eq!(frame["error"]["code"], -32003, "{cwd}: {answer}");
+            assert!(
+                refusal(&answer).contains("working directory"),
+                "{cwd}: {answer}"
+            );
+        }
+    }
+
     #[test]
     fn a_socket_directory_without_a_usable_home_falls_back_to_tmp() {
         use std::os::unix::ffi::OsStringExt as _;
@@ -4110,6 +4354,8 @@ pub(crate) mod tests {
                 "SERVO_TOKEN",
                 "SERVO_SESSION_ID",
                 "SERVO_BASH",
+                "SERVO_HOME",
+                "SERVO_CONFIG",
             ]
             .map(|name| invocation.env.get(name).map_or("-", String::as_str))
             .join("|");
@@ -4130,13 +4376,15 @@ pub(crate) mod tests {
                 ("SERVO_TOKEN", "forged"),
                 ("SERVO_SESSION_ID", "another"),
                 ("SERVO_BASH", "0"),
+                ("SERVO_HOME", "/tmp/elsewhere"),
+                ("SERVO_CONFIG", "/tmp/config.json"),
             ],
         )
         .await;
         assert_eq!(
             outputs(&frames)[0].1,
             format!(
-                "{}|{}|01J0000000000000000000000A|1",
+                "{}|{}|01J0000000000000000000000A|1|-|-",
                 dispatcher.socket().display(),
                 dispatcher.token()
             ),
@@ -4164,7 +4412,7 @@ pub(crate) mod tests {
         assert_eq!(
             outputs(&frames)[0].1,
             format!(
-                "{}|{}|-|1",
+                "{}|{}|-|1|-|-",
                 dispatcher.socket().display(),
                 dispatcher.token()
             ),
