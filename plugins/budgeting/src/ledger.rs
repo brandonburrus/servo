@@ -154,10 +154,10 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
     // Where each attempt's reply will find its round: a retry has an id of its own.
     let mut rounds: HashMap<ReqId, usize> = HashMap::new();
     // Requests whose own record had no timestamp. A report needs a day, so
-    // their day comes from the nearest event that has one; a cap does not need
-    // the day and must not fail for its absence.
+    // their day comes from the nearest event that has one. A request with no
+    // timestamp anywhere cannot be checked against the cap and fails closed.
     let mut missing_ts: Vec<bool> = Vec::new();
-    let mut undated: Vec<usize> = Vec::new();
+    let mut undated: Vec<(usize, usize)> = Vec::new();
     let mut last_day: Option<String> = None;
     // A fork starts with a copy of its source's records, `seq` kept, and says where
     // the copy ends. Nothing at or before that point was sent by this session.
@@ -173,6 +173,17 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
         };
         let header: Header =
             serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
+        // A resumed run writes new timestamps after records that lost theirs. Those
+        // later records cannot supply the day for an undated request from before the
+        // resume, so fail closed at the boundary instead of borrowing a later one.
+        if header.kind.as_deref() == Some("session.resumed")
+            && let Some(&(_, line)) = undated.first()
+        {
+            return Err(LedgerError::Line {
+                line,
+                reason: "the request has no UTC timestamp".to_owned(),
+            });
+        }
         let header_day = header.ts.as_ref().and_then(Value::as_str).and_then(day_of);
         let used = matches!(
             header.kind.as_deref(),
@@ -181,7 +192,7 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
         if !used {
             if let Some(day) = header_day {
                 last_day = Some(day.clone());
-                for index in undated.drain(..) {
+                for (index, _) in undated.drain(..) {
                     ledger.requests[index].day = day.clone();
                 }
             }
@@ -242,7 +253,7 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
                 if event.ts.is_none() {
                     missing_ts.push(true);
                     if day.is_empty() {
-                        undated.push(round);
+                        undated.push((round, index + 1));
                     }
                 } else {
                     missing_ts.push(false);
@@ -267,7 +278,7 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
                         // record lacks a timestamp, so its day is the best
                         // estimate for a report.
                         ledger.requests[round].day = day;
-                        undated.retain(|index| *index != round);
+                        undated.retain(|(index, _)| *index != round);
                     }
                 }
             }
@@ -275,10 +286,16 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
         }
         if let Some(day) = header_day {
             last_day = Some(day.clone());
-            for index in undated.drain(..) {
+            for (index, _) in undated.drain(..) {
                 ledger.requests[index].day = day.clone();
             }
         }
+    }
+    if let Some((_, line)) = undated.into_iter().next() {
+        return Err(LedgerError::Line {
+            line,
+            reason: "the request has no UTC timestamp".to_owned(),
+        });
     }
     Ok(ledger)
 }
@@ -705,13 +722,45 @@ mod tests {
     }
 
     #[test]
-    fn a_request_with_no_timestamp_anywhere_still_reads_for_the_cap() {
+    fn a_request_with_no_timestamp_anywhere_fails_closed() {
         let mut log = Log::default();
         log.0
             .push(request_record("turn_1", "req_1", 1, "openai", "gpt-5"));
-        let ledger = log.parsed().unwrap();
-        assert_eq!(ledger.requests.len(), 1);
-        assert_eq!(ledger.requests[0].day, "");
+        let error = log.parsed().unwrap_err();
+        assert!(
+            matches!(error, LedgerError::Line { line: 1, .. }),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("the request has no UTC timestamp"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_request_without_a_timestamp_does_not_borrow_one_from_a_later_resume() {
+        let mut log = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1)
+            .push(json!({"type": "session.resumed"}));
+        for record in &mut log.0[..3] {
+            record.as_object_mut().unwrap().remove("ts");
+        }
+        log.0[3]["ts"] = json!("2026-12-18T10:00:00.000Z");
+        let error = log.parsed().unwrap_err();
+        assert!(
+            matches!(error, LedgerError::Line { line: 3, .. }),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("the request has no UTC timestamp"),
+            "{error}"
+        );
     }
 
     /// The store's rule: a record is committed once its newline is written, and
