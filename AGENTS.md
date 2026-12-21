@@ -38,18 +38,12 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The fifteen
-  crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
-  `spec/adr/0016-publish-the-sandbox-plugin.md`,
-  `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
-  `spec/adr/0022-publish-the-context-files-plugin.md`,
-  `spec/adr/0024-publish-the-skills-plugin.md`,
-  `spec/adr/0026-publish-the-mcp-plugin.md`,
-  `spec/adr/0028-worktree-plugin.md`,
-  `spec/adr/0029-publish-the-budgeting-plugin.md`,
-  `spec/adr/0032-btw-plugin-and-ephemeral-forks.md`, and
-  `spec/adr/0034-checkpoints-plugin.md` set `publish = true`;
-  everything else, including the test-only crates, stays `publish = false`.
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The workspace
+  manifests define the published set: a crate with `publish = []` is
+  unpublished, and one that leaves `publish` unset or names crates.io is
+  published. `scripts/publish-plan.py` derives the deterministic dependency
+  order from `cargo metadata`; test-only crates stay `publish = []`. See
+  `spec/adr/0035-published-set-from-manifests.md`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
   or create a release GitHub Release by hand. The skill requires a clean
@@ -60,12 +54,15 @@ refactor, and needs an ADR in `spec/adr/`.
   Release that deploys the docs. crates.io versions are immutable, and
   `cargo publish` verifies packaged dependencies against the registry version,
   not workspace paths; never reuse a published version for changed crates or
-  APIs. For a new publishable crate, add it to `scripts/publish-crates.sh` and
-  the release skill, and record the published-set change in a new ADR that
-  amends ADR-0013 before cutting the release; do not bootstrap a first version
-  by hand outside the skill. See
+  APIs. The manifests are the sole source of the published set and order; do
+  not hardcode a crate list or count in scripts, docs, or release tooling. A
+  new publishable crate sets its manifest `publish` flag and enters the release
+  automatically; changing the published-set policy needs a new ADR. The release
+  script verifies `cargo package --workspace --locked` for every published
+  crate before the first upload, and release PRs run the same preflight. Never
+  bootstrap a first version by hand outside the skill. See
   `spec/adr/0014-local-releases-with-the-release-skill.md` and
-  `spec/adr/0013-publish-the-secrets-plugin.md`.
+  `spec/adr/0035-published-set-from-manifests.md`.
 
 ## Layout
 

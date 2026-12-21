@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0011: JSONC config with model roles, top-level plugin entries, and project trust boundaries"
 description: Layered JSONC config, role-based model selection, dedicated keybind and theme files, top-level plugin entries, user-only security keys, and command-centric planned permissions.
 tags: [spec, adr, config]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # ADR-0011: JSONC config with model roles, top-level plugin entries, and project trust boundaries
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
 

@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0015: macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker"
 description: The macOS sandbox executor id, platform defaults, network policy grammar, project narrowing rules, broker credentials, denial audit, status surfaces, and hosted-boundary limits.
 tags: [spec, adr, sandbox]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 ---
 
 # ADR-0015: macOS containment uses the `macos` executor, narrowable project policy, and a loopback egress broker
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
 

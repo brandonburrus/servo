@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0031: Prices come from config first and the models.dev catalog second, and the budget prices the cache"
 description: Ship F118 by caching the models.dev prices beside the context windows, resolving a model's price in the SDK's PriceTable with explicit values replacing the catalog's, pricing cache reads and writes and context tiers in the budget's cost, and extending servo usage additively.
 tags: [spec, adr, config, plugins]
-status: draft
+status: stable
 generated: { by: "claude-code/sonnet-5-5", at: "2026-12-19T00:00:00Z" }
 ---
 
 # ADR-0031: Prices come from config first and the models.dev catalog second, and the budget prices the cache
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md)

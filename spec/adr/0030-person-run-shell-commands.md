@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0030: A person's shell command is a session call with its own events, folded to a user message"
 description: A frontend can ask a live session to run a command for the person through the session's executor, outside any turn; the command and its output are committed as shell events and folded into the model's context as one user message.
 tags: [spec, adr, protocol, sandbox]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
 # ADR-0030: A person's shell command is a session call with its own events, folded to a user message
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)

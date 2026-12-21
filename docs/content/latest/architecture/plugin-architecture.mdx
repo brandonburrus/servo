@@ -58,10 +58,12 @@ a plugin can depend on the contract without pulling in the host.
   </Block>
 </Blocks>
 
-Only fifteen crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
-`servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`,
-`servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, `servo-agent-plugin-worktree`, `servo-agent-plugin-budgeting`, `servo-agent-plugin-btw`, `servo-agent-plugin-checkpoints`, and `servo-agent` (FSL-1.1-MIT).
-The fixture plugin, testkit, and E2E crates stay `publish = false`.
+The workspace manifests define which crates are published: each crate's
+`publish` flag sets the published set, and `scripts/publish-plan.py` derives the
+dependency-ordered release list from `cargo metadata`. Published crates use the
+`servo-agent` prefix, and `servo-agent-sdk` is the one MIT crate; everything
+else is FSL-1.1-MIT. The fixture plugin, testkit, and E2E crates stay
+`publish = false`.
 
 ## Directions of dependency
 

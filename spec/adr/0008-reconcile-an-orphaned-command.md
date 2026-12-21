@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0008: Reconcile a command that outlives a killed Servo"
 description: Reconcile a command that outlives a killed Servo.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # ADR-0008: Reconcile a command that outlives a killed Servo
 
-**Status**: Proposed, amended by [ADR-0027](0027-settle-descendants-on-resume.md)
+**Status**: Accepted, amended by [ADR-0027](0027-settle-descendants-on-resume.md)
 **Date**: 2026-12-09
 **Deciders**: @brandonburrus
 

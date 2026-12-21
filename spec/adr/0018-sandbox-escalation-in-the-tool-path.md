@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0018: The executor detects denials, and the core tool path asks and reruns"
 description: Sandbox escalation is a capability of the executor driven by the loop, not a tool_after hook; denials are read from the macOS kernel log and an approval grants one rerun.
 tags: [spec, adr, sandbox]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0018: The executor detects denials, and the core tool path asks and reruns
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0007](0007-sandbox-as-pluggable-executor.md), [ADR-0015](0015-macos-containment-policy-and-egress.md)

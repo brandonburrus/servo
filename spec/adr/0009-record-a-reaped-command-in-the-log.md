@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0009: Record a reaped command in the log, and say so in the interrupted result"
 description: Record a reaped command in the log and say so in the interrupted result.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 ---
 
 # ADR-0009: Record a reaped command in the log, and say so in the interrupted result
 
-**Status**: Proposed, amended by [ADR-0027](0027-settle-descendants-on-resume.md)
+**Status**: Accepted, amended by [ADR-0027](0027-settle-descendants-on-resume.md)
 **Date**: 2026-12-09
 **Deciders**: @brandonburrus
 

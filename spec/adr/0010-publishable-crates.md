@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0010: Publish under the servo-agent prefix, with the SDK as one MIT crate"
-description: Publish four crates under the servo-agent prefix, with one MIT SDK crate, and keep the CLI's binary named servo.
+description: Publish crates under the servo-agent prefix, with one MIT SDK crate, and keep the CLI's binary named servo.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T00:00:00Z" }
 ---
 
 # ADR-0010: Publish under the servo-agent prefix, with the SDK as one MIT crate
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
 **Supersedes**: [ADR-0006](0006-licensing.md)
@@ -32,7 +32,8 @@ nothing.
 
 ## Decision
 
-Publish under the **`servo-agent`** prefix, in four crates, bottom-up:
+At this decision, publish the initial set under the **`servo-agent`**
+prefix, in dependency order:
 
 | Crate | License | What it is |
 |---|---|---|
@@ -40,6 +41,9 @@ Publish under the **`servo-agent`** prefix, in four crates, bottom-up:
 | `servo-agent-core` | FSL-1.1-MIT | The harness: loop, sessions, command runtime, prompt, built-in provider and executor |
 | `servo-agent-tui` | FSL-1.1-MIT | The terminal frontend plugin |
 | `servo-agent` | FSL-1.1-MIT | The CLI, whose `[[bin]]` is still named `servo` |
+
+The current published set and its order are derived from the manifests under
+[ADR-0035](0035-published-set-from-manifests.md).
 
 `cargo install servo-agent` therefore installs a binary called `servo`, with the
 terminal frontend included: the CLI's `tui` feature is **default-on**, and the
@@ -55,13 +59,13 @@ no ratatui in it, and a second frontend needs it as much as the first does.
 Moving FSL code into the MIT crate relicenses it, which is exactly why this ADR
 records the move rather than treating it as a directory rename.
 
-The four test-only and unshipped crates are named with the same prefix —
+The test-only and unshipped crates are named with the same prefix —
 `servo-agent-testkit`, `servo-agent-fixture-plugin`, `servo-agent-e2e`,
 `servo-agent-plugin-jobs` — so the workspace has one naming rule rather than a
 published set and an unrelated one behind it. They stay `publish = false`.
 
 Nothing is published by this decision and no publish flags are set here. The
-four crates above now carry `publish = true`; the release mechanism is
+crates above now carry `publish = true`; the release mechanism is
 [ADR-0012](0012-publish-releases-with-oidc.md).
 
 ## Alternatives Considered
@@ -88,8 +92,8 @@ four crates above now carry `publish = true`; the release mechanism is
 
 ## Consequences
 
-- **Easier**: One dependency for plugin and embedder authors, one version, and an install command that matches the binary. The publishable set is four crates that are already in dependency order.
-- **Harder**: The MIT/FSL boundary now runs between the SDK and the core rather than between four crates, so a type that both sides need has to be argued into the SDK. `task deps:rule` enforces one allowed dependency for plugins, not two.
+- **Easier**: One dependency for plugin and embedder authors, one version, and an install command that matches the binary. The published set is defined by the workspace manifests in dependency order.
+- **Harder**: The MIT/FSL boundary now runs between the SDK and the core rather than between several crates, so a type that both sides need has to be argued into the SDK. `task deps:rule` enforces one allowed dependency for plugins, not two.
 - **Follow-ups**: Versions move to `0.1.0` workspace-wide with matching requirements on the path dependencies, and a frontend-free build (`--no-default-features`) joins the fast check so the invariant is held by the gate rather than by reading manifests.
 
 ## Revisit When

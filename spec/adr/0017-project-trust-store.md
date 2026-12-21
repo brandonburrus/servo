@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0017: Project trust is a versioned user store keyed by canonical project root"
 description: Trust decisions live in ~/.servo/trust.json, are granted by the user through the CLI or TUI, and let a trusted project set plugin entries while security-owned keys stay user-only.
 tags: [spec, adr, config]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0017: Project trust is a versioned user store keyed by canonical project root
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)

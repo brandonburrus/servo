@@ -3,7 +3,8 @@ type: Architecture Decision Record
 title: "ADR-0012: Publish crates from a GitHub Release with crates.io Trusted Publishing"
 description: Publish the four crates from a GitHub Release using crates.io Trusted Publishing over GitHub OIDC, with a manual first-release bootstrap.
 tags: [spec, adr]
-status: draft
+status: deprecated
+superseded_by: 0014-local-releases-with-the-release-skill.md
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 ---
 

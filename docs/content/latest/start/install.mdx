@@ -47,6 +47,12 @@ export PATH="$HOME/.cargo/bin:$PATH"
 Then open a new terminal and run `servo --version` again.
 </Callout>
 
+<Callout type="note" label="Release profile">
+`cargo install` builds with Cargo's default release profile and ignores the
+workspace's `dist` profile. Official release and musl artifacts use the `dist`
+profile, which enables LTO, one codegen unit, and symbol stripping.
+</Callout>
+
 ## Updating to the latest version
 
 To update the Servo binary to the latest version, add the `--force` flag:

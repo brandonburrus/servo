@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust"
-description: Ship F101 as servo-agent-plugin-worktree, the twelfth published crate, with worktree.* settings in place of the reserved session.worktree_root, one host-side creation path behind SessionManager, and a copied trust decision for every worktree Servo creates.
+description: Ship F101 as servo-agent-plugin-worktree, a published crate, with worktree.* settings in place of the reserved session.worktree_root, one host-side creation path behind SessionManager, and a copied trust decision for every worktree Servo creates.
 tags: [spec, adr, plugins, sessions, config]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
 # ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md)
@@ -52,10 +52,11 @@ Like every plugin, it depends only on `servo-agent-sdk`.
 
 The CLI links the plugin in its composition root and calls the plugin's
 library for creation and for the `session ls` branch column. The crate
-therefore joins the published set as the twelfth crate, under the `servo-agent`
-prefix and FSL-1.1-MIT with a `LICENSE.md`. `scripts/publish-crates.sh`
-publishes it after `servo-agent-plugin-mcp` and before `servo-agent`.
-The release skill checks it in the sparse index with the others.
+therefore joins the published set, under the `servo-agent`
+prefix and FSL-1.1-MIT with a `LICENSE.md`.
+[ADR-0035](0035-published-set-from-manifests.md) derives its membership and
+order from the manifests; `scripts/publish-crates.sh` and the release skill
+package and check the derived published set.
 
 Disabling the plugin removes the slash commands. The CLI then refuses
 `servo run --worktree` and treats `worktree.auto` as off, so a disabled plugin
@@ -134,7 +135,7 @@ because the person already made it for the source the worktree came from.
 - **Easier:** parallel sessions on one repository, each on its own branch,
   without a person running git by hand. A resumed worktree session reopens in its
   worktree.
-- **Harder:** twelve crates move in step at each release. Adding `CreateOpts.worktree`
+- **Harder:** every published crate moves in step at each release. Adding `CreateOpts.worktree`
   breaks struct literals of `CreateOpts`, so the release that ships it is a 0.x
   minor bump. A lock probe that lands in the microsecond another process takes
   the lock makes that process's resume report the session locked. Only

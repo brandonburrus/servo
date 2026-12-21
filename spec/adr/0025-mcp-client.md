@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0025: MCP through rmcp, with host-run servers and configuration as the trust boundary"
 description: The mcp plugin speaks MCP through rmcp over the workspace HTTP client, runs servers on the host outside the sandbox, gates them by config scope and project trust, and may write trusted project config.
 tags: [spec, adr, mcp]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0025: MCP through rmcp, with host-run servers and configuration as the trust boundary
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md)

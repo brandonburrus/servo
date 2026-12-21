@@ -3,7 +3,8 @@ type: Architecture Decision Record
 title: "ADR-0006: FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol"
 description: FSL-1.1-MIT for the core, MIT for the SDK and protocol.
 tags: [spec, adr]
-status: draft
+status: deprecated
+superseded_by: 0010-publishable-crates.md
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 ---
 
