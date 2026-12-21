@@ -545,7 +545,7 @@ fn edit_plugin_object(
     id: &str,
     disabled: bool,
 ) -> Result<String, (String, String)> {
-    let plugin_prop = root.properties.iter().find(|prop| prop.name.as_str() == id);
+    let plugin_prop = last_property(root, id);
     let Some(plugin_prop) = plugin_prop else {
         if !disabled {
             return Ok(text.to_owned());
@@ -560,10 +560,7 @@ fn edit_plugin_object(
             format!("set `{id}` to an object before changing its disabled state"),
         ));
     };
-    let disabled_prop = plugin
-        .properties
-        .iter()
-        .find(|prop| prop.name.as_str() == "disabled");
+    let disabled_prop = last_property(plugin, "disabled");
     match (disabled_prop, disabled) {
         (Some(prop), true) => {
             if matches!(&prop.value, AstValue::BooleanLit(lit) if lit.value) {
@@ -579,7 +576,14 @@ fn edit_plugin_object(
             "\"disabled\": true",
             "\"disabled\": true",
         )),
-        (Some(prop), false) => Ok(remove_property(text, prop)),
+        (Some(_), false) => Ok(remove_properties(
+            text,
+            plugin
+                .properties
+                .iter()
+                .filter(|candidate| candidate.name.as_str() == "disabled")
+                .collect(),
+        )),
         (None, false) => Ok(text.to_owned()),
     }
 }
@@ -639,10 +643,7 @@ fn edit_in_object(
     change: &Change,
 ) -> Result<String, (String, String)> {
     let (first, rest) = keys.split_first().expect("a key path is never empty");
-    let prop = object
-        .properties
-        .iter()
-        .find(|prop| prop.name.as_str() == first);
+    let prop = last_property(object, first);
     let Some(prop) = prop else {
         return Ok(match change {
             Change::Remove => text.to_owned(),
@@ -660,7 +661,14 @@ fn edit_in_object(
     };
     if rest.is_empty() {
         return Ok(match change {
-            Change::Remove => remove_property(text, prop),
+            Change::Remove => remove_properties(
+                text,
+                object
+                    .properties
+                    .iter()
+                    .filter(|candidate| candidate.name.as_str() == first)
+                    .collect(),
+            ),
             Change::Set(value) => {
                 let line_start = text[..prop.range.start].rfind('\n').map_or(0, |at| at + 1);
                 let indent: String = text[line_start..]
@@ -819,6 +827,25 @@ fn insert_object_entry(
     out.push_str(inline);
     out.push(' ');
     out.push_str(&text[close..]);
+    out
+}
+
+fn last_property<'a, 'b>(
+    object: &'b jsonc_parser::ast::Object<'a>,
+    name: &str,
+) -> Option<&'b ObjectProp<'a>> {
+    object
+        .properties
+        .iter()
+        .rev()
+        .find(|prop| prop.name.as_str() == name)
+}
+
+fn remove_properties(text: &str, props: Vec<&ObjectProp<'_>>) -> String {
+    let mut out = text.to_owned();
+    for prop in props.into_iter().rev() {
+        out = remove_property(&out, prop);
+    }
     out
 }
 
@@ -2492,5 +2519,26 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "{\"hello\": {\"servers\": 3}}"
         );
+    }
+
+    #[test]
+    fn duplicate_properties_edit_and_remove_the_effective_last_property() {
+        let before = r#"{"hello":{"mode":"first","mode":"second"},"hello":{"mode":"older"}}"#;
+        let after = set(before, &["hello", "mode"], json!("new"));
+        assert_eq!(parse_text(&after), json!({"hello": {"mode": "new"}}));
+        let gone = removed(
+            r#"{"hello":{"mode":"first"},"hello":{"mode":"second"}}"#,
+            &["hello", "mode"],
+        );
+        assert_eq!(parse_text(&gone), json!({"hello": {}}));
+        let gone = removed(r#"{"hello":1,"hello":2}"#, &["hello"]);
+        assert_eq!(parse_text(&gone), json!({}));
+
+        let before = r#"{"jobs":{"disabled":false},"jobs":{"disabled":true}}"#;
+        let after = edited(before, "jobs", false);
+        assert_eq!(parse_text(&after), json!({"jobs": {}}));
+        let before = r#"{"jobs":{"disabled":false},"jobs":{"disabled":false}}"#;
+        let after = edited(before, "jobs", true);
+        assert_eq!(parse_text(&after), json!({"jobs": {"disabled": true}}));
     }
 }

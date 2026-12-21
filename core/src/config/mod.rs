@@ -3655,6 +3655,59 @@ mod tests {
         assert_eq!(error.source(), Some("-c"));
     }
 
+    /// Every field under a model uses the id as one path segment, so an error
+    /// in any of them still points at the `-c` that set it rather than a file
+    /// whose path split `gpt-4.1` at the dot.
+    #[test]
+    fn any_bad_model_field_on_a_dotted_id_points_at_what_set_it() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-4.1"},
+                "providers": {"openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "models": {"gpt-4.1": {}}
+                }}
+            })
+            .to_string(),
+        )]);
+        for (field, expected) in [
+            ("context_window=0", "context_window"),
+            ("default_reasoning_effort=warp", "default_reasoning_effort"),
+            (
+                "capabilities.reasoning.efforts=warp",
+                "capabilities.reasoning.efforts",
+            ),
+            ("capabilities.parts=smell", "capabilities.parts"),
+            ("caching.mode=wat", "caching.mode"),
+            ("caching.read_per_mtok=no", "caching.read_per_mtok"),
+            ("pricing.input_per_mtok=no", "pricing.input_per_mtok"),
+        ] {
+            let sources = Sources::new(dir.path())
+                .with_user_config(dir.path().join("home/config.json"))
+                .with_env("K", "sk-test")
+                .with_override(
+                    Override::parse(&format!(r#"providers.openai.models."gpt-4.1".{field}"#))
+                        .expect("a well-formed override"),
+                );
+
+            let error = load(&sources, None).expect_err(field);
+
+            assert!(
+                error.problem().contains(expected),
+                "{field}: {}",
+                error.problem()
+            );
+            assert!(
+                error.problem().contains("gpt-4.1"),
+                "{field}: {}",
+                error.problem()
+            );
+            assert_eq!(error.source(), Some("-c"), "{field}");
+        }
+    }
+
     #[test]
     fn a_dash_c_override_can_state_a_cache_rate() {
         let (_dir, sources) = ready();

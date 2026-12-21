@@ -183,7 +183,7 @@ fn extract_caching(
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
     };
-    let mode_path = append(path, "mode");
+    let mode_path = append(path, &["mode"]);
     let Some(text) = mode.as_str() else {
         return Err(wrong_type(
             origins,
@@ -223,7 +223,7 @@ fn extract_cache_rates(
         return Ok(CacheRates::default());
     };
     let rate = |field: &str| -> Result<Option<f64>, ConfigError> {
-        let field_path = append(path, field);
+        let field_path = append(path, &[field]);
         match block.get(field) {
             None => Ok(None),
             Some(value) => value.as_f64().map(Some).ok_or_else(|| {
@@ -246,7 +246,7 @@ fn extract_cache_rates(
         };
         located(
             origins,
-            &append(path, field),
+            &append(path, &[field]),
             format!("{owner}.caching.{field} is invalid: {error}"),
             CACHE_RATES_HINT,
         )
@@ -262,7 +262,7 @@ fn extract_capabilities(
         return Ok(ProviderCapabilities::default());
     };
     let reasoning = block.get("reasoning").map(|reasoning| {
-        let efforts_path = append(path, "reasoning.efforts");
+        let efforts_path = append(path, &["reasoning", "efforts"]);
         efforts_from(reasoning.get("efforts"), origins, &efforts_path)
     });
     let reasoning = match reasoning {
@@ -270,7 +270,7 @@ fn extract_capabilities(
         Some(Err(error)) => return Err(error),
         None => None,
     };
-    let parts = parts_from(block.get("parts"), origins, &append(path, "parts"))?;
+    let parts = parts_from(block.get("parts"), origins, &append(path, &["parts"]))?;
     Ok(ProviderCapabilities { reasoning, parts })
 }
 
@@ -286,7 +286,7 @@ fn extract_models(
     };
     let mut result = BTreeMap::new();
     for (id, profile) in models {
-        let model_path = append(path, id);
+        let model_path = append(path, &[id]);
         let capabilities = match profile.get("capabilities") {
             None => None,
             Some(_) => {
@@ -299,7 +299,8 @@ fn extract_models(
                 let reasoning = match efforts {
                     None => None,
                     Some(efforts) => {
-                        let efforts_path = append(&model_path, "capabilities.reasoning.efforts");
+                        let efforts_path =
+                            append(&model_path, &["capabilities", "reasoning", "efforts"]);
                         let efforts = efforts_from(Some(efforts), origins, &efforts_path)?;
                         Some(ReasoningCapabilities { efforts })
                     }
@@ -307,14 +308,18 @@ fn extract_models(
                 let parts = profile
                     .get("capabilities")
                     .and_then(|caps| caps.get("parts"));
-                let parts = parts_from(parts, origins, &append(&model_path, "capabilities.parts"))?;
+                let parts = parts_from(
+                    parts,
+                    origins,
+                    &append(&model_path, &["capabilities", "parts"]),
+                )?;
                 Some(ModelCapabilities { reasoning, parts })
             }
         };
         let default_reasoning_effort = match profile.get("default_reasoning_effort") {
             None => None,
             Some(Value::String(value)) => {
-                let default_path = append(&model_path, "default_reasoning_effort");
+                let default_path = append(&model_path, &["default_reasoning_effort"]);
                 let effort = ReasoningEffort::parse(value.clone()).map_err(|error| {
                     located(
                         origins,
@@ -361,7 +366,7 @@ fn extract_models(
             Some(_) => {
                 return Err(wrong_type(
                     origins,
-                    &append(&model_path, "default_reasoning_effort"),
+                    &append(&model_path, &["default_reasoning_effort"]),
                     &format!("providers.{provider}.models.{id}.default_reasoning_effort"),
                     "a string",
                 ));
@@ -375,7 +380,7 @@ fn extract_models(
             Some(_) => {
                 return Err(located(
                     origins,
-                    &append(&model_path, "context_window"),
+                    &append(&model_path, &["context_window"]),
                     format!(
                         "providers.{provider}.models.{id}.context_window must be a positive \
                          whole number of tokens"
@@ -385,22 +390,15 @@ fn extract_models(
                 ));
             }
         };
-        // Built from the id as one segment: `append` would split a dotted id such
-        // as `gpt-4.1` into two, and the file that set the price could not be found.
-        let mut pricing_path = path.clone();
-        pricing_path.push(id.clone());
-        pricing_path.push("pricing".to_owned());
+        let pricing_path = append(&model_path, &["pricing"]);
         let pricing = extract_pricing(profile.get("pricing"), origins, &pricing_path)?;
+        let caching_path = append(&model_path, &["caching"]);
         let caching = extract_caching(
             profile.get("caching"),
             origins,
-            &append(&model_path, "caching"),
+            &caching_path,
             &format!("providers.{provider}.models.{id}"),
         )?;
-        // Built from the id as one segment, as the price's is: see above.
-        let mut caching_path = path.clone();
-        caching_path.push(id.clone());
-        caching_path.push("caching".to_owned());
         let cache_rates = extract_cache_rates(
             profile.get("caching"),
             origins,
@@ -441,7 +439,7 @@ fn extract_pricing(
         return Err(wrong_type(origins, path, &display, "an object"));
     };
     let rate = |field: &str| -> Result<f64, ConfigError> {
-        let field_path = append(path, field);
+        let field_path = append(path, &[field]);
         match block.get(field) {
             None => Err(located(
                 origins,
@@ -471,7 +469,7 @@ fn extract_pricing(
         let field = format!("{}_per_mtok", error.rate());
         located(
             origins,
-            &append(path, &field),
+            &append(path, &[&field]),
             format!("{display}.{field} is invalid: {error}"),
             PRICING_HINT,
         )
@@ -567,9 +565,9 @@ fn parts_from(
     Ok(Some(parts))
 }
 
-fn append(path: &KeyPath, suffix: &str) -> KeyPath {
+fn append(path: &KeyPath, suffix: &[&str]) -> KeyPath {
     let mut result = path.clone();
-    result.extend(suffix.split('.').map(str::to_owned));
+    result.extend(suffix.iter().map(|segment| (*segment).to_owned()));
     result
 }
 

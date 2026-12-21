@@ -751,7 +751,7 @@ Future domains, owned by existing roadmap slices, are:
   `<SERVO_HOME>/locks/<sha256 of the path>.lock` so no lock file lands in the
   repository. Provider credentials are stored through the secrets plugin, never in config.
   `servo config set|unset` and `/config set|unset` (`F89`) edit one key through jsonc-parser's CST, so comments, trailing commas,
-  key order, a byte-order mark, and the file mode survive; a key added to a
+  key order, a byte-order mark, and the file mode survive; when an object repeats a key, the last occurrence is the effective value, edits target that occurrence, and removing the key removes every duplicate so no earlier occurrence resurfaces; a key added to a
   one-line object lays that object and the objects around it out one property per
   line, missing blocks are created, and a removal keeps its block even when empty.
   `servo config edit` replaces the whole file from an editor's draft, only while

@@ -177,7 +177,15 @@ impl ChatCompletions {
     }
 
     fn url(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+        let split = self
+            .base_url
+            .find(['?', '#'])
+            .unwrap_or(self.base_url.len());
+        format!(
+            "{}/chat/completions{}",
+            self.base_url[..split].trim_end_matches('/'),
+            &self.base_url[split..]
+        )
     }
 }
 
@@ -2824,7 +2832,7 @@ mod tests {
         assert_eq!(error.status(), Some(401));
         assert_scrubbed(&shown);
         assert!(shown.contains("http://[redacted]@127.0.0.1:"), "{shown}");
-        assert!(shown.contains("/v1?[redacted]"), "{shown}");
+        assert!(shown.contains("/v1/chat/completions?[redacted]"), "{shown}");
         server.await.expect("the server finishes");
     }
 
@@ -3659,5 +3667,40 @@ mod tests {
         let quoted = format!("{error}");
         assert!(quoted.contains('…'), "{quoted}");
         assert!(!quoted.contains("tail"), "the body is cut: {quoted}");
+    }
+
+    #[test]
+    fn the_endpoint_path_is_joined_before_a_query_or_fragment() {
+        for (base, expected) in [
+            ("http://host/v1/", "http://host/v1/chat/completions"),
+            (
+                "http://host/v1/?api-version=1",
+                "http://host/v1/chat/completions?api-version=1",
+            ),
+            (
+                "http://host/v1#frag",
+                "http://host/v1/chat/completions#frag",
+            ),
+            (
+                "http://host/v1/?api-version=1#frag",
+                "http://host/v1/chat/completions?api-version=1#frag",
+            ),
+        ] {
+            let mut endpoint = endpoint(Map::new());
+            endpoint.base_url = base.to_owned();
+            let provider = ChatCompletions::with_key(&endpoint, "test-model", "sk-test").unwrap();
+            assert_eq!(provider.url(), expected, "{base}");
+        }
+    }
+
+    #[test]
+    fn wire_object_keys_keep_their_sorted_order() {
+        let mut object = Map::new();
+        object.insert("z".to_owned(), json!(1));
+        object.insert("a".to_owned(), json!(2));
+        assert_eq!(
+            serde_json::to_string(&Value::Object(object)).unwrap(),
+            r#"{"a":2,"z":1}"#
+        );
     }
 }

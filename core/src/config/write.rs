@@ -10,7 +10,9 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use jsonc_parser::cst::{CstContainerNode, CstInputValue, CstNode, CstObject, CstRootNode};
+use jsonc_parser::cst::{
+    CstContainerNode, CstInputValue, CstNode, CstObject, CstObjectProp, CstRootNode,
+};
 use serde_json::{Map, Value};
 
 use super::error::ConfigError;
@@ -206,7 +208,7 @@ fn edit_text(
                 }
             }
             for (depth, segment) in parents.iter().enumerate() {
-                object = match object.get(segment) {
+                object = match last_property(&object, segment) {
                     None => object
                         .object_value_or_create(segment)
                         .expect("a property that was absent is created as an object"),
@@ -222,7 +224,7 @@ fn edit_text(
                     },
                 };
             }
-            match object.get(last) {
+            match last_property(&object, last) {
                 Some(prop) => prop.set_value(input(value)),
                 None => {
                     object.append(last, input(value));
@@ -234,12 +236,12 @@ fn edit_text(
                 return Ok(text.to_owned());
             };
             for segment in parents {
-                match object.object_value(segment) {
+                match effective_object(&object, segment) {
                     Some(child) => object = child,
                     None => return Ok(text.to_owned()),
                 }
             }
-            if let Some(prop) = object.get(last) {
+            for prop in matching_properties(&object, last) {
                 prop.remove();
             }
         }
@@ -259,12 +261,31 @@ fn holds(root: &CstObject, key: &[String]) -> bool {
     };
     let mut object = root.clone();
     for segment in parents {
-        match object.object_value(segment) {
+        match effective_object(&object, segment) {
             Some(child) => object = child,
             None => return false,
         }
     }
-    object.get(last).is_some()
+    last_property(&object, last).is_some()
+}
+
+fn matching_properties(object: &CstObject, name: &str) -> Vec<CstObjectProp> {
+    object
+        .properties()
+        .into_iter()
+        .filter(|prop| prop.decoded_name().as_deref() == Some(name))
+        .collect()
+}
+
+fn last_property(object: &CstObject, name: &str) -> Option<CstObjectProp> {
+    matching_properties(object, name).pop()
+}
+
+fn effective_object(object: &CstObject, name: &str) -> Option<CstObject> {
+    match last_property(object, name)?.value()? {
+        CstNode::Container(CstContainerNode::Object(child)) => Some(child),
+        _ => None,
+    }
 }
 
 /// The CST's own value type for `value`.
@@ -607,5 +628,22 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.problem(), "no");
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"b\": 2}");
+    }
+
+    #[test]
+    fn duplicate_properties_edit_and_remove_the_effective_last_property() {
+        let before =
+            r#"{"model":{"default":"first","default":"second"},"model":{"default":"older"}}"#;
+        let updated = set(before, &["model", "default"], json!("new"));
+        assert_eq!(
+            files::parse_jsonc(&updated).unwrap(),
+            Some(json!({"model": {"default": "new"}}))
+        );
+
+        let removed = unset(r#"{"a":1,"a":2}"#, &["a"]);
+        assert_eq!(files::parse_jsonc(&removed).unwrap(), Some(json!({})));
+
+        let nested = unset(r#"{"a":{"b":1},"a":{"b":2}}"#, &["a", "b"]);
+        assert_eq!(files::parse_jsonc(&nested).unwrap(), Some(json!({"a": {}})));
     }
 }
