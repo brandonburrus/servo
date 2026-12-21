@@ -845,24 +845,35 @@ impl FrontendServices for Shared {
 /// The same list `/help` prints and the router dispatches, derived rather than
 /// kept beside them, so a command that can be typed can be completed.
 pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
-    commands
+    let keys: Vec<(&str, Option<&str>)> = commands
         .iter()
-        .map(|command| Candidate {
-            name: command.name().to_owned(),
-            // A command of a kind says so before what it does, so a list of
-            // commands that mixes kinds reads as one.
-            summary: match command.kind() {
-                Some(kind) => format!("[{kind}] {}", command.summary()),
-                None => command.summary().to_owned(),
-            },
-            aliases: command
-                .aliases()
-                .iter()
-                .map(|alias| (*alias).to_owned())
-                .collect(),
-            kind: Kind::Command,
+        .map(|command| (command.name(), command.kind()))
+        .collect();
+    let ranks = crate::commands::canonical_ranks(&keys);
+    let mut rows: Vec<(usize, Candidate)> = commands
+        .iter()
+        .zip(ranks)
+        .map(|(command, rank)| {
+            let candidate = Candidate {
+                name: command.name().to_owned(),
+                // A command of a kind says so before what it does, so a list of
+                // commands that mixes kinds reads as one.
+                summary: match command.kind() {
+                    Some(kind) => format!("[{kind}] {}", command.summary()),
+                    None => command.summary().to_owned(),
+                },
+                aliases: command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect(),
+                kind: Kind::Command,
+            };
+            (rank, candidate)
         })
-        .collect()
+        .collect();
+    rows.sort_by_key(|(rank, _)| *rank);
+    rows.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
 /// `app`, with the completion list and the command level this surface was built
@@ -1166,6 +1177,38 @@ mod tests {
         assert!(
             replayed.is_some_and(|at| at < Duration::from_millis(40)),
             "a replay is timed from the fold: {replayed:?}"
+        );
+    }
+
+    /// The completion list walks the same canonical order as `/help`: sessions,
+    /// models, daily drivers, security, then configuration and updates.
+    #[test]
+    fn completion_offers_the_commands_in_the_canonical_order() {
+        let names: Vec<String> = candidates(&crate::commands::builtins())
+            .into_iter()
+            .map(|candidate| candidate.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "new",
+                "resume",
+                "fork",
+                "rename",
+                "copy",
+                "model",
+                "effort",
+                "plugin",
+                "permissions",
+                "sandbox",
+                "theme",
+                "keybinds",
+                "config",
+                "changelog",
+                "reload",
+                "help",
+                "quit",
+            ]
         );
     }
 

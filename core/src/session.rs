@@ -27,9 +27,11 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 mod escalation;
+mod owner;
 mod person_shell;
 
 pub(crate) use escalation::Approvals;
+pub(crate) use owner::OwnerRequests;
 
 use crate::aside::{AsideSeed, Seed};
 use crate::attachment::Attachment;
@@ -43,7 +45,7 @@ use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
+use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, Stop};
 use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -498,14 +500,33 @@ pub struct ResumeFindings {
     pub descendants: Vec<crate::recover::Descendant>,
 }
 
+/// Closes any questions a finished call left pending, so a background command
+/// that outlived the call cannot keep the owner waiting.
+struct QuestionCleanup {
+    owner: Arc<Approvals>,
+    call_id: CallId,
+}
+
+impl Drop for QuestionCleanup {
+    fn drop(&mut self) {
+        self.owner.cancel_questions_for_call(&self.call_id);
+    }
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
 /// the `transcript` here is the same log folded forward, kept so a round does not
 /// re-read it.
 pub struct Session {
-    /// Who answers when a refused command asks to run again.
+    /// Who answers when a refused command asks to run again or the model asks
+    /// a question.
     approvals: Arc<Approvals>,
+    /// Timeout clocks of the model calls currently running, shared with the
+    /// dispatcher so a question can pause one.
+    call_clocks: Arc<CallClocks>,
+    /// Whether a person is attached to answer model questions this session.
+    owner_questions: bool,
     settings: SessionSettings,
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
@@ -649,6 +670,8 @@ impl Session {
         let session = Self {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
+            call_clocks: Arc::default(),
+            owner_questions: false,
             redaction: RedactionBoundary::default(),
             settings,
             prompt,
@@ -855,6 +878,8 @@ impl Session {
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
+            call_clocks: Arc::default(),
+            owner_questions: false,
             redaction: RedactionBoundary::default(),
             settings,
             prompt,
@@ -1368,7 +1393,20 @@ impl Session {
     /// Say who answers this session's approval requests. Until then nobody is
     /// asked and every request is refused.
     pub fn set_approvals(&mut self, report: ApprovalReport) {
-        self.approvals = Arc::new(Approvals::new(report));
+        self.approvals.set_report(report);
+    }
+
+    /// Say that a person is attached to this session and can answer model
+    /// questions. Without this, `ask-user` is neither visible nor able to wait.
+    pub fn enable_owner_questions(&mut self) {
+        self.owner_questions = true;
+        if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
+            dispatcher.install_questions(
+                Arc::clone(&self.approvals),
+                Arc::clone(&self.call_clocks),
+                self.ids.clone(),
+            );
+        }
     }
 
     /// Title this session from its first message.
@@ -1655,6 +1693,13 @@ impl Session {
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
         } else if let Some(dispatcher) = &fresh {
+            if self.owner_questions {
+                dispatcher.install_questions(
+                    Arc::clone(&self.approvals),
+                    Arc::clone(&self.call_clocks),
+                    self.ids.clone(),
+                );
+            }
             dispatcher.activate();
         }
         if let Some(dispatcher) = &self.settings.dispatcher {
@@ -3075,7 +3120,12 @@ impl Session {
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call_id, cancel));
+            .map(|dispatcher| CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel));
+        let clock = self.call_clocks.register(&call_id);
+        let _cleanup = QuestionCleanup {
+            owner: Arc::clone(&self.approvals),
+            call_id: call_id.clone(),
+        };
 
         // What the command writes goes to a frontend as it arrives. It is a
         // broadcast, never a log record: the log keeps the call's whole output in
@@ -3092,7 +3142,13 @@ impl Session {
         };
         let mut outcome = self
             .shell
-            .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
+            .run_with_clock_and_redaction(
+                call,
+                cancel,
+                Some(&tap),
+                pass.as_ref(),
+                Some(clock.clock()),
+            )
             .await;
         let mut note = None;
         if let Ok(refused) = &outcome
@@ -3100,7 +3156,9 @@ impl Session {
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self.escalate(&call_id, call, refused, cancel, &tap).await;
+            let escalated = self
+                .escalate(call, refused, cancel, &tap, Some(clock.clock()))
+                .await;
             outcome = escalated.outcome;
             note = Some(escalated.note);
         }

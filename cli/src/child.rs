@@ -234,7 +234,7 @@ impl ChildSessions {
         // What the child is given comes before what it is told it has: its index is
         // rendered from the commands its socket will actually host.
         let commands = allowed_commands(
-            prepared.hosted_commands(executor.clone(), Some(&open.run_dir())),
+            prepared.hosted_commands(executor.clone(), Some(&open.run_dir()), false),
             spec,
             request.parent_commands,
         );
@@ -732,7 +732,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let mut prepared = crate::assemble::tests::prepared(dir.path());
         prepared.plugins = plugins;
-        prepared.hosted_commands(Arc::new(servo_agent_core::LocalExecutor::new()), None)
+        prepared.hosted_commands(
+            Arc::new(servo_agent_core::LocalExecutor::new()),
+            None,
+            false,
+        )
     }
 
     fn names(commands: &[RegisteredCommand]) -> Vec<&str> {

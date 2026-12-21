@@ -10,11 +10,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, ConfigApply,
-    ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices, ListFilter,
-    NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle,
-    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
-    SessionMeta, SlashCommand, ThemeList, TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
+    ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
+    ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing,
+    PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
+    SessionManager, SessionMeta, SlashCommand, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -24,22 +24,28 @@ use crate::view::MARK;
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+    builtins_with(None)
+}
+
+/// The builtins with the host's build facts, which `/changelog` reports.
+pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<dyn SlashCommand>> {
     vec![
-        Arc::new(Help),
         Arc::new(New),
         Arc::new(Resume),
         Arc::new(Fork),
         Arc::new(Rename),
         Arc::new(Copy),
         Arc::new(Model),
-        Arc::new(Sandbox),
-        Arc::new(Permissions),
         Arc::new(Effort),
+        Arc::new(Plugin),
+        Arc::new(Permissions),
+        Arc::new(Sandbox),
         Arc::new(Themes),
         Arc::new(Keybinds),
-        Arc::new(Reload),
-        Arc::new(Plugin),
         Arc::new(Config),
+        Arc::new(Changelog::new(build_info)),
+        Arc::new(Reload),
+        Arc::new(Help),
         Arc::new(Quit),
     ]
 }
@@ -85,28 +91,69 @@ impl SlashCommand for Help {
     }
 }
 
-/// The order `/help` lists commands in: what a session is started with, then what
-/// reads or changes it, then the way out. A command a plugin registers is none of
-/// these, so it keeps its registered place after them rather than being sorted
-/// among them by a name this file does not own.
-const LISTED: [&str; 16] = [
+/// The editorial order `/help` and slash completion share: sessions, models,
+/// daily drivers, security, and configuration and updates, with help and quit at
+/// the end. Skill commands slot between `/effort` and `/mcp`.
+const LISTED: [&str; 23] = [
     "new",
     "resume",
     "fork",
     "rename",
     "copy",
     "model",
-    "sandbox",
-    "permissions",
     "effort",
+    "mcp",
+    "worktree",
+    "branch",
+    "undo",
+    "btw",
+    "compact",
+    "plugin",
+    "permissions",
+    "sandbox",
     "theme",
     "keybinds",
-    "reload",
-    "plugin",
     "config",
+    "changelog",
+    "reload",
     "help",
     "quit",
 ];
+
+/// Rank every command by the canonical cross-surface order. Known commands take
+/// their listed slot, skills sit after `/effort`, unknown ordinary commands follow
+/// the listed ones, and other kinds follow in the order they first appear.
+pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
+    let mut kinds: Vec<&str> = Vec::new();
+    for &(_, kind) in items {
+        if let Some(kind) = kind
+            && kind != "Skill"
+            && !kinds.contains(&kind)
+        {
+            kinds.push(kind);
+        }
+    }
+    let skill_slot = LISTED
+        .iter()
+        .position(|name| *name == "effort")
+        .map_or(LISTED.len() * 10, |slot| slot * 10 + 5);
+    items
+        .iter()
+        .map(|&(name, kind)| {
+            if let Some(slot) = LISTED.iter().position(|listed| *listed == name) {
+                return slot * 10;
+            }
+            match kind {
+                Some("Skill") => skill_slot,
+                Some(kind) => {
+                    let index = kinds.iter().position(|known| *known == kind).unwrap_or(0);
+                    2000 + index * 10
+                }
+                None => 1000,
+            }
+        })
+        .collect()
+}
 
 /// What `/help` says, from the commands the build registered.
 ///
@@ -116,34 +163,34 @@ const LISTED: [&str; 16] = [
 /// arguments it takes, and what asking for it does. An alias is a spelling of that
 /// command rather than a command of its own, so it is named once, at the end of
 /// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it. Commands of a kind, such as skills, are
-/// listed after those, in a table of their own under the kind's name.
-fn listing(mut docs: Vec<CommandDoc>, width: Option<usize>) -> String {
-    docs.sort_by_key(|doc| {
-        LISTED
-            .iter()
-            .position(|listed| *listed == doc.name)
-            .unwrap_or(LISTED.len())
-    });
-    let (ordinary, kinded): (Vec<CommandDoc>, Vec<CommandDoc>) =
-        docs.into_iter().partition(|doc| doc.kind.is_none());
-    let mut text = table(&ordinary, width);
-    // Each kind of command is a table of its own under its name, in the order
-    // the kinds were first registered, so skills are not lost among the commands
-    // a build ships.
-    let mut kinds: Vec<&str> = Vec::new();
-    for kind in kinded.iter().filter_map(|doc| doc.kind.as_deref()) {
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
+/// learns the shorter way to say it. Commands of a kind, such as skills, get a
+/// table of their own under the kind's name, placed by the canonical order.
+fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
+    let keys: Vec<(&str, Option<&str>)> = docs
+        .iter()
+        .map(|doc| (doc.name.as_str(), doc.kind.as_deref()))
+        .collect();
+    let ranks = canonical_ranks(&keys);
+    let mut pairs: Vec<(usize, CommandDoc)> = ranks.into_iter().zip(docs).collect();
+    pairs.sort_by_key(|(rank, _)| *rank);
+    let docs: Vec<CommandDoc> = pairs.into_iter().map(|(_, doc)| doc).collect();
+    let mut text = String::new();
+    let mut start = 0;
+    while start < docs.len() {
+        let kind = docs[start].kind.clone();
+        let end = start
+            + docs[start + 1..]
+                .iter()
+                .position(|doc| doc.kind != kind)
+                .map_or(docs.len() - start, |offset| offset + 1);
+        if start > 0 {
+            text.push('\n');
         }
-    }
-    for kind in kinds {
-        let of_kind: Vec<CommandDoc> = kinded
-            .iter()
-            .filter(|doc| doc.kind.as_deref() == Some(kind))
-            .cloned()
-            .collect();
-        let _ = write!(text, "\n**{}s**\n\n{}", cell(kind), table(&of_kind, width));
+        if let Some(kind) = kind {
+            let _ = write!(text, "**{}s**\n\n", cell(&kind));
+        }
+        text.push_str(&table(&docs[start..end], width));
+        start = end;
     }
     text
 }
@@ -1214,6 +1261,74 @@ impl SlashCommand for Keybinds {
         Err(Error::Invalid(
             "`/keybinds` opens the terminal surface's keybinds screen".to_owned(),
         ))
+    }
+}
+
+/// `/changelog`: the release notes this build shipped with.
+struct Changelog {
+    build_info: Option<BuildInfo>,
+}
+
+impl Changelog {
+    fn new(build_info: Option<BuildInfo>) -> Self {
+        Self { build_info }
+    }
+}
+
+#[async_trait]
+impl SlashCommand for Changelog {
+    fn name(&self) -> &str {
+        "changelog"
+    }
+
+    fn usage(&self) -> &str {
+        ""
+    }
+
+    fn summary(&self) -> &str {
+        "Show the changelog for the running version"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument it prints the release notes embedded in this build, headed \
+         with the running version. A build without an embedded changelog, or a host \
+         that supplied no build information, says so instead of showing an empty view."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        if !args.trim().is_empty() {
+            return Err(Error::Invalid("`/changelog` takes no arguments".to_owned()));
+        }
+        let version = self
+            .build_info
+            .as_ref()
+            .and_then(BuildInfo::version_line)
+            .filter(|version| !version.trim().is_empty());
+        let changelog = self
+            .build_info
+            .as_ref()
+            .and_then(BuildInfo::changelog)
+            .filter(|changelog| !changelog.trim().is_empty());
+        match (version, changelog) {
+            (Some(version), Some(changelog)) => {
+                services.print(&format!(
+                    "# Changelog for Servo {version}\n\n{}",
+                    changelog.trim_end()
+                ));
+            }
+            (Some(version), None) => services.warn(&format!(
+                "No changelog is installed for Servo {version}; this build has no \
+                 embedded changelog snapshot."
+            )),
+            (None, _) => services
+                .warn("No changelog is installed: this host did not provide build information."),
+        }
+        Ok(())
     }
 }
 
@@ -2707,7 +2822,8 @@ mod tests {
         let (shipped, skills) = said
             .split_once("\n**Skills**\n\n")
             .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
-        assert!(shipped.contains("`/plugin [command]`"), "{shipped}");
+        assert!(shipped.contains("`/effort [level]`"), "{shipped}");
+        assert!(!shipped.contains("`/plugin"), "{shipped}");
         assert!(
             !shipped.contains("/review") && !shipped.contains("/deploy"),
             "{shipped}"
@@ -2907,18 +3023,111 @@ mod tests {
                 "/rename",
                 "/copy",
                 "/model",
-                "/sandbox",
-                "/permissions",
                 "/effort",
+                "/plugin",
+                "/permissions",
+                "/sandbox",
                 "/theme",
                 "/keybinds",
-                "/reload",
-                "/plugin",
                 "/config",
+                "/changelog",
+                "/reload",
                 "/help",
                 "/quit"
             ]
         );
+    }
+
+    /// The embedded notes are what a reader gets, under the version line the
+    /// host reported, so a binary can say what changed without network access.
+    #[tokio::test]
+    async fn changelog_prints_the_embedded_notes_for_the_running_version() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let info = BuildInfo::new()
+            .with_version_line("0.9.0 (aarch64-apple-darwin)")
+            .with_changelog("## [0.9.0] - 2026-12-20\n\n### Added\n\n- Something new\n");
+        let commands = builtins_with(Some(info));
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        changelog
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the embedded changelog is shown");
+
+        assert_eq!(surface.warned(), Vec::<String>::new());
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("# Changelog for Servo 0.9.0 (aarch64-apple-darwin)"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("## [0.9.0] - 2026-12-20"), "{}", said[0]);
+        assert!(said[0].contains("- Something new"), "{}", said[0]);
+    }
+
+    /// A build with no snapshot says it has none instead of printing an empty
+    /// view, and names the running version so the gap is actionable.
+    #[tokio::test]
+    async fn changelog_without_an_embedded_snapshot_warns_explicitly() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let info = BuildInfo::new().with_version_line("0.9.0 (aarch64-apple-darwin)");
+        let commands = builtins_with(Some(info));
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        changelog
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a missing snapshot is reported, not an error");
+
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+        let warned = surface.warned();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("No changelog is installed for Servo 0.9.0 (aarch64-apple-darwin)"),
+            "{}",
+            warned[0]
+        );
+    }
+
+    /// A host that supplied no build facts is named as the reason, not guessed
+    /// at from whatever version this crate happens to be compiled as.
+    #[tokio::test]
+    async fn changelog_without_build_information_warns_explicitly() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        changelog
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("missing build information is reported, not an error");
+
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+        let warned = surface.warned();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("did not provide build information"),
+            "{}",
+            warned[0]
+        );
+    }
+
+    /// `/changelog` reads the installed notes and takes nothing else.
+    #[tokio::test]
+    async fn changelog_refuses_arguments() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        let error = changelog
+            .run("extra", &surface, Fake::ready())
+            .await
+            .expect_err("arguments are refused");
+
+        assert!(error.to_string().contains("takes no arguments"), "{error}");
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+        assert!(surface.warned().is_empty(), "{:?}", surface.warned());
     }
 
     /// `/sandbox` reports the posture the session was handed, including the

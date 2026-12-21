@@ -204,6 +204,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         params,
         effort,
         asks: false,
+        owner_questions: false,
         approve,
         forward: sink.clone(),
         telemetry: TelemetryCell::new(),

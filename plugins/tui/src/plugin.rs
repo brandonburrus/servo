@@ -23,7 +23,8 @@ impl Plugin for Tui {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.frontend(Arc::new(Interactive::default()));
-        for command in commands::builtins() {
+        let build_info = config.host().build_info().cloned();
+        for command in commands::builtins_with(build_info) {
             registry.slash_command(command);
         }
         Ok(())

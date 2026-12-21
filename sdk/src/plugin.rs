@@ -102,6 +102,51 @@ pub struct HostContext {
     servo_home: Option<PathBuf>,
     pricing: PriceTable,
     approvals: Vec<ProjectApproval>,
+    build_info: Option<BuildInfo>,
+}
+
+/// What a plugin may know about the host build without reading process globals.
+///
+/// The version line is the exact line the CLI prints for itself. The embedded
+/// changelog is `None` when this build has no snapshot for its version.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildInfo {
+    version_line: Option<String>,
+    changelog: Option<String>,
+}
+
+impl BuildInfo {
+    /// An empty build description.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the exact version line, such as `0.9.0 (aarch64-apple-darwin)`.
+    #[must_use]
+    pub fn with_version_line(mut self, line: impl Into<String>) -> Self {
+        self.version_line = Some(line.into());
+        self
+    }
+
+    /// Set the embedded changelog snapshot for this build.
+    #[must_use]
+    pub fn with_changelog(mut self, changelog: impl Into<String>) -> Self {
+        self.changelog = Some(changelog.into());
+        self
+    }
+
+    /// The exact version line, when the host provided one.
+    #[must_use]
+    pub fn version_line(&self) -> Option<&str> {
+        self.version_line.as_deref()
+    }
+
+    /// The embedded changelog, when this build shipped one.
+    #[must_use]
+    pub fn changelog(&self) -> Option<&str> {
+        self.changelog.as_deref()
+    }
 }
 
 impl HostContext {
@@ -172,6 +217,13 @@ impl HostContext {
         self
     }
 
+    /// The host build description.
+    #[must_use]
+    pub fn with_build_info(mut self, build_info: BuildInfo) -> Self {
+        self.build_info = Some(build_info);
+        self
+    }
+
     /// The directory the session runs in.
     #[must_use]
     pub fn cwd(&self) -> Option<&Path> {
@@ -225,6 +277,12 @@ impl HostContext {
                     && approval.entry == entry
                     && &approval.definition_sha256 == definition_sha256
             })
+    }
+
+    /// The host build description, when a host provided one.
+    #[must_use]
+    pub fn build_info(&self) -> Option<&BuildInfo> {
+        self.build_info.as_ref()
     }
 }
 
@@ -454,10 +512,12 @@ impl Registry {
         // are what the index, the validation passes, and `--help` all describe, so
         // they have to be the same answer every time they are asked for.
         let spec = command.spec();
+        let requires_owner = command.requires_owner();
         self.contributions.commands.push(RegisteredCommand {
             plugin: self.plugin.clone(),
             priority: self.priority,
             spec,
+            requires_owner,
             command,
         });
     }
@@ -837,6 +897,7 @@ pub struct RegisteredCommand {
     plugin: String,
     priority: i32,
     spec: CommandSpec,
+    requires_owner: bool,
     command: Arc<dyn Command>,
 }
 
@@ -851,10 +912,12 @@ impl RegisteredCommand {
         spec: CommandSpec,
         command: Arc<dyn Command>,
     ) -> Self {
+        let requires_owner = command.requires_owner();
         Self {
             plugin: plugin.into(),
             priority,
             spec,
+            requires_owner,
             command,
         }
     }
@@ -869,6 +932,13 @@ impl RegisteredCommand {
     #[must_use]
     pub fn priority(&self) -> i32 {
         self.priority
+    }
+
+    /// Whether this command is only visible where a person can answer for the
+    /// session.
+    #[must_use]
+    pub fn requires_owner(&self) -> bool {
+        self.requires_owner
     }
 
     /// The command itself.
@@ -892,6 +962,7 @@ impl fmt::Debug for RegisteredCommand {
             .field("plugin", &self.plugin)
             .field("priority", &self.priority)
             .field("name", &self.spec.name)
+            .field("requires_owner", &self.requires_owner)
             .finish_non_exhaustive()
     }
 }

@@ -9,7 +9,7 @@ generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0029: Publish the budgeting plugin, and let it rebuild its totals from the session log
 
-**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md) and [ADR-0036](0036-content-bound-trust-and-host-enforced-narrowing.md)
+**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md) and [ADR-0040](0040-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
@@ -46,7 +46,7 @@ prices and the model additively.
 - **Published set:** `servo-agent-plugin-budgeting` sets `publish = true`, keeps the
   `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`, and
   depends only on `servo-agent-sdk` among workspace crates.
-  [ADR-0035](0035-published-set-from-manifests.md) derives the published set
+  [ADR-0039](0039-published-set-from-manifests.md) derives the published set
   and order from the manifests, placing it before `servo-agent`. The release
   procedure in [ADR-0014](0014-local-releases-with-the-release-skill.md) is
   otherwise unchanged.
@@ -81,7 +81,7 @@ prices and the model additively.
   which is prose and free to change; any other plugin's stop keeps exiting `0`.
 - **A project only tightens:** core enforces the narrow rules the `budgeting`
   manifest declares against what is already in effect, as amended by
-  [ADR-0036](0036-content-bound-trust-and-host-enforced-narrowing.md): the
+  [ADR-0040](0040-content-bound-trust-and-host-enforced-narrowing.md): the
   manifest declares `limits.turns`, `limits.requests`, `limits.tokens`, and
   `limits.cost` as `Limit` rules and `predictive_stopping` as a `DefaultOn`
   rule, and core applies them per project layer before registration. A project

@@ -27,7 +27,7 @@ default = ["tui", "otlp"]
 # The terminal frontend. A feature rather than a dependency of the binary so a
 # headless build does not compile ratatui and crossterm to run one turn, and a
 # feature rather than a second binary so there is still one way to start.
-tui = ["dep:servo-agent-tui"]
+tui = ["dep:servo-agent-tui", "dep:crossterm"]
 # OTLP trace export, forwarded to the core feature.
 otlp = ["servo-agent-core/otlp"]
 
@@ -46,6 +46,7 @@ servo-agent-plugin-skills.workspace = true
 servo-agent-plugin-worktree.workspace = true
 servo-agent-sdk.workspace = true
 servo-agent-tui = { workspace = true, optional = true }
+crossterm = { workspace = true, optional = true }
 async-trait.workspace = true
 base64.workspace = true
 jiff.workspace = true

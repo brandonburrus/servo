@@ -7,8 +7,10 @@ The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `1.2.3`, and `v1.2.3-rc.1` sets them to `1.2.3-rc.1` when `prerelease` is
 `true`. `prerelease` defaults to `false`. The workspace dependency constraints
 and the lockfile are rewritten in the same pass so `cargo publish --locked`
-sees a consistent tree. The release skill runs this while preparing the release
-PR; crates.io publishing happens after the PR merges.
+sees a consistent tree. The matching `## [<version>]` section is copied from
+`CHANGELOG.md` to `cli/changelog/<version>.md` so the CLI embeds its own release
+notes. The release skill runs this while preparing the release PR; crates.io
+publishing happens after the PR merges.
 """
 
 from __future__ import annotations
@@ -75,6 +77,23 @@ def rewrite_manifest(text: str, version: str) -> str:
     return text[: dependencies.start("body")] + body + text[dependencies.end("body") :]
 
 
+def extract_changelog(text: str, version: str) -> str:
+    heading = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$)")
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
+    if start is None:
+        fail(f"CHANGELOG.md has no ## [{version}] section")
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    section = "".join(lines[start:end]).rstrip("\n") + "\n"
+    body = "".join(lines[start + 1 : end])
+    if not body.strip():
+        fail(f"CHANGELOG.md section ## [{version}] is empty")
+    return section
+
+
 def workspace_members(root: Path) -> set[str]:
     manifest = tomllib.loads((root / "Cargo.toml").read_text())
     members = manifest.get("workspace", {}).get("members", [])
@@ -132,11 +151,16 @@ def main(argv: list[str]) -> int:
     root = Path(__file__).resolve().parent.parent
     manifest_path = root / "Cargo.toml"
     lock_path = root / "Cargo.lock"
+    changelog_path = root / "CHANGELOG.md"
+    snapshot_path = root / "cli" / "changelog" / f"{version}.md"
     manifest = rewrite_manifest(manifest_path.read_text(), version)
     members = workspace_members(root)
     lock = rewrite_lock(lock_path.read_text(), members, version)
+    snapshot = extract_changelog(changelog_path.read_text(), version)
     manifest_path.write_text(manifest)
     lock_path.write_text(lock)
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text(snapshot)
     print(version)
     return 0
 

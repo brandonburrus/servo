@@ -78,7 +78,7 @@ remove `.github/workflows/release.yml`.
   publish resumes by rerunning `scripts/publish-crates.sh` from clean synced
   `main`; a missing GitHub Release is created from the tag and changelog without
   republishing. A new publishable crate sets `publish = true` in its manifest,
-  and [ADR-0035](0035-published-set-from-manifests.md) derives its membership
+  and [ADR-0039](0039-published-set-from-manifests.md) derives its membership
   and order before its first release.
 
 ## Alternatives Considered

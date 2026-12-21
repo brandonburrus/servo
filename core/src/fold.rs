@@ -8,8 +8,8 @@
 
 use servo_agent_sdk::{
     ApprovalRecord, ContentPart, ContextEdit, Escalation, Event, EventPayload, Message,
-    NetworkGrant, ReapedRecord, SessionInfo, SessionSnapshot, ToolCall, TurnRecord, answered_calls,
-    display_safe,
+    NetworkGrant, QuestionRecord, ReapedRecord, SessionInfo, SessionSnapshot, ToolCall, TurnRecord,
+    answered_calls, display_safe,
 };
 
 use crate::shell::result_header;
@@ -406,6 +406,8 @@ pub(crate) fn is_history(payload: &EventPayload) -> bool {
             | EventPayload::ContextEdit { .. }
             | EventPayload::ApprovalRequested { .. }
             | EventPayload::ApprovalResolved { .. }
+            | EventPayload::QuestionRequested { .. }
+            | EventPayload::QuestionResolved { .. }
     )
 }
 
@@ -474,6 +476,35 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
                 .find(|record| record.approval_id == approval_id)
             {
                 record.resolution = Some((decision, by));
+            }
+        }
+        EventPayload::QuestionRequested {
+            question_id,
+            call_id,
+            question,
+            title,
+            choices,
+            multiple,
+        } => snapshot.questions.push(QuestionRecord {
+            question_id,
+            call_id,
+            question,
+            title,
+            choices,
+            multiple,
+            outcome: None,
+        }),
+        EventPayload::QuestionResolved {
+            question_id,
+            outcome,
+        } => {
+            if let Some(record) = snapshot
+                .questions
+                .iter_mut()
+                .rev()
+                .find(|record| record.question_id == question_id)
+            {
+                record.outcome = Some(outcome);
             }
         }
         EventPayload::ModelError {
@@ -575,6 +606,41 @@ mod tests {
 
     fn committed(seq: u64, payload: EventPayload) -> Event {
         Event::committed(seq, "2026-12-09T10:00:00.000Z", payload)
+    }
+
+    #[test]
+    fn questions_fold_into_the_snapshot_and_never_the_transcript() {
+        let requested = EventPayload::QuestionRequested {
+            question_id: servo_agent_sdk::QuestionId::from("q_1"),
+            call_id: CallId::from("call_1"),
+            question: "which environment?".to_owned(),
+            title: Some("Environment".to_owned()),
+            choices: vec!["Staging".to_owned(), "Production".to_owned()],
+            multiple: true,
+        };
+        let resolved = EventPayload::QuestionResolved {
+            question_id: servo_agent_sdk::QuestionId::from("q_1"),
+            outcome: servo_agent_sdk::QuestionOutcome::Answered,
+        };
+        let snapshot = fold([
+            committed(1, created()),
+            committed(2, user("msg_1", "deploy it")),
+            committed(3, requested),
+            committed(4, resolved),
+        ]);
+        assert_eq!(snapshot.questions.len(), 1);
+        assert_eq!(snapshot.questions[0].question, "which environment?");
+        assert_eq!(snapshot.questions[0].title.as_deref(), Some("Environment"));
+        assert_eq!(
+            snapshot.questions[0].choices,
+            ["Staging".to_owned(), "Production".to_owned()]
+        );
+        assert!(snapshot.questions[0].multiple);
+        assert_eq!(
+            snapshot.questions[0].outcome,
+            Some(servo_agent_sdk::QuestionOutcome::Answered)
+        );
+        assert_eq!(snapshot.messages, [Message::user("deploy it")]);
     }
 
     fn user(msg_id: &str, text: &str) -> EventPayload {

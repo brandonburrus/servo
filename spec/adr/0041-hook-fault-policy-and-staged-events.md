@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0037: Hooks stage changes on a scratch copy, and gating points fail closed"
+title: "ADR-0041: Hooks stage changes on a scratch copy, and gating points fail closed"
 description: Hooks commit event changes only on a valid answer; gating points default to fail-closed enforcement while observers and bookkeeping default to fail-open per-hook disabling; each plugin reports its first fault once per session.
 tags: [spec, adr, hooks, plugins, sessions]
 status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T09:09:13Z" }
 ---
 
-# ADR-0037: Hooks stage changes on a scratch copy, and gating points fail closed
+# ADR-0041: Hooks stage changes on a scratch copy, and gating points fail closed
 
 **Status**: Accepted
 **Date**: 2026-12-21

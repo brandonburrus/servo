@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish the crate set named by the workspace manifests, in dependency order.
 # scripts/publish-plan.py derives the list and order from `cargo metadata`; the
-# manifests are the source of truth (see ADR-0035).
+# manifests are the source of truth (see ADR-0039).
 #
 # The release skill runs this from a clean, synced main checkout using local
 # cargo credentials (the cargo credential store or CARGO_REGISTRY_TOKEN). Reruns

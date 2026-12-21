@@ -46,7 +46,7 @@ contract additively so a plugin can read the workspace it is registered for.
 - **Published set:** `servo-agent-plugin-skills` sets `publish = true`, keeps the
   `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`, and
   depends only on `servo-agent-sdk` among workspace crates.
-  [ADR-0035](0035-published-set-from-manifests.md) derives the published set
+  [ADR-0039](0039-published-set-from-manifests.md) derives the published set
   and order from the manifests, placing it before `servo-agent`. The release
   procedure in [ADR-0014](0014-local-releases-with-the-release-skill.md) is
   otherwise unchanged.

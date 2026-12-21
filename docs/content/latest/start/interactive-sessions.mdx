@@ -16,7 +16,7 @@ servo
 
 Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
 
-As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts, working commands, and loaded skills fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts, working commands, the questions those calls asked, and loaded skills fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
 
 <TuiMock
   cwd="~/projects/todo-api"
@@ -53,7 +53,7 @@ While the transcript follows the newest output, a streaming block that grows lif
 
 Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut and how to change them.
 
-Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/sandbox` shows what confines the session's commands, and `/permissions` shows what has been granted beyond that. `/keybinds` lists every key and changes them, and `/theme` changes the colours and saves the choice. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.
+Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/permissions` shows what has been granted beyond the sandbox, and `/sandbox` shows what confines the session's commands. `/theme` changes the colours and saves the choice, and `/keybinds` lists every key and changes them. `/help` lists every command. The [slash commands reference](/reference/slash-commands/) covers each built-in command and how it behaves.
 
 ## Mention files
 
@@ -97,6 +97,24 @@ and `Enter` is ignored for the first half second, so typing cannot approve
 anything by accident. The whole command runs again. `Esc` denies, and `Ctrl+C`
 interrupts the turn. The transcript keys still scroll while the question is up. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+
+## Answer a model question
+
+When the model asks you a question through `ask-user`, a question box replaces
+the prompt. Its title is `Question` unless the model sets a title with `-t`. A
+free-form question takes a non-blank multiline answer: press `Enter` to submit
+and `Shift+Enter` for a newline. A choice question lists one-line choices: move
+with `j`/`k` or the arrow keys, press `Enter` to choose a single option, or press
+`Space` to toggle options and `Enter` to submit a multi-select answer. Every
+choice question also offers an optional context field, separated from the
+choices by a blank row, for extra guidance: when
+empty and unfocused it shows `Tab to add additional context.`; press `Tab` or
+`Shift+Tab` to focus it, type (with `Shift+Enter` for newlines), and press
+`Enter` to submit. `Esc` declines, and `Ctrl+C` interrupts the turn and
+cancels the question. The activity line says `Waiting for user input...` while
+the box is up. An approval or startup question takes precedence and hides the
+box while keeping your draft, chosen options, and context.
+See [Keybinds](/reference/keybinds/#owner-question).
 
 ## Resume a session
 

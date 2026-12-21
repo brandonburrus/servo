@@ -54,7 +54,7 @@ pub use admin::{
     PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
-pub use command::{Command, CommandIo, CommandSpec, Invocation};
+pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 pub use context::{
     ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
     IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
@@ -85,8 +85,8 @@ pub use paths::{
     SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, default_read_deny, resolve_read_deny,
 };
 pub use plugin::{
-    ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig, PluginWarning,
-    ProjectApproval, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
+    BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
+    PluginWarning, ProjectApproval, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredProvider,
     RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
 };

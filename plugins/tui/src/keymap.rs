@@ -48,6 +48,8 @@ pub(crate) enum Context {
     /// The answer floated over the transcript, which a command asked a question
     /// of the model to put there.
     Aside,
+    /// The model's question to the owner, waiting for a typed answer.
+    Question,
 }
 
 impl Context {
@@ -60,6 +62,7 @@ impl Context {
             Self::Picker => "picker",
             Self::Approval => "approval",
             Self::Aside => "aside",
+            Self::Question => "question",
         }
     }
 
@@ -71,6 +74,7 @@ impl Context {
             Self::Picker,
             Self::Approval,
             Self::Aside,
+            Self::Question,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -186,6 +190,9 @@ actions! {
     AsidePageDown, Aside, "page_down", "Page down", ["pagedown"], false;
     AsideTop, Aside, "top", "Jump to top", ["home"], false;
     AsideBottom, Aside, "bottom", "Jump to bottom", ["end"], false;
+    QuestionSubmit, Question, "submit", "Submit answer", ["enter"], true;
+    QuestionNewline, Question, "newline", "New line", ["shift+enter"], true;
+    QuestionDecline, Question, "decline", "Decline question", ["esc"], true;
 }
 
 impl KeyAction {
@@ -633,6 +640,42 @@ impl Keymap {
     /// itself is bound.
     pub(crate) fn aside(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Aside], Key::of(event), false)
+    }
+
+    /// What a key does to the owner question: `Enter` submits, `Shift+Enter`
+    /// writes a new line, the explicit submit chord still answers, and the rest
+    /// of the answer field reuses the prompt's editing keys.
+    pub(crate) fn question(&self, event: &KeyEvent) -> Option<KeyAction> {
+        let key = Key::of(event);
+        let submit = self.keys(KeyAction::SubmitAlternate);
+        if submit.contains(&key)
+            || key
+                .weaker(true)
+                .into_iter()
+                .any(|weaker| submit.contains(&weaker))
+        {
+            return Some(KeyAction::SubmitAlternate);
+        }
+        if let Some(action) = self.find_weaker(&[Context::Question], key, false) {
+            return Some(action);
+        }
+        self.find_weaker(&[Context::Prompt], key, true)
+            .filter(|action| {
+                matches!(
+                    action,
+                    KeyAction::Newline
+                        | KeyAction::CursorUp
+                        | KeyAction::CursorDown
+                        | KeyAction::CursorLeft
+                        | KeyAction::CursorRight
+                        | KeyAction::LineStart
+                        | KeyAction::LineEnd
+                        | KeyAction::DeleteBackward
+                        | KeyAction::DeleteForward
+                        | KeyAction::DeleteWord
+                        | KeyAction::Interrupt
+                )
+            })
     }
 
     /// The key a hint names for closing the floated answer: the first of the keys

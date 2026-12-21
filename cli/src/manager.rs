@@ -244,6 +244,7 @@ impl Sessions {
             // Only the terminal surface is built over this manager, and it
             // draws the question.
             asks: true,
+            owner_questions: true,
             approve: None,
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),

@@ -16,8 +16,9 @@ use std::time::Instant;
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use servo_agent_sdk::{
-    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
-    SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
+    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, QuestionId,
+    QuestionReply, ReqId, SessionId, SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex,
+    TurnId, TurnReason, Usage,
 };
 use servo_agent_sdk::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
@@ -107,6 +108,11 @@ pub struct FakeSession {
     /// Set by a test that needs the wait itself to fail rather than a turn to fail
     /// under it, which is the surface reporting a session it could not read.
     fails_to_wait: Mutex<Option<String>>,
+    /// The outcomes question resolutions get, in order, when a test opts into a
+    /// question-capable session; unset means the handle refuses every question.
+    question_replies: Mutex<Option<VecDeque<Result<()>>>>,
+    /// Every resolution the handle was asked to make, in order.
+    resolved_questions: Mutex<Vec<(QuestionId, QuestionReply)>>,
 }
 
 impl FakeSession {
@@ -147,7 +153,27 @@ impl FakeSession {
             }),
             closed: Mutex::new(None),
             fails_to_wait: Mutex::new(None),
+            question_replies: Mutex::new(None),
+            resolved_questions: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Let the handle resolve questions with `outcomes`, in order.
+    ///
+    /// A test that calls this opts into a question-capable session. Each call to
+    /// `resolve_question` consumes the next outcome and records the question and
+    /// reply it was given. Without this the handle refuses every question, as a
+    /// frontend that cannot ask the owner does.
+    #[must_use]
+    pub fn answering_questions(self, outcomes: impl IntoIterator<Item = Result<()>>) -> Self {
+        *Self::lock(&self.question_replies) = Some(outcomes.into_iter().collect());
+        self
+    }
+
+    /// Every question resolution the handle was asked to make, in order.
+    #[must_use]
+    pub fn resolved_questions(&self) -> Vec<(QuestionId, QuestionReply)> {
+        Self::lock(&self.resolved_questions).clone()
     }
 
     /// The same session, sitting `depth` below the one that started it.
@@ -745,6 +771,21 @@ impl SessionHandle for FakeSession {
         // that says what it is.
         self.open_log(&mut events);
         Ok(servo_agent_core::fold(events.clone()))
+    }
+
+    async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
+        Self::lock(&self.resolved_questions).push((question_id.clone(), reply));
+        let mut replies = Self::lock(&self.question_replies);
+        let Some(replies) = replies.as_mut() else {
+            return Err(Error::Invalid(format!(
+                "this fake session cannot resolve question {question_id}"
+            )));
+        };
+        replies.pop_front().unwrap_or_else(|| {
+            Err(Error::Invalid(format!(
+                "fake session has no question outcome left for {question_id}"
+            )))
+        })
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -1927,5 +1968,59 @@ mod tests {
         let session = FakeSession::new();
         session.extend([FakeTurn::new("hi", "hello")]);
         assert_eq!(session.ask("hi").await.unwrap(), "hello");
+    }
+
+    #[tokio::test]
+    async fn a_fake_session_refuses_questions_until_it_is_given_outcomes() {
+        let session = FakeSession::new();
+        let question = QuestionId::from("q_1");
+        let error = session
+            .resolve_question(&question, QuestionReply::Declined)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot resolve question q_1"));
+        assert_eq!(
+            session.resolved_questions(),
+            [(question, QuestionReply::Declined)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_question_capable_fake_session_hands_out_scripted_outcomes_in_order() {
+        let first = QuestionId::from("q_1");
+        let second = QuestionId::from("q_2");
+        let third = QuestionId::from("q_3");
+        let session = FakeSession::new().answering_questions([
+            Ok(()),
+            Ok(()),
+            Err(Error::Other("the surface closed".to_owned())),
+        ]);
+        session
+            .resolve_question(&first, QuestionReply::Answered("a red one".to_owned()))
+            .await
+            .unwrap();
+        session
+            .resolve_question(&second, QuestionReply::Declined)
+            .await
+            .unwrap();
+        let error = session
+            .resolve_question(&third, QuestionReply::Declined)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("the surface closed"));
+        let exhausted = session
+            .resolve_question(&QuestionId::from("q_4"), QuestionReply::Declined)
+            .await
+            .unwrap_err();
+        assert!(exhausted.to_string().contains("no question outcome left"));
+        assert_eq!(
+            session.resolved_questions(),
+            [
+                (first, QuestionReply::Answered("a red one".to_owned())),
+                (second, QuestionReply::Declined),
+                (third, QuestionReply::Declined),
+                (QuestionId::from("q_4"), QuestionReply::Declined),
+            ]
+        );
     }
 }

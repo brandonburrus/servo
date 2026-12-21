@@ -22,6 +22,7 @@ mod event;
 mod hook;
 mod message;
 mod prompt;
+mod question;
 mod session;
 mod snapshot;
 mod text;
@@ -47,6 +48,7 @@ pub use message::{
     ReasoningEffort, ToolCall, Usage, WireRequest,
 };
 pub use prompt::PromptEnv;
+pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
 pub use session::{ForkedFrom, SessionMeta, SessionStatus};
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,

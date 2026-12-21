@@ -201,6 +201,48 @@ impl Surface {
         keys.flush().expect("the pty flushes");
     }
 
+    /// Keep reading what the surface writes for `window`, so the screen holds
+    /// the frame it drew after a key.
+    fn settle(&mut self, window: Duration) {
+        let until = Instant::now() + window;
+        loop {
+            while let Ok(chunk) = self.seen.try_recv() {
+                self.take(&chunk);
+            }
+            if Instant::now() >= until {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Page through the transcript until `wanted` is on screen.
+    fn page_to(&mut self, wanted: &str, down: bool) {
+        let deadline = Instant::now() + PATIENCE;
+        let key = if down { "\x1b[6~" } else { "\x1b[5~" };
+        while !self.screen.text().contains(wanted) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the surface never showed `{wanted}` while paging; it showed:\n{}",
+                self.screen.text()
+            );
+            self.type_at(key);
+            self.settle(Duration::from_millis(150));
+        }
+    }
+
+    /// Page up through the transcript until `wanted` is on screen.
+    fn page_up_to(&mut self, wanted: &str) {
+        self.page_to(wanted, false);
+    }
+
+    /// Page back down to the newest row and follow it again.
+    fn follow_newest(&mut self) {
+        self.type_at(&"\x1b[6~".repeat(8));
+        self.settle(Duration::from_millis(200));
+    }
+
     /// Read until `wanted` has appeared, or fail saying what did.
     fn wait_for(&mut self, wanted: &str) {
         let deadline = Instant::now() + PATIENCE;
@@ -1340,11 +1382,12 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     // `/help` lists skills in a table of their own, where the heading says what
     // they are and the rows need not.
     surface.type_at("/help\r");
-    surface.wait_for("Skills");
-    surface.wait_for("Demonstrates a skill.");
-    surface.wait_for(SETTLED);
-    assert_eq!(mock.received(), 0, "listing skills is not a turn");
+    surface.wait_for("/quit");
+    surface.page_up_to("Demonstrates a skill.");
     let help = surface.screen.text();
+    surface.page_up_to("Skills");
+    surface.wait_for("Skills");
+    assert_eq!(mock.received(), 0, "listing skills is not a turn");
     assert!(
         !help.contains("[args]"),
         "no placeholder for a skill with no hint:\n{help}"
@@ -1354,6 +1397,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
         "the table does not repeat the kind:\n{help}"
     );
 
+    surface.follow_newest();
     surface.type_at("/demo fix the bug\r");
     surface.wait_for("The demo ran.");
     surface.wait_for(SETTLED);
@@ -1475,8 +1519,9 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/fix [issue-number]");
-    surface.wait_for("/deploy");
+    surface.wait_for("/quit");
+    surface.page_up_to("/deploy");
+    surface.page_up_to("/fix [issue-number]");
     surface.wait_for(SETTLED);
     // Each skill is one row of the list, its description cut where the row ends.
     let help = surface.screen.text();
@@ -1501,6 +1546,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
             "{command} stays on one line, but the next row is {next:?}:\n{help}"
         );
     }
+    surface.follow_newest();
     surface.type_at("/quiet\r");
     surface.wait_for("there is no `/quiet`");
     surface.wait_for(SETTLED);
@@ -1891,14 +1937,10 @@ fn help_lists_the_commands_this_build_has() {
     // The listing draws whole, already scrolled to its last rows: the plugin
     // commands at the end, past the built-ins (`/help` included) near the top.
     surface.wait_for("/fixture-thing");
-    // With every plugin's commands listed, the first of theirs has scrolled off
-    // the top, so page up to it.
-    surface.type_at("\x1b[5~");
-    surface.wait_for("/worktree [new");
-    // The alias suffix is the table's second column, on a built-in's row
-    // (`/quit`, `/effort`) further up still.
-    surface.type_at("\x1b[5~");
-    surface.wait_for("alias:");
+    // Page up to the first of the built-ins, then further to an alias suffix in
+    // the table's second column.
+    surface.page_up_to("/worktree [command]");
+    surface.page_up_to("alias:");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
     // `/exit` is the other name `/quit` answers to.
@@ -1931,9 +1973,9 @@ fn a_switched_surface_still_completes() {
     // scrolled to its last rows, so wait for one of those, then page up to the
     // alias column of a built-in's row.
     surface.type_at("/he\r\r");
-    surface.wait_for("/mcp [ls");
-    surface.type_at("\x1b[5~\x1b[5~");
-    surface.wait_for("alias:");
+    surface.wait_for("/quit");
+    surface.page_up_to("/mcp [command]");
+    surface.page_up_to("alias:");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -4790,6 +4832,171 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     );
     assert!(!repo.join("other.txt").exists());
     assert_eq!(git_in(&repo, &["rev-list", "--count", "HEAD"]).trim(), "1");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The whole owner-question journey over a real pty: the model asks through
+/// `ask-user` with its own title, single-select choices, multi-select choices,
+/// and free-form text; the owner answers each on the surface with Enter to
+/// submit and Shift+Enter for a newline. Choices move with `j`/`k` and admit
+/// optional context through Tab, and every answer returns to the model as
+/// ordinary command output.
+#[test]
+fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running_for(
+            "ask-user -c Staging -c Production \"Which target?\"",
+            "Ask the owner for the deploy target",
+        ),
+        running_for(
+            "ask-user -m -t \"Checks\" -c Lint -c Docs \"Which checks should run?\"",
+            "Ask the owner which checks to run",
+        ),
+        running_for(
+            "ask-user -t \"Banner text\" \"What should the banner say?\"",
+            "Ask the owner for the banner text",
+        ),
+        saying("recorded your answers"),
+    ]);
+    let mut surface = Surface::start_kitty(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("ask me\r");
+
+    surface.wait_for("╭─ Question");
+    surface.wait_for("Which target?");
+    surface.wait_for("› Staging");
+    surface.wait_for("Waiting for user input...");
+    surface.wait_for("j+k Move");
+    surface.wait_for("Tab Context");
+    assert!(
+        !surface.screen.text().contains("? Question"),
+        "the box no longer asks a question mark: {}",
+        surface.screen.text()
+    );
+    assert!(
+        !surface
+            .screen
+            .text()
+            .contains("information, not permission"),
+        "the box no longer carries the approval disclaimer: {}",
+        surface.screen.text()
+    );
+    surface.type_at("j");
+    surface.wait_for("› Production");
+    surface.type_at("k");
+    surface.wait_for("› Staging");
+    surface.type_at("j");
+    surface.wait_for("› Production");
+    surface.wait_for("Tab to add additional context.");
+    surface.type_at("\t");
+    surface.wait_for("Tab Choices");
+    surface.wait_for("Type additional context.");
+    surface.type_at("prefer blue");
+    surface.wait_for("prefer blue");
+    surface.type_at("\u{1b}[13;2u");
+    surface.type_at("before release");
+    surface.wait_for("before release");
+    surface.type_at("\r");
+
+    surface.wait_for("╭─ Checks");
+    surface.wait_for("Which checks should run?");
+    surface.wait_for("› [ ] Lint");
+    surface.wait_for("Space Toggle");
+    surface.wait_for("Tab Context");
+    surface.type_at("j");
+    surface.wait_for("› [ ] Docs");
+    surface.type_at(" ");
+    surface.wait_for("› [x] Docs");
+    surface.type_at("k");
+    surface.wait_for("› [ ] Lint");
+    surface.type_at(" ");
+    surface.wait_for("› [x] Lint");
+    surface.type_at("\r");
+
+    surface.wait_for("╭─ Banner text");
+    surface.wait_for("What should the banner say?");
+    surface.wait_for("Enter Submit");
+    surface.wait_for("Shift+Enter Newline");
+    surface.type_at("first line");
+    surface.type_at("\u{1b}[13;2u");
+    surface.type_at("second line");
+    surface.type_at("\r");
+    surface.wait_for("recorded your answers");
+    let screen = surface.screen.text();
+    assert!(
+        (1..=3).any(|n| screen.contains(&format!("Asked {n} question"))),
+        "the folded transcript reports the questions the calls asked: {screen}"
+    );
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(mock.received(), 4, "the turn asked the owner three times");
+    let requests = mock.requests();
+    for (index, expected, why) in [
+        (
+            1,
+            "Production\n\nAdditional context:\nprefer blue\nbefore release\n",
+            "the picked choice and optional context return as command output",
+        ),
+        (
+            2,
+            "Lint\nDocs\n",
+            "the selected choices return in the offered order",
+        ),
+        (
+            3,
+            "first line\nsecond line\n",
+            "the two-line answer returns as command output",
+        ),
+    ] {
+        let (role, text) = last_message(&requests[index]);
+        assert_eq!(role, "tool", "{why}");
+        let (status, body) = text
+            .split_once('\n')
+            .expect("a status line before the output");
+        assert!(status.starts_with("exit=0"), "{why}: {status}");
+        assert_eq!(body, expected, "{why}");
+    }
+
+    let session = scratch
+        .path()
+        .join(".servo/sessions")
+        .join(only_session(scratch.path()));
+    let log = std::fs::read_to_string(session.join("events.jsonl")).expect("the log");
+    let events: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("an event"))
+        .collect();
+    let requested: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|event| event["type"] == "question.requested")
+        .collect();
+    assert_eq!(requested.len(), 3);
+    assert_eq!(
+        requested[0]["choices"],
+        serde_json::json!(["Staging", "Production"])
+    );
+    assert_eq!(requested[0]["multiple"], false);
+    assert!(
+        !requested[0]
+            .as_object()
+            .expect("an event object")
+            .contains_key("title")
+    );
+    assert_eq!(requested[1]["title"], "Checks");
+    assert_eq!(requested[1]["multiple"], true);
+    assert_eq!(requested[2]["title"], "Banner text");
+    assert_eq!(requested[2]["question"], "What should the banner say?");
+    assert!(requested.iter().all(|event| event.get("answer").is_none()));
+    let resolved: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|event| event["type"] == "question.resolved")
+        .collect();
+    assert_eq!(resolved.len(), 3);
+    assert!(resolved.iter().all(|event| event["outcome"] == "answered"));
+    assert!(resolved.iter().all(|event| event.get("answer").is_none()));
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

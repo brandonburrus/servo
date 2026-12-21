@@ -536,10 +536,20 @@ impl PluginSet {
     /// same priority are a common case and the order still has to be stable.
     #[must_use]
     pub fn index(&self) -> Vec<IndexEntry> {
+        self.index_for(true)
+    }
+
+    /// The command index a surface with the given owner capability may see.
+    ///
+    /// An owner-only command is absent when no person is attached to answer its
+    /// questions: a surface without an owner can neither run it nor wait on it.
+    #[must_use]
+    pub fn index_for(&self, owner: bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
             .contributions
             .commands()
             .iter()
+            .filter(|registered| owner || !registered.requires_owner())
             .map(|registered| {
                 let spec = registered.spec();
                 let summary = spec.one_line_summary();
@@ -1935,6 +1945,7 @@ impl Plugin for CorePlugin {
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
+        registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         Ok(())
     }
 }
@@ -4428,4 +4439,225 @@ mod tests {
         assert!(!CommandSpec::is_valid_env_name("1A"));
         assert!(!CommandSpec::is_valid_env_name("A-B"));
     }
+}
+
+/// One plugin's enabled state and collected problems.
+#[derive(Clone, Debug)]
+pub struct PluginDiagnosisEntry {
+    /// Plugin id.
+    pub id: String,
+    /// Plugin version.
+    pub version: String,
+    /// Whether the plugin is enabled.
+    pub enabled: bool,
+    /// Validation or registration problems for this plugin.
+    pub issues: Vec<PluginError>,
+}
+
+/// The collected result of validating and registering plugins without starting a session.
+#[derive(Clone, Debug, Default)]
+pub struct PluginDiagnosis {
+    /// Every plugin in load order, enabled or not.
+    pub plugins: Vec<PluginDiagnosisEntry>,
+    /// Problems that are not tied to one plugin (unknown ids, contribution conflicts).
+    pub errors: Vec<PluginError>,
+    /// Non-fatal warnings the contributions produced.
+    pub warnings: Vec<String>,
+    /// Stable id of the available registered secret store, if any.
+    pub secret_store_id: Option<String>,
+}
+
+/// Validate and register plugins, collecting every problem instead of stopping at the first.
+///
+/// Registration runs with `runnable = false`, so external commands are not executed and
+/// no frontend, session, or executor starts. The existing fail-fast loaders are unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn diagnose_plugins(
+    plugins: &[Arc<dyn Plugin>],
+    settings: &PluginSettings,
+    required: &[&str],
+    program: &str,
+    host: &HostContext,
+) -> PluginDiagnosis {
+    let mut diagnosis = PluginDiagnosis::default();
+    let mut valid: Vec<(usize, &Arc<dyn Plugin>, Manifest)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    for (index, plugin) in plugins.iter().enumerate() {
+        let manifest = plugin.manifest();
+        let entry = PluginDiagnosisEntry {
+            id: manifest.id.to_owned(),
+            version: manifest.version.to_owned(),
+            enabled: true,
+            issues: Vec::new(),
+        };
+        let entry_index = diagnosis.plugins.len();
+        diagnosis.plugins.push(entry);
+        let issue = |diagnosis: &mut PluginDiagnosis, error: PluginError| {
+            diagnosis.plugins[entry_index].issues.push(error);
+        };
+        if !Manifest::is_valid_id(manifest.id) {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!("`{}` is not a usable plugin id", manifest.id),
+                    "a plugin id is lower case words joined by underscores, 2 to 32 \
+                     characters, starting with a letter",
+                ),
+            );
+            continue;
+        }
+        if !matches!(manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(manifest.id)
+        {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!(
+                        "the `{}` plugin id collides with a reserved core config key",
+                        manifest.id
+                    ),
+                    "core roots own those top-level keys; rename the plugin; `tui` and \
+                     `sandbox` are the documented shared roots",
+                ),
+            );
+            continue;
+        }
+        if seen.iter().any(|id| id == manifest.id) {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!("two plugins in this build are named `{}`", manifest.id),
+                    "a plugin id is how the config and the log name a plugin, so it has to \
+                     be unique; this is a bug in the build",
+                ),
+            );
+            continue;
+        }
+        seen.push(manifest.id.to_owned());
+        if manifest.api_version != API_VERSION {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!(
+                        "the `{}` plugin targets servo-agent-sdk {}, but this servo is {}",
+                        manifest.id, manifest.api_version, API_VERSION
+                    ),
+                    "rebuild the plugin against the servo-agent-sdk this servo ships",
+                ),
+            );
+            continue;
+        }
+        valid.push((index, plugin, manifest));
+    }
+
+    let known: Vec<&str> = valid.iter().map(|(_, _, manifest)| manifest.id).collect();
+    for name in settings.keys() {
+        if !known.contains(&name.as_str()) {
+            diagnosis.errors.push(PluginError::new(
+                format!("no plugin in this build is named `{name}`"),
+                format!(
+                    "check the top-level key; core settings are {}; plugins in this build: {}",
+                    crate::config::CORE_ROOTS.join(", "),
+                    match known.is_empty() {
+                        true => "none".to_owned(),
+                        false => known.join(", "),
+                    }
+                ),
+            ));
+        }
+    }
+
+    let manifests: Vec<Manifest> = valid.iter().map(|(_, _, manifest)| *manifest).collect();
+    if let Err(error) = apply_narrowing(&manifests, settings) {
+        diagnosis.errors.push(error);
+    }
+
+    let mut contributions = Contributions::default();
+    let secrets = SecretsHandle::new();
+    for (_, plugin, manifest) in &valid {
+        let entry_index = diagnosis
+            .plugins
+            .iter()
+            .position(|entry| entry.id == manifest.id)
+            .unwrap_or_default();
+        let disabled = settings
+            .get(manifest.id)
+            .and_then(|settings| settings.get("disabled"))
+            == Some(&Value::Bool(true));
+        if disabled {
+            diagnosis.plugins[entry_index].enabled = false;
+            if required.contains(&manifest.id) {
+                diagnosis.plugins[entry_index].issues.push(PluginError::new(
+                    format!("the `{}` plugin cannot be disabled", manifest.id),
+                    format!(
+                        "remove `{}.disabled`; this build needs that plugin to start a \
+                         session",
+                        manifest.id
+                    ),
+                ));
+            }
+            continue;
+        }
+        let mut registry = Registry::new(manifest.id)
+            .with_priority(manifest.priority)
+            .with_secrets(secrets.clone());
+        let scoped = plugin_config(settings, manifest.id, host);
+        match plugin.register(&mut registry, &scoped) {
+            Ok(()) => contributions.add(registry),
+            Err(error) => {
+                diagnosis.plugins[entry_index].issues.push(PluginError::new(
+                    format!("the `{}` plugin could not register: {error}", manifest.id),
+                    format!(
+                        "check the `{}` entry in the config; if the settings are right, \
+                         this is a bug in the plugin",
+                        manifest.id
+                    ),
+                ));
+                diagnosis.plugins[entry_index].enabled = false;
+            }
+        }
+    }
+
+    if let Err(error) = check_command_names(&contributions, program) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_executors(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_frontends(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    let yielded = drop_yielding_slash_commands(&mut contributions);
+    if let Err(error) = check_slash_commands(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_secret_stores(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_redactors(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_providers(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_context_policies(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_external_commands(&contributions, program, false) {
+        diagnosis.errors.push(error);
+    }
+    diagnosis.warnings.extend(summary_warnings(&contributions));
+    diagnosis.warnings.extend(builtin_warnings(&contributions));
+    diagnosis.warnings.extend(
+        contributions
+            .warnings()
+            .iter()
+            .map(|warning| format!("the `{}` plugin: {}", warning.plugin, warning.message)),
+    );
+    diagnosis.warnings.extend(yielded);
+    diagnosis.secret_store_id = contributions
+        .secret_stores()
+        .first()
+        .map(|registered| registered.store().id().to_owned());
+    diagnosis
 }

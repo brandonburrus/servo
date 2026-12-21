@@ -455,7 +455,7 @@ impl SlashCommand for McpSlash {
     }
 
     fn usage(&self) -> &str {
-        "[ls | tools <name> | add <name> [flags] -- <command> [args...] | rm <name> | login <name>]"
+        "[command]"
     }
 
     fn details(&self) -> &str {
@@ -2343,25 +2343,16 @@ mod tests {
 
         assert_eq!(slash.name(), "mcp");
         assert!(slash.aliases().is_empty());
+        assert_eq!(slash.usage(), "[command]");
         assert!(!slash.summary().is_empty());
         assert!(
             !slash.summary().ends_with('.'),
             "a summary is a line, not a sentence"
         );
-        for form in [
-            "ls",
-            "tools <name>",
-            "add <name>",
-            "rm <name>",
-            "login <name>",
-        ] {
-            assert!(
-                slash.usage().contains(form),
-                "{form} missing: {}",
-                slash.usage()
-            );
-        }
         let details = slash.details();
+        for form in ["ls", "tools <name>", "`add`", "`rm`", "login <name>"] {
+            assert!(details.contains(form), "{form} missing: {details}");
+        }
         for word in ["`/reload`", "--scope", "`--`", "login"] {
             assert!(details.contains(word), "{word} missing: {details}");
         }

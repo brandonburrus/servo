@@ -9,7 +9,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 
 # ADR-0011: JSONC config with model roles, top-level plugin entries, and project trust boundaries
 
-**Status**: Accepted, amended by [ADR-0036](0036-content-bound-trust-and-host-enforced-narrowing.md)
+**Status**: Accepted, amended by [ADR-0040](0040-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
 

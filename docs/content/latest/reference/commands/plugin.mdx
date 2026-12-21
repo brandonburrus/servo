@@ -1,7 +1,7 @@
 ---
 title: servo plugin
 description: "List the plugins compiled into this build, enable or disable one, and see every contribution each makes."
-order: 30
+order: 33
 ---
 
 `servo plugin` shows what this build of Servo installs and lets you turn optional
@@ -30,7 +30,7 @@ cannot run without; `off` means user settings disabled it.
 `--json` prints one JSON object per line:
 
 ```json
-{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":[],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions"],"context_policies":["identity"],"external_commands":[]}
+{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":["ask-user"],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions"],"context_policies":["identity"],"external_commands":[]}
 ```
 
 | Field | Notes |

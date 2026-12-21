@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0035: The workspace manifests define the published crate set"
+title: "ADR-0039: The workspace manifests define the published crate set"
 description: Treat each workspace crate's publish flag as the sole definition of the published set, derive its dependency order from cargo metadata, fail on invalid sets, and package every published crate before the first upload.
 tags: [spec, adr, release, build]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-20T00:00:00Z" }
 ---
 
-# ADR-0035: The workspace manifests define the published crate set
+# ADR-0039: The workspace manifests define the published crate set
 
 **Status**: Accepted
 **Date**: 2026-12-20

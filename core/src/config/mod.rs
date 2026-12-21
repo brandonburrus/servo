@@ -17,6 +17,7 @@
 //!   an unset variable never turns into a failure on the first request.
 
 mod apply;
+mod diagnose;
 mod error;
 mod extract;
 mod files;
@@ -48,6 +49,10 @@ use files::Origins;
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;
+pub use diagnose::{
+    ConfigDiagnosis, ConfigDiagnosisSettings, ConfigLayerDiagnosis, ConfigLayerState,
+    ProviderDiagnosis, RoleDiagnosis, diagnose,
+};
 pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
 pub use model::ResolvedModel;

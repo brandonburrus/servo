@@ -43,7 +43,7 @@ refactor, and needs an ADR in `spec/adr/`.
   unpublished, and one that leaves `publish` unset or names crates.io is
   published. `scripts/publish-plan.py` derives the deterministic dependency
   order from `cargo metadata`; test-only crates stay `publish = []`. See
-  `spec/adr/0035-published-set-from-manifests.md`.
+  `spec/adr/0039-published-set-from-manifests.md`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
   or create a release GitHub Release by hand. The skill requires a clean
@@ -62,7 +62,7 @@ refactor, and needs an ADR in `spec/adr/`.
   crate before the first upload, and release PRs run the same preflight. Never
   bootstrap a first version by hand outside the skill. See
   `spec/adr/0014-local-releases-with-the-release-skill.md` and
-  `spec/adr/0035-published-set-from-manifests.md`.
+  `spec/adr/0039-published-set-from-manifests.md`.
 
 ## Layout
 

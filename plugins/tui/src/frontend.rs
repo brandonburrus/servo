@@ -532,6 +532,12 @@ impl Interactive {
                                 }
                                 dirty = true;
                             }
+                            Action::ResolveQuestion(id, reply) => {
+                                if let Err(error) = session.resolve_question(&id, reply).await {
+                                    shared.app().failed(error.to_string(), None);
+                                }
+                                dirty = true;
+                            }
                         },
                         Some(Input::Paste(text)) => {
                             shared.app().paste(&text);

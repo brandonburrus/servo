@@ -989,6 +989,41 @@ impl LocalLogHandle {
                     .string("decision", decision.as_str())
                     .string("by", by.as_str()),
             ),
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+            } => {
+                let mut fields = fields()
+                    .string("question_id", question_id.as_str())
+                    .string("call_id", call_id.as_str());
+                if *multiple {
+                    fields = fields.bool("multiple", true);
+                }
+                if self.include_content {
+                    fields = fields.string("question", question);
+                    if let Some(title) = title {
+                        fields = fields.string("title", title);
+                    }
+                    if !choices.is_empty() {
+                        fields = fields.string("choices", &choices.join("\n"));
+                    }
+                }
+                (LogLevel::Info, "question.requested", fields)
+            }
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome,
+            } => (
+                LogLevel::Info,
+                "question.resolved",
+                fields()
+                    .string("question_id", question_id.as_str())
+                    .string("outcome", outcome.as_str()),
+            ),
             EventPayload::Warning { code, message } => {
                 let mut fields = fields().string("code", code);
                 if self.include_content {
@@ -1381,6 +1416,42 @@ mod tests {
             assert!(text.contains(r#"decision="deny""#), "{text}");
             assert!(text.contains(r#"by="policy""#), "{text}");
             assert_eq!(text.contains("/opt/private/a"), include_content, "{text}");
+        }
+    }
+
+    #[test]
+    fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
+        for include_content in [false, true] {
+            let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+            handle.observe(
+                &session(),
+                &EventPayload::QuestionRequested {
+                    question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                    call_id: CallId::from("call_1"),
+                    question: "which environment?".to_owned(),
+                    title: Some("Environment".to_owned()),
+                    choices: vec!["Staging".to_owned(), "Production".to_owned()],
+                    multiple: true,
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::QuestionResolved {
+                    question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                    outcome: servo_agent_sdk::QuestionOutcome::Answered,
+                },
+            );
+
+            let text = fs::read_to_string(log_path(&dir)).expect("log");
+            assert!(text.contains("question.requested"), "{text}");
+            assert!(text.contains(r#"question_id="q_1""#), "{text}");
+            assert!(text.contains("question.resolved"), "{text}");
+            assert!(text.contains(r#"outcome="answered""#), "{text}");
+            assert!(text.contains("multiple=true"), "{text}");
+            for content in ["which environment?", "Environment", "Staging", "Production"] {
+                assert_eq!(text.contains(content), include_content, "{content}: {text}");
+            }
+            assert!(!text.contains("answer="), "{text}");
         }
     }
 

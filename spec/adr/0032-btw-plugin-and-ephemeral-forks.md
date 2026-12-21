@@ -46,7 +46,7 @@ Five constraints meet here:
 else. It depends only on `servo-agent-sdk`. The CLI links it, so it joins the
 published set, under the `servo-agent` prefix and
 FSL-1.1-MIT with a `LICENSE.md`.
-[ADR-0035](0035-published-set-from-manifests.md) derives its membership and
+[ADR-0039](0039-published-set-from-manifests.md) derives its membership and
 order from the manifests, placing it before `servo-agent`; the release skill
 checks it in the sparse index with the rest of the derived published set.
 Disabling the plugin removes `/btw`.

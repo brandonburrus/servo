@@ -1,7 +1,7 @@
 ---
 title: Plugins
 description: "What plugins are and an overview of how Servo's plugin architecture works"
-order: 30
+order: 28
 ---
 
 Servo is assembled from plugins around a small core. The core owns the agent
@@ -18,7 +18,7 @@ A plugin registers one or more contributions into a single registry:
 
 | Contribution | What it does | Example |
 |---|---|---|
-| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help`. | Built-in `bash` |
+| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help` and can require an owner-capable surface. | Built-in `bash`, owner-only `ask-user` |
 | Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
 | Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
 | Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
@@ -59,20 +59,20 @@ The default build links fourteen plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
-| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
+| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, the owner-only `ask-user` command, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
 | [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive frontend a build has when it links no terminal frontend |
-| [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
+| [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
+| [`skills`](/reference/built-in-plugins/skills/) | No, enabled by default | Agent skills: the `skill` command, a slash command per skill, and the prompt index |
+| [`mcp`](/reference/built-in-plugins/mcp/) | No, enabled by default | One `mcp-<server>` command per configured MCP server, session start and end hooks, and `/mcp` |
+| [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
-| [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`worktree`](/reference/built-in-plugins/worktree/) | No, enabled by default | `/worktree`, `/branch`, and git worktrees for sessions, including automatic ones with `worktree.auto` |
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | No, enabled by default | A restore point for each change a session makes to your git checkout, and `/undo` |
 | [`btw`](/reference/built-in-plugins/btw/) | No, enabled by default | `/btw`, a side question answered from the conversation in a box that leaves no trace |
-| [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
-| [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
-| [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
-| [`skills`](/reference/built-in-plugins/skills/) | No, enabled by default | Agent skills: the `skill` command, a slash command per skill, and the prompt index |
-| [`mcp`](/reference/built-in-plugins/mcp/) | No, enabled by default | One `mcp-<server>` command per configured MCP server, session start and end hooks, and `/mcp` |
+| [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
+| [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 
 ## Loading and startup checks
 
@@ -140,9 +140,9 @@ project it can set a plugin's own settings, such as the MCP servers under
 
 ## Where to go next
 
-- [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
 - [MCP servers](/docs/concepts/mcp/) explains how the `mcp` plugin turns MCP servers into commands.
 - [Checkpoints](/docs/concepts/checkpoints/) explains how the `checkpoints` plugin records changes to your checkout and takes them back.
+- [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
 - [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
 - [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
 - [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.

@@ -12,12 +12,19 @@ A plugin adds a command by implementing the `Command` trait and registering it w
 #[async_trait]
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
+    fn requires_owner(&self) -> bool { false }
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
     async fn help(&self, invocation: Invocation, io: CommandIo) -> Result<Option<i32>> {
         Ok(None)
     }
 }
 ```
+
+`requires_owner` marks a command that is offered only where a person can answer. A
+headless or child session has no owner, so it omits the command from its prompt
+index, `PATH` shims, and dispatcher catalog, and a direct invocation is refused.
+Owner capability is an explicit frontend capability, independent of approval
+policy. The core `ask-user` command is owner-only.
 
 `CommandSpec::new(name, summary, help)` requires a name matching
 `^[a-z][a-z0-9-]{1,31}$` (2 to 32 characters). The summary is at most 60 words
@@ -38,6 +45,29 @@ and external commands see the same session wiring as `bash`.
 `session: Option<Arc<dyn SessionHandle>>`, and `cancel: CancellationToken`.
 `env` is the filtered environment. `CommandIo::stdout()` and `stderr()` are
 async writers. Return the exit code; the shim forwards it.
+`CommandIo::ask_question(request: &QuestionRequest)` asks the
+session's owner one question through its `QuestionHost` (the host trait a surface
+implements, attached with `CommandIo::with_question_host`) and returns a
+`QuestionReply`: `QuestionReply::Answered(String)`,
+`QuestionReply::AnsweredChoices { choices, context }`, or
+`QuestionReply::Declined`. The request carries the question text, an optional
+one-line title, optional one-line choices, and whether choices are multi-select.
+Validation requires a non-blank question, single-line non-blank title and
+choices, distinct choices, and choices when `multiple` is set. A free-form
+question accepts only `Answered(String)` with a non-blank answer; a choice
+question accepts only `AnsweredChoices` with exactly one offered choice for
+single-select or one or more distinct offered choices for multi-select, plus
+optional non-blank context. The core `ask-user` command prints those choices
+joined by newlines and, when context is present, appends a blank line,
+`Additional context:`, and the raw context. With no question host, such as a
+headless session or an invocation outside a live model `bash` call, it returns
+`Error::Invalid`. The answer and context are ordinary command information and
+never an approval, and the question's ID, events (`question.requested`,
+`question.resolved`), and snapshot record live on a plane separate from
+approvals. Neither the question text, answer, nor context is recorded in a
+transcript message; question text, title, and choices are redacted before they
+reach the event or surface, and the answer and context return to the model only
+as command output.
 
 `cancel` fires when the call is interrupted, the shim disconnects, or the
 session shuts down. A command that starts child work should watch it, stop that
@@ -46,7 +76,9 @@ aborting its future, and records exit code 1 either way.
 
 Hosted commands run through the session's dispatcher socket, so they write to
 the shim's stdout and stderr as they go and record `command.invoked` and
-`command.finished` in the event log.
+`command.finished` in the event log. A question can be asked only while a
+hosted command runs inside a live owner-capable model `bash` call; its reply
+never approves a sandbox rerun, and an approval decision never answers it.
 
 ## Help computed when asked
 

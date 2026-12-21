@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0036: Project trust is bound to project content, and hosts enforce manifest-declared narrowing"
+title: "ADR-0040: Project trust is bound to project content, and hosts enforce manifest-declared narrowing"
 description: Trust records a root's content digest and no longer survives edits or a worktree with different content; plugins declare narrow-only keys and bash limits become narrow-only; an unpriced model under a cost cap fails closed.
 tags: [spec, adr, config, security]
 status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 ---
 
-# ADR-0036: Project trust is bound to project content, and hosts enforce manifest-declared narrowing
+# ADR-0040: Project trust is bound to project content, and hosts enforce manifest-declared narrowing
 
 **Status**: Accepted
 **Date**: 2026-12-21

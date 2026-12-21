@@ -37,7 +37,7 @@ Publish `servo-agent-plugin-context-files`, keeping the
   SDK remains the only MIT crate. The plugin depends only on `servo-agent-sdk`
   (plus third-party crates for glob matching and command tokenizing), and its
   dev-dependencies are published crates.
-- **Order:** [ADR-0035](0035-published-set-from-manifests.md) derives the
+- **Order:** [ADR-0039](0039-published-set-from-manifests.md) derives the
   published set and dependency order from the manifests. The plugin depends
   only on the SDK, so it precedes the CLI that consumes it. The release skill
   checks the derived published set in the crates.io sparse index.

@@ -566,6 +566,8 @@ pub(crate) struct Request {
     pub(crate) forward: Arc<dyn EventSink>,
     /// Whether a person is there to answer an approval request.
     pub(crate) asks: bool,
+    /// Whether a person is attached to answer owner questions on this surface.
+    pub(crate) owner_questions: bool,
     /// `--approve`, over `permissions.approval.headless`.
     pub(crate) approve: Option<ApprovalPolicy>,
     /// The process's one OTLP handle, resolved lazily from the first config.
@@ -702,6 +704,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         telemetry: telemetry_cell,
         logging: logging_cell,
         asks,
+        owner_questions,
         approve,
         policy,
     } = request;
@@ -729,9 +732,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Some(resumed) => PromptMode::Child(resumed.base.clone()),
         None => PromptMode::Top,
     };
+    // A child session is never owner-capable: even when a surface reopens it,
+    // its model does not get to wait on a person through `ask-user`.
+    let owner = owner_questions && resumed.is_none();
     let allowed = resumed.as_ref().map(|resumed| resumed.allowed.clone());
     let hosted: Vec<String> = prepared
-        .command_names()
+        .command_names(owner)
         .into_iter()
         .filter(|name| {
             allowed
@@ -745,7 +751,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // started with.
     let prompt = match &resumed {
         Some(resumed) => prepared.child_prompt(&workspace, &hosted, resumed.base.as_deref()),
-        None => prepared.prompt_for(&workspace),
+        None => prepared.prompt_for(&workspace, owner),
     };
     // Redact before the prompt is stored and hashed, so the blob, its hash in
     // `session.created` / `session.resumed`, and the bytes sent to the model all
@@ -844,7 +850,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &redaction,
     )?;
     let commands: Vec<RegisteredCommand> = prepared
-        .hosted_commands(executor.clone(), Some(&open.run_dir()))
+        .hosted_commands(executor.clone(), Some(&open.run_dir()), owner)
         .into_iter()
         .filter(|registered| {
             allowed
@@ -950,6 +956,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     });
     session.set_redaction(redaction);
     session.set_approvals(approval);
+    if owner {
+        session.enable_owner_questions();
+    }
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_context(&context);
@@ -967,6 +976,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         policy,
         open: Arc::clone(&open),
         workspace: workspace_for_reload,
+        owner_questions: owner,
         host,
         children: children.clone(),
         hosting,
@@ -1026,6 +1036,7 @@ struct CliRefresher {
     /// What the run was started with, which a reload keeps: whether a person is
     /// asked, and the flag that outranks the config.
     asks: bool,
+    owner_questions: bool,
     approve: Option<ApprovalPolicy>,
     /// Read by the children this run starts.
     headless: HeadlessPolicy,
@@ -1062,12 +1073,12 @@ impl SessionRefresher for CliRefresher {
                 .is_none_or(|allowed| allowed.contains(&name.to_owned()))
         };
         let hosted_names: Vec<String> = prepared
-            .command_names()
+            .command_names(self.owner_questions)
             .into_iter()
             .filter(|name| allows(name))
             .collect();
         let prompt = match &self.prompt_mode {
-            PromptMode::Top => prepared.prompt_for(&self.workspace),
+            PromptMode::Top => prepared.prompt_for(&self.workspace, self.owner_questions),
             PromptMode::Child(base) => {
                 prepared.child_prompt(&self.workspace, &hosted_names, base.as_deref())
             }
@@ -1091,7 +1102,11 @@ impl SessionRefresher for CliRefresher {
             )
             .map_err(|fail| Error::Other(fail.message()))?;
         let commands: Vec<RegisteredCommand> = prepared
-            .hosted_commands(executor.clone(), Some(&self.open.run_dir()))
+            .hosted_commands(
+                executor.clone(),
+                Some(&self.open.run_dir()),
+                self.owner_questions,
+            )
             .into_iter()
             .filter(|registered| allows(&registered.spec().name))
             .collect();
@@ -1433,6 +1448,7 @@ pub(crate) mod tests {
             effort: None,
             forward: Arc::new(DiscardEvents),
             asks: false,
+            owner_questions: false,
             approve: None,
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),

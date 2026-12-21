@@ -2,6 +2,32 @@
 
 ## 2026-12-20
 
+- Implemented environment diagnostics (`F90`: `S288`, `S289`, `S326`) and the
+  local-log diagnosis slice (`S376` of `F104`). `servo doctor [--json | -d |
+  --diagnostic]` runs eight read-only checks in fixed order (`install`, `config`,
+  `plugins`, `credentials`, `trust`, `terminal`, `git`, `log`) and exits `1` only
+  when a check fails. Human output is aligned with indented details and hints;
+  `--json` emits the versioned `schema_version: 1` report; `-d`/`--diagnostic`
+  prints an ASCII-safe diagnostic bundle capped at 32 KiB with home paths
+  normalized to `~`. Config and plugin diagnosis use new collecting loaders
+  (`config::diagnose` and `diagnose_plugins`) so every problem is reported at
+  once and plugin registration runs without starting a session or executor.
+  Doctor never reads secret values or the keychain, writes config or logs,
+  starts a session, or makes a network request; credentials checks inspect only
+  key-source presence and configuration, and the log check uses the local log
+  status helper for the active path, size, and next rotation. Git probes are
+  read-only and bounded, and outside a repository trust is skipped and Git
+  reports that no repository applies. Added the `BuildInfo` host-context seam
+  (`version_line` and the embedded changelog snapshot), extracted
+  `cli/changelog/0.9.0.md` into the CLI build, and implemented TUI `/changelog`
+  to print the snapshot headed with the running version or warn when the build
+  or host supplied none. `scripts/set-release-version.py` now writes
+  `cli/changelog/<version>.md` from `CHANGELOG.md` during a release, and the
+  release skill records the step. Added unit tests for the diagnosis loaders,
+  doctor checks, report bounds, and renderers plus real-binary end-to-end tests
+  for human, JSON, bundle, failure exit, read-only, and agent-access behavior.
+  Updated the roadmap, log, quality, surfaces, plugin-system, config, and code
+  review specs and the commands and slash-command reference docs.
 - Implemented checkpoints and undo (`F52`: `S139`, `S140`, `S141`, and the new
   `S475` and `S476`, [ADR-0034](adr/0034-checkpoints-plugin.md)): the
   `servo-agent-plugin-checkpoints` crate (plugin id `checkpoints`, renamed from the
@@ -600,7 +626,9 @@
   the sparse index and waiting for each to appear. The crate version comes from
   the release tag (`vX.Y.Z`, or `vX.Y.Z-rc.N` for a GitHub prerelease) through
   `scripts/set-release-version.py`, which rewrites the workspace version,
-  internal dependency constraints, and lockfile before publishing. The `0.1.0`
+  internal dependency constraints, and lockfile before publishing and extracts
+  the released `## [<version>]` section of `CHANGELOG.md` into
+  `cli/changelog/<version>.md` for the binary's embedded `/changelog` snapshot. The `0.1.0`
   bootstrap remains a manual owner step because Trusted Publishing requires each
   crate to exist; [ADR-0012](adr/0012-publish-releases-with-oidc.md) records the
   decision and the release specs record the setup steps.
@@ -677,7 +705,7 @@
   costs nothing at run time and never consults config, credentials, or the
   network (S372). The version comes first, with no program name in front of it,
   so `servo --version | cut -d' ' -f1` is the version to compare. This is the one
-  version string `/changelog` and `servo doctor` will report.
+  version string `/changelog` and `servo doctor` report.
 
 - Prepared the crates for crates.io ([ADR-0010](adr/0010-publishable-crates.md)):
   everything is prefixed `servo-agent` because `servo` belongs to Mozilla, so the

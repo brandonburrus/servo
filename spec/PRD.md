@@ -61,7 +61,11 @@ the only surfaces that ship.
 
 macOS workspace containment is the default on macOS, with network off by
 default; a command the sandbox refused can be run once more with the owner's
-approval (`F36`). Spend and length limits and automatic
+approval (`F36`). On an owner-capable interactive surface the model can ask the
+owner one question through the core `ask-user` command (`F29`): free-form text or
+single-select/multi-select choices, with an optional title. The answer is
+information returned as command output, never permission or approval, and a
+headless or child session has no owner to ask. Spend and length limits and automatic
 compaction stay out of core: each is a plugin (`F12`, `F11`) that does nothing
 unless it is installed and configured, so an unconfigured install has no cap and
 never compacts on its own. OTLP tracing is opt-in and only for user-configured
