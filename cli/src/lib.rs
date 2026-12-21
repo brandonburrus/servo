@@ -41,7 +41,7 @@ use std::sync::Arc;
 use servo_agent_core::ProjectConfigPolicy;
 use servo_agent_sdk::{FrontendStart, Plugin, ResumeTarget, SessionManager};
 
-use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
+use args::{Command, Fail, InspectArgs, McpArgs, PluginArgs, SandboxArgs, SessionArgs};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -69,6 +69,9 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
         return usage(fail);
     }
+    if let Some(fail) = access.denies_env_overrides() {
+        return usage(fail);
+    }
     let args::Invocation { overrides, command } = match args::parse_invocation(raw_args) {
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
@@ -88,10 +91,11 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         command,
         Command::Config(_)
             | Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. })
+            | Command::Mcp(McpArgs::Add(_) | McpArgs::Rm { .. })
     );
     if writes_config && !overrides.is_empty() {
         return usage(Fail::new(
-            "`-c` does not apply to `servo config` or `servo plugin enable|disable`",
+            "`-c` does not apply to `servo config`, `servo mcp add|rm`, or `servo plugin enable|disable`",
             "`-c` changes one run; these read and write the user config file",
         ));
     }

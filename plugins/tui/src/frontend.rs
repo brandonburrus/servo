@@ -430,9 +430,13 @@ impl Interactive {
                                 // waits in, because a turn that had already decided
                                 // its last reply cannot take it.
                                 let wire = shared.app().wire(&line);
-                                let delivery = session.steer(&wire).await?;
-                                shared.app().delivered(line, &delivery);
-                                monitor.watch(Arc::clone(session));
+                                match session.steer(&wire).await {
+                                    Ok(delivery) => {
+                                        shared.app().delivered(line, &delivery);
+                                        monitor.watch(Arc::clone(session));
+                                    }
+                                    Err(error) => shared.app().failed(error.to_string(), None),
+                                }
                                 dirty = true;
                             }
                             Action::Edit => {
@@ -530,7 +534,10 @@ impl Interactive {
                                         for turn in submitted {
                                             shared.app().clear_startup_warnings();
                                             shared.app().sent_by_command(line.clone());
-                                            session.send(&turn).await?;
+                                            if let Err(error) = session.send(&turn).await {
+                                                shared.app().failed(error.to_string(), None);
+                                                break;
+                                            }
                                             monitor.watch(Arc::clone(session));
                                         }
                                     }
@@ -538,7 +545,9 @@ impl Interactive {
                                 dirty = true;
                             }
                             Action::Interrupt => {
-                                session.interrupt().await?;
+                                if let Err(error) = session.interrupt().await {
+                                    shared.app().failed(error.to_string(), None);
+                                }
                                 dirty = true;
                             }
                             Action::Quit => {
@@ -910,7 +919,10 @@ async fn deliver(
     shared.app().clear_startup_warnings();
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
-    session.send(&wire).await?;
+    if let Err(error) = session.send(&wire).await {
+        shared.app().failed(error.to_string(), None);
+        return Ok(Delivered::Held);
+    }
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
 }
 

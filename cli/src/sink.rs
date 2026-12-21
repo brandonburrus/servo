@@ -47,12 +47,6 @@ pub(crate) enum Mode {
 /// costs the run its progress lines, and the process still exits.
 const QUEUE: usize = 1024;
 
-/// How long the queue may take to empty when the process is done with it.
-///
-/// The writer is stuck on a frontend that stopped reading in this window; the
-/// alternative to giving up on it is not exiting.
-const SETTLE: Duration = Duration::from_secs(1);
-
 /// What the writer thread takes.
 enum Job {
     /// Draw this event.
@@ -108,17 +102,22 @@ pub(crate) struct StreamSink {
     jobs: Sender<Job>,
     /// How many jobs are queued and not yet written.
     behind: Arc<AtomicUsize>,
+    /// Jobs the writer has finished, so settling can tell a slow reader from a
+    /// stalled one.
+    written: Arc<AtomicUsize>,
 }
 
 impl StreamSink {
     pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
         let (jobs, queue) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
+        let written = Arc::new(AtomicUsize::new(0));
         let reached = Arc::clone(&behind);
+        let progressed = Arc::clone(&written);
         let writer = Writer::new(mode, stream, context, theme);
         std::thread::Builder::new()
             .name("servo-events".to_owned())
-            .spawn(move || writer.run(queue, &reached))
+            .spawn(move || writer.run(queue, &reached, &progressed))
             .expect("the event writer thread");
         Self {
             told: AtomicBool::new(false),
@@ -127,6 +126,7 @@ impl StreamSink {
             stream,
             jobs,
             behind,
+            written,
         }
     }
 
@@ -157,7 +157,7 @@ impl StreamSink {
         // Waited for, not just queued: whatever the run says next — a failure in
         // words, the exit — goes to a different stream, and a line still open
         // there would put the first word of it on the end of the reply.
-        settle(&self.jobs, &self.behind);
+        settle(&self.jobs, &self.behind, &self.written);
     }
 
     /// Whether the sink has already told the person what went wrong.
@@ -176,24 +176,42 @@ impl StreamSink {
 /// unwritten would have dropped the end of its own stream.
 impl Drop for StreamSink {
     fn drop(&mut self) {
-        settle(&self.jobs, &self.behind);
+        settle(&self.jobs, &self.behind, &self.written);
     }
 }
 
-/// Ask the writer to finish what it has, giving up after `SETTLE`.
+/// How long a writer may make no progress before settling gives up. A reader
+/// that is slow but reading keeps resetting this; one whose pipe is full does
+/// not, and the process must still be able to exit.
+const SETTLE_STALL: Duration = Duration::from_secs(1);
+
+/// Ask the writer to finish what it has.
 ///
 /// The marker goes in behind whatever is already queued, so nothing drops the
 /// turn's last committed event: the process would otherwise exit having drawn
-/// everything but the end of its own stream. The wait for the marker to be
-/// answered is the whole budget, and it is measured from the drop.
-fn settle(jobs: &Sender<Job>, behind: &AtomicUsize) {
+/// everything but the end of its own stream. A closed reader makes the write
+/// fail promptly, and a slow reader is waited for as long as it keeps writing;
+/// only a writer with no progress at all is left behind.
+fn settle(jobs: &Sender<Job>, behind: &AtomicUsize, written: &AtomicUsize) {
     let (ack, settled) = sync_channel(1);
     behind.fetch_add(1, Ordering::Relaxed);
     if jobs.send(Job::Flush(ack)).is_err() {
         behind.fetch_sub(1, Ordering::Relaxed);
         return;
     }
-    let _ = settled.recv_timeout(SETTLE);
+    let mut last = written.load(Ordering::Relaxed);
+    loop {
+        match settled.recv_timeout(SETTLE_STALL) {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let now = written.load(Ordering::Relaxed);
+                if now == last {
+                    break;
+                }
+                last = now;
+            }
+        }
+    }
 }
 
 impl EventSink for StreamSink {
@@ -315,7 +333,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
 
 impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
     /// Write until the sink is dropped, answering a flush when one arrives.
-    fn run(mut self, queue: Receiver<Job>, behind: &AtomicUsize) {
+    fn run(mut self, queue: Receiver<Job>, behind: &AtomicUsize, written: &AtomicUsize) {
         for job in queue {
             match job {
                 Job::Event(event) => self.event(&event),
@@ -328,6 +346,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 }
             }
             behind.fetch_sub(1, atomic::Ordering::Relaxed);
+            written.fetch_add(1, atomic::Ordering::Relaxed);
         }
     }
 

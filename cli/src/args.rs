@@ -157,6 +157,37 @@ impl Access {
             )
         })
     }
+
+    /// Environment overrides that redirect a run's config, home, or provider
+    /// endpoint are refused under a bash tool call for the same reason as `-c`.
+    pub(crate) fn denies_env_overrides(self) -> Option<Fail> {
+        self.denies_env_overrides_with(|name| std::env::var_os(name))
+    }
+
+    fn denies_env_overrides_with(
+        self,
+        get: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Option<Fail> {
+        if self != Self::AgentBash {
+            return None;
+        }
+        const DENIED: [&str; 7] = [
+            "SERVO_BASE_URL",
+            "SERVO_CONFIG",
+            "SERVO_HOME",
+            "SERVO_MODEL",
+            "SERVO_API_KEY_ENV",
+            "SERVO_LOG_LEVEL",
+            "SERVO_THEME",
+        ];
+        let found = DENIED
+            .iter()
+            .find(|name| get(name).is_some_and(|value| !value.is_empty()))?;
+        Some(Fail::new(
+            format!("`${found}` is not available from a bash tool call"),
+            "unset the variable; a run takes the config a person set",
+        ))
+    }
 }
 
 /// `servo session`: what to do with stored sessions.

@@ -141,6 +141,15 @@ impl Client {
     ///
     /// Returns the exit code the command earned, or why it never produced one.
     pub(crate) fn call(&self, name: &str, argv: &[String]) -> Result<i32, ShimError> {
+        let mut socket = UnixStream::connect(&self.socket).map_err(|error| {
+            ShimError::new(
+                format!(
+                    "session not reachable (SERVO_SOCKET={}, {error})",
+                    self.socket.display()
+                ),
+                UNREACHABLE,
+            )
+        })?;
         let stdin = read_stdin()?;
         let mut params = InvokeParams::new(&self.token, name);
         params.argv = argv.to_vec();
@@ -189,15 +198,6 @@ impl Client {
             ));
         }
 
-        let mut socket = UnixStream::connect(&self.socket).map_err(|error| {
-            ShimError::new(
-                format!(
-                    "session not reachable (SERVO_SOCKET={}, {error})",
-                    self.socket.display()
-                ),
-                UNREACHABLE,
-            )
-        })?;
         socket
             .write_all(line.as_bytes())
             .and_then(|()| socket.flush())

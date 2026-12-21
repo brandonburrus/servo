@@ -1,5 +1,5 @@
 use super::{
-    AtomicUsize, Ink, Job, Mode, Ordering, QUEUE, SETTLE, StreamSink, Writer, channel, commits,
+    AtomicUsize, Ink, Job, Mode, Ordering, QUEUE, StreamSink, Writer, channel, commits,
     failure_line, reaped, settle,
 };
 use crate::hint;
@@ -227,7 +227,8 @@ fn an_answer_is_drawn_after_the_output_queued_before_it() {
     jobs.send(Job::Answer("what the model said".to_owned()))
         .expect("the queue takes the answer");
     let behind = AtomicUsize::new(0);
-    let drawing = std::thread::spawn(move || writer.run(queue, &behind));
+    let written = AtomicUsize::new(0);
+    let drawing = std::thread::spawn(move || writer.run(queue, &behind, &written));
     drop(jobs);
     drawing.join().expect("the writer finishes");
 
@@ -358,6 +359,7 @@ fn the_log_keeps_its_json_and_prose_goes_elsewhere() {
 fn a_drop_that_finds_the_writer_behind_still_gets_its_flush() {
     let (jobs, queue) = channel();
     let behind = AtomicUsize::new(1);
+    let written = AtomicUsize::new(0);
     let worker = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(20));
         let mut taken = 0;
@@ -371,13 +373,23 @@ fn a_drop_that_finds_the_writer_behind_still_gets_its_flush() {
     });
     jobs.send(Job::Event(Box::new(output("last"))))
         .expect("the queue takes one event");
-    settle(&jobs, &behind);
+    settle(&jobs, &behind, &written);
     drop(jobs);
     assert_eq!(worker.join().expect("the writer finishes"), 2);
+}
+
+#[test]
+fn settling_a_writer_that_stalled_does_not_hold_the_process_open() {
+    let (jobs, queue) = channel();
+    let behind = AtomicUsize::new(0);
+    let written = AtomicUsize::new(0);
+    let started = std::time::Instant::now();
+    settle(&jobs, &behind, &written);
     assert!(
-        SETTLE >= Duration::from_millis(50),
-        "a settle worth waiting for"
+        started.elapsed() < Duration::from_secs(3),
+        "settling waited forever on a writer that never answered"
     );
+    drop(queue);
 }
 
 /// A frontend whose reader stopped must not stop the run.
