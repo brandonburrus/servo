@@ -15,7 +15,7 @@ use crate::admin::{
     ThemeEntry, ThemeList,
 };
 use crate::frontend::{
-    CommandLevel, PromptAdornment, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
+    CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
 };
 use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
@@ -302,7 +302,7 @@ pub struct StartupAnswer {
     /// Problems that did not stop the session from opening.
     pub warnings: Vec<String>,
     /// The slash commands the surface should run with, when they changed.
-    pub commands: Option<Vec<Arc<dyn SlashCommand>>>,
+    pub commands: Option<Vec<Arc<SlashCommandEntry>>>,
     /// The prompt adornments the surface should draw with, when they changed.
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     /// The command level the surface should show, when it changed.
@@ -470,7 +470,7 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
         let _ = session;
         None
     }

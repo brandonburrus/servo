@@ -23,7 +23,7 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
-    Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand,
+    Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommandEntry,
     StartupQuestion, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
@@ -41,7 +41,12 @@ use crate::trace;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
-pub(crate) const TICK: Duration = Duration::from_millis(60);
+///
+/// 33 ms rather than 60 ms so the oldest undrawn delta waits at most about one
+/// tick, plus the frame, against the 50 ms p95 target. Marks and spinner wedges
+/// turn every fourth tick so the motion on screen still reads at about the same
+/// pace as before.
+pub(crate) const TICK: Duration = Duration::from_millis(33);
 
 /// How long the events of a finished turn are still collected before the outcome
 /// settles what the turn did. The stream can answer that nothing is ready while
@@ -57,7 +62,7 @@ const QUIET: Duration = Duration::from_millis(250);
 #[derive(Default)]
 pub(crate) struct Interactive {
     /// The commands the build registered, set once before the surface runs.
-    commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
+    commands: OnceLock<Vec<Arc<SlashCommandEntry>>>,
     adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
 }
 
@@ -76,7 +81,7 @@ impl Frontend for Interactive {
         "tui"
     }
 
-    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+    fn install(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         // Once, before `run`: a command set that arrived mid-session would be a
         // second build of the registry, which is a bug in whoever installed it.
         let _ = self.commands.set(commands);
@@ -87,6 +92,9 @@ impl Frontend for Interactive {
     }
 
     async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
+        // Build the syntax set off the UI task while the session opens, so the
+        // first fenced block in a reply does not pay for it on a frame's path.
+        let _warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
         // Read before anything is drawn: the startup question is answered with these
         // keys too. What is wrong with the file is said once the surface is up.
         let (keymap, key_warnings) = keymap_file::load(history::home().as_deref());
@@ -140,6 +148,9 @@ impl Frontend for Interactive {
             session: opened,
             mut warnings,
         } = open(&*manager, &start, &here).await?;
+        // Waiting here lets the warm-up overlap the session open without ever
+        // leaving the first fenced block to build the set on a frame's path.
+        let _ = _warming.await;
         warnings.extend(startup_warnings);
         warnings.extend(key_warnings);
         // A failure once the session is open still gives it back: the manager
@@ -185,7 +196,7 @@ struct KeptTerminal {
 
 /// What the startup question leaves for the session surface.
 struct Handoff {
-    commands: Vec<Arc<dyn SlashCommand>>,
+    commands: Vec<Arc<SlashCommandEntry>>,
     prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     terminal: Option<KeptTerminal>,
     keymap: Arc<Keymap>,
@@ -313,6 +324,10 @@ impl Interactive {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = true;
+        // Whether a folded event changed something the screen shows since the
+        // last frame. A burst of deltas folds without drawing; the next tick
+        // puts one frame up for the whole burst.
+        let mut arrived = false;
         // Watching the session go idle is what lets the surface leave a turn whose
         // finish event it will never see: a log write that fails once is latched,
         // and the actor stays silent about the turn it could not record. The probe
@@ -398,10 +413,11 @@ impl Interactive {
                     item = stream.next() => match item {
                         Some(item) => {
                             let refresh = touches_reasoning(&item);
-                            shared.fold(item);
+                            let changed = shared.fold(item);
                             if refresh {
                                 refresh_reasoning(&shared, &**session);
                             }
+                            arrived |= changed || refresh;
                         }
                         None => break,
                     },
@@ -586,10 +602,12 @@ impl Interactive {
                             dirty = true;
                         }
                         // The wheel moves the transcript, and only that: a click
-                        // is not a thing this surface has a target for.
+                        // is not a thing this surface has a target for, so it
+                        // asks for no frame.
                         Some(Input::Mouse(mouse)) => {
-                            shared.app().wheel(&mouse);
-                            dirty = true;
+                            if shared.app().wheel(&mouse) {
+                                dirty = true;
+                            }
                         }
                         // A different size is a different transcript: the terminal
                         // keeps nothing and the next draw lays it out again.
@@ -597,7 +615,9 @@ impl Interactive {
                         // The stream is over: there is no key left to route, and a
                         // redraw on a stream that stays ready would spin.
                         None => break,
-                        Some(_) => dirty = true,
+                        // Focus changes and other terminal-only reports are
+                        // dropped by the surface; they draw nothing.
+                        Some(_) => {}
                     },
                     // The answer to a box a command floated. The turn behind it is
                     // still being read and drawn by the arms around this one.
@@ -615,9 +635,16 @@ impl Interactive {
                         dirty = true;
                     }
                     _ = tick.tick() => {
-                        refresh_background(&shared, &**session);
-                        shared.app().spin();
-                        dirty = true;
+                        let background = refresh_background(&shared, &**session);
+                        let spinned = shared.app().spin();
+                        if arrived
+                            || background
+                            || spinned
+                            || shared.plugin_adornments()
+                        {
+                            arrived = false;
+                            dirty = true;
+                        }
                     }
                 }
             }
@@ -1062,8 +1089,9 @@ async fn slash_cancellable(
                 },
                 _ = signals.shutdown() => return,
                 _ = tick.tick() => {
-                    shared.app().spin();
-                    let _ = shared.draw();
+                    if shared.app().spin() || shared.plugin_adornments() {
+                        let _ = shared.draw();
+                    }
                 }
             }
         }
@@ -1105,12 +1133,13 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("it gave no reason")
 }
 
-/// Read how many background jobs the session has running and show it.
-fn refresh_background(shared: &Shared, session: &dyn SessionHandle) {
+/// Read how many background jobs the session has running and show it. Says
+/// whether the count shown changed.
+fn refresh_background(shared: &Shared, session: &dyn SessionHandle) -> bool {
     let count = session
         .background()
         .map_or(0, |background| background.active_ids().len());
-    shared.app().set_background_jobs(count);
+    shared.app().set_background_jobs(count)
 }
 
 /// Put `next` up in place of the session the surface was showing, and give back

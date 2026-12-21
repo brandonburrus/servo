@@ -12,8 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{CallId, HookPoint, Message};
-use servo_agent_sdk::{FaultPolicy, Hook, HookEvent, HookOutcome, Result, SessionCtx};
+use servo_agent_sdk::protocol::{CallId, Message};
+use servo_agent_sdk::{
+    FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, Result, SessionCtx,
+    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput,
+};
 
 use crate::Config;
 use crate::files::{self, Excerpt};
@@ -22,9 +26,9 @@ use crate::prompt::load_all;
 use crate::rules::{Mode, Rule};
 
 /// After every plugin that rewrites a command, so the command read is the one that runs.
-const TRACK_PRIORITY: i32 = 1000;
+
 /// Before the secrets redactor (100).
-const ATTACH_PRIORITY: i32 = 50;
+
 /// What one command's attachments may add up to, in per-file limits. One path can
 /// match many rule files and one command can name many directories, and the
 /// per-file cap alone would let their sum fill the context window.
@@ -55,21 +59,15 @@ struct Seen {
 pub(crate) struct Resync;
 
 #[async_trait]
-impl Hook for Resync {
-    fn point(&self) -> HookPoint {
-        HookPoint::ModelRequest
-    }
-
+impl ModelRequestHook for Resync {
     fn fault_policy(&self) -> FaultPolicy {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        if let HookEvent::ModelRequest { request } = event {
-            let shown = attached_in(&request.messages, ctx.cwd());
-            ctx.with_state(|seen: &mut Seen| seen.attached = shown);
-        }
-        Ok(HookOutcome::Continue)
+    async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {
+        let shown = attached_in(&input.request.messages, ctx.cwd());
+        ctx.with_state(|seen: &mut Seen| seen.attached = shown);
+        Ok(ModelRequestAnswer::unchanged())
     }
 }
 
@@ -116,21 +114,18 @@ pub(crate) struct Track {
 }
 
 #[async_trait]
-impl Hook for Track {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolBefore
-    }
-
-    fn priority(&self) -> i32 {
-        TRACK_PRIORITY
+impl ToolBeforeHook for Track {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
     fn fault_policy(&self) -> FaultPolicy {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        if let HookEvent::ToolBefore { call } = event {
+    async fn call(&self, input: ToolBeforeInput, ctx: &SessionCtx) -> Result<ToolBeforeAnswer> {
+        {
+            let call = input.call;
             let touched = paths::touched(
                 &call.args.command,
                 call.args.dir.as_deref(),
@@ -148,7 +143,7 @@ impl Hook for Track {
                 }
             });
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 
@@ -156,23 +151,17 @@ impl Hook for Track {
 pub(crate) struct Attach(pub(crate) Arc<Config>);
 
 #[async_trait]
-impl Hook for Attach {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolAfter
+impl ToolAfterHook for Attach {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Early
     }
 
-    fn priority(&self) -> i32 {
-        ATTACH_PRIORITY
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ToolAfter { output } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        let mut output = input.output;
         let root = ctx.cwd();
         let Some(touched) = ctx.with_state(|seen: &mut Seen| seen.pending.remove(&output.call_id))
         else {
-            return Ok(HookOutcome::Continue);
+            return Ok(ToolAfterAnswer::unchanged());
         };
         let rules = ctx.with_state(|seen: &mut Seen| match &seen.rules {
             Some((config, rules)) if Arc::ptr_eq(config, &self.0) => Arc::clone(rules),
@@ -214,10 +203,11 @@ impl Hook for Attach {
             (fresh, omitted)
         });
         if fresh.is_empty() && omitted.is_empty() {
-            return Ok(HookOutcome::Continue);
+            return Ok(ToolAfterAnswer::unchanged());
         }
-        output.set_text(render(&output.text, root, &fresh, &omitted));
-        Ok(HookOutcome::Continue)
+        let text = render(&output.text, root, &fresh, &omitted);
+        output.set_text(text);
+        Ok(ToolAfterAnswer::changed(output.text))
     }
 }
 

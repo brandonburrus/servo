@@ -231,7 +231,7 @@ fn prepare_from(
         &config.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources).with_pricing(config.price_table()),
+        &host_context(&sources).with_extension(config.price_table()),
     )
     .map_err(fail_plugin)?;
     plugins.validate_config(&config).map_err(fail_plugin)?;
@@ -314,7 +314,7 @@ async fn render_prompt_from(
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources).with_pricing(setup.pricing.clone()),
+        &host_context(&sources).with_extension(setup.pricing.clone()),
     )
     .map_err(fail_plugin)?;
     plugins
@@ -367,7 +367,7 @@ pub(crate) fn load_plugins_at_policy(
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources).with_pricing(setup.pricing.clone()),
+        &host_context(&sources).with_extension(setup.pricing.clone()),
     )
     .map_err(fail_plugin)
 }
@@ -544,7 +544,7 @@ impl Prepared {
                     .contributions()
                     .providers()
                     .iter()
-                    .map(|registered| std::sync::Arc::clone(&registered.factory)),
+                    .map(|registered| registered.item_arc()),
             )
     }
 
@@ -558,7 +558,7 @@ impl Prepared {
                 .contributions()
                 .providers()
                 .iter()
-                .map(|registered| registered.factory.api())
+                .map(|registered| registered.item().api())
                 .collect();
             return Err(Fail::new(
                 format!("this build has no provider for `{api}`"),
@@ -573,7 +573,7 @@ impl Prepared {
             headers: self.config.endpoint.headers.clone(),
         };
         servo_agent_core::create_provider(
-            registered.factory.as_ref(),
+            registered.item(),
             &endpoint,
             &self.config.model.id,
         )
@@ -689,7 +689,7 @@ impl Prepared {
                 self.plugins
                     .external_commands()
                     .iter()
-                    .map(|registered| registered.command.spec.name.clone()),
+                    .map(|registered| registered.item().spec.name.clone()),
             )
             .collect()
     }
@@ -710,16 +710,16 @@ impl Prepared {
             .cloned()
             .collect();
         for registered in self.plugins.external_commands() {
-            let spec = registered.command.spec.clone();
+            let spec = registered.item().spec.clone();
             let command = servo_agent_core::ExternalCommand::new(
                 spec.clone(),
-                registered.command.program.clone(),
+                registered.item().program.clone(),
                 std::sync::Arc::clone(&executor),
                 guard_dir.map(Path::to_path_buf),
             );
             commands.push(servo_agent_sdk::RegisteredCommand::from_command(
-                registered.plugin.clone(),
-                registered.priority,
+                registered.plugin().to_owned(),
+                registered.priority(),
                 spec,
                 std::sync::Arc::new(command),
             ));
@@ -743,14 +743,14 @@ impl Prepared {
                 .contributions()
                 .executors()
                 .iter()
-                .map(|registered| registered.executor.id())
+                .map(|registered| registered.item().id())
                 .collect();
             return Err(Fail::new(
                 format!("this build has no executor for `{mode}`"),
                 format!("set `sandbox.mode` to one of: {}", available.join(", ")),
             ));
         };
-        if let Err(reason) = registered.executor.availability() {
+        if let Err(reason) = registered.item().availability() {
             return Err(Fail::new(
                 format!("the `{mode}` sandbox executor is unavailable: {reason}"),
                 format!(
@@ -760,7 +760,7 @@ impl Prepared {
             ));
         }
         let context = self.executor_context_with_redaction(workspace, session, emitter, boundary);
-        registered.executor.create(&context).map_err(|error| {
+        registered.item().create(&context).map_err(|error| {
             Fail::new(
                 format!("the `{mode}` sandbox executor could not start: {error}"),
                 "check the sandbox settings and the session directory",
@@ -930,9 +930,9 @@ pub(crate) fn fail_plugin(error: PluginError) -> Fail {
 }
 
 fn fail_key(error: SdkError) -> Fail {
-    match error {
-        SdkError::Secret { problem, hint } => Fail::new(problem, hint),
-        other => Fail::new(
+    match servo_agent_sdk::SecretError::try_from(error) {
+        Ok(secret) => Fail::new(secret.problem, secret.hint),
+        Err(other) => Fail::new(
             format!("the provider key could not be resolved: {other}"),
             "check the provider configuration and that the `secrets` plugin is enabled",
         ),

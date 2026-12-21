@@ -2959,6 +2959,58 @@ fn a_capture_that_cannot_be_read_leaves_the_note() {
     assert_eq!(tools(&app)[0].output, note);
 }
 
+/// A resume replays every finished command before the first frame. Reading
+/// each capture there would make opening a session wait on the disk for output
+/// nobody has asked to see; the inline text is the preview, and the capture is
+/// read when the block is expanded.
+#[test]
+fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
+    let path = std::env::temp_dir().join(format!(
+        "servo-agent-tui-deferred-capture-{}",
+        std::process::id()
+    ));
+    let body = "the capture body\n";
+    std::fs::write(&path, body).expect("the capture is written");
+    let note = "[… 1 lines / 17 bytes omitted]".to_owned();
+    let mut app = app();
+    app.replay(
+        [
+            started("c1"),
+            event(EventPayload::ToolFinished {
+                call_id: call("c1"),
+                shell_reset: false,
+                cwd: None,
+                outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note.clone())
+                    .with_exit_code(Some(0))
+                    .with_signal(None)
+                    .with_timed_out(false)
+                    .with_interrupted(false)
+                    .with_output_path(Some(path.to_str().unwrap().to_owned()))
+                    .with_output_bytes(body.len() as u64)
+                    .with_output_lines(1)
+                    .with_binary(false),
+            }),
+        ],
+        &[],
+    );
+    let tool = &tools(&app)[0];
+    assert_eq!(
+        tool.output, note,
+        "the replay shows the log's inline preview"
+    );
+    assert_eq!(
+        tool.output_head, note,
+        "and its head, without opening the capture"
+    );
+    app.command = Some(0);
+    app.toggle_output();
+    let tool = &tools(&app)[0];
+    std::fs::remove_file(&path).ok();
+    assert!(tool.expanded);
+    assert_eq!(tool.output, body, "opening the block reads the capture");
+    assert!(tool.output_whole, "the read was the whole file");
+}
+
 #[test]
 fn an_accepted_turn_is_busy_before_it_starts() {
     let mut app = app();

@@ -25,7 +25,7 @@ impl Plugin for Tui {
         registry.frontend(Arc::new(Interactive::default()));
         let build_info = config.host().build_info().cloned();
         for command in commands::builtins_with(build_info) {
-            registry.slash_command(command);
+            registry.slash_command(command.command());
         }
         Ok(())
     }

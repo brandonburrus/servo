@@ -19,6 +19,7 @@ use servo_agent_plugin_mcp::{
     forget_removed_login, login_report, remove_edit, resolve, status_text, tool_listing,
 };
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
+use servo_agent_sdk::host::SecretsSlot;
 
 use crate::app;
 use crate::args::{Fail, McpArgs};
@@ -69,8 +70,9 @@ fn load(sources: &Sources) -> Result<Loaded, Fail> {
     let resolved =
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
     let set = plugins::load_unvalidated(&setup, &sources).map_err(app::fail_plugin)?;
-    let secrets = SecretsHandle::new();
-    secrets.provide(set.secret_store());
+    let slot = SecretsSlot::new();
+    slot.provide(set.secret_store());
+    let secrets = slot.handle();
     Ok(Loaded {
         sources,
         resolved,

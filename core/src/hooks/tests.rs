@@ -2,11 +2,26 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{BashArgs, CallId, Event, SessionId};
-use servo_agent_sdk::{BashCall, Error, Result as PluginResult};
+use servo_agent_sdk::{BashCall, BashOutput, Error, ModelRequest, Result as PluginResult, TurnId};
 
 use super::*;
 use crate::events::EventSink;
-use servo_agent_sdk::SessionCtx;
+use servo_agent_sdk::{
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
+    ModelResponseHook, ModelResponseInput, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, UserMessagePatch,
+};
+
+fn phase(value: i32) -> servo_agent_sdk::HookPhase {
+    match value.cmp(&0) {
+        std::cmp::Ordering::Less => servo_agent_sdk::HookPhase::Early,
+        std::cmp::Ordering::Equal => servo_agent_sdk::HookPhase::Normal,
+        std::cmp::Ordering::Greater => servo_agent_sdk::HookPhase::Late,
+    }
+}
 
 /// A sink that keeps what was committed, so a test can read the log.
 #[derive(Clone, Default)]
@@ -46,12 +61,15 @@ struct Probe {
     point: HookPoint,
     priority: i32,
     answer: Answer,
+    policy: Option<FaultPolicy>,
     asked: Arc<AtomicU32>,
     seen: Arc<Mutex<Vec<String>>>,
 }
 
 enum Answer {
-    Outcome(HookOutcome),
+    Continue,
+    Stop(String),
+    Deny(String),
     Raise,
     Panic,
     Sleep(Duration),
@@ -63,60 +81,206 @@ impl Probe {
             point,
             priority,
             answer,
+            policy: None,
             asked: Arc::new(AtomicU32::new(0)),
             seen: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
+    fn with_policy(point: HookPoint, answer: Answer, policy: FaultPolicy) -> Arc<Self> {
+        let probe = Self::new(point, 0, answer);
+        let mut value = Arc::try_unwrap(probe).ok().expect("unique");
+        value.policy = Some(policy);
+        Arc::new(value)
+    }
+
     fn asked(&self) -> u32 {
         self.asked.load(Ordering::Relaxed)
     }
-}
 
-#[async_trait]
-impl Hook for Probe {
-    fn point(&self) -> HookPoint {
-        self.point
-    }
-
-    fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    async fn call(&self, _: &mut HookEvent<'_>, ctx: &SessionCtx) -> PluginResult<HookOutcome> {
+    async fn before(&self, ctx: &SessionCtx) -> PluginResult<()> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         self.seen.lock().unwrap().push(ctx.plugin().to_owned());
         match &self.answer {
-            Answer::Outcome(outcome) => Ok(outcome.clone()),
             Answer::Raise => Err(Error::Other("the probe raised on purpose".to_owned())),
             Answer::Panic => panic!("the probe panicked on purpose"),
             Answer::Sleep(how_long) => {
                 tokio::time::sleep(*how_long).await;
-                Ok(HookOutcome::Continue)
+                Ok(())
             }
+            _ => Ok(()),
         }
     }
 }
 
-fn chain(hooks: Vec<(&str, Arc<Probe>)>, timeouts: BTreeMap<String, Duration>) -> (HookChain, Log) {
+macro_rules! read_only_probe {
+    ($trait:ident, $input:ty, $answer:ty, $continue:expr) => {
+        #[async_trait]
+        impl $trait for Probe {
+            fn phase(&self) -> servo_agent_sdk::HookPhase {
+                phase(self.priority)
+            }
+
+            fn fault_policy(&self) -> FaultPolicy {
+                self.policy.unwrap_or(FaultPolicy::FailOpen)
+            }
+
+            async fn call(&self, _: $input, ctx: &SessionCtx) -> PluginResult<$answer> {
+                self.before(ctx).await?;
+                Ok($continue)
+            }
+        }
+    };
+}
+
+read_only_probe!(
+    SessionStartHook,
+    SessionStartInput,
+    SessionStartAnswer,
+    SessionStartAnswer::Continue
+);
+read_only_probe!(
+    SessionEndHook,
+    SessionEndInput,
+    SessionEndAnswer,
+    SessionEndAnswer::Continue
+);
+read_only_probe!(
+    ModelResponseHook,
+    ModelResponseInput,
+    ModelResponseAnswer,
+    ModelResponseAnswer::Continue
+);
+
+#[async_trait]
+impl TurnStartHook for Probe {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(&self, _: TurnStartInput, ctx: &SessionCtx) -> PluginResult<TurnStartAnswer> {
+        self.before(ctx).await?;
+        Ok(match &self.answer {
+            Answer::Stop(reason) => TurnStartAnswer::stop(reason.clone()),
+            _ => TurnStartAnswer::Continue,
+        })
+    }
+}
+
+#[async_trait]
+impl UserMessageHook for Probe {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(&self, _: UserMessageInput, ctx: &SessionCtx) -> PluginResult<UserMessageAnswer> {
+        self.before(ctx).await?;
+        Ok(match &self.answer {
+            Answer::Stop(reason) => UserMessageAnswer::stop(reason.clone()),
+            _ => UserMessageAnswer::unchanged(),
+        })
+    }
+}
+
+#[async_trait]
+impl ModelRequestHook for Probe {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(
+        &self,
+        _: ModelRequestInput,
+        ctx: &SessionCtx,
+    ) -> PluginResult<ModelRequestAnswer> {
+        self.before(ctx).await?;
+        Ok(match &self.answer {
+            Answer::Stop(reason) => ModelRequestAnswer::stop(reason.clone()),
+            _ => ModelRequestAnswer::unchanged(),
+        })
+    }
+}
+
+#[async_trait]
+impl ToolBeforeHook for Probe {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(&self, _: ToolBeforeInput, ctx: &SessionCtx) -> PluginResult<ToolBeforeAnswer> {
+        self.before(ctx).await?;
+        Ok(match &self.answer {
+            Answer::Deny(reason) => ToolBeforeAnswer::deny(reason.clone()),
+            _ => ToolBeforeAnswer::unchanged(),
+        })
+    }
+}
+
+#[async_trait]
+impl ToolAfterHook for Probe {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailOpen)
+    }
+
+    async fn call(&self, _: ToolAfterInput, ctx: &SessionCtx) -> PluginResult<ToolAfterAnswer> {
+        self.before(ctx).await?;
+        Ok(ToolAfterAnswer::unchanged())
+    }
+}
+
+fn registered(plugin: &'static str, probe: Arc<Probe>) -> RegisteredHook {
+    match probe.point {
+        HookPoint::SessionStart => RegisteredHook::session_start(plugin, probe),
+        HookPoint::SessionEnd => RegisteredHook::session_end(plugin, probe),
+        HookPoint::TurnStart => RegisteredHook::turn_start(plugin, probe),
+        HookPoint::UserMessage => RegisteredHook::user_message(plugin, probe),
+        HookPoint::ModelRequest => RegisteredHook::model_request(plugin, probe),
+        HookPoint::ModelResponse => RegisteredHook::model_response(plugin, probe),
+        HookPoint::ToolBefore => RegisteredHook::tool_before(plugin, probe),
+        HookPoint::ToolAfter => RegisteredHook::tool_after(plugin, probe),
+        _ => unreachable!("tests use a declared point"),
+    }
+}
+
+fn chain(
+    hooks: Vec<(&'static str, Arc<Probe>)>,
+    timeouts: BTreeMap<String, Duration>,
+) -> (HookChain, Log) {
     chain_of(
         hooks
             .into_iter()
-            .map(|(plugin, probe)| (plugin, probe as Arc<dyn Hook>))
+            .map(|(plugin, probe)| (plugin, registered(plugin, probe)))
             .collect(),
         timeouts,
     )
 }
 
 fn chain_of(
-    hooks: Vec<(&str, Arc<dyn Hook>)>,
+    hooks: Vec<(&'static str, RegisteredHook)>,
     timeouts: BTreeMap<String, Duration>,
 ) -> (HookChain, Log) {
     let log = Log::default();
-    let registered: Vec<RegisteredHook> = hooks
-        .into_iter()
-        .map(|(plugin, hook)| RegisteredHook::new(plugin, hook))
-        .collect();
+    let registered: Vec<RegisteredHook> = hooks.into_iter().map(|(_, hook)| hook).collect();
     let chain = HookChain::new(
         &registered,
         &timeouts,
@@ -167,71 +331,30 @@ async fn at(chain: &HookChain, point: HookPoint) -> Verdict {
     match point {
         HookPoint::TurnStart => {
             let turn = TurnId::from("turn_1");
-            let messages = Vec::new();
             chain
-                .run(
-                    HookEvent::TurnStart {
-                        turn: &turn,
-                        messages: &messages,
-                    },
-                    None,
-                )
+                .run_turn_start(TurnStartInput::new(turn, Vec::new()), None)
                 .await
         }
         HookPoint::UserMessage => {
-            let mut input = "before".to_owned();
             chain
-                .run(HookEvent::UserMessage { input: &mut input }, None)
+                .run_user_message(UserMessageInput::new("before"), None)
                 .await
+                .1
         }
         HookPoint::ModelRequest => {
-            let mut request = model_request();
             chain
-                .run(
-                    HookEvent::ModelRequest {
-                        request: &mut request,
-                    },
-                    None,
-                )
+                .run_model_request(ModelRequestInput::new(model_request()), None)
                 .await
+                .1
         }
         HookPoint::ToolBefore => {
-            let mut call = bash_call("ls");
             chain
-                .run(HookEvent::ToolBefore { call: &mut call }, None)
+                .run_tool_before(ToolBeforeInput::new(bash_call("ls")), None)
                 .await
+                .1
         }
         other => panic!("no sample event for {other}"),
     }
-}
-
-/// Wraps a hook with an explicit policy, for testing an override.
-struct ForcedPolicy<H> {
-    inner: Arc<H>,
-    policy: FaultPolicy,
-}
-
-#[async_trait]
-impl<H: Hook> Hook for ForcedPolicy<H> {
-    fn point(&self) -> HookPoint {
-        self.inner.point()
-    }
-
-    fn priority(&self) -> i32 {
-        self.inner.priority()
-    }
-
-    fn fault_policy(&self) -> FaultPolicy {
-        self.policy
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> PluginResult<HookOutcome> {
-        self.inner.call(event, ctx).await
-    }
-}
-
-fn forced<H: Hook>(inner: Arc<H>, policy: FaultPolicy) -> Arc<dyn Hook> {
-    Arc::new(ForcedPolicy { inner, policy })
 }
 
 enum EditAnswer {
@@ -240,17 +363,17 @@ enum EditAnswer {
     Deny,
     Raise,
     Panic,
-    Invalid,
     Sleep(Duration),
     RaiseThenContinue,
 }
 
-/// Writes to the event before answering in the configured way.
+/// Writes to the input before answering in the configured way.
 struct Edit {
     point: HookPoint,
     priority: i32,
     value: &'static str,
     answer: EditAnswer,
+    policy: Option<FaultPolicy>,
     asked: Arc<AtomicU32>,
 }
 
@@ -261,58 +384,141 @@ impl Edit {
             priority,
             value,
             answer,
+            policy: None,
             asked: Arc::new(AtomicU32::new(0)),
         })
+    }
+
+    fn with_policy(
+        point: HookPoint,
+        priority: i32,
+        value: &'static str,
+        answer: EditAnswer,
+        policy: FaultPolicy,
+    ) -> Arc<Self> {
+        let mut edit = Arc::try_unwrap(Self::new(point, priority, value, answer))
+            .ok()
+            .expect("unique");
+        edit.policy = Some(policy);
+        Arc::new(edit)
     }
 
     fn asked(&self) -> u32 {
         self.asked.load(Ordering::Relaxed)
     }
-}
 
-#[async_trait]
-impl Hook for Edit {
-    fn point(&self) -> HookPoint {
-        self.point
-    }
-
-    fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, _: &SessionCtx) -> PluginResult<HookOutcome> {
+    async fn before(&self) -> PluginResult<u32> {
         let call = self.asked.fetch_add(1, Ordering::Relaxed);
-        match event {
-            HookEvent::UserMessage { input } => **input = self.value.to_owned(),
-            HookEvent::ModelRequest { request } => {
-                request.system_prompt = self.value.to_owned();
-            }
-            HookEvent::ToolBefore { call } => call.args.command = self.value.to_owned(),
-            HookEvent::ToolAfter { output } => output.set_text(self.value),
-            _ => {}
-        }
         match &self.answer {
-            EditAnswer::Continue => Ok(HookOutcome::Continue),
-            EditAnswer::Stop => Ok(HookOutcome::Stop {
-                reason: "edited stop".to_owned(),
-            }),
-            EditAnswer::Deny => Ok(HookOutcome::Deny {
-                reason: "edited deny".to_owned(),
-            }),
             EditAnswer::Raise => Err(Error::Other("the editor raised on purpose".to_owned())),
             EditAnswer::Panic => panic!("the editor panicked on purpose"),
-            EditAnswer::Invalid => Ok(HookOutcome::Deny {
-                reason: "wrong point".to_owned(),
-            }),
             EditAnswer::Sleep(duration) => {
                 tokio::time::sleep(*duration).await;
-                Ok(HookOutcome::Continue)
+                Ok(call)
             }
             EditAnswer::RaiseThenContinue if call == 0 => {
                 Err(Error::Other("the editor raised once".to_owned()))
             }
-            EditAnswer::RaiseThenContinue => Ok(HookOutcome::Continue),
+            _ => Ok(call),
         }
+    }
+}
+
+fn registered_edit(plugin: &'static str, edit: Arc<Edit>) -> RegisteredHook {
+    match edit.point {
+        HookPoint::UserMessage => RegisteredHook::user_message(plugin, edit),
+        HookPoint::ModelRequest => RegisteredHook::model_request(plugin, edit),
+        HookPoint::ToolBefore => RegisteredHook::tool_before(plugin, edit),
+        HookPoint::ToolAfter => RegisteredHook::tool_after(plugin, edit),
+        other => panic!("no editor point {other:?}"),
+    }
+}
+
+#[async_trait]
+impl UserMessageHook for Edit {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(&self, _: UserMessageInput, _: &SessionCtx) -> PluginResult<UserMessageAnswer> {
+        self.before().await?;
+        Ok(match &self.answer {
+            EditAnswer::Stop => UserMessageAnswer::stop_with("edited stop", self.value),
+            EditAnswer::Deny => UserMessageAnswer::changed(self.value),
+            _ => UserMessageAnswer::changed(self.value),
+        })
+    }
+}
+
+#[async_trait]
+impl ModelRequestHook for Edit {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(
+        &self,
+        input: ModelRequestInput,
+        _: &SessionCtx,
+    ) -> PluginResult<ModelRequestAnswer> {
+        self.before().await?;
+        let mut request = input.request;
+        request.system_prompt = self.value.to_owned();
+        Ok(match &self.answer {
+            EditAnswer::Stop => ModelRequestAnswer::stop_with("edited stop", request),
+            _ => ModelRequestAnswer::changed(request),
+        })
+    }
+}
+
+#[async_trait]
+impl ToolBeforeHook for Edit {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailClosed)
+    }
+
+    async fn call(&self, input: ToolBeforeInput, _: &SessionCtx) -> PluginResult<ToolBeforeAnswer> {
+        self.before().await?;
+        let mut args = input.call.args;
+        args.command = self.value.to_owned();
+        Ok(match &self.answer {
+            EditAnswer::Deny => ToolBeforeAnswer::deny_with("edited deny", args),
+            _ => ToolBeforeAnswer::changed(args),
+        })
+    }
+}
+
+#[async_trait]
+impl ToolAfterHook for Edit {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        phase(self.priority)
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        self.policy.unwrap_or(FaultPolicy::FailOpen)
+    }
+
+    async fn call(&self, _: ToolAfterInput, _: &SessionCtx) -> PluginResult<ToolAfterAnswer> {
+        self.before().await?;
+        Ok(match &self.answer {
+            EditAnswer::Continue | EditAnswer::RaiseThenContinue => {
+                ToolAfterAnswer::changed(self.value)
+            }
+            EditAnswer::Deny => ToolAfterAnswer::changed(self.value),
+            _ => ToolAfterAnswer::changed(self.value),
+        })
     }
 }
 
@@ -322,56 +528,59 @@ struct Append {
 }
 
 #[async_trait]
-impl Hook for Append {
-    fn point(&self) -> HookPoint {
-        HookPoint::UserMessage
+impl UserMessageHook for Append {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Late
     }
 
-    fn priority(&self) -> i32 {
-        1
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailClosed
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, _: &SessionCtx) -> PluginResult<HookOutcome> {
-        if let HookEvent::UserMessage { input } = event {
-            input.push_str(self.suffix);
-        }
-        Ok(HookOutcome::Continue)
+    async fn call(
+        &self,
+        input: UserMessageInput,
+        _: &SessionCtx,
+    ) -> PluginResult<UserMessageAnswer> {
+        let mut text = input.input;
+        text.push_str(self.suffix);
+        Ok(UserMessageAnswer::Continue {
+            patch: Some(UserMessagePatch::new(text)),
+        })
     }
 }
 
 #[tokio::test]
-async fn hooks_run_in_priority_order_then_by_plugin_id() {
+async fn hooks_run_in_phase_order_then_by_plugin_id() {
     /// Says its own name when asked, into one list shared with the others.
     struct Recorder {
-        point: HookPoint,
         priority: i32,
         order: Arc<Mutex<Vec<String>>>,
     }
 
     #[async_trait]
-    impl Hook for Recorder {
-        fn point(&self) -> HookPoint {
-            self.point
+    impl UserMessageHook for Recorder {
+        fn phase(&self) -> servo_agent_sdk::HookPhase {
+            phase(self.priority)
         }
 
-        fn priority(&self) -> i32 {
-            self.priority
-        }
-
-        async fn call(&self, _: &mut HookEvent<'_>, ctx: &SessionCtx) -> PluginResult<HookOutcome> {
+        async fn call(
+            &self,
+            _: UserMessageInput,
+            ctx: &SessionCtx,
+        ) -> PluginResult<UserMessageAnswer> {
             self.order.lock().unwrap().push(ctx.plugin().to_owned());
-            Ok(HookOutcome::Continue)
+            Ok(UserMessageAnswer::unchanged())
         }
     }
 
     let order = Arc::new(Mutex::new(Vec::new()));
     let recorder = |plugin: &str, priority: i32| {
         let hook = Arc::new(Recorder {
-            point: HookPoint::UserMessage,
             priority,
             order: Arc::clone(&order),
         });
-        RegisteredHook::new(plugin, hook)
+        RegisteredHook::user_message(plugin, hook)
     };
     // Registered out of order on purpose: the chain sorts, it does not
     // depend on how a static list happened to be written.
@@ -389,13 +598,10 @@ async fn hooks_run_in_priority_order_then_by_plugin_id() {
         Emitter::new(Arc::new(Log::default())),
     );
 
-    let mut input = "hi".to_owned();
-    assert_eq!(
-        chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
-            .await,
-        Verdict::Continue
-    );
+    let (_, verdict) = chain
+        .run_user_message(UserMessageInput::new("hi"), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
     assert_eq!(
         *order.lock().unwrap(),
         vec![
@@ -412,25 +618,19 @@ async fn a_stop_ends_the_point_and_names_its_plugin() {
     let stopper = Probe::new(
         HookPoint::UserMessage,
         0,
-        Answer::Outcome(HookOutcome::Stop {
-            reason: "not now".to_owned(),
-        }),
+        Answer::Stop("not now".to_owned()),
     );
-    let after = Probe::new(
-        HookPoint::UserMessage,
-        1,
-        Answer::Outcome(HookOutcome::Continue),
-    );
+    let after = Probe::new(HookPoint::UserMessage, 1, Answer::Continue);
     let (chain, log) = chain(
         vec![("stopper", stopper), ("after", Arc::clone(&after))],
         BTreeMap::new(),
     );
 
-    let mut input = "hi".to_owned();
+    let (_, verdict) = chain
+        .run_user_message(UserMessageInput::new("hi"), None)
+        .await;
     assert_eq!(
-        chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
-            .await,
+        verdict,
         Verdict::Stop {
             plugin: "stopper".to_owned(),
             reason: "not now".to_owned(),
@@ -461,10 +661,9 @@ async fn a_cancelled_turn_stops_waiting_for_a_hook() {
         }
     });
 
-    let mut call = bash_call("ls");
-    let verdict = tokio::time::timeout(
+    let (_, verdict) = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        chain.run(HookEvent::ToolBefore { call: &mut call }, Some(&cancel)),
+        chain.run_tool_before(ToolBeforeInput::new(bash_call("ls")), Some(&cancel)),
     )
     .await
     .expect("the cancellation ends the point, not the hook's own timeout");
@@ -482,17 +681,15 @@ async fn a_deny_at_tool_before_refuses_the_call() {
     let guard = Probe::new(
         HookPoint::ToolBefore,
         0,
-        Answer::Outcome(HookOutcome::Deny {
-            reason: "that deletes the repo".to_owned(),
-        }),
+        Answer::Deny("that deletes the repo".to_owned()),
     );
     let (chain, log) = chain(vec![("guard", guard)], BTreeMap::new());
 
-    let mut call = bash_call("rm -rf /");
+    let (_, verdict) = chain
+        .run_tool_before(ToolBeforeInput::new(bash_call("rm -rf /")), None)
+        .await;
     assert_eq!(
-        chain
-            .run(HookEvent::ToolBefore { call: &mut call }, None)
-            .await,
+        verdict,
         Verdict::Deny {
             plugin: "guard".to_owned(),
             reason: "that deletes the repo".to_owned(),
@@ -565,42 +762,6 @@ async fn a_panicking_guard_fails_closed_and_stays_active() {
 }
 
 #[tokio::test]
-async fn an_unhonourable_answer_from_a_guard_fails_closed() {
-    let confused = Probe::new(
-        HookPoint::UserMessage,
-        0,
-        Answer::Outcome(HookOutcome::Deny {
-            reason: "wrong point".to_owned(),
-        }),
-    );
-    let (chain, log) = chain(vec![("confused", Arc::clone(&confused))], BTreeMap::new());
-
-    let verdict = at(&chain, HookPoint::UserMessage).await;
-    let Verdict::Stop { plugin, reason } = verdict else {
-        panic!("expected a stop, got {verdict:?}");
-    };
-    assert_eq!(plugin, "confused");
-    assert!(reason.contains("is not an answer"), "{reason}");
-    let faults = log.faults();
-    assert_eq!(faults.len(), 1);
-    assert_eq!(faults[0].0, "confused");
-    assert_eq!(faults[0].1, HookPoint::UserMessage);
-    assert!(
-        faults[0].2.contains("is not an answer"),
-        "{:?}",
-        faults[0].2
-    );
-
-    let _ = at(&chain, HookPoint::UserMessage).await;
-    assert_eq!(
-        confused.asked(),
-        2,
-        "a guard that faulted is still the guard"
-    );
-    assert_eq!(log.faults().len(), 1);
-}
-
-#[tokio::test]
 async fn a_slow_guard_times_out_and_fails_closed() {
     let sleepy = Probe::new(
         HookPoint::UserMessage,
@@ -628,16 +789,12 @@ async fn a_slow_guard_times_out_and_fails_closed() {
 /// point, including a gating hook from the same plugin, keeps running.
 #[tokio::test]
 async fn a_fail_open_fault_disables_only_that_hook() {
-    let observer = Probe::new(HookPoint::UserMessage, 0, Answer::Raise);
-    let gate = Probe::new(
-        HookPoint::UserMessage,
-        1,
-        Answer::Outcome(HookOutcome::Continue),
-    );
+    let observer = Probe::with_policy(HookPoint::UserMessage, Answer::Raise, FaultPolicy::FailOpen);
+    let gate = Probe::new(HookPoint::UserMessage, 1, Answer::Continue);
     let (mut chain, log) = chain_of(
         vec![
-            ("both", forced(Arc::clone(&observer), FaultPolicy::FailOpen)),
-            ("both", Arc::clone(&gate) as Arc<dyn Hook>),
+            ("both", registered("both", Arc::clone(&observer))),
+            ("both", registered("both", Arc::clone(&gate))),
         ],
         BTreeMap::new(),
     );
@@ -662,12 +819,12 @@ async fn a_fail_open_fault_disables_only_that_hook() {
 
 #[tokio::test]
 async fn one_fault_names_a_plugin_once_even_with_several_failing_hooks() {
-    let first = Probe::new(HookPoint::UserMessage, 0, Answer::Raise);
-    let second = Probe::new(HookPoint::UserMessage, 1, Answer::Panic);
+    let first = Probe::with_policy(HookPoint::UserMessage, Answer::Raise, FaultPolicy::FailOpen);
+    let second = Probe::with_policy(HookPoint::UserMessage, Answer::Panic, FaultPolicy::FailOpen);
     let (chain, log) = chain_of(
         vec![
-            ("many", forced(Arc::clone(&first), FaultPolicy::FailOpen)),
-            ("many", forced(Arc::clone(&second), FaultPolicy::FailOpen)),
+            ("many", registered("many", Arc::clone(&first))),
+            ("many", registered("many", Arc::clone(&second))),
         ],
         BTreeMap::new(),
     );
@@ -687,71 +844,78 @@ async fn a_verdict_commits_the_changes_that_came_with_it() {
     let editor = Edit::new(HookPoint::UserMessage, 0, "first", EditAnswer::Continue);
     let append = Arc::new(Append { suffix: "-second" });
     let (chain, log) = chain_of(
-        vec![("editor", editor), ("append", append as Arc<dyn Hook>)],
+        vec![
+            ("editor", registered_edit("editor", editor)),
+            ("append", RegisteredHook::user_message("append", append)),
+        ],
         BTreeMap::new(),
     );
-    let mut input = "before".to_owned();
-    assert_eq!(
-        chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
-            .await,
-        Verdict::Continue
-    );
-    assert_eq!(input, "first-second");
+    let (input, verdict) = chain
+        .run_user_message(UserMessageInput::new("before"), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
+    assert_eq!(input.input, "first-second");
     assert!(log.faults().is_empty());
 
     let stopper = Edit::new(HookPoint::UserMessage, 0, "stopped", EditAnswer::Stop);
-    let (chain, log) = chain_of(vec![("editor", stopper)], BTreeMap::new());
-    let mut input = "before".to_owned();
+    let (chain, log) = chain_of(
+        vec![("editor", registered_edit("editor", stopper))],
+        BTreeMap::new(),
+    );
+    let (input, verdict) = chain
+        .run_user_message(UserMessageInput::new("before"), None)
+        .await;
     assert_eq!(
-        chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
-            .await,
+        verdict,
         Verdict::Stop {
             plugin: "editor".to_owned(),
             reason: "edited stop".to_owned(),
         }
     );
-    assert_eq!(input, "stopped");
+    assert_eq!(input.input, "stopped");
     assert!(log.faults().is_empty());
 
     let denier = Edit::new(HookPoint::ToolBefore, 0, "denied-command", EditAnswer::Deny);
-    let (chain, log) = chain_of(vec![("editor", denier)], BTreeMap::new());
-    let mut call = bash_call("ls");
+    let (chain, log) = chain_of(
+        vec![("editor", registered_edit("editor", denier))],
+        BTreeMap::new(),
+    );
+    let (input, verdict) = chain
+        .run_tool_before(ToolBeforeInput::new(bash_call("ls")), None)
+        .await;
     assert_eq!(
-        chain
-            .run(HookEvent::ToolBefore { call: &mut call }, None)
-            .await,
+        verdict,
         Verdict::Deny {
             plugin: "editor".to_owned(),
             reason: "edited deny".to_owned(),
         }
     );
-    assert_eq!(call.args.command, "denied-command");
+    assert_eq!(input.call.args.command, "denied-command");
     assert!(log.faults().is_empty());
 }
 
-/// Every way a hook can fail leaves the event as it was before that hook.
+/// Every way a hook can fail leaves the input as it was before that hook.
 #[tokio::test]
 async fn a_fault_discards_the_changes_made_before_it() {
     let cases = [
         ("raised", EditAnswer::Raise),
         ("panicked", EditAnswer::Panic),
-        ("invalid", EditAnswer::Invalid),
     ];
     for (name, answer) in cases {
         let editor = Edit::new(HookPoint::UserMessage, 0, "partial", answer);
-        let (chain, log) = chain_of(vec![("editor", editor)], BTreeMap::new());
-        let mut input = "before".to_owned();
-        let verdict = chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
+        let (chain, log) = chain_of(
+            vec![("editor", registered_edit("editor", editor))],
+            BTreeMap::new(),
+        );
+        let (input, verdict) = chain
+            .run_user_message(UserMessageInput::new("before"), None)
             .await;
         let Verdict::Stop { plugin, reason } = verdict else {
             panic!("{name}: expected a stop, got {verdict:?}");
         };
         assert_eq!(plugin, "editor", "{name}");
         assert!(reason.contains("the hook faulted"), "{name}: {reason}");
-        assert_eq!(input, "before", "{name}: partial change survived");
+        assert_eq!(input.input, "before", "{name}: partial change survived");
         assert_eq!(log.faults().len(), 1, "{name}");
     }
 
@@ -762,50 +926,47 @@ async fn a_fault_discards_the_changes_made_before_it() {
         EditAnswer::Sleep(Duration::from_secs(30)),
     );
     let (chain, log) = chain_of(
-        vec![("editor", timed)],
+        vec![("editor", registered_edit("editor", timed))],
         BTreeMap::from([("editor".to_owned(), Duration::from_millis(10))]),
     );
-    let mut input = "before".to_owned();
-    let verdict = chain
-        .run(HookEvent::UserMessage { input: &mut input }, None)
+    let (input, verdict) = chain
+        .run_user_message(UserMessageInput::new("before"), None)
         .await;
     assert!(matches!(verdict, Verdict::Stop { .. }), "{verdict:?}");
-    assert_eq!(input, "before");
+    assert_eq!(input.input, "before");
     assert_eq!(log.faults().len(), 1);
 
     // A fail-open gating hook is allowed to fail, but its change still
     // belongs to the attempt that faulted.
-    let editor = Edit::new(HookPoint::UserMessage, 0, "partial", EditAnswer::Raise);
+    let editor = Edit::with_policy(
+        HookPoint::UserMessage,
+        0,
+        "partial",
+        EditAnswer::Raise,
+        FaultPolicy::FailOpen,
+    );
     let (chain, log) = chain_of(
-        vec![("editor", forced(Arc::clone(&editor), FaultPolicy::FailOpen))],
+        vec![("editor", registered_edit("editor", Arc::clone(&editor)))],
         BTreeMap::new(),
     );
-    let mut input = "before".to_owned();
-    assert_eq!(
-        chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
-            .await,
-        Verdict::Continue
-    );
-    assert_eq!(input, "before");
+    let (input, verdict) = chain
+        .run_user_message(UserMessageInput::new("before"), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
+    assert_eq!(input.input, "before");
     assert_eq!(editor.asked(), 1);
     assert_eq!(log.faults().len(), 1);
 
-    let observer = Edit::new(HookPoint::ToolAfter, 0, "partial", EditAnswer::Invalid);
-    let (chain, log) = chain_of(vec![("observer", observer)], BTreeMap::new());
-    let mut output = bash_output("kept");
-    assert_eq!(
-        chain
-            .run(
-                HookEvent::ToolAfter {
-                    output: &mut output
-                },
-                None
-            )
-            .await,
-        Verdict::Continue
+    let observer = Edit::new(HookPoint::ToolAfter, 0, "partial", EditAnswer::Raise);
+    let (chain, log) = chain_of(
+        vec![("observer", registered_edit("observer", observer))],
+        BTreeMap::new(),
     );
-    assert_eq!(output.text, "kept");
+    let (input, verdict) = chain
+        .run_tool_after(ToolAfterInput::new(bash_output("kept")), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
+    assert_eq!(input.output.text, "kept");
     assert_eq!(log.faults().len(), 1);
 }
 
@@ -813,71 +974,52 @@ async fn a_fault_discards_the_changes_made_before_it() {
 /// continues and stays registered for the next invocation.
 #[tokio::test]
 async fn a_fail_closed_redactor_survives_a_fault_and_applies_later() {
-    let redactor = Edit::new(
+    let redactor = Edit::with_policy(
         HookPoint::ToolAfter,
         0,
         "redacted",
         EditAnswer::RaiseThenContinue,
+        FaultPolicy::FailClosed,
     );
-    let observer = Probe::new(
-        HookPoint::ToolAfter,
-        1,
-        Answer::Outcome(HookOutcome::Continue),
-    );
+    let observer = Probe::new(HookPoint::ToolAfter, 1, Answer::Continue);
     let (mut chain, log) = chain_of(
         vec![
             (
                 "redactor",
-                forced(Arc::clone(&redactor), FaultPolicy::FailClosed),
+                registered_edit("redactor", Arc::clone(&redactor)),
             ),
-            ("observer", Arc::clone(&observer) as Arc<dyn Hook>),
+            ("observer", registered("observer", Arc::clone(&observer))),
         ],
         BTreeMap::new(),
     );
     let shared = HookFaults::default();
     chain.share_faults(&shared);
 
-    let mut output = bash_output("secret");
+    let (input, verdict) = chain
+        .run_tool_after(ToolAfterInput::new(bash_output("secret")), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
     assert_eq!(
-        chain
-            .run(
-                HookEvent::ToolAfter {
-                    output: &mut output
-                },
-                None
-            )
-            .await,
-        Verdict::Continue
+        input.output.text, "secret",
+        "the failed redactor changed nothing"
     );
-    assert_eq!(output.text, "secret", "the failed redactor changed nothing");
     assert_eq!((redactor.asked(), observer.asked()), (1, 1));
     assert!(!shared.is_off("redactor"));
     assert_eq!(log.faults().len(), 1);
 
-    let mut output = bash_output("secret");
-    assert_eq!(
-        chain
-            .run(
-                HookEvent::ToolAfter {
-                    output: &mut output
-                },
-                None
-            )
-            .await,
-        Verdict::Continue
-    );
-    assert_eq!(output.text, "redacted");
+    let (input, verdict) = chain
+        .run_tool_after(ToolAfterInput::new(bash_output("secret")), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
+    assert_eq!(input.output.text, "redacted");
     assert_eq!((redactor.asked(), observer.asked()), (2, 2));
     assert_eq!(log.faults().len(), 1, "the plugin already named its fault");
 }
 
 #[tokio::test]
 async fn a_fail_open_hook_stays_off_across_a_reload() {
-    let observer = Probe::new(HookPoint::UserMessage, 0, Answer::Raise);
-    let registered = vec![RegisteredHook::new(
-        "flaky",
-        forced(Arc::clone(&observer), FaultPolicy::FailOpen),
-    )];
+    let observer = Probe::with_policy(HookPoint::UserMessage, Answer::Raise, FaultPolicy::FailOpen);
+    let registered = vec![registered("flaky", Arc::clone(&observer))];
     let log = Log::default();
     let mut chain = HookChain::new(
         &registered,
@@ -906,7 +1048,7 @@ async fn a_cancelled_turn_discards_the_change_it_started() {
         EditAnswer::Sleep(Duration::from_secs(60)),
     );
     let (chain, log) = chain_of(
-        vec![("slow", Arc::clone(&editor) as Arc<dyn Hook>)],
+        vec![("slow", registered_edit("slow", Arc::clone(&editor)))],
         BTreeMap::new(),
     );
     let cancel = CancellationToken::new();
@@ -918,16 +1060,18 @@ async fn a_cancelled_turn_discards_the_change_it_started() {
         }
     });
 
-    let mut call = bash_call("ls");
-    let verdict = tokio::time::timeout(
+    let (input, verdict) = tokio::time::timeout(
         Duration::from_secs(2),
-        chain.run(HookEvent::ToolBefore { call: &mut call }, Some(&cancel)),
+        chain.run_tool_before(ToolBeforeInput::new(bash_call("ls")), Some(&cancel)),
     )
     .await
     .expect("the cancellation ends the point");
     assert_eq!(verdict, Verdict::Continue);
     assert_eq!(editor.asked(), 1);
-    assert_eq!(call.args.command, "ls", "the partial change was dropped");
+    assert_eq!(
+        input.call.args.command, "ls",
+        "the partial change was dropped"
+    );
     assert!(
         log.faults().is_empty(),
         "cancellation is not a fault: {:?}",
@@ -940,13 +1084,10 @@ async fn a_chain_with_no_hooks_answers_nothing() {
     let (chain, log) = chain(Vec::new(), BTreeMap::new());
     assert!(chain.is_empty());
 
-    let mut input = "hi".to_owned();
-    assert_eq!(
-        chain
-            .run(HookEvent::UserMessage { input: &mut input }, None)
-            .await,
-        Verdict::Continue
-    );
+    let (_, verdict) = chain
+        .run_user_message(UserMessageInput::new("hi"), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue);
     assert_eq!(log.committed(), 0);
 }
 
@@ -955,22 +1096,22 @@ async fn a_hook_asked_twice_sees_the_state_it_left() {
     struct Counter(Arc<AtomicU32>);
 
     #[async_trait]
-    impl Hook for Counter {
-        fn point(&self) -> HookPoint {
-            HookPoint::UserMessage
-        }
-
-        async fn call(&self, _: &mut HookEvent<'_>, ctx: &SessionCtx) -> PluginResult<HookOutcome> {
+    impl UserMessageHook for Counter {
+        async fn call(
+            &self,
+            _: UserMessageInput,
+            ctx: &SessionCtx,
+        ) -> PluginResult<UserMessageAnswer> {
             ctx.with_state(|count: &mut u32| *count += 1);
             self.0
                 .store(ctx.with_state(|count: &mut u32| *count), Ordering::Relaxed);
-            Ok(HookOutcome::Continue)
+            Ok(UserMessageAnswer::unchanged())
         }
     }
 
     let seen = Arc::new(AtomicU32::new(0));
     let log = Log::default();
-    let registered = vec![RegisteredHook::new(
+    let registered = vec![RegisteredHook::user_message(
         "counter",
         Arc::new(Counter(Arc::clone(&seen))),
     )];
@@ -983,13 +1124,10 @@ async fn a_hook_asked_twice_sees_the_state_it_left() {
     );
 
     for _ in 0..2 {
-        let mut input = "hi".to_owned();
-        assert_eq!(
-            chain
-                .run(HookEvent::UserMessage { input: &mut input }, None)
-                .await,
-            Verdict::Continue
-        );
+        let (_, verdict) = chain
+            .run_user_message(UserMessageInput::new("hi"), None)
+            .await;
+        assert_eq!(verdict, Verdict::Continue);
     }
     assert_eq!(seen.load(Ordering::Relaxed), 2);
     // The chain hands the directory it was told to every plugin's context,
@@ -1038,11 +1176,7 @@ fn a_chain_describes_the_points_it_holds() {
     let (chain, _log) = chain(
         vec![(
             "jobs",
-            Probe::new(
-                HookPoint::TurnStart,
-                0,
-                Answer::Outcome(HookOutcome::Continue),
-            ),
+            Probe::new(HookPoint::TurnStart, 0, Answer::Continue),
         )],
         BTreeMap::new(),
     );

@@ -91,6 +91,12 @@ def compare_reports(
     max_wall_increase: float = DEFAULT_MAX_WALL_INCREASE,
 ) -> Comparison:
     """Compare reports, regressing on lost passes, infra errors, and cost/wall growth."""
+    if baseline.get("template") is True:
+        raise CompareError(
+            "baseline is an unmeasured template; record a live baseline before comparing"
+        )
+    if candidate.get("template") is True:
+        raise CompareError("candidate is an unmeasured template, not a benchmark result")
     if baseline["model"] != candidate["model"]:
         raise CompareError(
             f"reports use different models: {baseline['model']!r} vs {candidate['model']!r}"

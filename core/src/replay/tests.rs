@@ -1375,16 +1375,12 @@ struct SteersOnce {
 }
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Hook for SteersOnce {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::ModelRequest
-    }
-
+impl servo_agent_sdk::ModelRequestHook for SteersOnce {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::ModelRequestInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
         if !self.left.swap(true, std::sync::atomic::Ordering::SeqCst)
             && let Some(steering) = self.inbox.get()
         {
@@ -1392,7 +1388,7 @@ impl servo_agent_sdk::Hook for SteersOnce {
                 .offer("use the v2 api".to_owned())
                 .expect("the turn is running, so its inbox is open");
         }
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())
     }
 }
 
@@ -1401,21 +1397,16 @@ impl servo_agent_sdk::Hook for SteersOnce {
 struct Rewrites;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::Hook for Rewrites {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::ModelRequest
-    }
-
+impl servo_agent_sdk::ModelRequestHook for Rewrites {
     async fn call(
         &self,
-        event: &mut servo_agent_sdk::HookEvent<'_>,
+        input: servo_agent_sdk::ModelRequestInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-        if let servo_agent_sdk::HookEvent::ModelRequest { request } = event {
-            request.messages.push(Message::user("a hook's addition"));
-            request.tools.clear();
-        }
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
+        let mut request = input.request;
+        request.messages.push(Message::user("a hook's addition"));
+        request.tools.clear();
+        Ok(servo_agent_sdk::ModelRequestAnswer::changed(request))
     }
 }
 
@@ -1564,7 +1555,7 @@ async fn a_sessions_request_replays_to_the_bytes_the_encoder_sent() {
 async fn a_request_citing_a_steered_message_replays_to_the_bytes_that_were_sent() {
     let dir = tempfile::tempdir().expect("temp dir");
     let inbox = Arc::new(std::sync::OnceLock::new());
-    let hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    let hooks = vec![servo_agent_sdk::RegisteredHook::model_request(
         "steerer",
         Arc::new(SteersOnce {
             inbox: Arc::clone(&inbox),
@@ -1682,7 +1673,7 @@ async fn a_shell_error_in_a_path_replays_as_the_live_transcript_sent_it() {
 #[tokio::test]
 async fn a_hook_that_rewrites_messages_and_tools_replays_as_sent() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    let hooks = vec![servo_agent_sdk::RegisteredHook::model_request(
         "guard",
         Arc::new(Rewrites),
     )];

@@ -47,16 +47,16 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
     for hook in contributions.hooks() {
         if let Some(index) = row_for(&mut rows, hook.plugin()) {
             rows[index].contributions.hooks.push(HookListing {
-                point: hook.hook().point().as_str().to_owned(),
-                priority: hook.hook().priority(),
+                point: hook.point().as_str().to_owned(),
+                phase: hook.phase().as_str().to_owned(),
             });
         }
     }
     for prompt in contributions.prompts() {
         if let Some(index) = row_for(&mut rows, prompt.plugin()) {
             rows[index].contributions.prompts.push(PluginPromptListing {
-                id: prompt.contribution().id().to_owned(),
-                order: prompt.contribution().order(),
+                id: prompt.item().id().to_owned(),
+                order: prompt.item().order(),
             });
         }
     }
@@ -65,7 +65,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .frontends
-                .push(frontend.frontend().id().to_owned());
+                .push(frontend.item().id().to_owned());
         }
     }
     for slash in contributions.slash_commands() {
@@ -73,7 +73,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .slash_commands
-                .push(slash.command().name().to_owned());
+                .push(slash.item().name().to_owned());
         }
     }
     for adornment in contributions.prompt_adornments() {
@@ -82,9 +82,9 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .contributions
                 .prompt_adornments
                 .push(PluginAdornmentListing {
-                    id: adornment.adornment().id().to_owned(),
-                    slot: adornment.adornment().slot(),
-                    order: adornment.adornment().order(),
+                    id: adornment.item().id().to_owned(),
+                    slot: adornment.item().slot(),
+                    order: adornment.item().order(),
                 });
         }
     }
@@ -93,7 +93,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .secret_stores
-                .push(store.store().id().to_owned());
+                .push(store.item().id().to_owned());
         }
     }
     for redactor in contributions.redactors() {
@@ -101,39 +101,39 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .redactors
-                .push(redactor.redactor().id().to_owned());
+                .push(redactor.item().id().to_owned());
         }
     }
     for executor in contributions.executors() {
-        if let Some(index) = row_for(&mut rows, &executor.plugin) {
+        if let Some(index) = row_for(&mut rows, &executor.plugin()) {
             rows[index]
                 .contributions
                 .executors
-                .push(executor.executor.id().to_owned());
+                .push(executor.item().id().to_owned());
         }
     }
     for provider in contributions.providers() {
-        if let Some(index) = row_for(&mut rows, &provider.plugin) {
+        if let Some(index) = row_for(&mut rows, &provider.plugin()) {
             rows[index]
                 .contributions
                 .providers
-                .push(provider.factory.api().to_owned());
+                .push(provider.item().api().to_owned());
         }
     }
     for policy in contributions.context_policies() {
-        if let Some(index) = row_for(&mut rows, &policy.plugin) {
+        if let Some(index) = row_for(&mut rows, &policy.plugin()) {
             rows[index]
                 .contributions
                 .context_policies
-                .push(policy.policy.id().to_owned());
+                .push(policy.item().id().to_owned());
         }
     }
     for external in contributions.external_commands() {
-        if let Some(index) = row_for(&mut rows, &external.plugin) {
+        if let Some(index) = row_for(&mut rows, &external.plugin()) {
             rows[index]
                 .contributions
                 .external_commands
-                .push(external.command.spec.name.clone());
+                .push(external.item().spec.name.clone());
         }
     }
     rows
@@ -186,41 +186,41 @@ fn refuse_disable(
             && runtime
                 .active_frontend
                 .as_deref()
-                .is_some_and(|active| active == frontend.frontend().id())
+                .is_some_and(|active| active == frontend.item().id())
     }) {
         return Err(PluginError::new(
             format!(
                 "the `{id}` plugin supplies the active frontend `{}`",
-                frontend.frontend().id()
+                frontend.item().id()
             ),
             "start a different surface before disabling it",
         ));
     }
     if let Some(provider) = contributions.providers().iter().find(|provider| {
-        provider.plugin == id && runtime.provider_api.as_deref() == Some(provider.factory.api())
+        provider.plugin() == id && runtime.provider_api.as_deref() == Some(provider.item().api())
     }) {
         return Err(PluginError::new(
             format!(
                 "the `{id}` plugin provides the provider api `{}`, which this session is using",
-                provider.factory.api()
+                provider.item().api()
             ),
             format!(
                 "switch the session's model away from `{}` before disabling `{id}`",
-                provider.factory.api()
+                provider.item().api()
             ),
         ));
     }
     if let Some(executor) = contributions.executors().iter().find(|executor| {
-        executor.plugin == id && runtime.executor.as_deref() == Some(executor.executor.id())
+        executor.plugin() == id && runtime.executor.as_deref() == Some(executor.item().id())
     }) {
         return Err(PluginError::new(
             format!(
                 "the `{id}` plugin provides the executor `{}`, which this session is using",
-                executor.executor.id()
+                executor.item().id()
             ),
             format!(
                 "change `sandbox.mode` away from `{}` before disabling `{id}`",
-                executor.executor.id()
+                executor.item().id()
             ),
         ));
     }
@@ -233,7 +233,7 @@ fn refuse_disable(
         return Err(PluginError::new(
             format!(
                 "the `{id}` plugin provides the secret store `{}`, which provider `{}` reads its key from",
-                store.store().id(),
+                store.item().id(),
                 key.provider
             ),
             format!(

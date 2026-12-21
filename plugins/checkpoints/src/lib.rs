@@ -57,7 +57,7 @@ impl Plugin for Checkpoints {
         let settings = Settings::read(config)?;
         let shared = Arc::new(Shared::new(settings));
         for hook in hooks::all(&shared) {
-            registry.hook(hook);
+            registry.register(hook);
         }
         registry.slash_command(Arc::new(Undo));
         Ok(())

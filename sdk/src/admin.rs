@@ -12,13 +12,13 @@ use serde_json::Value;
 
 use crate::plugin::ConfigScope;
 
-/// One hook contribution: its point and chain priority.
+/// One hook contribution: its point and chain phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HookListing {
     /// The hook point name, e.g. `session.start`.
     pub point: String,
-    /// Order within the point, lower first.
-    pub priority: i32,
+    /// Phase within the point, lower runs first.
+    pub phase: String,
 }
 
 /// One prompt-block contribution: its id and order.
@@ -46,7 +46,7 @@ pub struct PluginAdornmentListing {
 pub struct PluginContributionsListing {
     /// Model-facing command names.
     pub commands: Vec<String>,
-    /// Hooks with their point and priority.
+    /// Hooks with their point and phase.
     pub hooks: Vec<HookListing>,
     /// Prompt blocks with their id and order.
     pub prompts: Vec<PluginPromptListing>,

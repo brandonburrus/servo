@@ -229,8 +229,8 @@ fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_neighbo
 #[test]
 fn priority_orders_blocks_that_chose_the_same_order() {
     let mut contributions = base_only();
-    contributions.add(registry("late", vec![Stub::text("late", 50)]).with_priority(10));
-    contributions.add(registry("early", vec![Stub::text("early", 50)]).with_priority(-10));
+    contributions.add(registry("late", vec![Stub::text("late", 50)]).with_priority(10.into()));
+    contributions.add(registry("early", vec![Stub::text("early", 50)]).with_priority((-10).into()));
     let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(

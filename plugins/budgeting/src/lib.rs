@@ -18,7 +18,7 @@ pub mod usage;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, PriceTable, Registry, Result};
 
 use hooks::{CheckTurn, Config, GateRequest, RecordReply};
 use settings::Settings;
@@ -84,12 +84,12 @@ impl Plugin for Budgeting {
             predictive_stopping: settings.predictive_stopping,
             // Taken now: a price change reaches a session with a reload, like every
             // other setting.
-            prices: host.pricing().clone(),
+            prices: host.extension::<PriceTable>().cloned().unwrap_or_default(),
             servo_home: host.servo_home().map(ToOwned::to_owned),
         });
-        registry.hook(Arc::new(CheckTurn(Arc::clone(&shared))));
-        registry.hook(Arc::new(GateRequest(Arc::clone(&shared))));
-        registry.hook(Arc::new(RecordReply(shared)));
+        registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
+        registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
+        registry.hook_model_response(Arc::new(RecordReply(shared)));
         Ok(())
     }
 }

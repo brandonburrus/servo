@@ -572,7 +572,7 @@ pub trait ExecutorFactory: Send + Sync {
     fn id(&self) -> &str;
 
     /// Whether the executor can run on this machine, and why not when it cannot.
-    fn availability(&self) -> std::result::Result<(), String>;
+    fn availability(&self) -> crate::Result<()>;
 
     /// Build the executor for one session.
     fn create(&self, context: &ExecutorContext) -> crate::Result<std::sync::Arc<dyn Executor>>;

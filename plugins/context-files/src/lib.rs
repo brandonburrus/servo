@@ -7,6 +7,8 @@
 //! first time it does. Nothing here reads outside the workspace root.
 
 mod files;
+#[cfg(feature = "fuzz")]
+pub mod fuzz_api;
 mod hooks;
 mod paths;
 mod prompt;
@@ -72,11 +74,11 @@ impl Plugin for ContextFiles {
             registry.prompt(Arc::new(prompt::Rules(Arc::clone(&config))));
         }
         if config.read_nested || config.has_rules() {
-            registry.hook(Arc::new(hooks::Resync));
-            registry.hook(Arc::new(hooks::Track {
+            registry.hook_model_request(Arc::new(hooks::Resync));
+            registry.hook_tool_before(Arc::new(hooks::Track {
                 home: host.home().map(Path::to_path_buf),
             }));
-            registry.hook(Arc::new(hooks::Attach(config)));
+            registry.hook_tool_after(Arc::new(hooks::Attach(config)));
         }
         Ok(())
     }

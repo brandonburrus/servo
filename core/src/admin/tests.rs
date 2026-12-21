@@ -5,10 +5,10 @@ use async_trait::async_trait;
 use serde_json::Value;
 use servo_agent_sdk::{
     Command, CommandIo, CommandSpec, ContextPolicy, Error, ExecChild, Executor, ExecutorContext,
-    ExecutorFactory, ExecutorInfo, Frontend, FrontendStart, Hook, HookEvent, HookOutcome,
-    Invocation, Manifest, Plugin, PluginConfig, Provider, ProviderEndpoint, ProviderFactory,
-    Redaction, Redactor, Registry, Result, SecretEntry, SecretStore, SecretValue, SessionCtx,
-    SessionHandle, SessionManager, SessionSnapshot, SlashCommand, SpawnSpec, Stdin,
+    ExecutorFactory, ExecutorInfo, Frontend, FrontendStart, Invocation, Manifest, Plugin,
+    PluginConfig, Provider, ProviderEndpoint, ProviderFactory, Redaction, Redactor, Registry,
+    Result, SecretEntry, SecretStore, SecretValue, SessionCtx, SessionHandle, SessionManager,
+    SessionSnapshot, SlashCommand, SpawnSpec, Stdin,
 };
 use servo_agent_sdk::{ModelDelta, ModelRequest, WireRequest};
 
@@ -30,12 +30,13 @@ impl Command for CommandOne {
 
 struct HookOne;
 #[async_trait]
-impl Hook for HookOne {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::SessionStart
-    }
-    async fn call(&self, _: &mut HookEvent<'_>, _: &SessionCtx) -> Result<HookOutcome> {
-        Ok(HookOutcome::Continue)
+impl servo_agent_sdk::SessionStartHook for HookOne {
+    async fn call(
+        &self,
+        _: servo_agent_sdk::SessionStartInput,
+        _: &SessionCtx,
+    ) -> Result<servo_agent_sdk::SessionStartAnswer> {
+        Ok(servo_agent_sdk::SessionStartAnswer::Continue)
     }
 }
 
@@ -153,7 +154,7 @@ impl ExecutorFactory for ExecutorFactoryOne {
     fn id(&self) -> &str {
         "alpha_mode"
     }
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> servo_agent_sdk::Result<()> {
         Ok(())
     }
     fn create(&self, _: &ExecutorContext) -> Result<Arc<dyn Executor>> {
@@ -183,7 +184,7 @@ impl Plugin for FullPlugin {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.command(Arc::new(CommandOne));
-        registry.hook(Arc::new(HookOne));
+        registry.hook_session_start(Arc::new(HookOne));
         registry.frontend(Arc::new(FrontendOne));
         registry.slash_command(Arc::new(SlashOne));
         registry.secret_store(Arc::new(StoreOne));

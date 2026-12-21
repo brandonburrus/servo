@@ -7,6 +7,7 @@ evals/benchmark/.pytest_cache
 evals/benchmark/.ruff_cache
 evals/benchmark/results/*
 !evals/benchmark/results/.gitkeep
+!evals/benchmark/results/baseline.template.json
 
 # e2e run artifacts
 testing/e2e/target/
@@ -26,3 +27,9 @@ __pycache__/
 
 # impeccable local cache
 .impeccable/hook.cache.json
+
+# fuzz cargo-fuzz crate build and corpus output
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/coverage/

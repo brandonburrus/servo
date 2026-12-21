@@ -1,3 +1,4 @@
+use servo_agent_sdk::host::SecretsSlot;
 use std::collections::BTreeMap;
 
 use super::*;
@@ -1128,8 +1129,9 @@ fn secrets_holding(held: &[&str]) -> (SecretsHandle, Arc<testing::store::MemoryS
         store = store.with(name, "{}");
     }
     let store = Arc::new(store);
-    let handle = SecretsHandle::new();
-    handle.provide(Some(store.clone()));
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
+    slot.provide(Some(store.clone()));
     (handle, store)
 }
 
@@ -1384,8 +1386,9 @@ impl servo_agent_sdk::SecretStore for Locked {
 
 #[test]
 fn a_store_that_cannot_delete_is_reported_rather_than_ignored() {
-    let secrets = SecretsHandle::new();
-    secrets.provide(Some(Arc::new(Locked)));
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
+    slot.provide(Some(Arc::new(Locked)));
     let edit = remove_edit("demo", ConfigScope::User, None);
 
     let error =
@@ -1491,7 +1494,7 @@ fn the_plugin_registers_the_command_beside_the_servers_it_configures() {
     let names: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(names, ["mcp"]);
 }
@@ -1500,8 +1503,9 @@ fn the_plugin_registers_the_command_beside_the_servers_it_configures() {
 /// a keychain that is locked or missing must not make removing one look like a failure.
 #[test]
 fn a_stdio_server_has_no_login_so_the_store_is_not_asked_about_it() {
-    let secrets = SecretsHandle::new();
-    secrets.provide(Some(Arc::new(Locked)));
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
+    slot.provide(Some(Arc::new(Locked)));
     let edit = remove_edit("demo", ConfigScope::User, None);
 
     let forgot = forget_removed_login(&testing::resolved(&["demo"]), &edit, &secrets)

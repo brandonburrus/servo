@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::Hook;
+use servo_agent_sdk::{ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput};
 
 fn ids() -> Vec<&'static str> {
     builtins()
@@ -296,7 +296,7 @@ fn a_disabled_plugin_is_listed_with_nothing_under_it() {
 }
 
 /// A plugin that registers a hook and nothing else, so the hook column has
-/// something in it and the priority is not the default one.
+/// something in it and the phase is not the default one.
 struct Hooked;
 
 impl Plugin for Hooked {
@@ -305,7 +305,7 @@ impl Plugin for Hooked {
     }
 
     fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
-        registry.hook(Arc::new(First));
+        registry.hook_tool_before(Arc::new(First));
         Ok(())
     }
 }
@@ -313,26 +313,22 @@ impl Plugin for Hooked {
 struct First;
 
 #[async_trait::async_trait]
-impl Hook for First {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::ToolBefore
-    }
-
-    fn priority(&self) -> i32 {
-        -5
+impl ToolBeforeHook for First {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Early
     }
 
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _input: ToolBeforeInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> Result<servo_agent_sdk::HookOutcome> {
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+    ) -> Result<ToolBeforeAnswer> {
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 
 /// A hook is attributed to its plugin like a command is, and the listing
-/// carries the priority: a point name alone cannot say where in the chain the
+/// carries the phase: a point name alone cannot say where in the chain the
 /// hook runs.
 #[test]
 fn a_plugin_is_listed_with_the_hooks_it_registered() {
@@ -341,7 +337,7 @@ fn a_plugin_is_listed_with_the_hooks_it_registered() {
         .expect("the list loads");
     let rows = rows(&set);
     let hooked = row(&rows, "hooked");
-    assert_eq!(hooked.hooks, [("tool_before".to_owned(), -5)]);
+    assert_eq!(hooked.hooks, [("tool_before".to_owned(), "early".to_owned())]);
     assert!(
         row(&rows, "core").hooks.is_empty(),
         "a hook belongs to the plugin that registered it"
@@ -361,7 +357,7 @@ fn a_plugin_is_listed_with_the_hooks_it_registered() {
     let value: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
     assert_eq!(
         value["hooks"],
-        serde_json::json!([{ "point": "tool_before", "priority": -5 }])
+        serde_json::json!([{ "point": "tool_before", "phase": "early" }])
     );
 }
 
@@ -433,7 +429,7 @@ fn a_listing_row_json_carries_every_contribution_kind() {
             commands: vec!["run".to_owned()],
             hooks: vec![servo_agent_sdk::HookListing {
                 point: "session.start".to_owned(),
-                priority: 3,
+                phase: "late".to_owned(),
             }],
             prompts: vec![servo_agent_sdk::PluginPromptListing {
                 id: "block".to_owned(),
@@ -462,7 +458,7 @@ fn a_listing_row_json_carries_every_contribution_kind() {
     assert_eq!(value["commands"], serde_json::json!(["run"]));
     assert_eq!(
         value["hooks"],
-        serde_json::json!([{"point": "session.start", "priority": 3}])
+        serde_json::json!([{"point": "session.start", "phase": "late"}])
     );
     assert_eq!(
         value["prompts"],

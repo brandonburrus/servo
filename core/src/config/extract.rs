@@ -325,7 +325,8 @@ fn extract_models(
                         origins,
                         &default_path,
                         format!(
-                            "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {error}"
+                            "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {}",
+                            error.message()
                         ),
                         REASONING_CAPABILITIES_HINT,
                     )
@@ -506,7 +507,7 @@ fn efforts_from(
             located(
                 origins,
                 path,
-                format!("{} is invalid: {error}", join_path(path)),
+                format!("{} is invalid: {}", join_path(path), error.message()),
                 REASONING_CAPABILITIES_HINT,
             )
         })?;

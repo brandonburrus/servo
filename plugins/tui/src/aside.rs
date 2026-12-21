@@ -16,7 +16,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_sdk::Result;
 
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -102,11 +102,14 @@ impl Aside {
     }
 
     /// One tick of the surface's clock: only a box still waiting has a spinner to
-    /// turn, and an answer on screen has nothing moving.
-    pub(crate) fn tick(&mut self) {
+    /// turn, and an answer on screen has nothing moving. Says whether the box
+    /// turned.
+    pub(crate) fn tick(&mut self) -> bool {
         if self.state == State::Pending {
             self.frames = self.frames.wrapping_add(1);
+            return true;
         }
+        false
     }
 
     /// The first row of the answer the box draws: where the keys left it, kept
@@ -163,13 +166,15 @@ impl Aside {
     pub(crate) fn answer(&mut self, reply: Result<String>) {
         self.state = match reply {
             Ok(text) => State::Answered(text),
-            Err(Error::Secret { problem, hint }) => State::Failed {
-                problem,
-                hint: Some(hint),
-            },
-            Err(error) => State::Failed {
-                problem: error.to_string(),
-                hint: None,
+            Err(error) => match servo_agent_sdk::SecretError::try_from(error) {
+                Ok(secret) => State::Failed {
+                    problem: secret.problem,
+                    hint: Some(secret.hint),
+                },
+                Err(error) => State::Failed {
+                    problem: error.to_string(),
+                    hint: None,
+                },
             },
         };
     }

@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, ChildSpec, Error, EventStream,
-    ModelInfo, Result, SessionHandle, SessionId, SessionSnapshot, SessionState, Spawned, TurnId,
+    ModelInfo, Result, SessionHandle, SessionId, SessionSnapshot, Spawned, TurnId,
     TurnOutcome,
 };
 

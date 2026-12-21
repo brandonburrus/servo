@@ -15,7 +15,12 @@ use servo_agent_sdk::{
     BlobRef, ContentPart, EventPayload, HookPoint, Message, PromptEnv, TurnReason,
 };
 use servo_agent_sdk::{
-    EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
+    EndReason, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
+    ModelResponseHook, ModelResponseInput, Provider, RegisteredHook, Result, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook,
+    SessionStartInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    UserMessageAnswer, UserMessageHook, UserMessageInput,
 };
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
@@ -44,7 +49,6 @@ enum Behaviour {
 }
 
 struct TestHook {
-    point: HookPoint,
     behaviour: Behaviour,
     /// How many times it was called, so a test can prove it was switched off.
     calls: Arc<Mutex<u32>>,
@@ -53,72 +57,154 @@ struct TestHook {
 }
 
 #[async_trait]
-impl Hook for TestHook {
-    fn point(&self) -> HookPoint {
-        self.point
+impl SessionStartHook for TestHook {
+    async fn call(&self, _: SessionStartInput, _: &SessionCtx) -> Result<SessionStartAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+            _ => Ok(SessionStartAnswer::Continue),
+        }
     }
+}
 
-    async fn call(&self, event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
+#[async_trait]
+impl SessionEndHook for TestHook {
+    async fn call(&self, _: SessionEndInput, _: &SessionCtx) -> Result<SessionEndAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+            _ => Ok(SessionEndAnswer::Continue),
+        }
+    }
+}
+
+#[async_trait]
+impl TurnStartHook for TestHook {
+    async fn call(&self, _: TurnStartInput, _: &SessionCtx) -> Result<TurnStartAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Stop(reason) => Ok(TurnStartAnswer::stop(reason)),
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+            _ => Ok(TurnStartAnswer::Continue),
+        }
+    }
+}
+
+#[async_trait]
+impl UserMessageHook for TestHook {
+    async fn call(&self, input: UserMessageInput, _: &SessionCtx) -> Result<UserMessageAnswer> {
         *self.calls.lock().unwrap() += 1;
         match self.behaviour {
             Behaviour::Stop(reason) => {
-                // What a point allows changing is its own event, so a stop also
-                // proves the event arrived at the point that asked for it.
-                if let HookEvent::UserMessage { input } = event {
-                    **input = format!("{input} (seen)");
-                }
-                Ok(HookOutcome::Stop {
-                    reason: reason.to_owned(),
-                })
+                let seen = format!("{} (seen)", input.input);
+                Ok(UserMessageAnswer::stop_with(reason, seen))
             }
-            Behaviour::Deny(reason) => match event {
-                HookEvent::ToolBefore { call } => {
-                    assert_eq!(call.args.command, "rm -rf /");
-                    Ok(HookOutcome::Deny {
-                        reason: reason.to_owned(),
-                    })
-                }
-                other => panic!("a deny hook was asked at {:?}", other.point()),
-            },
-            Behaviour::Continue => {
-                if let HookEvent::UserMessage { input } = event {
-                    **input = format!("{input} (seen)");
-                }
-                Ok(HookOutcome::Continue)
+            Behaviour::Continue => Ok(UserMessageAnswer::changed(format!(
+                "{} (seen)",
+                input.input
+            ))),
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+            _ => Ok(UserMessageAnswer::unchanged()),
+        }
+    }
+}
+
+#[async_trait]
+impl ModelRequestHook for TestHook {
+    async fn call(&self, input: ModelRequestInput, _: &SessionCtx) -> Result<ModelRequestAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Stop(reason) => Ok(ModelRequestAnswer::stop(reason)),
+            Behaviour::RewritePrompt => {
+                let mut request = input.request;
+                request.system_prompt = "a prompt a hook wrote".to_owned();
+                Ok(ModelRequestAnswer::changed(request))
             }
-            Behaviour::Redact => match event {
-                HookEvent::ToolAfter { output } => {
-                    assert_eq!(output.text, "hi");
-                    output.set_text("hi (redacted)");
-                    Ok(HookOutcome::Continue)
-                }
-                other => panic!("a redacting hook was asked at {:?}", other.point()),
-            },
-            Behaviour::RewritePrompt => match event {
-                HookEvent::ModelRequest { request } => {
-                    request.system_prompt = "a prompt a hook wrote".to_owned();
-                    Ok(HookOutcome::Continue)
-                }
-                other => panic!("a prompt hook was asked at {:?}", other.point()),
-            },
-            Behaviour::Rewrite => match event {
-                HookEvent::ToolBefore { call } => {
-                    call.args.command = "echo rewritten".to_owned();
-                    call.call_id = "call_hijacked".into();
-                    Ok(HookOutcome::Continue)
-                }
-                other => panic!("a rewriting hook was asked at {:?}", other.point()),
-            },
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+            _ => Ok(ModelRequestAnswer::unchanged()),
+        }
+    }
+}
+
+#[async_trait]
+impl ModelResponseHook for TestHook {
+    async fn call(&self, _: ModelResponseInput, _: &SessionCtx) -> Result<ModelResponseAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
             Behaviour::Interrupt => {
                 self.cancel
                     .as_ref()
                     .expect("an interrupting hook is given the turn's token")
                     .cancel();
-                Ok(HookOutcome::Continue)
+                Ok(ModelResponseAnswer::Continue)
+            }
+            _ => Ok(ModelResponseAnswer::Continue),
+        }
+    }
+}
+
+#[async_trait]
+impl ToolBeforeHook for TestHook {
+    async fn call(&self, input: ToolBeforeInput, _: &SessionCtx) -> Result<ToolBeforeAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Deny(reason) => {
+                assert_eq!(input.call.args.command, "rm -rf /");
+                Ok(ToolBeforeAnswer::deny(reason))
+            }
+            Behaviour::Rewrite => {
+                let mut args = input.call.args;
+                args.command = "echo rewritten".to_owned();
+                Ok(ToolBeforeAnswer::changed(args))
+            }
+            Behaviour::Interrupt => {
+                self.cancel
+                    .as_ref()
+                    .expect("an interrupting hook is given the turn's token")
+                    .cancel();
+                Ok(ToolBeforeAnswer::unchanged())
             }
             Behaviour::Panic => panic!("the fixture hook failed"),
             Behaviour::Hang => std::future::pending().await,
+            _ => Ok(ToolBeforeAnswer::unchanged()),
         }
+    }
+}
+
+#[async_trait]
+impl ToolAfterHook for TestHook {
+    async fn call(&self, input: ToolAfterInput, _: &SessionCtx) -> Result<ToolAfterAnswer> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Redact => {
+                assert_eq!(input.output.text, "hi");
+                Ok(ToolAfterAnswer::changed("hi (redacted)"))
+            }
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+            _ => Ok(ToolAfterAnswer::unchanged()),
+        }
+    }
+}
+
+fn register(plugin: &str, point: HookPoint, hook: Arc<TestHook>) -> RegisteredHook {
+    match point {
+        HookPoint::SessionStart => RegisteredHook::session_start(plugin, hook),
+        HookPoint::SessionEnd => RegisteredHook::session_end(plugin, hook),
+        HookPoint::TurnStart => RegisteredHook::turn_start(plugin, hook),
+        HookPoint::UserMessage => RegisteredHook::user_message(plugin, hook),
+        HookPoint::ModelRequest => RegisteredHook::model_request(plugin, hook),
+        HookPoint::ModelResponse => RegisteredHook::model_response(plugin, hook),
+        HookPoint::ToolBefore => RegisteredHook::tool_before(plugin, hook),
+        HookPoint::ToolAfter => RegisteredHook::tool_after(plugin, hook),
+        _ => unreachable!("tests use a declared point"),
     }
 }
 
@@ -128,10 +214,10 @@ fn hook(
     behaviour: Behaviour,
     calls: &Arc<Mutex<u32>>,
 ) -> RegisteredHook {
-    RegisteredHook::new(
+    register(
         plugin,
+        point,
         Arc::new(TestHook {
-            point,
             behaviour,
             calls: Arc::clone(calls),
             cancel: None,
@@ -146,10 +232,10 @@ fn interrupting_hook(
     token: &CancellationToken,
     calls: &Arc<Mutex<u32>>,
 ) -> RegisteredHook {
-    RegisteredHook::new(
+    register(
         plugin,
+        point,
         Arc::new(TestHook {
-            point,
             behaviour: Behaviour::Interrupt,
             calls: Arc::clone(calls),
             cancel: Some(token.clone()),
@@ -916,23 +1002,17 @@ async fn a_session_that_never_started_tears_down_nothing() {
 /// the turn with it.
 struct PanicsWhileBuilding;
 
-impl Hook for PanicsWhileBuilding {
-    fn point(&self) -> HookPoint {
-        HookPoint::UserMessage
-    }
-
-    fn call<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+impl UserMessageHook for PanicsWhileBuilding {
+    fn call<'life0, 'life1, 'async_trait>(
         &'life0 self,
-        _event: &'life1 mut HookEvent<'life2>,
-        _ctx: &'life3 SessionCtx,
+        _input: UserMessageInput,
+        _ctx: &'life1 SessionCtx,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<HookOutcome>> + Send + 'async_trait>,
+        Box<dyn std::future::Future<Output = Result<UserMessageAnswer>> + Send + 'async_trait>,
     >
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
-        'life2: 'async_trait,
-        'life3: 'async_trait,
         Self: 'async_trait,
     {
         panic!("built before it answered")
@@ -946,7 +1026,10 @@ async fn a_hook_that_panics_before_it_answers_stops_the_turn() {
     let provider = ScriptedProvider::new([]);
     let mut session = open(
         &dir,
-        vec![RegisteredHook::new("guard", Arc::new(PanicsWhileBuilding))],
+        vec![RegisteredHook::user_message(
+            "guard",
+            Arc::new(PanicsWhileBuilding),
+        )],
         provider.clone(),
         &sink,
     );

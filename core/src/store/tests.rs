@@ -3993,3 +3993,187 @@ fn only_a_path_into_the_sources_own_outputs_is_a_spill() {
     assert_eq!(spill_file("bash-1.txt", &id), None);
     assert_eq!(spill_file("/", &id), None);
 }
+
+use proptest::prelude::*;
+use servo_agent_sdk::{
+    BlobRef as TestBlob, CallId as TestCallId, FinishReason, ToolCall, TurnId, TurnReason, Usage,
+};
+
+fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
+    let mut events = vec![created(id, "/work")];
+    let mut seq = 2u64;
+    events.push(Event::committed(
+        seq,
+        "2026-12-09T10:00:01.000Z",
+        EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn_1"),
+        },
+    ));
+    seq += 1;
+    for (batch, (call_mask, answer_mask)) in masks.iter().enumerate() {
+        let names: Vec<String> = (0..3)
+            .filter(|bit| call_mask & (1 << bit) != 0)
+            .map(|bit| format!("call_{bit}"))
+            .collect();
+        let calls: Vec<ToolCall> = names
+            .iter()
+            .map(|name| {
+                ToolCall::new(
+                    TestCallId::from(name.clone()),
+                    "bash".to_owned(),
+                    r#"{"command":"ls","description":"list"}"#.to_owned(),
+                )
+            })
+            .collect();
+        events.push(Event::committed(
+            seq,
+            "2026-12-09T10:00:01.000Z",
+            EventPayload::ModelResponse {
+                req_id: servo_agent_sdk::ReqId::from(format!("req_{batch}")),
+                msg_id: MsgId::from(format!("msg_{batch}")),
+                reasoning: None,
+                text: String::new(),
+                tool_calls: calls,
+                finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                usage: Usage::default(),
+                latency_ms: 5,
+                thought_ms: None,
+                reply_blob: TestBlob::new("sha256:raw"),
+                interrupted: false,
+            },
+        ));
+        seq += 1;
+        for (bit, name) in names.iter().enumerate() {
+            if answer_mask & (1 << bit) == 0 {
+                continue;
+            }
+            events.push(Event::committed(
+                seq,
+                "2026-12-09T10:00:01.000Z",
+                EventPayload::ToolFinished {
+                    call_id: TestCallId::from(name.clone()),
+                    shell_reset: false,
+                    cwd: None,
+                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
+                        .with_exit_code(Some(0))
+                        .with_signal(None)
+                        .with_timed_out(false)
+                        .with_interrupted(false)
+                        .with_output_path(None)
+                        .with_output_bytes(1)
+                        .with_output_lines(1)
+                        .with_binary(false),
+                },
+            ));
+            seq += 1;
+        }
+    }
+    let _ = seq;
+    events
+}
+
+fn assert_fold_pairs(events: Vec<Event>) {
+    let snapshot = crate::fold::fold(events);
+    let mut calls = std::collections::BTreeMap::<String, usize>::new();
+    let mut results = std::collections::BTreeMap::<String, usize>::new();
+    for message in snapshot.messages {
+        match message {
+            servo_agent_sdk::Message::Assistant { tool_calls, .. } => {
+                for call in tool_calls {
+                    *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
+                }
+            }
+            servo_agent_sdk::Message::Tool { tool_call_id, .. } => {
+                *results.entry(tool_call_id.as_str().to_owned()).or_default() += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(results, calls, "one result per call");
+}
+
+fn repaired_events(mut events: Vec<Event>) -> Vec<Event> {
+    let recovery = crate::recover::recovery(&events);
+    for payload in recovery.repair {
+        let seq = events.len() as u64 + 1;
+        events.push(Event::committed(seq, "2026-12-09T10:00:01.000Z", payload));
+    }
+    events
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+
+    /// Cutting the log at every byte never yields a partial event. Complete
+    /// lines survive, the torn tail is counted, and recovery over the complete
+    /// prefix pairs every assistant call with exactly one result.
+    #[test]
+    fn a_log_cut_at_any_byte_recovers_every_complete_event(
+        masks in prop::collection::vec((any::<u8>(), any::<u8>()), 1..=2),
+    ) {
+        let id = SessionId::from("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        let events = property_events(&id, &masks);
+        let mut log = Vec::new();
+        for event in &events {
+            log.extend_from_slice(serde_json::to_string(event).unwrap().as_bytes());
+            log.push(b'\n');
+        }
+        for cut in 0..=log.len() {
+            let read = parse_log(Path::new("events.jsonl"), &log[..cut], false)
+                .expect("cut prefix is valid");
+            let complete = log[..cut].iter().filter(|byte| **byte == b'\n').count();
+            assert_eq!(read.events.len(), complete, "cut {cut}");
+            assert_eq!(read.dropped, (cut - read.good as usize) as u64, "cut {cut}");
+            if is_initialized(&read.events) {
+                assert_fold_pairs(repaired_events(read.events));
+            }
+        }
+    }
+
+    /// A torn tail found on disk is truncated to the last complete line and
+    /// reported once; the repaired log then opens cleanly.
+    #[test]
+    fn opening_a_torn_log_repairs_its_tail(
+        masks in prop::collection::vec((any::<u8>(), any::<u8>()), 1..=2),
+        cut_raw in any::<usize>(),
+    ) {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        let events = property_events(&id, &masks);
+        let mut log = Vec::new();
+        for event in &events {
+            log.extend_from_slice(serde_json::to_string(event).unwrap().as_bytes());
+            log.push(b'\n');
+        }
+        let at = cut_raw % (log.len() + 1);
+        append(&dir, &log[..at]);
+        let complete = log[..at].iter().filter(|byte| **byte == b'\n').count();
+        let good: usize = log[..at]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |last| last + 1);
+        let read = store.committed(&id).expect("committed read");
+        assert_eq!(read.len(), complete);
+        assert_eq!(fs::read(dir.join(EVENTS_FILE)).unwrap(), &log[..at], "read does not repair");
+        if complete == 0 {
+            assert!(matches!(store.open(&id), Err(StoreError::NotInitialized(_))));
+        } else {
+            let open = store.open(&id).expect("initialized log opens");
+            assert_eq!(open.events().len(), complete);
+            assert_eq!(open.dropped_bytes(), (at - good) as u64);
+            drop(open);
+            assert_eq!(fs::read(dir.join(EVENTS_FILE)).unwrap(), &log[..good]);
+            assert_fold_pairs(repaired_events(store.committed(&id).unwrap()));
+        }
+    }
+
+    /// Arbitrary bytes never panic the parser, and reported offsets stay in bounds.
+    #[test]
+    fn parsing_arbitrary_log_bytes_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
+        if let Ok(read) = parse_log(Path::new("events.jsonl"), &bytes, false) {
+            prop_assert!(read.good <= bytes.len() as u64);
+            prop_assert_eq!(read.dropped, (bytes.len() as u64) - read.good);
+            prop_assert!(read.lines.is_empty());
+        }
+    }
+}

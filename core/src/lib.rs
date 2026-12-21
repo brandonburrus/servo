@@ -50,6 +50,9 @@ mod title;
 mod titler;
 mod trust;
 
+#[cfg(feature = "fuzz")]
+pub mod fuzz_api;
+
 pub use actor::{Closer, Started, start};
 pub use attachment::{
     Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,

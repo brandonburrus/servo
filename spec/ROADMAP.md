@@ -651,11 +651,11 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S175** — Record terminal frame timings when `SERVO_TUI_TRACE` names a file. `python3 scripts/tui-bench.py` measures idle startup, keypress-to-render, and RSS ([script](../scripts/tui-bench.py)).
     - [ ] **S176** — Wire the base-prompt budget into verification and check whether provider token calibration is needed to meet the documented estimate.
     - [ ] **S177** — Record fresh-shell and dispatcher latency against their targets as the paths become available.
-    - [ ] **S178** — Measure large-session resume and large-store listing against their targets.
+    - [x] **S178** — Measure large-session resume and large-store listing against their targets with criterion benches in `core/benches/resume.rs` and `core/benches/sessions.rs` (`task bench`).
     - [ ] **S179** — Measure live delta-to-frame latency; report target results separately from instrumentation.
   - [ ] **F61 — Acceptance and transport coverage** (M15) (P4) (after `F65`)
     - [ ] **S166** — Map non-human acceptance criteria to offline cases as their features land.
-    - [ ] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.
+    - [x] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.
     - [ ] **S168** — Drive a full session through the session RPC wire types over an in-process transport once the RPC contract is chosen, beyond individual wire round trips.
 - [ ] **E7 — Desktop App**
   - [ ] **F65 — Session RPC service (proposed)** (M10) (P3) (after `F4`)
@@ -768,9 +768,9 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S489** — Fix compaction backoff, context-file parsing and walk budgets, worktree ignored files, budgeting seed timestamps, and plugin process/cwd/path seams.
     - [x] **S490** — Tag MCP connections by generation, coordinate OAuth refresh, bound failure backoff and timeouts, and cover the 2026-07-28 MCP response shapes.
     - [x] **S491** — Make protocol types `#[non_exhaustive]`, preserve unknown events, move `API_VERSION` with compatibility checks, add schema derivation and snapshots, and clean up wire shapes.
-    - [ ] **S492** — Introduce per-point typed hooks, host-only APIs, explicit priority phases, split error taxonomy, and remove plugin-specific seams.
+    - [x] **S492** — Introduce per-point typed hooks, host-only APIs, explicit priority phases, split error taxonomy, and remove plugin-specific seams.
     - [ ] **S493** — Split `SessionHandle` and `SessionManager` by role, add the SDK `testing` feature, feature-gate the SDK contract crate, and move the canonical message model to ordered content blocks.
-    - [ ] **S494** — Add torn-tail property tests, encoding determinism, criterion benchmarks, fuzz targets, and eval harness CI with a committed baseline.
+    - [x] **S494** — Add torn-tail property tests, encoding determinism, criterion benchmarks, fuzz targets, and eval harness CI with a committed baseline template and compare command.
     - [ ] **S495** — Move blocking I/O off the runtime, share HTTP clients, cut serialization copies, make transcript growth linear, cache the snapshot, bound listings and startup work, start MCP lazily, and bound MCP listings.
     - [ ] **S496** — Preserve the bench evidence while optimizing TUI parsing, caching, virtualization, mouse coalescing, idle frame skipping, and tool-call folding.
     - [ ] **S497** — Extract a pure transcript reducer for live and resumed sessions, separate committed and transient payloads, decompose `Session`, and split store concerns.

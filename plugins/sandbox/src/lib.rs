@@ -469,12 +469,16 @@ impl ExecutorFactory for MacosExecutorFactory {
         EXECUTOR_ID
     }
 
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> Result<()> {
         if !cfg!(target_os = "macos") {
-            return Err("the macos executor runs only on macOS".to_owned());
+            return Err(Error::Invalid(
+                "the macos executor runs only on macOS".to_owned(),
+            ));
         }
         if !Path::new("/usr/bin/sandbox-exec").exists() {
-            return Err("`/usr/bin/sandbox-exec` is not installed".to_owned());
+            return Err(Error::Invalid(
+                "`/usr/bin/sandbox-exec` is not installed".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -482,7 +486,7 @@ impl ExecutorFactory for MacosExecutorFactory {
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
-            Error::Invalid(format!("the macos executor is unavailable: {reason}"))
+            Error::Invalid(format!("the macos executor is unavailable: {}", reason.message()))
         })?;
         #[cfg(not(unix))]
         return Err(Error::Invalid(
@@ -532,7 +536,7 @@ impl ExecutorFactory for MacosExecutorFactory {
     fn posture(&self, context: &ExecutorContext) -> Result<SandboxPosture> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
-            Error::Invalid(format!("the macos executor is unavailable: {reason}"))
+            Error::Invalid(format!("the macos executor is unavailable: {}", reason.message()))
         })?;
         let layout = Layout::from_context(context);
         Ok(SandboxPosture::new(

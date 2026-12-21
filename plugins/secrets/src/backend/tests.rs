@@ -16,13 +16,10 @@ fn keyring_errors_map_without_leaking_inner_text() {
 #[test]
 fn no_entry_maps_to_a_missing_secret_hint() {
     let error = map_keyring_error(KeyringError::NoEntry);
-    match error {
-        Error::Secret { problem, hint } => {
-            assert!(problem.contains("not in the OS keychain"), "{problem}");
-            assert!(hint.contains("servo secret set"), "{hint}");
-        }
-        other => panic!("unexpected error: {other}"),
-    }
+    let problem = error.problem;
+    let hint = error.hint;
+    assert!(problem.contains("not in the OS keychain"), "{problem}");
+    assert!(hint.contains("servo secret set"), "{hint}");
 }
 
 #[cfg(target_os = "linux")]

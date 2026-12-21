@@ -324,7 +324,7 @@ impl servo_agent_sdk::Plugin for PriceSpy {
     }
 
     fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
-        self.0.lock().unwrap().push(config.host().pricing().clone());
+        self.0.lock().unwrap().push(config.host().extension::<PriceTable>().cloned().unwrap_or_default());
         Ok(())
     }
 }
@@ -1282,7 +1282,7 @@ fn the_macos_posture_protects_paths_under_the_user_home() {
         .executor("macos")
         .expect("the macOS executor is built in");
     let posture = registered
-        .executor
+        .item()
         .posture(&context)
         .expect("the macOS posture is reported");
     assert_eq!(posture.executor, "macos");

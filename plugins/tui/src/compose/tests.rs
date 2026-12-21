@@ -179,3 +179,177 @@ fn a_growing_command_keeps_up_with_its_own_escapes() {
     let whole = r#"{"command":"echo hi","description":"Says <hi>"}"#;
     assert_eq!(feed(&[whole]).command().as_deref(), Some("echo hi"));
 }
+
+/// The whole-buffer reader the incremental one must agree with, kept here as
+/// the oracle for every prefix and every split.
+fn reference_arg(arguments: &str, key: &str) -> Option<String> {
+    let quoted = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(offset) = arguments[from..].find(&quoted) {
+        let at = from + offset;
+        let rest = &arguments[at + quoted.len()..];
+        let rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix(':') {
+            let rest = after.trim_start().strip_prefix('"')?;
+            return Some(reference_unescape(rest));
+        }
+        from = at + quoted.len();
+    }
+    None
+}
+
+fn reference_unescape(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('b') => out.push('\u{8}'),
+                Some('f') => out.push('\u{c}'),
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    if hex.len() < 4 {
+                        break;
+                    }
+                    let Ok(code) = u32::from_str_radix(&hex, 16) else {
+                        continue;
+                    };
+                    if let Some(decoded) = char::from_u32(code) {
+                        out.push(decoded);
+                        continue;
+                    }
+                    if !(0xd800..=0xdbff).contains(&code) {
+                        continue;
+                    }
+                    let mut rest = chars.clone();
+                    if rest.next() != Some('\\') || rest.next() != Some('u') {
+                        continue;
+                    }
+                    let low_hex: String = rest.by_ref().take(4).collect();
+                    if low_hex.len() < 4 {
+                        continue;
+                    }
+                    let Ok(low) = u32::from_str_radix(&low_hex, 16) else {
+                        continue;
+                    };
+                    if !(0xdc00..=0xdfff).contains(&low) {
+                        continue;
+                    }
+                    let combined = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    if let Some(decoded) = char::from_u32(combined) {
+                        out.push(decoded);
+                        chars = rest;
+                    }
+                }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn reference(composing: &Composing) -> (Option<String>, Option<String>) {
+    let command = reference_arg(&composing.arguments, "command");
+    let description =
+        reference_arg(&composing.arguments, "description").filter(|said| !said.trim().is_empty());
+    (command, description)
+}
+
+/// A fragment arriving a byte or a chunk at a time produces exactly what reading
+/// the whole accumulated buffer from scratch would, for every prefix and every
+/// split: the incremental reader may not change what the call says at any point.
+#[test]
+fn incremental_reading_matches_reading_the_whole_buffer_at_every_prefix() {
+    let corpus = [
+        r#"{"command":"ls -la /tmp","description":"Lists files"}"#,
+        r#"{"description":"command","command":"ls"}"#,
+        r#"{"command":"printf \"a\\b\"\n\t\r\/\b\f"}"#,
+        r#"{"command":"echo \u00e9 \ud83d\ude80 \ud83d","description":"emoji \ud83d\ude00"}"#,
+        r#"{"command":"a\u00"}"#,
+        r#"{"command":"a\"#,
+        r#"{"command":  "  \" spaced \"  " , "description" : "  said  "}"#,
+        r#"{"command":"bad\qescape","description":"weird \x\y"}"#,
+        r#"{"command":"surrogate \ud83d\u0041 then \ude80"}"#,
+        r#"{"command":"\ud83d\ud83d\ude80"}"#,
+        r#"{"command":"\uD83D\uDE80","description":"\u00e9"}"#,
+        r#"{"command":"unterminated\ud83d\ud"#,
+        r#"{"command":"one","description":"two","command":"ignored"}"#,
+        r#"{"description":"","command":"","other":"\"command\""}"#,
+        r#"{"command":7,"description":"x"}"#,
+        r#"{"command" : "value"}"#,
+        r#"{"command"
+:"value"}"#,
+        r#"{"command"   "#,
+        r#"{"description"   :   "#,
+    ];
+    for whole in corpus {
+        let boundaries: Vec<usize> = whole
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain(std::iter::once(whole.len()))
+            .collect();
+        for &end in &boundaries {
+            let prefix = &whole[..end];
+            let one_shot = feed(&[prefix]);
+            let expected = reference(&one_shot);
+            assert_eq!(
+                (one_shot.command(), one_shot.description()),
+                expected,
+                "one-shot prefix {prefix:?}"
+            );
+            for &split in &boundaries {
+                if split > end {
+                    continue;
+                }
+                let mut pieces = feed(&[&prefix[..split], &prefix[split..]]);
+                assert_eq!(
+                    (pieces.command(), pieces.description()),
+                    expected,
+                    "split {prefix:?} at {split}"
+                );
+                let mut single = Composing::default();
+                for ch in prefix.chars() {
+                    single.merge(&ToolCallDelta::new(0, None, None, Some(ch.to_string())));
+                    let expected_here = reference(&single);
+                    assert_eq!(
+                        (single.command(), single.description()),
+                        expected_here,
+                        "char split {prefix:?} after {ch:?}"
+                    );
+                }
+                pieces.merge(&fragment(None, ""));
+                assert_eq!(
+                    (pieces.command(), pieces.description()),
+                    expected,
+                    "empty fragment after split"
+                );
+            }
+        }
+    }
+}
+
+/// The incremental reader only visits the fragment that arrived: a long command
+/// written one character at a time reads the buffer once rather than once per
+/// character.
+#[test]
+fn a_long_command_written_in_small_fragments_reads_each_byte_once() {
+    let mut composing = Composing::default();
+    let text = "x".repeat(4096);
+    let whole = format!(r#"{{"command":"{text}"}}"#);
+    for ch in whole.chars() {
+        composing.merge(&ToolCallDelta::new(0, None, None, Some(ch.to_string())));
+    }
+    assert_eq!(composing.command().as_deref(), Some(text.as_str()));
+}

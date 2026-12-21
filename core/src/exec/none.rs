@@ -126,7 +126,7 @@ impl ExecutorFactory for LocalExecutorFactory {
         DEFAULT_SANDBOX_MODE
     }
 
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> Result<()> {
         Ok(())
     }
 

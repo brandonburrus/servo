@@ -41,7 +41,7 @@ fn a_default_registration_contributes_two_prompt_blocks_and_two_hooks() {
     let ids: Vec<&str> = contributions
         .prompts()
         .iter()
-        .map(|prompt| prompt.contribution().id())
+        .map(|prompt| prompt.item().id())
         .collect();
     assert_eq!(ids, ["files", "rules"]);
     assert_eq!(contributions.hooks().len(), 3);

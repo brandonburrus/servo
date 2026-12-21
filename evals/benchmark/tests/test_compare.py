@@ -175,3 +175,28 @@ def test_cli_compare_reports_regressions(
     assert "must not be negative" in capsys.readouterr().err
     assert cli.main(["compare", "--base", str(tmp_path / "missing"), "--candidate", str(same)]) == 2
     assert "could not read" in capsys.readouterr().err
+
+
+def test_compare_refuses_an_unmeasured_template_as_baseline_or_candidate() -> None:
+    report = _report()
+    template = {**report, "template": True}
+    with pytest.raises(CompareError, match="unmeasured template"):
+        compare_reports(template, report)
+    with pytest.raises(CompareError, match="unmeasured template"):
+        compare_reports(report, template)
+
+
+def test_committed_baseline_template_matches_the_fixed_subset() -> None:
+    results = Path(__file__).resolve().parent.parent / "results"
+    template = load_report(results / "baseline.template.json")
+    expected = [
+        line.strip()
+        for line in (results.parent / "tasks.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert template.get("template") is True
+    assert [entry["task"] for entry in template["tasks"]] == expected
+    assert all(entry["status"] == "unrun" for entry in template["tasks"])
+    assert template["totals"]["pass_rate"] is None
+    with pytest.raises(CompareError, match="unmeasured template"):
+        compare_reports(template, template)

@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::TurnId;
 use servo_agent_sdk::{
-    Hook, HookEvent, HookOutcome, HookPoint, PriceTable, Pricing, Result, SessionCtx,
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
+    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx,
+    TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use crate::UNCHECKABLE_PREFIX;
@@ -147,7 +149,7 @@ async fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
 
 /// What the session's current model charges, when the config or the catalog says.
 fn price_of(config: &Config, ctx: &SessionCtx) -> Option<Pricing> {
-    let model = ctx.model()?;
+    let model = ctx.info().model?;
     config.prices.get(&model.provider, &model.model)
 }
 
@@ -157,7 +159,7 @@ fn uncheckable_cost(config: &Config, ctx: &SessionCtx) -> Option<String> {
     if config.limits.cost.is_none() || price_of(config, ctx).is_some() {
         return None;
     }
-    Some(match ctx.model() {
+    Some(match ctx.info().model {
         Some(model) => format!(
             "{UNPRICED_COST_PREFIX}{}/{} has no known price {UNPRICED_COST_SUFFIX}",
             model.provider, model.model
@@ -168,38 +170,27 @@ fn uncheckable_cost(config: &Config, ctx: &SessionCtx) -> Option<String> {
     })
 }
 
-fn stop(reason: String) -> Result<HookOutcome> {
-    Ok(HookOutcome::Stop { reason })
-}
-
 /// Refuses a turn once a limit is used up.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckTurn(pub(crate) Arc<Config>);
 
 #[async_trait]
-impl Hook for CheckTurn {
-    fn point(&self) -> HookPoint {
-        HookPoint::TurnStart
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::TurnStart { turn, .. } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+impl TurnStartHook for CheckTurn {
+    async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         if let Err(reason) = seed(&self.0, ctx).await {
-            return stop(reason);
+            return Ok(TurnStartAnswer::stop(reason));
         }
         let totals = ctx.with_state(|budget: &mut Budget| {
-            budget.turn = Some((*turn).clone());
+            budget.turn = Some(input.turn);
             budget.totals
         });
         if let Some(reason) = totals.reached(&self.0.limits, true) {
-            return stop(reason);
+            return Ok(TurnStartAnswer::stop(reason));
         }
         if let Some(reason) = uncheckable_cost(&self.0, ctx) {
-            return stop(reason);
+            return Ok(TurnStartAnswer::stop(reason));
         }
-        Ok(HookOutcome::Continue)
+        Ok(TurnStartAnswer::Continue)
     }
 }
 
@@ -209,26 +200,18 @@ impl Hook for CheckTurn {
 pub(crate) struct GateRequest(pub(crate) Arc<Config>);
 
 #[async_trait]
-impl Hook for GateRequest {
-    fn point(&self) -> HookPoint {
-        HookPoint::ModelRequest
+impl ModelRequestHook for GateRequest {
+    /// Runs after the hooks that rewrite the request, so what it measures is what
+    /// will be sent.
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Late
     }
 
-    /// Runs after the hooks that rewrite the request (see [`priority`]), so what it
-    /// measures is what will be sent.
-    ///
-    /// [`priority`]: Hook::priority
-    fn priority(&self) -> i32 {
-        900
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ModelRequest { request } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {
+        let request = input.request;
         let config = &self.0;
         if let Err(reason) = seed(config, ctx).await {
-            return stop(reason);
+            return Ok(ModelRequestAnswer::stop(reason));
         }
         let (totals, opens_turn) = ctx.with_state(|budget: &mut Budget| {
             // With no `TurnStart` seen there is no way to say the turn was counted,
@@ -239,15 +222,15 @@ impl Hook for GateRequest {
         // Turns are judged where a turn starts. Here the turn is under way, and a
         // used-up turn limit means it is the last one allowed.
         if let Some(reason) = totals.reached(&config.limits, false) {
-            return stop(reason);
+            return Ok(ModelRequestAnswer::stop(reason));
         }
         if let Some(reason) = uncheckable_cost(config, ctx) {
-            return stop(reason);
+            return Ok(ModelRequestAnswer::stop(reason));
         }
         let price = price_of(config, ctx);
         let predicts = config.predictive_stopping
             && (config.limits.tokens.is_some() || config.limits.cost.is_some());
-        let estimate = predicts.then(|| totals::estimate_input_tokens(request));
+        let estimate = predicts.then(|| totals::estimate_input_tokens(&request));
         if let Some(estimate) = estimate {
             let ratio = ctx.with_state(|budget: &mut Budget| budget.ratio);
             // Only the input is known before the reply. The output is whatever the
@@ -255,7 +238,7 @@ impl Hook for GateRequest {
             // and the check after that reply is what stops the one after it.
             let input = totals::scaled(estimate, ratio);
             if let Some(reason) = totals.would_exceed(&config.limits, input, price.as_ref()) {
-                return stop(reason);
+                return Ok(ModelRequestAnswer::stop(reason));
             }
         }
         ctx.with_state(|budget: &mut Budget| {
@@ -265,7 +248,7 @@ impl Hook for GateRequest {
             }
             budget.last_estimate = estimate;
         });
-        Ok(HookOutcome::Continue)
+        Ok(ModelRequestAnswer::unchanged())
     }
 }
 
@@ -274,15 +257,13 @@ impl Hook for GateRequest {
 pub(crate) struct RecordReply(pub(crate) Arc<Config>);
 
 #[async_trait]
-impl Hook for RecordReply {
-    fn point(&self) -> HookPoint {
-        HookPoint::ModelResponse
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ModelResponse { reply } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+impl ModelResponseHook for RecordReply {
+    async fn call(
+        &self,
+        input: ModelResponseInput,
+        ctx: &SessionCtx,
+    ) -> Result<ModelResponseAnswer> {
+        let reply = input.reply;
         let price = price_of(&self.0, ctx);
         // An endpoint that ignores `stream_options.include_usage` says zero, and a
         // real reply always read at least its prompt. Nothing else shows that the
@@ -291,7 +272,7 @@ impl Hook for RecordReply {
         if reply.usage.input_tokens == 0
             && reply.usage.output_tokens == 0
             && (limits.tokens.is_some() || limits.cost.is_some())
-            && let Some(model) = ctx.model()
+            && let Some(model) = ctx.info().model
         {
             let first = ctx.with_state(|budget: &mut Budget| {
                 budget
@@ -318,7 +299,7 @@ impl Hook for RecordReply {
                 budget.ratio = ratio;
             }
         });
-        Ok(HookOutcome::Continue)
+        Ok(ModelResponseAnswer::Continue)
     }
 }
 

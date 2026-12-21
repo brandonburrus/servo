@@ -20,7 +20,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{CallId, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest};
-use servo_agent_sdk::{Error, Provider, Result};
+use servo_agent_sdk::{Error, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint, KeySource};
@@ -235,10 +235,11 @@ impl Provider for ChatCompletions {
             ) => match response {
                 Ok(response) => response.map_err(|error| transport(error, &self.secrets))?,
                 Err(_) => {
-                    return Err(Error::Timeout(format!(
+                    return Err(ProviderError::Timeout(format!(
                         "the endpoint sent no response headers within {}",
                         duration_label(self.timeouts.first_byte)
-                    )));
+                    ))
+                    .into());
                 }
             },
         };
@@ -265,7 +266,7 @@ impl Provider for ChatCompletions {
                 .map(|message| excerpt(redact_error_text(&self.secrets, message).as_bytes()))
                 .unwrap_or_else(|| excerpt(redact_error_text(&self.secrets, &raw).as_bytes()));
             let detail = detail.trim();
-            return Err(Error::Status {
+            return Err(ProviderError::Status {
                 status: status.as_u16(),
                 message: match detail {
                     "" => url,
@@ -275,7 +276,8 @@ impl Provider for ChatCompletions {
                 error_type: parsed.as_ref().and_then(|error| error.error_type.clone()),
                 code: parsed.as_ref().and_then(|error| error.code.clone()),
                 param: parsed.as_ref().and_then(|error| error.param.clone()),
-            });
+            }
+            .into());
         }
         if !stream {
             let body = read_body(
@@ -332,14 +334,16 @@ async fn read_body(
         () = cancel.cancelled() => Err(cancelled()),
         body = tokio::time::timeout(limit, response.bytes()) => match body {
             Ok(Ok(body)) => Ok(body.to_vec()),
-            Ok(Err(error)) => Err(Error::Stream(redact_error_text(
+            Ok(Err(error)) => Err(ProviderError::Stream(redact_error_text(
                 secrets,
                 &format!("reading the reply body: {error}"),
-            ))),
-            Err(_) => Err(Error::Timeout(format!(
+            ))
+            .into()),
+            Err(_) => Err(ProviderError::Timeout(format!(
                 "reading the reply body took longer than {}",
                 duration_label(limit)
-            ))),
+            ))
+            .into()),
         },
     }
 }
@@ -448,7 +452,7 @@ impl Events {
                     Ok(chunk) => Some(chunk),
                     Err(_) => {
                         self.done = true;
-                        self.fail(Error::Timeout(format!(
+                        self.fail(ProviderError::Timeout(format!(
                             "the reply stream was idle for {}",
                             duration_label(self.idle)
                         )));
@@ -477,7 +481,7 @@ impl Events {
                             // Text without an ending is not a reply. Reporting a
                             // stop here would invent the one thing the stream
                             // never said.
-                            self.fail(Error::Stream(
+                            self.fail(ProviderError::Stream(
                                 "the reply ended without a completion signal".to_owned(),
                             ));
                         }
@@ -489,7 +493,7 @@ impl Events {
                 }
                 Err(error) => {
                     self.done = true;
-                    self.fail(Error::Stream(format!("reading the reply stream: {error}")));
+                    self.fail(ProviderError::Stream(format!("reading the reply stream: {error}")));
                 }
             }
         }
@@ -507,7 +511,7 @@ impl Events {
             let event = self.buffer.drain(..end).collect::<Vec<_>>();
             if event.len() > MAX_EVENT_BYTES {
                 self.done = true;
-                self.fail(Error::Stream(format!(
+                self.fail(ProviderError::Stream(format!(
                     "one event is longer than {MAX_EVENT_BYTES} bytes"
                 )));
                 return;
@@ -522,7 +526,7 @@ impl Events {
         }
         if self.buffer.len() > MAX_EVENT_BYTES {
             self.done = true;
-            self.fail(Error::Stream(format!(
+            self.fail(ProviderError::Stream(format!(
                 "one event grew past {MAX_EVENT_BYTES} bytes without ending"
             )));
         }
@@ -563,7 +567,7 @@ impl Events {
             if self.ending.finish_reason.is_some() {
                 self.finish();
             } else {
-                self.fail(Error::Stream(
+                self.fail(ProviderError::Stream(
                     "the reply ended without a completion signal".to_owned(),
                 ));
             }
@@ -573,7 +577,7 @@ impl Events {
             Ok(chunk) => chunk,
             Err(error) => {
                 self.done = true;
-                self.fail(Error::Decode(format!(
+                self.fail(ProviderError::Decode(format!(
                     "a streamed chunk is not json: {error}"
                 )));
                 return;
@@ -682,9 +686,9 @@ impl Events {
     }
 
     /// Hand the reader one failure, and remember that it has been told.
-    fn fail(&mut self, error: Error) {
+    fn fail(&mut self, error: impl Into<Error>) {
         self.failed = true;
-        let error = self.failure(redact_error(error, &self.secrets));
+        let error = self.failure(redact_error(error.into(), &self.secrets));
         self.ready.push_back(Err(error));
     }
 
@@ -710,7 +714,7 @@ impl Events {
 /// An event ends at a blank line. A line ends with CRLF, LF or CR, so a blank
 /// line is any two of those in a row: `\n\n`, `\r\r`, `\r\n\r\n`, and the mixed
 /// pairs between them. The returned index is past the terminator.
-fn event_end(buffer: &[u8]) -> Option<usize> {
+pub(crate) fn event_end(buffer: &[u8]) -> Option<usize> {
     let mut index = 0;
     let mut endings = 0;
     while index < buffer.len() {
@@ -735,7 +739,7 @@ fn event_end(buffer: &[u8]) -> Option<usize> {
 ///
 /// Every other field is ignored: `event:`, `id:` and `retry:` mean nothing to a
 /// reply whose type is carried in its JSON.
-fn data_of(event: &[u8]) -> Option<String> {
+pub(crate) fn data_of(event: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(event);
     let mut data = String::new();
     // A bare CR ends a line as surely as LF does, and `str::lines` only knows LF.
@@ -779,11 +783,11 @@ fn canonical_finish(reason: Option<String>) -> FinishReason {
 fn transport(error: reqwest::Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Error {
     let text = redact_error_text(secrets, &error.to_string());
     if error.is_timeout() {
-        Error::Timeout(text)
+        ProviderError::Timeout(text).into()
     } else if error.is_connect() {
-        Error::Connect(text)
+        ProviderError::Connect(text).into()
     } else if error.is_body() || error.is_decode() {
-        Error::Stream(text)
+        ProviderError::Stream(text).into()
     } else {
         Error::Other(text)
     }
@@ -863,6 +867,15 @@ fn redact_error(error: Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Err
             problem: clean(&problem),
             hint: clean(&hint),
         },
+        Error::Plugin {
+            plugin,
+            point,
+            message,
+        } => Error::Plugin {
+            plugin,
+            point: point.map(|point| clean(&point)),
+            message: clean(&message),
+        },
         Error::Other(text) => Error::Other(clean(&text)),
         _ => error,
     }
@@ -882,13 +895,15 @@ fn excerpt(body: &[u8]) -> String {
 
 fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     let envelope: Envelope = serde_json::from_slice(body).map_err(|error| {
-        Error::Decode(format!("the reply is not chat_completions json: {error}"))
+        Error::from(ProviderError::Decode(format!(
+            "the reply is not chat_completions json: {error}"
+        )))
     })?;
     if let Some(error) = envelope.error {
-        return Err(in_band_error(error));
+        return Err(in_band_error(error).into());
     }
     let Some(choice) = envelope.choices.into_iter().next() else {
-        return Err(Error::Decode("the reply carried no choices".to_owned()));
+        return Err(ProviderError::Decode("the reply carried no choices".to_owned()).into());
     };
     let mut deltas = Vec::new();
     if let Some(thought) = choice
@@ -1080,7 +1095,7 @@ where
 
 /// Give an endpoint's in-band error the same typed status classification as an
 /// HTTP error, retaining its envelope fields for the caller.
-fn in_band_error(error: WireError) -> Error {
+fn in_band_error(error: WireError) -> ProviderError {
     let code = error.code.as_deref();
     let status = match (error.error_type.as_deref(), code) {
         (_, Some("context_length_exceeded")) => 400,
@@ -1096,13 +1111,13 @@ fn in_band_error(error: WireError) -> Error {
         (Some("permission_error"), _) => 403,
         (Some("not_found_error"), _) => 404,
         _ => {
-            return Error::Decode(format!(
+            return ProviderError::Decode(format!(
                 "the endpoint reported an error: {}",
                 error.message.as_deref().unwrap_or("no detail")
             ));
         }
     };
-    Error::Status {
+    ProviderError::Status {
         status,
         message: format!(
             "the endpoint reported an error: {}",

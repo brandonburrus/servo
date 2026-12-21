@@ -31,6 +31,8 @@ url.workspace = true
 workspace = true
 
 [dev-dependencies]
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host"] }
 axum.workspace = true
 # The server half runs a real MCP server in-process on loopback, so the HTTP transports
 # are tested against the SDK's own server rather than a hand-written imitation of it.

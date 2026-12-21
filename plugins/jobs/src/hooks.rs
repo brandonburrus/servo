@@ -8,27 +8,33 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
+use servo_agent_sdk::{
+    RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
+    SessionStartAnswer, SessionStartHook, SessionStartInput,
+};
 
 use crate::manager::{self, Host};
 use crate::settings::Settings;
 
 /// The plugin's hooks, sharing the settings read at registration.
-pub(crate) fn all(settings: Settings) -> Vec<Arc<dyn Hook>> {
-    vec![Arc::new(Start(Arc::new(settings))), Arc::new(End)]
+pub(crate) fn all(settings: Settings) -> Vec<RegisteredHook> {
+    vec![
+        RegisteredHook::session_start(crate::ID, Arc::new(Start(Arc::new(settings)))),
+        RegisteredHook::session_end(crate::ID, Arc::new(End)),
+    ]
 }
 
 struct Start(Arc<Settings>);
 
 #[async_trait]
-impl Hook for Start {
-    fn point(&self) -> HookPoint {
-        HookPoint::SessionStart
-    }
-
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+impl SessionStartHook for Start {
+    async fn call(
+        &self,
+        _input: SessionStartInput,
+        ctx: &SessionCtx,
+    ) -> Result<SessionStartAnswer> {
         self.refresh(ctx).await;
-        Ok(HookOutcome::Continue)
+        Ok(SessionStartAnswer::Continue)
     }
 }
 
@@ -63,14 +69,10 @@ impl Start {
 struct End;
 
 #[async_trait]
-impl Hook for End {
-    fn point(&self) -> HookPoint {
-        HookPoint::SessionEnd
-    }
-
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+impl SessionEndHook for End {
+    async fn call(&self, _input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer> {
         self.stop(ctx).await;
-        Ok(HookOutcome::Continue)
+        Ok(SessionEndAnswer::Continue)
     }
 }
 

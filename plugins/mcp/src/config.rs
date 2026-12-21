@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, Sha256Hex};
+use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, SettingsLayer, Sha256Hex};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -722,7 +722,7 @@ pub struct Resolved {
 /// in as one user layer.
 pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     let stand_in;
-    let layers = if config.layers().is_empty() && !config.settings().is_empty() {
+    let layers = if config.extension::<Vec<SettingsLayer>>().is_none_or(Vec::is_empty) && !config.settings().is_empty() {
         stand_in = [servo_agent_sdk::SettingsLayer {
             scope: ConfigScope::User,
             file: PathBuf::new(),
@@ -730,7 +730,10 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         }];
         &stand_in[..]
     } else {
-        config.layers()
+        config
+            .extension::<Vec<SettingsLayer>>()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     };
     let host = config.host();
     let default_cwd = host.servo_home().map(Path::to_path_buf).or_else(|| {

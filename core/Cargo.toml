@@ -18,6 +18,8 @@ categories = ["artificial-intelligence", "asynchronous"]
 # have no use for a collector; the CLI keeps it on.
 default = ["otlp"]
 otlp = ["dep:opentelemetry-http", "dep:opentelemetry-otlp"]
+# Exposes small pure entry points for the out-of-workspace fuzz crate only.
+fuzz = []
 
 [dependencies]
 async-trait.workspace = true
@@ -36,7 +38,7 @@ httpdate.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk.workspace = true
+servo-agent-sdk = { workspace = true, features = ["host"] }
 subtle.workspace = true
 tokio = { workspace = true, features = [
     "process",
@@ -54,6 +56,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 [dev-dependencies]
 criterion.workspace = true
 insta.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
@@ -61,5 +64,9 @@ tokio = { workspace = true, features = ["test-util"] }
 workspace = true
 
 [[bench]]
-name = "loop"
+name = "resume"
+harness = false
+
+[[bench]]
+name = "sessions"
 harness = false

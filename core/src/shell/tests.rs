@@ -1831,3 +1831,96 @@ async fn streaming_capture_matches_the_whole_buffer_view() {
         }
     }
 }
+
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Shell framing keeps its opening and closing tags unique and escapes a
+    /// closing or opening `shell` tag in a command or output, whatever its case.
+    #[test]
+    fn shell_framing_neutralises_tags_whatever_their_case(
+        command in "[a-zA-Z0-9 <>\\/\"'&\\n\\t]{0,80}",
+        output in "[a-zA-Z0-9 <>\\/\"'&\\n\\t]{0,120}",
+    ) {
+        let rendered = crate::fold::shell_message_text(
+            &command,
+            Some(0),
+            None,
+            false,
+            false,
+            1,
+            &output,
+        );
+        prop_assert!(rendered.starts_with("<shell command=\""));
+        prop_assert!(rendered.ends_with("\n</shell>"));
+        let inner_start = rendered.find('\n').expect("the opening tag ends") + 1;
+        let inner_end = rendered.len() - "\n</shell>".len();
+        let inner = &rendered[inner_start..inner_end];
+        let lower = inner.to_ascii_lowercase();
+        prop_assert!(!lower.contains("<shell"), "inner: {inner:?}");
+        prop_assert!(!lower.contains("</shell"), "inner: {inner:?}");
+
+        let text = format!("{command}{output}");
+        let washed = crate::fold::neutralised(&text);
+        let washed_lower = washed.to_ascii_lowercase();
+        prop_assert!(!washed_lower.contains("<shell"), "washed: {washed:?}");
+        prop_assert!(!washed_lower.contains("</shell"), "washed: {washed:?}");
+        prop_assert_eq!(&crate::fold::neutralised(&washed), &washed);
+    }
+
+    /// The result header always names the exit code and duration on one line,
+    /// adding signal and timeout only when they are present.
+    #[test]
+    fn a_result_header_reports_the_exit_signal_timeout_and_duration(
+        exit_code in any::<i32>(),
+        signal in prop::option::of(any::<i32>()),
+        timed_out in any::<bool>(),
+        duration_ms in any::<u64>(),
+    ) {
+        let header = result_header(exit_code, signal, timed_out, duration_ms);
+        prop_assert!(!header.contains('\n'));
+        let exit = format!("exit={exit_code}");
+        prop_assert!(header.starts_with(&exit));
+        prop_assert_eq!(header.contains(" timeout"), timed_out);
+        if let Some(signal) = signal {
+            let signal_text = format!(" signal={signal}");
+            prop_assert!(header.contains(&signal_text));
+        } else {
+            prop_assert!(!header.contains(" signal="));
+        }
+        let duration = format!(" {:.1}s", duration_ms as f64 / 1000.0);
+        prop_assert!(header.ends_with(&duration));
+    }
+
+    /// Arbitrary output bytes cut and rendered to arbitrary small limits are
+    /// valid UTF-8 text, classify binary output, and report truncation only
+    /// when a limit was crossed.
+    #[test]
+    fn arbitrary_output_is_truncated_without_panicking(
+        raw in prop::collection::vec(any::<u8>(), 0..512),
+        max_bytes in 1usize..=128,
+        max_lines in 1usize..=16,
+    ) {
+        let view = view(&raw, max_bytes, max_lines);
+        let text = view.text(Some("/tmp/output.txt"), Some("saved"));
+        let lossy = String::from_utf8_lossy(&raw);
+        if view.binary {
+            prop_assert!(text.starts_with("[binary output, "));
+        } else if view.truncation.is_none() {
+            prop_assert_eq!(text, lossy.as_ref());
+        } else {
+            prop_assert!(text.contains(" lines / "));
+            prop_assert!(text.contains("bytes omitted"));
+        }
+        let (head, tail, truncation) = cut(&lossy, max_bytes, max_lines);
+        if truncation.is_none() {
+            prop_assert_eq!(head, lossy);
+            prop_assert!(tail.is_empty());
+        } else if !view.binary {
+            prop_assert!(lossy.starts_with(&head));
+            prop_assert!(lossy.ends_with(&tail));
+        }
+    }
+}

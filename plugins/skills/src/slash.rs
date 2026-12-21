@@ -13,9 +13,6 @@ use crate::skill::one_line;
 /// The longest description a list is given before it is cut at a word.
 const SUMMARY_MAX: usize = 80;
 
-/// What kind of command a skill is, which a list of commands marks it with.
-const KIND: &str = "Skill";
-
 /// The longest `argument-hint` `/help` shows after the name.
 const USAGE_MAX: usize = 30;
 
@@ -131,14 +128,6 @@ fn neutralised(text: &str) -> String {
 impl SlashCommand for SkillSlash {
     fn name(&self) -> &str {
         &self.skill.name
-    }
-
-    fn yields(&self) -> bool {
-        true
-    }
-
-    fn kind(&self) -> Option<&str> {
-        Some(KIND)
     }
 
     fn summary(&self) -> &str {

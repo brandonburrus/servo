@@ -17,6 +17,8 @@ categories = ["api-bindings", "development-tools"]
 # Derives JSON Schema for the protocol wire types. Off by default so plugins do
 # not pay for schemars; the contract snapshot test enables it.
 schema = ["dep:schemars"]
+# Host-only construction and state APIs. Plugins depend on the SDK without it.
+host = []
 
 [dependencies]
 async-trait.workspace = true

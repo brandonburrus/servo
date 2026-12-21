@@ -18,7 +18,7 @@ use servo_agent_core::{CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
     PromptAdornment, PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand,
-    Registry, Result, SlashCommand,
+    Registry, Result, SlashCommandEntry,
 };
 
 use crate::args::Fail;
@@ -159,7 +159,7 @@ pub(crate) struct Surface {
     /// The frontend registered under the requested id.
     pub(crate) frontend: Arc<dyn Frontend>,
     /// Every slash command the build's plugins registered, in load order.
-    pub(crate) commands: Vec<Arc<dyn SlashCommand>>,
+    pub(crate) commands: Vec<Arc<SlashCommandEntry>>,
     /// Every prompt adornment the build's plugins registered, in load order.
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
 }
@@ -183,24 +183,24 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     contributions
         .frontends()
         .iter()
-        .find(|registered| registered.frontend().id() == id)
+        .find(|registered| registered.item().id() == id)
         .cloned()
         .map(|registered| Surface {
             id: id.to_owned(),
-            frontend: registered.into_frontend(),
+            frontend: registered.into_item(),
             commands,
             prompt_adornments,
         })
 }
 
 /// Every slash command the loaded plugins registered, in load order.
-pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommand>> {
+pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<SlashCommandEntry>> {
     plugins
         .contributions()
         .slash_commands()
         .iter()
         .cloned()
-        .map(RegisteredSlashCommand::into_command)
+        .map(RegisteredSlashCommand::into_item)
         .collect()
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn adornments(plugins: &PluginSet) -> Vec<Arc<dyn PromptAdornment>> {
         .prompt_adornments()
         .iter()
         .cloned()
-        .map(RegisteredPromptAdornment::into_adornment)
+        .map(RegisteredPromptAdornment::into_item)
         .collect()
 }
 
@@ -228,7 +228,7 @@ pub(crate) fn owner(id: &str) -> Result<Option<&'static str>> {
         if contributions
             .frontends()
             .iter()
-            .any(|registered| registered.frontend().id() == id)
+            .any(|registered| registered.item().id() == id)
         {
             return Ok(Some(manifest.id));
         }
@@ -246,8 +246,8 @@ struct Row {
     required: bool,
     /// Command names, in registration order.
     commands: Vec<String>,
-    /// Hook point and priority, in registration order.
-    hooks: Vec<(String, i32)>,
+    /// Hook point and phase, in registration order.
+    hooks: Vec<(String, String)>,
     /// Prompt block id and order.
     prompts: Vec<(String, i32)>,
     /// Slash-command names, in registration order.
@@ -283,7 +283,7 @@ impl From<PluginListing> for Row {
             hooks: contributions
                 .hooks
                 .into_iter()
-                .map(|hook| (hook.point, hook.priority))
+                .map(|hook| (hook.point, hook.phase))
                 .collect(),
             prompts: contributions
                 .prompts
@@ -403,7 +403,7 @@ pub(crate) fn load_unvalidated(
         &setup.plugins,
         REQUIRED,
         program(),
-        &crate::app::host_context(sources).with_pricing(setup.pricing.clone()),
+        &crate::app::host_context(sources).with_extension(setup.pricing.clone()),
     )
 }
 
@@ -469,7 +469,7 @@ fn load_settings(
     } else {
         PluginSet::load_for_administration_in
     };
-    let host = crate::app::host_context(sources).with_pricing(pricing.clone());
+    let host = crate::app::host_context(sources).with_extension(pricing.clone());
     let set = load(&builtins(), settings, REQUIRED, program(), &host)?;
     set.validate_runtime(runtime)?;
     Ok(set)
@@ -639,7 +639,7 @@ impl Row {
         let hooks: Vec<serde_json::Value> = self
             .hooks
             .iter()
-            .map(|(point, priority)| serde_json::json!({ "point": point, "priority": priority }))
+            .map(|(point, phase)| serde_json::json!({ "point": point, "phase": phase }))
             .collect();
         let prompts: Vec<serde_json::Value> = self
             .prompts

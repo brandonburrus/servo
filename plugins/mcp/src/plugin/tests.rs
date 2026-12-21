@@ -1,10 +1,13 @@
+use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::host::SecretsSlot;
 use super::*;
 use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, capture, eventually};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     API_VERSION, Command, ConfigScope, Contributions, EndReason, Invocation, SecretsHandle,
-    SessionId, SessionInfo, SessionState, SettingsLayer, Sha256Hex,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionStartAnswer,
+    SessionStartHook, SessionStartInput, SettingsLayer, Sha256Hex,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,14 +37,14 @@ fn test_host() -> servo_agent_sdk::HostContext {
 fn user_config(servers: Value) -> PluginConfig {
     PluginConfig::new(Map::new())
         .with_host(test_host())
-        .with_layers(vec![layer(ConfigScope::User, USER_FILE, servers)])
+        .with_extension(vec![layer(ConfigScope::User, USER_FILE, servers)])
 }
 
 /// A trusted host that approves every project definition in `layers`.
 fn approving_host(layers: &[SettingsLayer]) -> servo_agent_sdk::HostContext {
     let probe = PluginConfig::new(Map::new())
         .with_host(test_host())
-        .with_layers(layers.to_vec());
+        .with_extension(layers.to_vec());
     let resolved = config::resolve(&probe).expect("the test config resolves");
     resolved
         .servers
@@ -60,7 +63,7 @@ fn project_config(layers: Vec<SettingsLayer>) -> PluginConfig {
     let host = approving_host(&layers);
     PluginConfig::new(Map::new())
         .with_host(host)
-        .with_layers(layers)
+        .with_extension(layers)
 }
 
 fn two_servers() -> PluginConfig {
@@ -79,8 +82,11 @@ fn register_with(
     config: &PluginConfig,
     secrets: SecretsHandle,
 ) -> Result<Contributions> {
-    let mut registry = Registry::new("mcp").with_secrets(secrets);
-    plugin_with(fake.clone()).register(&mut registry, config)?;
+    let config = config
+        .clone()
+        .with_host(config.host().clone().with_secrets(secrets));
+    let mut registry = Registry::new("mcp");
+    plugin_with(fake.clone()).register(&mut registry, &config)?;
     Ok(registry.into_contributions())
 }
 
@@ -88,14 +94,24 @@ fn register(fake: &Arc<Fake>, config: &PluginConfig) -> Contributions {
     register_with(fake, config, SecretsHandle::new()).expect("registers")
 }
 
-fn hook_at(contributions: &Contributions, point: HookPoint) -> Arc<dyn Hook> {
+fn start_hook(contributions: &Contributions) -> Arc<dyn SessionStartHook> {
     let found: Vec<_> = contributions
         .hooks()
         .iter()
-        .filter(|registered| registered.hook().point() == point)
+        .filter_map(servo_agent_sdk::RegisteredHook::session_start_hook)
         .collect();
-    assert_eq!(found.len(), 1, "exactly one hook at {point:?}");
-    found[0].hook()
+    assert_eq!(found.len(), 1, "exactly one session start hook");
+    found[0].clone()
+}
+
+fn end_hook(contributions: &Contributions) -> Arc<dyn SessionEndHook> {
+    let found: Vec<_> = contributions
+        .hooks()
+        .iter()
+        .filter_map(servo_agent_sdk::RegisteredHook::session_end_hook)
+        .collect();
+    assert_eq!(found.len(), 1, "exactly one session end hook");
+    found[0].clone()
 }
 
 fn command_named(contributions: &Contributions, name: &str) -> Arc<dyn Command> {
@@ -121,26 +137,23 @@ fn session_info(cwd: &str) -> SessionInfo {
     )
 }
 
-async fn session_start(hook: &Arc<dyn Hook>, cwd: &str) -> HookOutcome {
-    let info = session_info(cwd);
+async fn session_start(hook: &Arc<dyn SessionStartHook>, cwd: &str) -> SessionStartAnswer {
     let state = SessionState::new();
     let ctx = state.ctx(&SessionId::from("sess_1"), Path::new(cwd), "mcp");
-    hook.call(&mut HookEvent::SessionStart { session: &info }, &ctx)
+    hook.call(SessionStartInput::new(session_info(cwd)), &ctx)
         .await
         .expect("the hook does not fail")
 }
 
-async fn session_end(hook: &Arc<dyn Hook>, cwd: &str) -> HookOutcome {
-    let info = session_info(cwd);
+async fn session_end(hook: &Arc<dyn SessionEndHook>, cwd: &str) -> SessionEndAnswer {
     let state = SessionState::new();
     let ctx = state.ctx(&SessionId::from("sess_1"), Path::new(cwd), "mcp");
-    let mut event = HookEvent::SessionEnd {
-        session: &info,
-        reason: EndReason::Completed,
-    };
-    hook.call(&mut event, &ctx)
-        .await
-        .expect("the hook does not fail")
+    hook.call(
+        SessionEndInput::new(session_info(cwd), EndReason::Completed),
+        &ctx,
+    )
+    .await
+    .expect("the hook does not fail")
 }
 
 /// Run a command line as the host would, from `cwd`, and read back what it wrote.
@@ -202,7 +215,7 @@ fn registering_adds_a_session_start_hook_and_a_session_end_hook() {
     let mut points: Vec<String> = contributions
         .hooks()
         .iter()
-        .map(|registered| format!("{}:{:?}", registered.plugin(), registered.hook().point()))
+        .map(|registered| format!("{}:{:?}", registered.plugin(), registered.point()))
         .collect();
     points.sort();
     assert_eq!(points, ["mcp:SessionEnd", "mcp:SessionStart"]);
@@ -227,18 +240,14 @@ async fn an_unapproved_project_server_registers_nothing_starts_nothing_and_appro
     )];
     let unapproved = PluginConfig::new(Map::new())
         .with_host(test_host())
-        .with_layers(layers.clone());
+        .with_extension(layers.clone());
     let fake = Arc::new(Fake::serving());
 
     let contributions = register(&fake, &unapproved);
 
     assert!(contributions.commands().is_empty());
-    let outcome = session_start(
-        &hook_at(&contributions, HookPoint::SessionStart),
-        "/session",
-    )
-    .await;
-    assert_eq!(outcome, HookOutcome::Continue);
+    let outcome = session_start(&start_hook(&contributions), "/session").await;
+    assert_eq!(outcome, SessionStartAnswer::Continue);
     assert_eq!(fake.attempts(), 0, "warm start skips unapproved servers");
 
     let approved = project_config(layers);
@@ -284,7 +293,7 @@ fn a_nearer_definition_replaces_the_farther_one_whole_and_only_it_registers() {
 
 #[test]
 fn a_config_error_fails_registration_naming_the_file_and_the_key_and_adds_nothing() {
-    let config = PluginConfig::new(Map::new()).with_layers(vec![
+    let config = PluginConfig::new(Map::new()).with_extension(vec![
         layer(
             ConfigScope::User,
             USER_FILE,
@@ -326,11 +335,11 @@ async fn a_registered_command_serves_calls_through_the_plugin() {
 async fn the_session_start_hook_warms_every_server_in_the_session_directory() {
     let fake = Arc::new(Fake::serving());
     let contributions = register(&fake, &two_servers());
-    let start = hook_at(&contributions, HookPoint::SessionStart);
+    let start = start_hook(&contributions);
 
     let outcome = session_start(&start, "/session").await;
 
-    assert_eq!(outcome, HookOutcome::Continue);
+    assert_eq!(outcome, SessionStartAnswer::Continue);
     eventually("both servers are up", || async { fake.open() == 2 }).await;
     assert_eq!(
         fake.cwds(),
@@ -342,7 +351,7 @@ async fn the_session_start_hook_warms_every_server_in_the_session_directory() {
 async fn after_session_start_a_command_runs_in_the_session_directory_whoever_called() {
     let fake = Arc::new(Fake::serving());
     let contributions = register(&fake, &two_servers());
-    let start = hook_at(&contributions, HookPoint::SessionStart);
+    let start = start_hook(&contributions);
     session_start(&start, "/session").await;
     eventually("both servers are up", || async { fake.open() == 2 }).await;
     let alpha = command_named(&contributions, "mcp-alpha");
@@ -366,11 +375,7 @@ async fn a_server_whose_warm_start_failed_is_started_again_by_the_next_command_i
             json!({ "alpha": { "command": "x" } }),
         )]),
     );
-    session_start(
-        &hook_at(&contributions, HookPoint::SessionStart),
-        "/session",
-    )
-    .await;
+    session_start(&start_hook(&contributions), "/session").await;
     eventually("the warm start was tried", || async {
         fake.attempts() == 1
     })
@@ -391,13 +396,13 @@ async fn a_server_whose_warm_start_failed_is_started_again_by_the_next_command_i
 async fn the_session_start_hook_returns_without_waiting_for_a_server_that_is_slow_to_start() {
     let fake = Arc::new(Fake::serving().with_server("alpha", Step::Hang));
     let contributions = register(&fake, &two_servers());
-    let start = hook_at(&contributions, HookPoint::SessionStart);
+    let start = start_hook(&contributions);
 
     let outcome = tokio::time::timeout(Duration::from_secs(5), session_start(&start, "/session"))
         .await
         .expect("the hook did not wait for the server");
 
-    assert_eq!(outcome, HookOutcome::Continue);
+    assert_eq!(outcome, SessionStartAnswer::Continue);
 }
 
 #[tokio::test]
@@ -415,16 +420,12 @@ async fn without_a_session_start_a_command_starts_its_server_in_the_callers_dire
 async fn the_session_end_hook_shuts_every_connection_down() {
     let fake = Arc::new(Fake::serving());
     let contributions = register(&fake, &two_servers());
-    session_start(
-        &hook_at(&contributions, HookPoint::SessionStart),
-        "/session",
-    )
-    .await;
+    session_start(&start_hook(&contributions), "/session").await;
     eventually("both servers are up", || async { fake.open() == 2 }).await;
 
-    let outcome = session_end(&hook_at(&contributions, HookPoint::SessionEnd), "/session").await;
+    let outcome = session_end(&end_hook(&contributions), "/session").await;
 
-    assert_eq!(outcome, HookOutcome::Continue);
+    assert_eq!(outcome, SessionEndAnswer::Continue);
     eventually("both connections closed", || async { fake.open() == 0 }).await;
 }
 
@@ -433,9 +434,9 @@ async fn ending_a_session_that_never_connected_is_harmless_and_a_later_call_stil
     let fake = Arc::new(Fake::serving());
     let contributions = register(&fake, &two_servers());
 
-    let outcome = session_end(&hook_at(&contributions, HookPoint::SessionEnd), "/session").await;
+    let outcome = session_end(&end_hook(&contributions), "/session").await;
 
-    assert_eq!(outcome, HookOutcome::Continue);
+    assert_eq!(outcome, SessionEndAnswer::Continue);
     assert_eq!(fake.attempts(), 0);
     let (code, stdout, _) = run(
         &command_named(&contributions, "mcp-alpha"),
@@ -444,25 +445,6 @@ async fn ending_a_session_that_never_connected_is_harmless_and_a_later_call_stil
     )
     .await;
     assert_eq!((code, stdout.as_str()), (0, "3\n"));
-}
-
-#[tokio::test]
-async fn the_lifecycle_hooks_ignore_events_that_are_not_theirs() {
-    let fake = Arc::new(Fake::serving());
-    let contributions = register(&fake, &two_servers());
-    let start = hook_at(&contributions, HookPoint::SessionStart);
-    let state = SessionState::new();
-    let ctx = state.ctx(&SessionId::from("sess_1"), Path::new("/session"), "mcp");
-    let mut input = "hello".to_owned();
-
-    let outcome = start
-        .call(&mut HookEvent::UserMessage { input: &mut input }, &ctx)
-        .await
-        .expect("the hook does not fail");
-
-    assert_eq!(outcome, HookOutcome::Continue);
-    assert_eq!(fake.attempts(), 0, "nothing was warmed");
-    assert_eq!(input, "hello");
 }
 
 #[tokio::test]
@@ -491,10 +473,11 @@ async fn a_secret_store_provided_after_registration_resolves_the_references() {
         "alpha": { "command": "x", "env": { "TOKEN": { "secret": "alpha-token" } } }
     }));
     let fake = Arc::new(Fake::serving());
-    let handle = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
     let contributions = register_with(&fake, &config, handle.clone()).expect("registers");
     // The host fills the handle once every plugin has registered.
-    handle.provide(Some(Arc::new(
+    slot.provide(Some(Arc::new(
         MemoryStore::new().with("alpha-token", "s3cret"),
     )));
 
@@ -514,9 +497,10 @@ async fn a_secret_that_is_not_stored_fails_that_server_and_not_the_others() {
         "beta": { "command": "y" }
     }));
     let fake = Arc::new(Fake::serving());
-    let handle = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
     let contributions = register_with(&fake, &config, handle.clone()).expect("registers");
-    handle.provide(Some(Arc::new(MemoryStore::new())));
+    slot.provide(Some(Arc::new(MemoryStore::new())));
 
     let (alpha_code, _, alpha_stderr) =
         run(&command_named(&contributions, "mcp-alpha"), &[], "/work").await;

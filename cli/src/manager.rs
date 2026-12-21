@@ -18,7 +18,7 @@ use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
     PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StartupAnswer, StartupQuestion,
+    ResumeTarget, SessionHandle, SessionManager, SlashCommandEntry, StartupAnswer, StartupQuestion,
     WorktreeChoice, WorktreeRemoved,
 };
 
@@ -774,7 +774,7 @@ impl SessionManager for Sessions {
     fn slash_commands(
         &self,
         session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
         let installed = self
             .registry()
             .ok()?

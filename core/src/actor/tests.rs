@@ -1008,10 +1008,10 @@ mod through_a_driver {
     use futures::stream::BoxStream;
     use servo_agent_sdk::{
         BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake,
-        BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, HookPoint, Message,
+        BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, Message,
         ModelDelta, ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
     };
-    use servo_agent_sdk::{Hook, Provider, SessionHandle, StreamItem};
+    use servo_agent_sdk::{Provider, SessionHandle, StreamItem};
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 
@@ -1281,18 +1281,14 @@ mod through_a_driver {
     struct Ended(AtomicBool);
 
     #[async_trait]
-    impl Hook for Ended {
-        fn point(&self) -> HookPoint {
-            HookPoint::SessionEnd
-        }
-
+    impl servo_agent_sdk::SessionEndHook for Ended {
         async fn call(
             &self,
-            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _: servo_agent_sdk::SessionEndInput,
             _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
             self.0.store(true, Ordering::SeqCst);
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(servo_agent_sdk::SessionEndAnswer::Continue)
         }
     }
 
@@ -1318,9 +1314,9 @@ mod through_a_driver {
             blobs: None,
             providers: None,
             dispatcher: None,
-            hooks: std::iter::once(servo_agent_sdk::RegisteredHook::new(
+            hooks: std::iter::once(servo_agent_sdk::RegisteredHook::session_end(
                 "test",
-                Arc::clone(ended) as Arc<dyn Hook>,
+                Arc::clone(ended) as Arc<dyn servo_agent_sdk::SessionEndHook>,
             ))
             .chain(hooks)
             .collect(),
@@ -1595,19 +1591,15 @@ mod through_a_driver {
     }
 
     #[async_trait]
-    impl Hook for Gate {
-        fn point(&self) -> HookPoint {
-            HookPoint::TurnStart
-        }
-
+    impl servo_agent_sdk::TurnStartHook for Gate {
         async fn call(
             &self,
-            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _: servo_agent_sdk::TurnStartInput,
             _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnStartAnswer> {
             self.entered.notify_one();
             self.release.notified().await;
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(servo_agent_sdk::TurnStartAnswer::Continue)
         }
     }
 
@@ -1623,7 +1615,7 @@ mod through_a_driver {
             Arc::new(Ended::default()),
             None,
             crate::config::ReasoningProfile::default(),
-            vec![servo_agent_sdk::RegisteredHook::new(
+            vec![servo_agent_sdk::RegisteredHook::turn_start(
                 "gate",
                 Arc::new(Gate {
                     entered: Arc::clone(&entered),
@@ -1669,23 +1661,17 @@ mod through_a_driver {
             .expect("a turn ended");
     }
 
-    /// A hook that ends the turn at `point` the way the budgeting plugin does.
-    struct Refuses(HookPoint, &'static str);
+    /// A hook that ends the turn the way the budgeting plugin does.
+    struct Refuses(&'static str);
 
     #[async_trait]
-    impl Hook for Refuses {
-        fn point(&self) -> HookPoint {
-            self.0
-        }
-
+    impl servo_agent_sdk::ModelRequestHook for Refuses {
         async fn call(
             &self,
-            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _: servo_agent_sdk::ModelRequestInput,
             _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-            Ok(servo_agent_sdk::HookOutcome::Stop {
-                reason: self.1.to_owned(),
-            })
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
+            Ok(servo_agent_sdk::ModelRequestAnswer::stop(self.0.to_owned()))
         }
     }
 
@@ -1699,12 +1685,9 @@ mod through_a_driver {
             Arc::new(Ended::default()),
             None,
             crate::config::ReasoningProfile::default(),
-            vec![servo_agent_sdk::RegisteredHook::new(
+            vec![servo_agent_sdk::RegisteredHook::model_request(
                 "budgeting",
-                Arc::new(Refuses(
-                    HookPoint::ModelRequest,
-                    "budget reached: 1 of 1 requests",
-                )),
+                Arc::new(Refuses("budget reached: 1 of 1 requests")),
             )],
         );
         driven

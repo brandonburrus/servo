@@ -9,10 +9,15 @@ use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
-use crate::frontend::{Frontend, PromptAdornment, SlashCommand};
-use crate::hooks::{Hook, RegisteredHook};
+use crate::extensions::Extensions;
+use crate::frontend::{
+    Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+};
+use crate::hooks::{
+    ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook, SessionStartHook,
+    ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
+};
 use crate::manifest::Manifest;
-use crate::pricing::PriceTable;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
@@ -54,6 +59,7 @@ pub struct ProjectApproval {
 impl ProjectApproval {
     /// Build an approval for the plugin entry's exact definition digest.
     #[must_use]
+    #[cfg(any(feature = "host", test))]
     pub fn new(
         plugin: impl Into<String>,
         entry: impl Into<String>,
@@ -100,9 +106,10 @@ pub struct HostContext {
     project_trusted: bool,
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
-    pricing: PriceTable,
     approvals: Vec<ProjectApproval>,
     build_info: Option<BuildInfo>,
+    secrets: Option<SecretsHandle>,
+    extensions: Extensions,
 }
 
 /// What a plugin may know about the host build without reading process globals.
@@ -117,12 +124,14 @@ pub struct BuildInfo {
 
 impl BuildInfo {
     /// An empty build description.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the exact version line, such as `0.9.0 (aarch64-apple-darwin)`.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_version_line(mut self, line: impl Into<String>) -> Self {
         self.version_line = Some(line.into());
@@ -130,6 +139,7 @@ impl BuildInfo {
     }
 
     /// Set the embedded changelog snapshot for this build.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_changelog(mut self, changelog: impl Into<String>) -> Self {
         self.changelog = Some(changelog.into());
@@ -151,12 +161,14 @@ impl BuildInfo {
 
 impl HostContext {
     /// A context that names no location and trusts no project.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// The directory the session runs in, which its config layers were read from.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd = Some(cwd.into());
@@ -171,6 +183,7 @@ impl HostContext {
     /// `trusted` is false whenever the host is not honouring that project's
     /// config, so a plugin reading repository content treats it as untrusted then
     /// too.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_project(mut self, root: impl Into<PathBuf>, trusted: bool) -> Self {
         let root = root.into();
@@ -183,6 +196,7 @@ impl HostContext {
     }
 
     /// Add one approval for a project-scoped plugin entry.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_approval(mut self, approval: ProjectApproval) -> Self {
         self.approvals.push(approval);
@@ -190,6 +204,7 @@ impl HostContext {
     }
 
     /// Replace the approvals with those recorded for the current project content.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_approvals(mut self, approvals: impl IntoIterator<Item = ProjectApproval>) -> Self {
         self.approvals = approvals.into_iter().collect();
@@ -197,6 +212,7 @@ impl HostContext {
     }
 
     /// The user's home directory.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
         self.home = Some(home.into());
@@ -204,20 +220,34 @@ impl HostContext {
     }
 
     /// Servo's own home: `$SERVO_HOME`, or `~/.servo`.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_servo_home(mut self, servo_home: impl Into<PathBuf>) -> Self {
         self.servo_home = Some(servo_home.into());
         self
     }
 
-    /// The prices the user's config states.
+    /// Attach host metadata a plugin reads back by its type.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
-    pub fn with_pricing(mut self, pricing: PriceTable) -> Self {
-        self.pricing = pricing;
+    pub fn with_extension<T>(mut self, value: T) -> Self
+    where
+        T: std::any::Any + Clone + std::fmt::Debug + PartialEq + Send + Sync,
+    {
+        self.extensions.insert(value);
+        self
+    }
+
+    /// Hand plugins the build's read-only secret store handle.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
+        self.secrets = Some(secrets);
         self
     }
 
     /// The host build description.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_build_info(mut self, build_info: BuildInfo) -> Self {
         self.build_info = Some(build_info);
@@ -254,10 +284,18 @@ impl HostContext {
         self.servo_home.as_deref()
     }
 
-    /// The prices the config states, empty when it states none.
+    /// Host metadata of type `T`, when the host attached one.
     #[must_use]
-    pub fn pricing(&self) -> &PriceTable {
-        &self.pricing
+    pub fn extension<T: std::any::Any>(&self) -> Option<&T> {
+        self.extensions.get::<T>()
+    }
+
+    /// The build's secret store, reachable once registration is over.
+    ///
+    /// Empty when no store was contributed or the set is still registering.
+    #[must_use]
+    pub fn secrets(&self) -> SecretsHandle {
+        self.secrets.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -294,8 +332,8 @@ impl HostContext {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginConfig {
     settings: Map<String, Value>,
-    layers: Vec<SettingsLayer>,
     host: HostContext,
+    extensions: Extensions,
 }
 
 /// Where a configuration file sits in the lookup order.
@@ -336,33 +374,36 @@ pub struct SettingsLayer {
 
 impl PluginConfig {
     /// Wrap the settings a config layer provided for one plugin.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn new(settings: Map<String, Value>) -> Self {
         Self {
             settings,
-            layers: Vec::new(),
             host: HostContext::default(),
+            extensions: Extensions::default(),
         }
     }
 
-    /// Attach the per-file settings the host read, farthest from the working
-    /// directory first: the user's file, then each project file down to the
-    /// directory.
+    /// Attach host metadata about the plugin's configuration, selected by its
+    /// type.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
-    pub fn with_layers(mut self, layers: Vec<SettingsLayer>) -> Self {
-        self.layers = layers;
+    pub fn with_extension<T>(mut self, value: T) -> Self
+    where
+        T: std::any::Any + Clone + std::fmt::Debug + PartialEq + Send + Sync,
+    {
+        self.extensions.insert(value);
         self
     }
 
-    /// Each file's own settings for this plugin, nearest last. Empty when the host
-    /// supplied none, which is not the same as no settings: [`settings`](Self::settings)
-    /// is always the merged answer.
+    /// Configuration metadata of type `T`, when the host attached one.
     #[must_use]
-    pub fn layers(&self) -> &[SettingsLayer] {
-        &self.layers
+    pub fn extension<T: std::any::Any>(&self) -> Option<&T> {
+        self.extensions.get::<T>()
     }
 
     /// The same settings, for a set built in `host`.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_host(mut self, host: HostContext) -> Self {
         self.host = host;
@@ -425,74 +466,55 @@ impl PluginConfig {
 #[derive(Debug)]
 pub struct Registry {
     plugin: String,
-    priority: i32,
-    secrets: SecretsHandle,
+    priority: crate::PluginPriority,
     contributions: Contributions,
 }
 
 impl Registry {
     /// A registry for one plugin, named by its manifest id.
     #[must_use]
+    #[cfg(any(feature = "host", test))]
     pub fn new(plugin: impl Into<String>) -> Self {
         Self {
             plugin: plugin.into(),
-            priority: 0,
-            secrets: SecretsHandle::new(),
+            priority: crate::PluginPriority::DEFAULT,
             contributions: Contributions::default(),
         }
-    }
-
-    /// Give the plugin the handle the host fills with the build's secret store once
-    /// every plugin has registered. A registry made without one holds an empty
-    /// handle, as a build with no secret store does.
-    #[must_use]
-    pub fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
-        self.secrets = secrets;
-        self
-    }
-
-    /// The build's secret store, reachable once registration is over.
-    ///
-    /// A plugin that resolves a stored value when a command runs keeps a clone of
-    /// this; calling [`SecretsHandle::store`] inside `register` finds nothing, because
-    /// the plugin that owns the store may not have registered yet.
-    #[must_use]
-    pub fn secrets(&self) -> SecretsHandle {
-        self.secrets.clone()
     }
 
     /// Tag what this plugin adds with the priority its manifest declares.
     ///
     /// The host sets it from the manifest, and only it can: a plugin's priority is
-    /// part of how the build orders plugins against each other, not something a
-    /// registration decides. It applies to contributions added before or after, so
-    /// a caller does not have to remember which order to call it in.
+    /// part of how the build orders commands, prompts, providers, executors, and
+    /// frontends against each other, not something a registration decides. Hooks
+    /// carry their own [`HookPhase`](crate::HookPhase), and context policies
+    /// declare composition explicitly instead of by priority. It applies to
+    /// contributions added before or after, so a caller does not have to remember
+    /// which order to call it in.
     #[must_use]
-    pub fn with_priority(mut self, priority: i32) -> Self {
+    #[cfg(any(feature = "host", test))]
+    pub fn with_priority(mut self, priority: crate::PluginPriority) -> Self {
         self.priority = priority;
         for command in &mut self.contributions.commands {
-            command.priority = priority;
+            command.priority = priority.get();
         }
         for prompt in &mut self.contributions.prompts {
-            prompt.priority = priority;
+            prompt.priority = priority.get();
         }
         for frontend in &mut self.contributions.frontends {
-            frontend.priority = priority;
+            frontend.priority = priority.get();
         }
         for command in &mut self.contributions.slash_commands {
-            command.priority = priority;
+            command.priority = priority.get();
         }
         for provider in &mut self.contributions.providers {
-            provider.priority = priority;
+            provider.priority = priority.get();
         }
         for executor in &mut self.contributions.executors {
-            executor.priority = priority;
-        }
-        for policy in &mut self.contributions.context_policies {
-            policy.priority = priority;
+            executor.priority = priority.get();
         }
         for command in &mut self.contributions.external_commands {
-            command.priority = priority;
+            command.priority = priority.get();
         }
         self
     }
@@ -514,33 +536,69 @@ impl Registry {
         // they have to be the same answer every time they are asked for.
         let spec = command.spec();
         let requires_owner = command.requires_owner();
-        self.contributions.commands.push(RegisteredCommand {
-            plugin: self.plugin.clone(),
-            priority: self.priority,
-            spec,
-            requires_owner,
-            command,
-        });
+        self.contributions.commands.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            Arc::new(CommandEntry { spec, requires_owner, command }),
+        ));
     }
 
     /// Install a hook at one point of the loop.
     ///
-    /// Every hook for a point runs, in ascending [`Hook::priority`] then by plugin
-    /// id; the first that stops or denies ends the point. A hook is called in the
-    /// turn's own task, so it must not block one.
-    pub fn hook(&mut self, hook: Arc<dyn Hook>) {
-        self.contributions
-            .hooks
-            .push(RegisteredHook::new(self.plugin.clone(), hook));
+    /// Every hook for a point runs, in ascending phase then by plugin id; the
+    /// first that stops or denies ends the point. A hook is called in the turn's
+    /// own task, so it must not block one.
+    pub fn hook_session_start(&mut self, hook: Arc<dyn SessionStartHook>) {
+        self.register(RegisteredHook::session_start(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_session_end(&mut self, hook: Arc<dyn SessionEndHook>) {
+        self.register(RegisteredHook::session_end(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_turn_start(&mut self, hook: Arc<dyn TurnStartHook>) {
+        self.register(RegisteredHook::turn_start(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_user_message(&mut self, hook: Arc<dyn UserMessageHook>) {
+        self.register(RegisteredHook::user_message(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_model_request(&mut self, hook: Arc<dyn ModelRequestHook>) {
+        self.register(RegisteredHook::model_request(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_model_response(&mut self, hook: Arc<dyn ModelResponseHook>) {
+        self.register(RegisteredHook::model_response(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_tool_before(&mut self, hook: Arc<dyn ToolBeforeHook>) {
+        self.register(RegisteredHook::tool_before(self.plugin.clone(), hook));
+    }
+
+    /// See [`hook_session_start`](Self::hook_session_start).
+    pub fn hook_tool_after(&mut self, hook: Arc<dyn ToolAfterHook>) {
+        self.register(RegisteredHook::tool_after(self.plugin.clone(), hook));
+    }
+
+    /// Register a hook already tagged with the plugin that owns it.
+    pub fn register(&mut self, hook: RegisteredHook) {
+        self.contributions.hooks.push(hook);
     }
 
     /// Add a block to the system prompt.
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>) {
-        self.contributions.prompts.push(RegisteredPrompt {
-            plugin: self.plugin.clone(),
-            priority: self.priority,
+        self.contributions.prompts.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
             contribution,
-        });
+        ));
     }
 
     /// Install a frontend: a surface a person runs the harness in.
@@ -549,11 +607,11 @@ impl Registry {
     /// and which runs is chosen when the process starts. Two plugins claiming one
     /// id is a startup error, like two commands claiming one name.
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>) {
-        self.contributions.frontends.push(RegisteredFrontend {
-            plugin: self.plugin.clone(),
-            priority: self.priority,
+        self.contributions.frontends.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
             frontend,
-        });
+        ));
     }
 
     /// Install a slash command a frontend answers `/<name>` with.
@@ -563,13 +621,21 @@ impl Registry {
     /// `/resume` has to get the same command whichever plugin happened to register
     /// it.
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>) {
-        self.contributions
-            .slash_commands
-            .push(RegisteredSlashCommand {
-                plugin: self.plugin.clone(),
-                priority: self.priority,
-                command,
-            });
+        self.slash_command_with(command, SlashCommandOptions::default());
+    }
+
+    /// Install a slash command with registration options that say whether it
+    /// yields its names and what kind of command a listing should call it.
+    pub fn slash_command_with(
+        &mut self,
+        command: Arc<dyn SlashCommand>,
+        options: SlashCommandOptions,
+    ) {
+        self.contributions.slash_commands.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            Arc::new(SlashCommandEntry::new(command, options)),
+        ));
     }
 
     /// Install an adornment a prompt surface draws around its input field.
@@ -579,11 +645,7 @@ impl Registry {
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>) {
         self.contributions
             .prompt_adornments
-            .push(RegisteredPromptAdornment {
-                plugin: self.plugin.clone(),
-                priority: self.priority,
-                adornment,
-            });
+            .push(Registered::new(self.plugin.clone(), self.priority.get(), adornment));
     }
 
     /// Install a secret store.
@@ -593,11 +655,7 @@ impl Registry {
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>) {
         self.contributions
             .secret_stores
-            .push(RegisteredSecretStore {
-                plugin: self.plugin.clone(),
-                priority: self.priority,
-                store,
-            });
+            .push(Registered::new(self.plugin.clone(), self.priority.get(), store));
     }
 
     /// Install a redactor.
@@ -605,20 +663,20 @@ impl Registry {
     /// At most one enabled plugin may contribute one; a second is a startup
     /// error naming both plugins.
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>) {
-        self.contributions.redactors.push(RegisteredRedactor {
-            plugin: self.plugin.clone(),
-            priority: self.priority,
+        self.contributions.redactors.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
             redactor,
-        });
+        ));
     }
 
     /// Install a sandbox executor selected by `sandbox.mode`.
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>) {
-        self.contributions.executors.push(RegisteredExecutor {
-            plugin: self.plugin.clone(),
-            priority: self.priority,
+        self.contributions.executors.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
             executor,
-        });
+        ));
     }
 
     /// Install a command hosted by an external executable.
@@ -629,31 +687,27 @@ impl Registry {
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf) {
         self.contributions
             .external_commands
-            .push(RegisteredExternalCommand {
-                plugin: self.plugin.clone(),
-                priority: self.priority,
-                command: ExternalCommand { spec, program },
-            });
+            .push(Registered::new(
+                self.plugin.clone(),
+                self.priority.get(),
+                Arc::new(ExternalCommand { spec, program }),
+            ));
     }
 
     /// Install a provider factory selected by `providers.*.api`.
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>) {
-        self.contributions.providers.push(RegisteredProvider {
-            plugin: self.plugin.clone(),
-            priority: self.priority,
+        self.contributions.providers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
             factory,
-        });
+        ));
     }
 
     /// Install a context policy.
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.contributions
             .context_policies
-            .push(RegisteredContextPolicy {
-                plugin: self.plugin.clone(),
-                priority: self.priority,
-                policy,
-            });
+            .push(Registered::new(self.plugin.clone(), 0, policy));
     }
 
     /// Report something a person should be told about this plugin's
@@ -671,6 +725,7 @@ impl Registry {
 
     /// What was registered, for the host to freeze.
     #[must_use]
+    #[cfg(any(feature = "host", test))]
     pub fn into_contributions(self) -> Contributions {
         self.contributions
     }
@@ -744,7 +799,7 @@ impl Contributions {
     }
 
     /// Every hook, in the order the plugins registered them. The chain that runs
-    /// them orders by priority and plugin id, not by this order.
+    /// them orders by hook phase and plugin id, not by this order.
     #[must_use]
     pub fn hooks(&self) -> &[RegisteredHook] {
         &self.hooks
@@ -772,7 +827,7 @@ impl Contributions {
     /// Keep only the slash commands `keep` accepts.
     ///
     /// For the host, which settles name conflicts before the set is frozen: a
-    /// command that [yields](crate::SlashCommand::yields) to another plugin's
+    /// command that [yields](SlashCommandEntry::yields) to another plugin's
     /// spelling is taken out here rather than routed.
     pub fn retain_slash_commands(&mut self, keep: impl FnMut(&RegisteredSlashCommand) -> bool) {
         self.slash_commands.retain(keep);
@@ -839,93 +894,96 @@ pub struct ExternalCommand {
     pub program: PathBuf,
 }
 
-/// An external command and the plugin that registered it.
-#[derive(Clone, Debug)]
-pub struct RegisteredExternalCommand {
-    /// The registering plugin's id.
-    pub plugin: String,
-    /// Registration priority.
-    pub priority: i32,
-    /// The declaration and executable path.
-    pub command: ExternalCommand,
-}
-
-/// A provider factory and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredProvider {
-    /// The registering plugin's id.
-    pub plugin: String,
-    /// Registration priority.
-    pub priority: i32,
-    /// The factory itself.
-    pub factory: Arc<dyn ProviderFactory>,
-}
-
-impl fmt::Debug for RegisteredProvider {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredProvider")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("api", &self.factory.api())
-            .finish()
-    }
-}
-
-/// A context policy and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredContextPolicy {
-    /// The registering plugin's id.
-    pub plugin: String,
-    /// Registration priority.
-    pub priority: i32,
-    /// The policy itself.
-    pub policy: Arc<dyn ContextPolicy>,
-}
-
-impl fmt::Debug for RegisteredContextPolicy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredContextPolicy")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("id", &self.policy.id())
-            .finish()
-    }
-}
-
-/// An executor factory and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredExecutor {
-    /// The plugin id, for attribution and its visibility boundary.
-    pub plugin: String,
-    /// Registration priority.
-    pub priority: i32,
-    /// The factory itself.
-    pub executor: Arc<dyn ExecutorFactory>,
-}
-
-impl fmt::Debug for RegisteredExecutor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredExecutor")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("id", &self.executor.id())
-            .finish()
-    }
-}
-
-/// A [`Command`] and the plugin that registered it.
+/// One registration, tagged with the plugin that made it and its priority.
 ///
-/// Cloning is cheap: the command and the plugin's id are both shared.
-#[derive(Clone)]
-pub struct RegisteredCommand {
+/// Every contribution kind shares this shape; the item is the plugin's
+/// contribution and the wrapper carries only the host's bookkeeping.
+pub struct Registered<T: ?Sized> {
     plugin: String,
     priority: i32,
+    item: Arc<T>,
+}
+
+impl<T: ?Sized> Registered<T> {
+    pub(crate) fn new(plugin: String, priority: i32, item: Arc<T>) -> Self {
+        Self {
+            plugin,
+            priority,
+            item,
+        }
+    }
+
+    /// The id of the plugin that registered this.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that registered it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The contribution itself.
+    #[must_use]
+    pub fn item(&self) -> &T {
+        &self.item
+    }
+
+    /// The contribution itself, shared.
+    #[must_use]
+    pub fn item_arc(&self) -> Arc<T> {
+        Arc::clone(&self.item)
+    }
+
+    /// The contribution itself, owned.
+    #[must_use]
+    pub fn into_item(self) -> Arc<T> {
+        self.item
+    }
+}
+
+impl<T: ?Sized> Clone for Registered<T> {
+    fn clone(&self) -> Self {
+        Self {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            item: Arc::clone(&self.item),
+        }
+    }
+}
+
+impl<T: ?Sized> fmt::Debug for Registered<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Registered")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("type", &std::any::type_name::<T>())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The metadata a command keeps from the moment it registers.
+pub struct CommandEntry {
     spec: CommandSpec,
     requires_owner: bool,
     command: Arc<dyn Command>,
 }
 
-impl RegisteredCommand {
+impl fmt::Debug for CommandEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CommandEntry")
+            .field("spec", &self.spec)
+            .field("requires_owner", &self.requires_owner)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A [`Command`] and the plugin that registered it.
+pub type RegisteredCommand = Registered<CommandEntry>;
+
+impl Registered<CommandEntry> {
     /// Wrap a host-built command (for example an external executable) under a
     /// plugin's attribution, so the dispatcher and prompt treat it like any other
     /// contributed command.
@@ -937,334 +995,58 @@ impl RegisteredCommand {
         command: Arc<dyn Command>,
     ) -> Self {
         let requires_owner = command.requires_owner();
-        Self {
-            plugin: plugin.into(),
+        Self::new(
+            plugin.into(),
             priority,
-            spec,
-            requires_owner,
-            command,
-        }
-    }
-
-    /// The id of the plugin that installed this command.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that installed it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
+            Arc::new(CommandEntry {
+                spec,
+                requires_owner,
+                command,
+            }),
+        )
     }
 
     /// Whether this command is only visible where a person can answer for the
     /// session.
     #[must_use]
     pub fn requires_owner(&self) -> bool {
-        self.requires_owner
+        self.item.requires_owner
     }
 
     /// The command itself.
     #[must_use]
     pub fn command(&self) -> Arc<dyn Command> {
-        Arc::clone(&self.command)
+        Arc::clone(&self.item.command)
     }
 
     /// The name, summary, and help text, as they were when the command registered.
     #[must_use]
     pub fn spec(&self) -> &CommandSpec {
-        &self.spec
-    }
-}
-
-impl fmt::Debug for RegisteredCommand {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The help text can be long and is already in the prompt and the log; what
-        // a debug dump needs is whose command this is.
-        f.debug_struct("RegisteredCommand")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("name", &self.spec.name)
-            .field("requires_owner", &self.requires_owner)
-            .finish_non_exhaustive()
+        &self.item.spec
     }
 }
 
 /// A [`Frontend`] and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredFrontend {
-    plugin: String,
-    priority: i32,
-    frontend: Arc<dyn Frontend>,
-}
-
-impl RegisteredFrontend {
-    /// The id of the plugin that added this surface.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that added it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// The surface itself.
-    #[must_use]
-    pub fn frontend(&self) -> &dyn Frontend {
-        self.frontend.as_ref()
-    }
-
-    /// The surface itself, owned, which is what handing it to a
-    /// [`SessionManager`](crate::SessionManager) needs.
-    #[must_use]
-    pub fn into_frontend(self) -> Arc<dyn Frontend> {
-        self.frontend
-    }
-}
-
-impl fmt::Debug for RegisteredFrontend {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredFrontend")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("id", &self.frontend.id())
-            .finish()
-    }
-}
-
-/// A [`SlashCommand`] and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredSlashCommand {
-    plugin: String,
-    priority: i32,
-    command: Arc<dyn SlashCommand>,
-}
-
-impl RegisteredSlashCommand {
-    /// The id of the plugin that added this command.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that added it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// The command itself.
-    #[must_use]
-    pub fn command(&self) -> &dyn SlashCommand {
-        self.command.as_ref()
-    }
-
-    /// The command, ready to be handed to a surface that keeps it.
-    #[must_use]
-    pub fn into_command(self) -> Arc<dyn SlashCommand> {
-        self.command
-    }
-}
-
-impl fmt::Debug for RegisteredSlashCommand {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredSlashCommand")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("name", &self.command.name())
-            .finish_non_exhaustive()
-    }
-}
-
+pub type RegisteredFrontend = Registered<dyn Frontend>;
+/// A [`SlashCommand`] with its registration options, and the plugin that
+/// registered it.
+pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
 /// A [`PromptAdornment`] and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredPromptAdornment {
-    plugin: String,
-    priority: i32,
-    adornment: Arc<dyn PromptAdornment>,
-}
-
-impl RegisteredPromptAdornment {
-    /// The id of the plugin that added this adornment.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that added it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// The adornment itself.
-    #[must_use]
-    pub fn adornment(&self) -> &dyn PromptAdornment {
-        self.adornment.as_ref()
-    }
-
-    /// The adornment, ready to be handed to a surface that keeps it.
-    #[must_use]
-    pub fn into_adornment(self) -> Arc<dyn PromptAdornment> {
-        self.adornment
-    }
-}
-
-impl fmt::Debug for RegisteredPromptAdornment {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredPromptAdornment")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("id", &self.adornment.id())
-            .field("slot", &self.adornment.slot())
-            .field("order", &self.adornment.order())
-            .finish()
-    }
-}
-
+pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredPrompt {
-    plugin: String,
-    priority: i32,
-    contribution: Arc<dyn PromptContribution>,
-}
-
-impl RegisteredPrompt {
-    /// The id of the plugin that added this block.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that added it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// The block itself.
-    #[must_use]
-    pub fn contribution(&self) -> &dyn PromptContribution {
-        self.contribution.as_ref()
-    }
-}
-
-impl fmt::Debug for RegisteredPrompt {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The block's text can be long and is already in the prompt and the log;
-        // what a debug dump needs is whose it is.
-        f.debug_struct("RegisteredPrompt")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("order", &self.contribution.order())
-            .finish_non_exhaustive()
-    }
-}
-
+pub type RegisteredPrompt = Registered<dyn PromptContribution>;
 /// A [`SecretStore`] and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredSecretStore {
-    plugin: String,
-    priority: i32,
-    store: Arc<dyn SecretStore>,
-}
-
-impl RegisteredSecretStore {
-    /// The id of the plugin that added this store.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that added it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// The store itself.
-    #[must_use]
-    pub fn store(&self) -> &dyn SecretStore {
-        self.store.as_ref()
-    }
-
-    /// The store itself, shared.
-    #[must_use]
-    pub fn store_arc(&self) -> Arc<dyn SecretStore> {
-        Arc::clone(&self.store)
-    }
-
-    /// The store itself, owned.
-    #[must_use]
-    pub fn into_store(self) -> Arc<dyn SecretStore> {
-        self.store
-    }
-}
-
-impl fmt::Debug for RegisteredSecretStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredSecretStore")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("id", &self.store.id())
-            .finish()
-    }
-}
-
+pub type RegisteredSecretStore = Registered<dyn SecretStore>;
 /// A [`Redactor`] and the plugin that registered it.
-#[derive(Clone)]
-pub struct RegisteredRedactor {
-    plugin: String,
-    priority: i32,
-    redactor: Arc<dyn Redactor>,
-}
-
-impl RegisteredRedactor {
-    /// The id of the plugin that added this redactor.
-    #[must_use]
-    pub fn plugin(&self) -> &str {
-        &self.plugin
-    }
-
-    /// The priority of the plugin that added it, from its manifest.
-    #[must_use]
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// The redactor itself.
-    #[must_use]
-    pub fn redactor(&self) -> &dyn Redactor {
-        self.redactor.as_ref()
-    }
-
-    /// The redactor itself, shared.
-    #[must_use]
-    pub fn redactor_arc(&self) -> Arc<dyn Redactor> {
-        Arc::clone(&self.redactor)
-    }
-
-    /// The redactor itself, owned.
-    #[must_use]
-    pub fn into_redactor(self) -> Arc<dyn Redactor> {
-        self.redactor
-    }
-}
-
-impl fmt::Debug for RegisteredRedactor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RegisteredRedactor")
-            .field("plugin", &self.plugin)
-            .field("priority", &self.priority)
-            .field("id", &self.redactor.id())
-            .finish()
-    }
-}
+pub type RegisteredRedactor = Registered<dyn Redactor>;
+/// An executor factory and the plugin that registered it.
+pub type RegisteredExecutor = Registered<dyn ExecutorFactory>;
+/// A provider factory and the plugin that registered it.
+pub type RegisteredProvider = Registered<dyn ProviderFactory>;
+/// A context policy and the plugin that registered it.
+pub type RegisteredContextPolicy = Registered<dyn ContextPolicy>;
+/// An external command and the plugin that registered it.
+pub type RegisteredExternalCommand = Registered<ExternalCommand>;
 
 #[cfg(test)]
 mod tests;

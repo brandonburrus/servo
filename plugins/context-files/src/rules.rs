@@ -160,6 +160,13 @@ fn parse(text: &str, kind: Kind) -> Result<(Mode, String, usize), String> {
     Ok((mode, body, front))
 }
 
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_parse(text: &str, copilot: bool) -> Result<(String, String, usize), String> {
+    let kind = if copilot { Kind::Copilot } else { Kind::Cursor };
+    let (mode, body, front) = parse(text, kind)?;
+    Ok((format!("{mode:?}"), body, front))
+}
+
 fn cursor_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> {
     let always = fields
         .get("alwaysApply")

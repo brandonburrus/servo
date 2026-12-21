@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use async_trait::async_trait;
 use keyring_core::Error as KeyringError;
-use servo_agent_sdk::{Error, Result, SecretEntry, SecretStore, SecretValue};
+use servo_agent_sdk::{Error, Result, SecretEntry, SecretError, SecretStore, SecretValue};
 
 use crate::backend::{SERVICE, SecretBackend, map_keyring_error};
 
@@ -49,12 +49,13 @@ pub(crate) fn normalize_name(raw: &str) -> Result<String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/'))
     {
-        return Err(Error::Secret {
+        return Err(SecretError {
             problem: "the secret name is not valid".to_owned(),
             hint: "use 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the \
                    leading `servo-agent/` is optional"
                 .to_owned(),
-        });
+        }
+        .into());
     }
     Ok(stripped.to_owned())
 }
@@ -67,16 +68,18 @@ pub(crate) fn account_for(logical: &str) -> String {
 fn validate_value(value: &SecretValue) -> Result<()> {
     let text = value.expose_secret();
     if text.is_empty() {
-        return Err(Error::Secret {
+        return Err(SecretError {
             problem: "the secret value is empty".to_owned(),
             hint: "provide the value on standard input".to_owned(),
-        });
+        }
+        .into());
     }
     if text.chars().any(char::is_control) {
-        return Err(Error::Secret {
+        return Err(SecretError {
             problem: "the secret value contains a control character".to_owned(),
             hint: "store plain text without newlines or control characters".to_owned(),
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -95,10 +98,11 @@ pub(crate) fn default_index_path() -> Result<PathBuf> {
 fn index_path_for_home(home: Option<&OsStr>) -> Result<PathBuf> {
     match home {
         Some(home) => Ok(PathBuf::from(home).join(".servo").join(INDEX_FILE)),
-        None => Err(Error::Secret {
+        None => Err(SecretError {
             problem: "the user home directory is not set".to_owned(),
             hint: "set HOME so the secret names index has a place to live".to_owned(),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -329,7 +333,7 @@ impl StoreInner {
     }
 
     fn index_error_at(&self, index_path: &Path, action: &str, error: &impl fmt::Display) -> Error {
-        Error::Secret {
+        SecretError {
             problem: format!(
                 "the secret names index at {} {action}",
                 index_path.display()
@@ -338,6 +342,7 @@ impl StoreInner {
                 "check that the directory is writable ({error}); the keychain values are unaffected"
             ),
         }
+        .into()
     }
 }
 
@@ -345,7 +350,7 @@ impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
         self.with_index_lock(|| {
-            let value = self.backend()?.get(&account).map_err(map_keyring_error)?;
+            let value = self.backend()?.get(&account).map_err(|error| Error::from(map_keyring_error(error)))?;
             match value {
                 Some(value) => {
                     self.remember_value(logical, &value);
@@ -414,18 +419,19 @@ fn restore_value(
         Some(value) => backend.set(account, &value),
         None => backend.remove(account).map(|_| ()),
     };
-    outcome.map_err(map_keyring_error)
+    outcome.map_err(|error| Error::from(map_keyring_error(error)))
 }
 
 fn rollback_error(index_error: Error, rollback: Error) -> Error {
-    match index_error {
-        Error::Secret { problem, .. } => Error::Secret {
-            problem: format!("{problem}; the keychain change could not be rolled back"),
+    match SecretError::try_from(index_error) {
+        Ok(secret) => SecretError {
+            problem: format!("{}; the keychain change could not be rolled back", secret.problem),
             hint: format!(
                 "remove the stored secret and try again, or check the keychain access ({rollback})"
             ),
-        },
-        other => other,
+        }
+        .into(),
+        Err(other) => other,
     }
 }
 
@@ -447,10 +453,10 @@ impl SecretStore for KeychainStore {
             let mut index = self.read_index()?;
             let backend = self.backend()?;
             let account = account_for(&logical);
-            let previous = backend.get(&account).map_err(map_keyring_error)?;
+            let previous = backend.get(&account).map_err(|error| Error::from(map_keyring_error(error)))?;
             backend
                 .set(&account, value.expose_secret())
-                .map_err(map_keyring_error)?;
+                .map_err(|error| Error::from(map_keyring_error(error)))?;
             index.insert(logical.clone(), Some(now_rfc3339()));
             if let Err(error) = self.write_index(&index) {
                 if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
@@ -478,7 +484,7 @@ impl SecretStore for KeychainStore {
                         undecodable = true;
                         None
                     }
-                    Err(error) => return Err(map_keyring_error(error)),
+                    Err(error) => return Err(map_keyring_error(error).into()),
                 }
             } else {
                 None
@@ -490,7 +496,7 @@ impl SecretStore for KeychainStore {
                 let existed = match backend.remove(&account) {
                     Ok(existed) => existed,
                     Err(error) => {
-                        let error = map_keyring_error(error);
+                        let error = Error::from(map_keyring_error(error));
                         if let Err(rollback) = self.write_index(&index) {
                             return Err(rollback_error(error, rollback));
                         }
@@ -500,7 +506,7 @@ impl SecretStore for KeychainStore {
                 self.forget_value(&logical);
                 return Ok(existed);
             }
-            let existed = backend.remove(&account).map_err(map_keyring_error)?;
+            let existed = backend.remove(&account).map_err(|error| Error::from(map_keyring_error(error)))?;
             if index.remove(&logical).is_some()
                 && let Err(error) = self.write_index(&index)
             {

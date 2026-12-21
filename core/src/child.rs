@@ -18,7 +18,8 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use servo_agent_sdk::{
     BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
-    ReasoningInfo, ReplyEnd, Result, SessionHandle, Spawned, TurnOutcome, WakeTrigger,
+    ReasoningInfo, ReplyEnd, Result, SessionError, SessionHandle, Spawned, TurnOutcome,
+    WakeTrigger,
 };
 use servo_agent_sdk::{
     ChildKind, ChildSpawnSpec, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId,
@@ -871,10 +872,11 @@ impl SessionHandle for CurrentSession {
     }
 
     async fn ask(&self, _task: &str) -> Result<String> {
-        Err(Error::Reentrant(format!(
+        Err(SessionError::Reentrant(format!(
             "session {} is running the command that asked",
             self.lineage.hosting.id
-        )))
+        ))
+        .into())
     }
 
     // Reading and editing the context are not driving the session: a command
@@ -980,10 +982,11 @@ impl SessionHandle for CurrentSession {
 
 impl CurrentSession {
     fn cannot_drive(&self) -> Error {
-        Error::Reentrant(format!(
+        SessionError::Reentrant(format!(
             "session {} is running the command that asked; a frontend drives the session it owns",
             self.lineage.hosting.id
         ))
+        .into()
     }
 }
 
@@ -1068,10 +1071,11 @@ impl SessionHandle for ChildSession {
         let asked_itself =
             EXECUTING.try_with(|executing| *executing == self.lineage.hosting.id) == Ok(true);
         if asked_itself {
-            return Err(Error::Reentrant(format!(
+            return Err(SessionError::Reentrant(format!(
                 "session {} is running the command that asked",
                 self.lineage.hosting.id
-            )));
+            ))
+            .into());
         }
         let (reply, answer) = oneshot::channel();
         self.asks

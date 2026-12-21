@@ -2575,5 +2575,22 @@ fn rule_text(rule: &HostPort) -> String {
     }
 }
 
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_jsonc_edit(
+    text: &str,
+    key: &[String],
+    value: Option<&Value>,
+) -> Result<String, String> {
+    write::edit_text(text, key, value).map_err(|(kind, detail)| format!("{kind}: {detail}"))
+}
+
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_jsonc_parse(text: &str) -> Result<String, String> {
+    match files::parse_jsonc(text)? {
+        Some(value) => Ok(value.to_string()),
+        None => Ok(String::new()),
+    }
+}
+
 #[cfg(test)]
 mod tests;

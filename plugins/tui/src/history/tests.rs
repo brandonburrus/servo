@@ -397,3 +397,39 @@ fn only_the_newest_prompts_are_kept() {
     assert_eq!(stored.entries()[0], "prompt 5");
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+/// A count cap alone still lets a session rewrite megabytes on every send once
+/// its prompts are large; the byte cap drops the oldest entries and keeps the
+/// newest, including the one just sent.
+#[test]
+fn a_history_too_large_for_its_byte_cap_keeps_the_newest_prompts() {
+    let path = temporary().join("history");
+    let body = "x".repeat(BYTES / 4);
+    let old: Vec<String> = (0..6).map(|index| format!("old {index} {body}")).collect();
+    write(&path, &old).unwrap();
+    let mut history = History::at(Some(path.clone()));
+    history.push("newest").unwrap();
+    let stored = History::at(Some(path.clone()));
+    assert_eq!(stored.entries().last().map(String::as_str), Some("newest"));
+    assert!(
+        stored.entries().len() < old.len(),
+        "old entries were evicted"
+    );
+    assert!(
+        !stored
+            .entries()
+            .iter()
+            .any(|entry| entry.starts_with("old 0 ")),
+        "the oldest prompt is the first to go"
+    );
+    let bytes: usize = stored
+        .entries()
+        .iter()
+        .map(|entry| escape(entry).len() + 1)
+        .sum();
+    assert!(
+        bytes <= BYTES,
+        "the stored history stays within its cap: {bytes}"
+    );
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

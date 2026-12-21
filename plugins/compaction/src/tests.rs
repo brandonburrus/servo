@@ -12,10 +12,10 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 }
 
 #[test]
-fn the_manifest_outranks_the_context_plugin_and_asks_for_a_long_hook_timeout() {
+fn the_manifest_asks_for_a_long_hook_timeout_and_the_policy_declares_what_it_wraps() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "compaction");
-    assert!(manifest.priority > 0, "the context plugin is at 0");
+    assert_eq!(manifest.priority.get(), 0, "composition is explicit, not priority");
     assert_eq!(manifest.hook_timeout_s, Some(120));
     assert!(Manifest::is_valid_id(manifest.id));
 }
@@ -27,13 +27,17 @@ fn by_default_it_adds_the_policy_and_the_slash_command_and_no_hook() {
     let policies: Vec<&str> = contributions
         .context_policies()
         .iter()
-        .map(|registered| registered.policy.id())
+        .map(|registered| registered.item().id())
         .collect();
     assert_eq!(policies, ["compaction"]);
+    assert_eq!(
+        contributions.context_policies()[0].item().wraps(),
+        Some(servo_agent_sdk::EDIT_CONTEXT_POLICY_ID),
+    );
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["compact"]);
     assert!(
@@ -43,16 +47,16 @@ fn by_default_it_adds_the_policy_and_the_slash_command_and_no_hook() {
 }
 
 #[test]
-fn turning_auto_on_adds_the_usage_and_turn_start_hooks() {
+fn turning_auto_on_adds_the_turn_start_hook() {
     let contributions = registered(serde_json::json!({"auto": true, "auto_threshold_percent": 70}))
         .expect("registers");
 
     let points: Vec<HookPoint> = contributions
         .hooks()
         .iter()
-        .map(|registered| registered.hook().point())
+        .map(|registered| registered.point())
         .collect();
-    assert_eq!(points, [HookPoint::ModelResponse, HookPoint::TurnStart]);
+    assert_eq!(points, [HookPoint::TurnStart]);
 }
 
 #[test]

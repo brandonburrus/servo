@@ -81,10 +81,18 @@ fn a_command_doc_is_built_up_from_a_name_and_a_summary() {
     assert_eq!(doc.summary, "Reviews");
 }
 
-/// A command is an ordinary one unless it names a kind.
+/// A registration is an ordinary one unless it names a kind.
 #[test]
 fn a_slash_command_has_no_kind_unless_it_names_one() {
-    assert_eq!(Plain.kind(), None);
+    let plain = SlashCommandEntry::ordinary(Arc::new(Plain));
+    assert_eq!(plain.kind(), None);
+    assert!(!plain.yields());
+    let skill = SlashCommandEntry::new(
+        Arc::new(Plain),
+        SlashCommandOptions::default().yielding().with_kind("Skill"),
+    );
+    assert_eq!(skill.kind(), Some("Skill"));
+    assert!(skill.yields());
 }
 
 /// A command runs to the end unless it says a person may cancel it.

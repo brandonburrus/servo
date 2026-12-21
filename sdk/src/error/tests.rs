@@ -105,3 +105,134 @@ fn display_names_the_kind_before_the_detail() {
     );
     assert_eq!(Error::Other("plain".into()).to_string(), "plain");
 }
+
+#[test]
+fn codes_are_stable_wire_strings_and_unknown_serde_values_are_other() {
+    let cases = [
+        (Error::Connect("x".into()), ErrorCode::Connect, "connect"),
+        (Error::Timeout("x".into()), ErrorCode::Timeout, "timeout"),
+        (Error::Invalid("x".into()), ErrorCode::Invalid, "invalid"),
+        (Error::Other("x".into()), ErrorCode::Other, "other"),
+    ];
+    for (error, kind, wire) in cases {
+        assert_eq!(error.kind(), kind);
+        assert_eq!(kind.as_str(), wire);
+        assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{wire}\""));
+    }
+    let future: ErrorCode = serde_json::from_str("\"budget_exhausted\"").unwrap();
+    assert_eq!(future, ErrorCode::Other);
+}
+
+#[test]
+fn envelopes_redact_secret_problem_and_hint_without_losing_them() {
+    let error = Error::Secret {
+        problem: "keychain unavailable".into(),
+        hint: "unlock the login keychain".into(),
+    };
+    let envelope = error.envelope();
+    assert_eq!(envelope.code, ErrorCode::Secret);
+    assert_eq!(envelope.message, "keychain unavailable");
+    assert_eq!(envelope.hint.as_deref(), Some("unlock the login keychain"));
+    assert!(!envelope.retryable);
+    assert_eq!(envelope.status, None);
+
+    let error = Error::Plugin {
+        plugin: "hello".into(),
+        point: Some("tool_before".into()),
+        message: "denied".into(),
+    };
+    assert_eq!(error.kind(), ErrorCode::Plugin);
+    assert_eq!(error.to_string(), "plugin hello at tool_before: denied");
+    assert_eq!(
+        Error::Plugin {
+            plugin: "hello".into(),
+            point: None,
+            message: "denied".into(),
+        }
+        .to_string(),
+        "plugin hello: denied"
+    );
+}
+
+#[test]
+fn provider_errors_round_trip_through_the_wide_error_and_refused_maps_to_status() {
+    for error in [
+        ProviderError::Connect("dns".into()),
+        ProviderError::Timeout("read".into()),
+        ProviderError::Status {
+            status: 503,
+            message: "busy".into(),
+            retry_after_ms: Some(20),
+            error_type: Some("server_error".into()),
+            code: Some("overloaded".into()),
+            param: Some("messages".into()),
+        },
+        ProviderError::Stream("cut".into()),
+        ProviderError::Decode("bad".into()),
+    ] {
+        let wide: Error = error.clone().into();
+        assert_eq!(ProviderError::try_from(wide).unwrap(), error);
+        assert_eq!(error.envelope().code, error.kind());
+        assert_eq!(error.envelope().retryable, error.is_retryable());
+    }
+
+    let refused = ProviderError::Refused {
+        code: "context_length_exceeded".into(),
+        message: "too long".into(),
+    };
+    assert_eq!(refused.kind(), ErrorCode::ProviderRefused);
+    assert_eq!(refused.envelope().code, ErrorCode::ProviderRefused);
+    assert_eq!(refused.code(), Some("context_length_exceeded"));
+    assert_eq!(refused.error_type(), Some("context_length_exceeded"));
+    assert!(!refused.is_retryable());
+    let wide: Error = refused.into();
+    assert_eq!(wide.kind(), ErrorCode::ProviderStatus);
+    assert_eq!(wide.status(), Some(400));
+    assert!(wide.is_context_length_exceeded());
+    assert!(ProviderError::try_from(Error::Process("x".into())).is_err());
+}
+
+#[test]
+fn session_secret_and_plugin_errors_convert_and_redact() {
+    let session: Error = SessionError::Locked("held".into()).into();
+    assert_eq!(session.kind(), ErrorCode::Locked);
+    assert_eq!(
+        SessionError::try_from(session).unwrap(),
+        SessionError::Locked("held".into())
+    );
+    assert_eq!(
+        Error::from(SessionError::Refused("bad".into())).kind(),
+        ErrorCode::Invalid
+    );
+    assert!(SessionError::try_from(Error::Other("x".into())).is_err());
+
+    let secret = SecretError {
+        problem: "missing".into(),
+        hint: "set it".into(),
+    };
+    assert_eq!(format!("{secret:?}"), "SecretError([redacted])");
+    assert_eq!(format!("{secret}"), "missing (set it)");
+    assert_eq!(
+        Error::from(secret.clone()),
+        Error::Secret {
+            problem: "missing".into(),
+            hint: "set it".into(),
+        }
+    );
+    assert_eq!(
+        SecretError::try_from(Error::from(secret)).unwrap(),
+        SecretError {
+            problem: "missing".into(),
+            hint: "set it".into(),
+        }
+    );
+
+    let plugin = PluginError {
+        plugin: "hello".into(),
+        point: None,
+        message: "boom".into(),
+    };
+    let wide: Error = plugin.clone().into();
+    assert_eq!(PluginError::try_from(wide).unwrap(), plugin);
+    assert_eq!(plugin.to_string(), "plugin hello: boom");
+}

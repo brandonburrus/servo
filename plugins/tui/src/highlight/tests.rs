@@ -475,3 +475,50 @@ fn plain_text_keeps_the_prose_tone() {
         );
     }
 }
+
+/// A resumed highlighter matches reading the whole source in one go, including
+/// a state cloned to preview a line that is still being written.
+#[test]
+fn a_highlighter_can_resume_after_a_checkpoint() {
+    let source: Vec<String> = [
+        "fn main() {",
+        "    let text = \"still open",
+        "    let more = 1;",
+        "}\", value);",
+        "}",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let set = syntaxes();
+    let whole = lines(set, "rust", &source);
+    let mut first = Highlighter::new(set, "rust");
+    let mut second = Highlighter::new(set, "rust");
+    let mut resumed = Vec::new();
+    for (index, line) in source.iter().enumerate() {
+        if index == 2 {
+            let mut preview = first.clone();
+            let _ = preview.line(line, set);
+            first = second.clone();
+        }
+        let styled = first.line(line, set);
+        if index < 2 {
+            let _ = second.line(line, set);
+        }
+        resumed.push(styled);
+    }
+    assert_eq!(resumed, whole);
+
+    // Every checkpoint in the block has to land on the same answer.
+    for split in 0..source.len() {
+        let mut prefix = Highlighter::new(set, "rust");
+        for line in &source[..split] {
+            let _ = prefix.line(line, set);
+        }
+        let mut tail = Vec::new();
+        for line in &source[split..] {
+            tail.push(prefix.line(line, set));
+        }
+        assert_eq!(tail, whole[split..], "checkpoint at {split}");
+    }
+}

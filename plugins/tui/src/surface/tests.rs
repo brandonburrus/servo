@@ -110,6 +110,42 @@ fn a_delta_is_timed_from_the_moment_it_was_handed_over() {
     );
 }
 
+/// A burst of deltas before the next frame is timed by the first one it draws,
+/// not the last: keeping the newest would let a fast stream report a latency
+/// no delta actually saw.
+#[test]
+fn a_frame_times_the_oldest_delta_it_draws() {
+    let mut frames = Frames::new();
+    let now = Instant::now();
+    frames.delta(Some(now - Duration::from_millis(40)));
+    frames.delta(Some(now - Duration::from_millis(2)));
+    // A replayed event with no moment of its own cannot make the wait smaller.
+    frames.delta(None);
+    let queued = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the delta it drew");
+    assert!(
+        queued >= Duration::from_millis(40),
+        "the oldest undrawn delta sets the wait: {queued:?}"
+    );
+    assert!(
+        queued < Duration::from_millis(200),
+        "and not a later one or a fresh clock: {queued:?}"
+    );
+
+    // The next frame starts its own wait from the delta after the last frame.
+    frames.delta(None);
+    let next = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the next frame times its own delta");
+    assert!(
+        next < Duration::from_millis(40),
+        "the earlier wait was already reported: {next:?}"
+    );
+}
+
 /// The completion list walks the same canonical order as `/help`: sessions,
 /// models, daily drivers, security, then configuration and updates.
 #[test]

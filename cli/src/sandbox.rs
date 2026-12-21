@@ -100,8 +100,8 @@ fn describe(
         .contributions()
         .executors()
         .iter()
-        .filter(|registered| registered.executor.availability().is_ok())
-        .map(|registered| registered.executor.id().to_owned())
+        .filter(|registered| registered.item().availability().is_ok())
+        .map(|registered| registered.item().id().to_owned())
         .collect();
     let Some(registered) = set.executor(mode) else {
         return Report {
@@ -112,17 +112,17 @@ fn describe(
             network: setup.sandbox.network.clone(),
         };
     };
-    if let Err(reason) = registered.executor.availability() {
+    if let Err(reason) = registered.item().availability() {
         return Report {
             configured_mode: mode.to_owned(),
-            unavailable_reason: Some(reason),
+            unavailable_reason: Some(reason.to_string()),
             posture: None,
             available_executors,
             network: setup.sandbox.network.clone(),
         };
     }
     let context = status_context(setup, paths);
-    let (posture, reason) = match registered.executor.posture(&context) {
+    let (posture, reason) = match registered.item().posture(&context) {
         Ok(posture) => (Some(posture), None),
         Err(error) => (
             None,

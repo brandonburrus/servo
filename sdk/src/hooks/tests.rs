@@ -14,55 +14,47 @@ fn state_is_per_plugin_and_outlives_one_hook_call() {
     assert_eq!(mine.with_state(|count: &mut u32| *count), 2);
 }
 
-/// The window belongs to the session, not to a plugin: every plugin's context
-/// reads the one value the host last set, and an unset window is unknown.
+/// The session view belongs to the session, not to a plugin: every plugin's
+/// context reads one snapshot the host last published.
 #[test]
-fn every_context_reads_the_models_window_the_host_last_set() {
+fn every_context_reads_the_view_the_host_last_set() {
     let state = SessionState::new();
     let id = SessionId::from("sess_1");
     let first = state.ctx(&id, "/work".as_ref(), "context");
     let second = state.ctx(&id, "/work".as_ref(), "compaction");
-    assert_eq!(first.context_window(), None);
-
-    state.set_context_window(Some(200_000));
-    assert_eq!(first.context_window(), Some(200_000));
-    assert_eq!(second.context_window(), Some(200_000));
-
-    state.set_context_window(None);
-    assert_eq!(
-        first.context_window(),
-        None,
-        "a switch to an unknown window"
-    );
-}
-
-/// The model belongs to the session too: absent until the host says, replaced
-/// by a switch, and the same for every plugin's context.
-#[test]
-fn every_context_reads_the_model_the_host_last_set() {
-    let state = SessionState::new();
-    let id = SessionId::from("sess_1");
-    let first = state.ctx(&id, "/work".as_ref(), "budgeting");
-    let second = state.ctx(&id, "/work".as_ref(), "context");
-    assert_eq!(first.model(), None, "unknown until the host says");
+    assert_eq!(first.info(), SessionView::default());
 
     let sonnet = ModelRef {
         provider: "anthropic".to_owned(),
         model: "sonnet".to_owned(),
     };
-    state.set_model(Some(sonnet.clone()));
-    assert_eq!(first.model(), Some(sonnet));
-    assert_eq!(second.model().map(|m| m.model), Some("sonnet".to_owned()));
-
-    let local = ModelRef {
-        provider: "local".to_owned(),
-        model: "qwen".to_owned(),
+    let usage = Usage::new(1_200, 80, Some(900), None);
+    let view = SessionView {
+        model: Some(sonnet.clone()),
+        api: Some("anthropic-messages".to_owned()),
+        context_window: Some(200_000),
+        last_usage: Some(usage),
+        depth: 2,
     };
-    state.set_model(Some(local.clone()));
-    assert_eq!(first.model(), Some(local), "a switch replaces it");
+    state.set_view(view.clone());
+    assert_eq!(first.info(), view);
+    assert_eq!(second.info(), view);
 
-    state.set_model(None);
-    assert_eq!(second.model(), None, "a switch to no known model");
+    let switched = SessionView {
+        model: Some(ModelRef {
+            provider: "local".to_owned(),
+            model: "qwen".to_owned(),
+        }),
+        api: Some("openai-chat".to_owned()),
+        context_window: Some(0),
+        last_usage: None,
+        depth: 0,
+    };
+    state.set_view(switched);
+    let info = first.info();
+    assert_eq!(info.model.map(|m| m.model), Some("qwen".to_owned()));
+    assert_eq!(info.context_window, None, "zero is an unknown window");
+    assert_eq!(second.info().api.as_deref(), Some("openai-chat"));
 }
 
 /// Redaction belongs to the session: every plugin's context scrubs through what
@@ -197,26 +189,4 @@ fn a_rewritten_output_keeps_its_counts_honest() {
     output.set_text("<binary output, 900 bytes>");
     assert_eq!(output.output_bytes, 13, "the bytes are still the command's");
     assert_eq!(output.output_lines, 3);
-}
-
-#[test]
-fn the_point_is_read_back_from_the_event() {
-    let mut input = "hi".to_owned();
-    assert_eq!(
-        HookEvent::UserMessage { input: &mut input }.point(),
-        HookPoint::UserMessage
-    );
-    let mut call = BashCall {
-        args: BashArgs {
-            command: "ls".to_owned(),
-            description: "list".to_owned(),
-            dir: None,
-            timeout: None,
-        },
-        call_id: CallId::from("call_1"),
-    };
-    assert_eq!(
-        HookEvent::ToolBefore { call: &mut call }.point(),
-        HookPoint::ToolBefore
-    );
 }

@@ -67,6 +67,11 @@ pub(crate) fn cap(text: &str, limits: Limits) -> Excerpt {
     cap_of(text, limits, text.len() as u64)
 }
 
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_excerpt(text: &str, tokens: usize, lines: usize, label: &str) -> String {
+    cap_of(text, Limits::new(tokens, lines), text.len() as u64).render(label)
+}
+
 /// [`cap`] for a text that is itself only the start of something `total` bytes long.
 pub(crate) fn cap_of(text: &str, limits: Limits, total: u64) -> Excerpt {
     Excerpt {

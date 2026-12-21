@@ -14,7 +14,7 @@ use servo_agent_sdk::{
     ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
     ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing,
     PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionManager, SessionMeta, SlashCommand, ThemeList, TurnReason,
+    SessionManager, SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -23,30 +23,33 @@ use crate::list;
 use crate::view::MARK;
 
 /// The commands this surface contributes, in the order `/help` lists them.
-pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+pub(crate) fn builtins() -> Vec<Arc<SlashCommandEntry>> {
     builtins_with(None)
 }
 
 /// The builtins with the host's build facts, which `/changelog` reports.
-pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<dyn SlashCommand>> {
+pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashCommandEntry>> {
+    fn ordinary<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
+        Arc::new(SlashCommandEntry::ordinary(Arc::new(command)))
+    }
     vec![
-        Arc::new(New),
-        Arc::new(Resume),
-        Arc::new(Fork),
-        Arc::new(Rename),
-        Arc::new(Copy),
-        Arc::new(Model),
-        Arc::new(Effort),
-        Arc::new(Plugin),
-        Arc::new(Permissions),
-        Arc::new(Sandbox),
-        Arc::new(Themes),
-        Arc::new(Keybinds),
-        Arc::new(Config),
-        Arc::new(Changelog::new(build_info)),
-        Arc::new(Reload),
-        Arc::new(Help),
-        Arc::new(Quit),
+        ordinary(New),
+        ordinary(Resume),
+        ordinary(Fork),
+        ordinary(Rename),
+        ordinary(Copy),
+        ordinary(Model),
+        ordinary(Effort),
+        ordinary(Plugin),
+        ordinary(Permissions),
+        ordinary(Sandbox),
+        ordinary(Themes),
+        ordinary(Keybinds),
+        ordinary(Config),
+        ordinary(Changelog::new(build_info)),
+        ordinary(Reload),
+        ordinary(Help),
+        ordinary(Quit),
     ]
 }
 
@@ -1532,7 +1535,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
         contributions
             .hooks
             .iter()
-            .map(|hook| format!("`{}` ({})", hook.point, hook.priority))
+            .map(|hook| format!("`{}` ({})", hook.point, hook.phase))
             .collect(),
     );
     add(

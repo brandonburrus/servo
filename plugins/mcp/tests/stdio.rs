@@ -6,6 +6,8 @@
 //! user's `command` would be. Nothing here touches the network, and the only program
 //! it relies on besides the fixture is `sh`.
 #![cfg(unix)]
+use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_sdk::host::SessionState;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,9 +16,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, tools};
 use servo_agent_sdk::{
-    Command, ConfigScope, Contributions, EndReason, HookEvent, HookOutcome, HookPoint, HostContext,
-    Invocation, PluginConfig, ProjectApproval, Registry, SecretsHandle, SessionId, SessionInfo,
-    SessionState, SettingsLayer, Sha256Hex,
+    Command, ConfigScope, Contributions, EndReason, HostContext, Invocation, PluginConfig,
+    ProjectApproval, Registry, SecretsHandle, SessionEndAnswer, SessionEndInput, SessionId,
+    SessionInfo, SessionStartAnswer, SessionStartInput,
+    SettingsLayer, Sha256Hex,
 };
 
 #[path = "fixture/capture.rs"]
@@ -76,7 +79,7 @@ fn config(layers: Vec<SettingsLayer>) -> PluginConfig {
             .with_servo_home(std::env::temp_dir())
     };
     let probe = PluginConfig::new(Map::new())
-        .with_layers(layers.clone())
+        .with_extension(layers.clone())
         .with_host(host());
     let host = resolve(&probe)
         .map(|resolved| {
@@ -94,7 +97,7 @@ fn config(layers: Vec<SettingsLayer>) -> PluginConfig {
         })
         .unwrap_or_else(|_| host());
     PluginConfig::new(Map::new())
-        .with_layers(layers)
+        .with_extension(layers)
         .with_host(host)
 }
 
@@ -128,9 +131,12 @@ impl Harness {
     }
 
     fn with_secrets(config: &PluginConfig, secrets: SecretsHandle) -> Self {
-        let mut registry = Registry::new("mcp").with_secrets(secrets.clone());
+        let config = config
+            .clone()
+            .with_host(config.host().clone().with_secrets(secrets.clone()));
+        let mut registry = Registry::new("mcp");
         plugin()
-            .register(&mut registry, config)
+            .register(&mut registry, &config)
             .expect("the plugin registers");
         Self {
             contributions: registry.into_contributions(),
@@ -180,14 +186,7 @@ impl Harness {
         ran.stdout.trim_end().to_owned()
     }
 
-    async fn fire(&self, point: HookPoint, cwd: &Path) -> HookOutcome {
-        let hook = self
-            .contributions
-            .hooks()
-            .iter()
-            .map(|registered| registered.hook())
-            .find(|hook| hook.point() == point)
-            .expect("the hook is registered");
+    fn ctx_and_info(&self, cwd: &Path) -> (SessionId, SessionInfo, SessionState) {
         let info = SessionInfo::new(
             SessionId::from("sess_1"),
             cwd.display().to_string(),
@@ -200,29 +199,45 @@ impl Harness {
             None,
         );
         let state = SessionState::new();
-        let ctx = state.ctx(&SessionId::from("sess_1"), cwd, "mcp");
-        let mut event = match point {
-            HookPoint::SessionStart => HookEvent::SessionStart { session: &info },
-            HookPoint::SessionEnd => HookEvent::SessionEnd {
-                session: &info,
-                reason: EndReason::Completed,
-            },
-            other => panic!("{other:?} is not a lifecycle point"),
-        };
-        hook.call(&mut event, &ctx).await.expect("the hook runs")
+        (SessionId::from("sess_1"), info, state)
+    }
+
+    async fn fire_start(&self, cwd: &Path) -> SessionStartAnswer {
+        let hook = self
+            .contributions
+            .hooks()
+            .iter()
+            .find_map(servo_agent_sdk::RegisteredHook::session_start_hook)
+            .expect("the session start hook is registered");
+        let (id, info, state) = self.ctx_and_info(cwd);
+        let ctx = state.ctx(&id, cwd, "mcp");
+        hook.call(SessionStartInput::new(info), &ctx)
+            .await
+            .expect("the hook runs")
+    }
+
+    async fn fire_end(&self, cwd: &Path) -> SessionEndAnswer {
+        let hook = self
+            .contributions
+            .hooks()
+            .iter()
+            .find_map(servo_agent_sdk::RegisteredHook::session_end_hook)
+            .expect("the session end hook is registered");
+        let (id, info, state) = self.ctx_and_info(cwd);
+        let ctx = state.ctx(&id, cwd, "mcp");
+        hook.call(SessionEndInput::new(info, EndReason::Completed), &ctx)
+            .await
+            .expect("the hook runs")
     }
 
     async fn start_session(&self, cwd: &Path) {
-        assert_eq!(
-            self.fire(HookPoint::SessionStart, cwd).await,
-            HookOutcome::Continue
-        );
+        assert_eq!(self.fire_start(cwd).await, SessionStartAnswer::Continue);
     }
 
     async fn end_session(&self) {
         assert_eq!(
-            self.fire(HookPoint::SessionEnd, &self.caller).await,
-            HookOutcome::Continue
+            self.fire_end(&self.caller).await,
+            SessionEndAnswer::Continue
         );
     }
 }
@@ -456,7 +471,8 @@ async fn environment_values_from_config_reach_the_server_beside_the_inherited_en
 
 #[tokio::test]
 async fn a_secret_reference_in_env_is_resolved_from_the_store_the_host_provides_later() {
-    let secrets = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
     let harness = Harness::with_secrets(
         &user_config(json!({
             "fixture": fixture(json!({ "env": { "FIXTURE_TOKEN": { "secret": "fixture-token" } } }))
@@ -464,7 +480,7 @@ async fn a_secret_reference_in_env_is_resolved_from_the_store_the_host_provides_
         secrets.clone(),
     );
     // The host fills the handle after every plugin has registered.
-    secrets.provide(Some(Arc::new(
+    slot.provide(Some(Arc::new(
         MemoryStore::new().with("fixture-token", "s3cr3t-value"),
     )));
 
@@ -478,14 +494,15 @@ async fn a_secret_reference_in_env_is_resolved_from_the_store_the_host_provides_
 
 #[tokio::test]
 async fn a_secret_that_is_not_stored_fails_the_command_naming_the_secret_and_how_to_store_it() {
-    let secrets = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
     let harness = Harness::with_secrets(
         &user_config(json!({
             "fixture": fixture(json!({ "env": { "FIXTURE_TOKEN": { "secret": "fixture-token" } } }))
         })),
         secrets.clone(),
     );
-    secrets.provide(Some(Arc::new(MemoryStore::new())));
+    slot.provide(Some(Arc::new(MemoryStore::new())));
 
     let ran = harness.run(&[]).await;
 
@@ -521,14 +538,15 @@ async fn a_secret_reference_in_a_build_without_a_store_fails_saying_so() {
 
 #[tokio::test]
 async fn a_secret_store_that_cannot_be_read_fails_the_command_with_its_reason() {
-    let secrets = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
     let harness = Harness::with_secrets(
         &user_config(json!({
             "fixture": fixture(json!({ "env": { "FIXTURE_TOKEN": { "secret": "fixture-token" } } }))
         })),
         secrets.clone(),
     );
-    secrets.provide(Some(Arc::new(MemoryStore::broken(
+    slot.provide(Some(Arc::new(MemoryStore::broken(
         "the keychain is locked",
     ))));
 

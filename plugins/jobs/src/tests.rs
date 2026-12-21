@@ -25,19 +25,19 @@ fn registers_one_model_command_one_slash_command_and_lifecycle_hooks() {
     let commands: Vec<String> = contributions
         .commands()
         .iter()
-        .map(|registered| registered.command().spec().name)
+        .map(|registered| registered.spec().name.clone())
         .collect();
     assert_eq!(commands, ["job"]);
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["jobs"]);
     let mut points: Vec<HookPoint> = contributions
         .hooks()
         .iter()
-        .map(|registered| registered.hook().point())
+        .map(|registered| registered.point())
         .collect();
     points.sort_by_key(|point| point.as_str());
     let mut expected = vec![HookPoint::SessionEnd, HookPoint::SessionStart];

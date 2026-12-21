@@ -58,6 +58,65 @@ impl Lang {
     }
 }
 
+/// A parser that can keep going where the last line left off.
+///
+/// A live code block grows a line at a time, so re-reading it from the first
+/// line on every frame is quadratic in the length of the snippet. The state
+/// after each completed line is enough to pick up at the next one, and cloning
+/// it gives the preview of a line still being written without committing it.
+#[derive(Clone)]
+pub(crate) struct Highlighter {
+    lang: Lang,
+    state: ParseState,
+    stack: ScopeStack,
+}
+
+impl Highlighter {
+    /// A highlighter for a fenced block in `language`.
+    pub(crate) fn new(syntaxes: &SyntaxSet, language: &str) -> Self {
+        let lower = language.to_ascii_lowercase();
+        let token = match lower.as_str() {
+            "csharp" | "c_sharp" | "c-sharp" => "cs",
+            _ => lower.as_str(),
+        };
+        let syntax = if token.is_empty() {
+            syntaxes.find_syntax_plain_text()
+        } else {
+            syntaxes
+                .find_syntax_by_token(token)
+                .unwrap_or_else(|| syntaxes.find_syntax_plain_text())
+        };
+        Self {
+            lang: Lang::of(&syntax.name),
+            state: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+        }
+    }
+
+    /// Highlights one line from the current state. `None` marks a line the
+    /// parser refused, which the caller draws plain rather than guessing at.
+    pub(crate) fn line(&mut self, line: &str, syntaxes: &SyntaxSet) -> Option<Vec<Styled>> {
+        let ops = match self.state.parse_line(line, syntaxes) {
+            Ok(ops) => ops,
+            Err(_) => return None,
+        };
+        let mut styled = Vec::new();
+        let mut at = 0;
+        for (offset, op) in ops {
+            let end = offset.min(line.len());
+            if end > at {
+                push_chunk(&mut styled, &self.stack, line, at, end, self.lang);
+                at = end;
+            }
+            let _ = self.stack.apply(&op);
+        }
+        if at < line.len() {
+            push_chunk(&mut styled, &self.stack, line, at, line.len(), self.lang);
+        }
+        Some(styled)
+    }
+}
+
 /// Highlights every line of a block. `None` marks a line the parser refused,
 /// which the caller draws plain rather than guessing at.
 pub(crate) fn lines(
@@ -65,44 +124,10 @@ pub(crate) fn lines(
     language: &str,
     source: &[String],
 ) -> Vec<Option<Vec<Styled>>> {
-    let lower = language.to_ascii_lowercase();
-    let token = match lower.as_str() {
-        "csharp" | "c_sharp" | "c-sharp" => "cs",
-        _ => lower.as_str(),
-    };
-    let syntax = if token.is_empty() {
-        syntaxes.find_syntax_plain_text()
-    } else {
-        syntaxes
-            .find_syntax_by_token(token)
-            .unwrap_or_else(|| syntaxes.find_syntax_plain_text())
-    };
-    let lang = Lang::of(&syntax.name);
-    let mut state = ParseState::new(syntax);
-    let mut stack = ScopeStack::new();
+    let mut highlighter = Highlighter::new(syntaxes, language);
     let mut out = Vec::with_capacity(source.len());
     for line in source {
-        let ops = match state.parse_line(line, syntaxes) {
-            Ok(ops) => ops,
-            Err(_) => {
-                out.push(None);
-                continue;
-            }
-        };
-        let mut styled = Vec::new();
-        let mut at = 0;
-        for (offset, op) in ops {
-            let end = offset.min(line.len());
-            if end > at {
-                push_chunk(&mut styled, &stack, line, at, end, lang);
-                at = end;
-            }
-            let _ = stack.apply(&op);
-        }
-        if at < line.len() {
-            push_chunk(&mut styled, &stack, line, at, line.len(), lang);
-        }
-        out.push(Some(styled));
+        out.push(highlighter.line(line, syntaxes));
     }
     out
 }

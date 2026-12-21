@@ -64,9 +64,9 @@ fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
 }
 
 fn store_error(error: SdkError) -> Fail {
-    match error {
-        SdkError::Secret { problem, hint } => Fail::new(problem, hint),
-        other => Fail::new(
+    match servo_agent_sdk::SecretError::try_from(error) {
+        Ok(secret) => Fail::new(secret.problem, secret.hint),
+        Err(other) => Fail::new(
             format!("the secret store failed: {other}"),
             "check that the system keychain is available",
         ),

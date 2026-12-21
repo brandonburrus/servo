@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretStore, SecretValue,
+    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore, SecretValue,
 };
 
 use crate::config::{Config, Endpoint, KeySource};
@@ -150,28 +150,28 @@ pub fn resolve_key(
             .get(name)
             .filter(|value| !value.is_empty())
             .map(SecretValue::new)
-            .ok_or_else(|| Error::Secret {
+            .ok_or_else(|| Error::from(SecretError {
                 problem: format!(
                     "the environment variable `{name}` is not set, so the provider has no key"
                 ),
                 hint: format!(
                     "export {name} with your key, or configure providers.<name>.api_key_secret"
                 ),
-            }),
+            })),
         KeySource::Secret(name) => {
             let Some(store) = store else {
-                return Err(Error::Secret {
+                return Err(Error::from(SecretError {
                     problem: format!(
                         "the key for this provider is the secret `{name}`, but no secret store is enabled"
                     ),
                     hint: "enable the `secrets` plugin, or set an `api_key_env` for this provider"
                         .to_owned(),
-                });
+                }));
             };
-            store.get(name)?.ok_or_else(|| Error::Secret {
+            store.get(name)?.ok_or_else(|| Error::from(SecretError {
                 problem: format!("the secret `{name}` is not in the keychain"),
                 hint: format!("store it with `servo secret set {name}`"),
-            })
+            }))
         }
     }
 }
@@ -279,5 +279,13 @@ impl Providers for ConfiguredProviders {
         Ok((provider, choice, reasoning))
     }
 }
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
+    (
+        chat_completions::event_end(buffer),
+        chat_completions::data_of(buffer),
+    )
+}
+
 #[cfg(test)]
 mod tests;

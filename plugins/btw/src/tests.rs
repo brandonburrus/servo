@@ -29,7 +29,7 @@ fn it_adds_one_slash_command_and_nothing_else() {
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["btw"]);
     assert!(contributions.hooks().is_empty());

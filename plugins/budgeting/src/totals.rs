@@ -5,7 +5,7 @@ use std::io;
 
 use serde::Serialize;
 use servo_agent_sdk::protocol::{ModelRequest, Usage};
-use servo_agent_sdk::{PriceTable, Pricing};
+use servo_agent_sdk::{PriceTable, Pricing, estimate_tokens};
 
 use crate::cost;
 use crate::ledger::Ledger;
@@ -184,7 +184,7 @@ pub(crate) fn estimate_input_tokens(request: &ModelRequest) -> u64 {
     let bytes = request.system_prompt.len()
         + request.messages.iter().map(json_len).sum::<usize>()
         + json_len(&request.tools);
-    (bytes / 4) as u64
+    estimate_tokens(bytes)
 }
 
 /// The bytes `value` takes as JSON, without building the string.

@@ -2552,3 +2552,82 @@ fn wire_object_keys_keep_their_sorted_order() {
         r#"{"a":2,"z":1}"#
     );
 }
+
+use proptest::prelude::*;
+
+fn reference_data(event: &[u8]) -> Option<String> {
+    let event = String::from_utf8_lossy(event);
+    let mut lines = Vec::new();
+    for line in event.split(['\r', '\n']) {
+        if line.is_empty() || line.starts_with(':') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("data:") {
+            lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// A found event boundary stays in bounds, is reproducible, and is the
+    /// same boundary when the buffer is cut exactly there.
+    #[test]
+    fn an_event_boundary_is_stable(buffer in prop::collection::vec(any::<u8>(), 0..256)) {
+        let first = event_end(&buffer);
+        prop_assert_eq!(first, event_end(&buffer));
+        match first {
+            Some(end) => {
+                prop_assert!(end > 0 && end <= buffer.len());
+                prop_assert_eq!(event_end(&buffer[..end]), Some(end));
+            }
+            None => {
+                let mut extended = buffer.clone();
+                extended.extend_from_slice(b"\n\n");
+                let end = event_end(&extended).expect("a blank line ends an event");
+                prop_assert!(end <= extended.len());
+            }
+        }
+    }
+
+    /// The data payload is the non-comment `data:` lines joined by newlines,
+    /// with one optional leading space removed from each.
+    #[test]
+    fn data_lines_are_decoded_like_the_stream_format(event in prop::collection::vec(any::<u8>(), 0..512)) {
+        prop_assert_eq!(data_of(&event), reference_data(&event));
+    }
+
+    /// Any text encodes to the same bytes twice and matches the versioned
+    /// encoder for the current version.
+    #[test]
+    fn encoding_any_text_is_deterministic(
+        system in "[a-zA-Z0-9 \\n\\t\"\\\\<>&é😀]{0,60}",
+        texts in prop::collection::vec("[a-zA-Z0-9 \\n\\t\"\\\\<>&é😀]{0,40}", 0..4),
+    ) {
+        let messages = texts
+            .into_iter()
+            .map(|text| Message::User {
+                content: vec![ContentPart::Text { text }],
+            })
+            .collect();
+        let req = ModelRequest::new(
+            system,
+            messages,
+            ToolDefinition::bash(),
+            Map::new(),
+            None,
+            false,
+            servo_agent_sdk::Media::default(),
+        );
+        let first = encode_body("test-model", &Map::new(), &req).expect("encodes");
+        let second = encode_body("test-model", &Map::new(), &req).expect("encodes");
+        let versioned = match encode_body_at(ENCODER_VERSION, "test-model", &Map::new(), &req) {
+            Ok(encoded) => encoded,
+            Err(_) => panic!("current version encodes"),
+        };
+        prop_assert_eq!(&first.body, &second.body);
+        prop_assert_eq!(&first.body, &versioned.body);
+    }
+}

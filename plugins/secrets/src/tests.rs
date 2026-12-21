@@ -35,15 +35,15 @@ fn register_contributes_one_store_one_redactor_and_four_hooks() {
     assert_eq!(contributions.secret_stores().len(), 1);
     assert_eq!(contributions.redactors().len(), 1);
     assert_eq!(contributions.hooks().len(), 4);
-    let points: Vec<HookPoint> = contributions
+    let points: Vec<servo_agent_sdk::HookPoint> = contributions
         .hooks()
         .iter()
-        .map(|hook| hook.hook().point())
+        .map(servo_agent_sdk::RegisteredHook::point)
         .collect();
-    assert!(points.contains(&HookPoint::SessionStart));
-    assert!(points.contains(&HookPoint::UserMessage));
-    assert!(points.contains(&HookPoint::ModelRequest));
-    assert!(points.contains(&HookPoint::ToolAfter));
+    assert!(points.contains(&servo_agent_sdk::HookPoint::SessionStart));
+    assert!(points.contains(&servo_agent_sdk::HookPoint::UserMessage));
+    assert!(points.contains(&servo_agent_sdk::HookPoint::ModelRequest));
+    assert!(points.contains(&servo_agent_sdk::HookPoint::ToolAfter));
 }
 
 #[test]
@@ -91,13 +91,10 @@ fn register_with_store_config(
     config.expect_no_settings()?;
     registry.secret_store(Arc::clone(&store) as Arc<dyn SecretStore>);
     registry.redactor(Arc::new(PatternRedactor::new()));
-    for point in [
-        HookPoint::SessionStart,
-        HookPoint::UserMessage,
-        HookPoint::ModelRequest,
-        HookPoint::ToolAfter,
-    ] {
-        registry.hook(Arc::new(RedactionHook::new(Arc::clone(&store), point)));
-    }
+    let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));
+    registry.hook_session_start(hook.clone());
+    registry.hook_user_message(hook.clone());
+    registry.hook_model_request(hook.clone());
+    registry.hook_tool_after(hook);
     Ok(())
 }

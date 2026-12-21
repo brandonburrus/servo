@@ -243,3 +243,70 @@ fn a_non_utf8_rule_is_a_problem() {
     assert!(rules.is_empty());
     assert_eq!(problems[0].reason, "not readable text");
 }
+
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Arbitrary rule text never panics either parser; a successful parse has a
+    /// front-matter byte offset on a character boundary and a trimmed body.
+    #[test]
+    fn parsing_arbitrary_rule_text_neither_panics_nor_splits_a_character(
+        bytes in prop::collection::vec(any::<u8>(), 0..256),
+        copilot in any::<bool>(),
+    ) {
+        let text = String::from_utf8_lossy(&bytes);
+        let kind = if copilot { Kind::Copilot } else { Kind::Cursor };
+        if let Ok((_, body, front)) = parse(&text, kind) {
+            prop_assert!(front <= text.len());
+            prop_assert!(text.is_char_boundary(front));
+            prop_assert_eq!(&body, body.trim());
+        }
+    }
+
+    /// A simple description-only front matter parses as described and keeps
+    /// the description text verbatim.
+    #[test]
+    fn a_description_only_rule_parses_as_described(
+        description in "[a-zA-Z](?:[a-zA-Z0-9_-]| [a-zA-Z0-9_-]){0,25}",
+        body in "[a-zA-Z0-9 \\n]{0,40}",
+    ) {
+        let text = format!("---\ndescription: {description}\n---\n{body}");
+        let (mode, parsed_body, front) = parse(&text, Kind::Cursor).expect("valid front matter");
+        prop_assert!(matches!(mode, Mode::Described(ref text) if text == &description));
+        prop_assert_eq!(parsed_body, body.trim());
+        prop_assert!(text.is_char_boundary(front));
+    }
+
+    /// Commas outside braces split patterns; inside `{...}` they stay together.
+    #[test]
+    fn commas_split_patterns_only_outside_braces(
+        parts in prop::collection::vec("[a-z][a-z0-9-]{0,8}", 1..=5),
+        first in "[a-z]{1,6}",
+        second in "[a-z]{1,6}",
+    ) {
+        let joined = parts.join(",");
+        prop_assert_eq!(split_commas(&joined), parts);
+        let braced = format!("src/**/*.{{{first},{second}}}");
+        prop_assert_eq!(split_commas(&braced), vec![braced.clone()]);
+    }
+
+    /// A comment starts only after whitespace outside quotes, and quoting a
+    /// value keeps it intact.
+    #[test]
+    fn comments_and_quotes_keep_the_value_they_do_not_own(
+        value in "[a-zA-Z0-9 _-]{0,24}",
+        inner in "[a-zA-Z0-9 _,.-]{0,24}",
+    ) {
+        let plain = format!("{value} # a note");
+        prop_assert_eq!(strip_comment(&plain), value.trim_end());
+        let quoted = format!("\"{inner}\" # a note");
+        let expected = format!("\"{inner}\"");
+        prop_assert_eq!(strip_comment(&quoted), expected);
+        let double = format!("\"{inner}\"");
+        let single = format!("'{inner}'");
+        prop_assert_eq!(unquote(&double), inner.as_str());
+        prop_assert_eq!(unquote(&single), inner.as_str());
+    }
+}

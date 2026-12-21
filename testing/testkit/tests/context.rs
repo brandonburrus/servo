@@ -13,8 +13,9 @@ use servo_agent_core::{
     Shell, ShellSettings, StoredLog, fold, render,
 };
 use servo_agent_sdk::{
-    ContextEdit, ContextInfo, EditContextPolicy, Error, Hook, HookEvent, HookOutcome, HookPoint,
-    Message, ModelDelta, PromptEnv, RegisteredHook, Result, SessionCtx, SessionHandle, Usage,
+    ContextEdit, ContextInfo, EditContextPolicy, Error, Message, ModelDelta, PromptEnv,
+    RegisteredHook, Result, SessionCtx, SessionHandle, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, Usage,
 };
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
@@ -51,14 +52,10 @@ struct Seen {
 }
 
 #[async_trait]
-impl Hook for Commander {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolBefore
-    }
-
-    async fn call(&self, _event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
+impl ToolBeforeHook for Commander {
+    async fn call(&self, _input: ToolBeforeInput, _ctx: &SessionCtx) -> Result<ToolBeforeAnswer> {
         if std::mem::replace(&mut self.seen.lock().unwrap().ran, true) {
-            return Ok(HookOutcome::Continue);
+            return Ok(ToolBeforeAnswer::unchanged());
         }
         let context = self.handle.context().await?;
         let edits = (self.plan)(&context);
@@ -68,7 +65,7 @@ impl Hook for Commander {
                 self.seen.lock().unwrap().refusals.push(error.to_string());
             }
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 
@@ -158,7 +155,7 @@ fn rig(plan: Plan) -> Rig {
         Children::new(),
     );
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let hooks = vec![RegisteredHook::new(
+    let hooks = vec![RegisteredHook::tool_before(
         "commander",
         Arc::new(Commander {
             handle,

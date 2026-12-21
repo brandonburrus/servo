@@ -969,3 +969,108 @@ fn a_table_too_narrow_for_borders_falls_back_without_clipping() {
         );
     }
 }
+
+/// Appending to a document through the cache must produce the same rows, span
+/// for span, as rendering the whole document from scratch at each step.
+#[test]
+fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
+    let documents = [
+        "one paragraph that grows with words\n\nsecond paragraph grows too\n\nand a third\n",
+        "# Heading\n\n- item one\n- item two grows\n\n> a quote grows here\n",
+        "Before the fence.\n\n```rust\nfn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n```\n\nAfter the fence grows.\n",
+        "Intro\n\n~~~\nplain text\nmore plain text\n~~~\n\nTail\n",
+        "A paragraph.\n\n    indented code\n    second line\n\n1. first\n2. second\n",
+        "Use [a link][ref].\n\n[ref]: https://example.com\n\nAfter.\n",
+        "Some text\n\n<div>\nhtml\n</div>\n\nAfter html.\n",
+        "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter table.\n",
+    ];
+    let chrome = chrome();
+    let base = Style::new().add_modifier(Modifier::ITALIC);
+    for document in documents {
+        for width in [2, 5, 12, 40] {
+            let mut cache = MarkdownCache::default();
+            let mut grown = String::new();
+            for ch in document.chars() {
+                grown.push(ch);
+                let expected = render_styled(&grown, width, chrome, base);
+                let actual = cache.render(&grown, width, chrome, base);
+                assert_eq!(
+                    actual, expected,
+                    "document={document:?} width={width} prefix={grown:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Once a top-level block is followed by a blank line, appending another block
+/// keeps the cached prefix and parses only the tail. A fenced block keeps its
+/// highlighter and highlights only the lines that arrived.
+#[test]
+fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
+    let chrome = chrome();
+    let base = Style::new();
+    let mut cache = MarkdownCache::default();
+    let first = "first paragraph\n\nsecond paragraph\n\n";
+    let _ = cache.render(first, 40, chrome, base);
+    let state = cache.state.as_ref().expect("state");
+    let first_prefix = state.prefix_end;
+    assert!(first_prefix > 0, "a stable prefix was kept");
+    let _before = state.parsed_bytes;
+
+    let second = format!("{first}third paragraph\n");
+    let _ = cache.render(&second, 40, chrome, base);
+    let state = cache.state.as_ref().expect("state");
+    assert_eq!(
+        state.prefix_end,
+        first.len(),
+        "the blank-ended block became stable"
+    );
+    let prefix_len = state.prefix.len();
+    let prefix_end = state.prefix_end;
+    let before = state.parsed_bytes;
+
+    let third = format!("{second}fourth paragraph\n");
+    let _ = cache.render(&third, 40, chrome, base);
+    let state = cache.state.as_ref().expect("state");
+    assert_eq!(state.prefix.len(), prefix_len);
+    assert_eq!(state.prefix_end, prefix_end);
+    assert!(
+        state.parsed_bytes - before < third.len() - second.len() + 32,
+        "only the tail was parsed again"
+    );
+
+    let mut fence = String::from("Intro.\n\n```rust\n");
+    for index in 0..300 {
+        fence.push_str(&format!("let value_{index} = {index};\n"));
+    }
+    let _ = cache.render(&fence, 40, chrome, base);
+    let state = cache.state.as_ref().expect("state");
+    let open = state.open.as_ref().expect("open fence cache");
+    let before = open.highlighted;
+    let body_before = open.body.len();
+    assert_eq!(before, 300);
+    let prefix = state.prefix_end;
+
+    let grown = format!("{fence}let added = 1;\nlet also = 2;\n");
+    let _ = cache.render(&grown, 40, chrome, base);
+    let state = cache.state.as_ref().expect("state");
+    let open = state.open.as_ref().expect("open fence cache");
+    assert_eq!(
+        state.prefix_end, prefix,
+        "the fence did not move the prefix"
+    );
+    assert_eq!(
+        open.highlighted - before,
+        2,
+        "only the new lines were highlighted"
+    );
+    assert_eq!(
+        open.body.len(),
+        body_before + 2,
+        "the cached rows grew by the two lines"
+    );
+
+    let wrong_width = cache.render(&grown, 30, chrome, base);
+    assert_eq!(wrong_width, render_styled(&grown, 30, chrome, base));
+}

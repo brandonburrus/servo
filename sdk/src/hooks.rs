@@ -3,21 +3,23 @@
 //!
 //! A hook is the only place a plugin sees a turn while it is happening. It is
 //! called in the turn's own task, so it must not block: the point it is asked at
-//! is a point the turn is waiting on. What it may change at each point is the
-//! point's own event, and nothing else; what it may stop is listed on
-//! [`HookOutcome`].
+//! is a point the turn is waiting on. Each point has its own typed hook trait,
+//! owned serializable input, and answer that carries the change the host may
+//! apply.
 
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo, TurnId,
+    Usage,
 };
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::session::{PLUGIN_STATE_DIR, SessionHandle};
@@ -26,7 +28,7 @@ use crate::session::{PLUGIN_STATE_DIR, SessionHandle};
 ///
 /// The pair is what a price table is keyed by, so a plugin that prices a request
 /// looks the table up with exactly these two strings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRef {
     /// The provider id, as `providers.<id>` in the config.
     pub provider: String,
@@ -34,41 +36,8 @@ pub struct ModelRef {
     pub model: String,
 }
 
-/// One plugin's answer to one point of the loop.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum HookOutcome {
-    /// Nothing to say: the loop carries on, with whatever the hook changed.
-    #[default]
-    Continue,
-    /// End the turn here, without an error. Only a point in a turn can be stopped.
-    Stop {
-        /// Why, in the plugin's own words; it is recorded on the turn.
-        reason: String,
-    },
-    /// Refuse the tool call about to run. Only [`HookPoint::ToolBefore`] may deny.
-    Deny {
-        /// Why, in the plugin's own words; it is what the model reads.
-        reason: String,
-    },
-}
-
-impl HookOutcome {
-    /// Whether the loop stops at this point.
-    #[must_use]
-    pub fn is_stop(&self) -> bool {
-        matches!(self, Self::Stop { .. })
-    }
-
-    /// Whether the call is refused.
-    #[must_use]
-    pub fn is_deny(&self) -> bool {
-        matches!(self, Self::Deny { .. })
-    }
-}
-
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BashCall {
     /// The call as the model asked for it. A hook may rewrite any of it: the
     /// command that runs is the one this holds when the last hook returns.
@@ -87,7 +56,7 @@ pub struct BashCall {
 /// record only for a command whose output was kept inline: a command whose output
 /// went to a file has `truncated` set, and the file, the byte count, and the line
 /// count all still describe what the command actually wrote.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BashOutput {
     pub call_id: CallId,
@@ -174,11 +143,14 @@ fn lines_in(text: &str) -> u64 {
 /// context cannot be re-tagged: [`SessionCtx::with_state`] therefore reaches the
 /// entries of the plugin the host named and no other, whatever the plugin does.
 #[derive(Clone, Debug, Default)]
+#[cfg(any(feature = "host", test))]
 pub struct SessionState {
     cells: Arc<StateMap>,
 }
 
+#[cfg(any(feature = "host", test))]
 impl SessionState {
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -189,6 +161,7 @@ impl SessionState {
     /// It is the same handle a command running in that session is given, so a hook
     /// can start a child or edit the context the way a command can. A host that has
     /// no such handle never sets one, and [`SessionCtx::session`] answers `None`.
+    #[cfg(any(feature = "host", test))]
     pub fn set_session_handle(&self, session: Option<Arc<dyn SessionHandle>>) {
         *lock(&self.cells.session) = session;
     }
@@ -198,11 +171,13 @@ impl SessionState {
     ///
     /// The host sets it once, when it builds the chain, so a hook reads where its
     /// plugin keeps this session's state through [`SessionCtx::plugin_dir`].
+    #[cfg(any(feature = "host", test))]
     pub fn set_session_dir(&self, dir: Option<PathBuf>) {
         *lock(&self.cells.session_dir) = dir;
     }
 
     /// Say where a plugin's warnings go: called with the plugin's id and the text.
+    #[cfg(any(feature = "host", test))]
     pub fn set_warner(&self, warner: WarnFn) {
         *lock(&self.cells.warner) = Some(Warner(warner));
     }
@@ -212,36 +187,26 @@ impl SessionState {
     /// The host sets it when the session gets its redaction boundary and again when
     /// a reload replaces the boundary, so [`SessionCtx::redact`] always uses the one
     /// the session records with.
+    #[cfg(any(feature = "host", test))]
     pub fn set_redactor(&self, redactor: Option<RedactFn>) {
         *lock(&self.cells.redactor) = redactor.map(Scrubber);
     }
 
-    /// Record the context window of the model the session asks now, in tokens,
-    /// or that it is unknown.
+    /// Replace every fact a hook reads about the session.
     ///
-    /// The host sets it at start and again when a model switch or a reload changes
-    /// it, so a hook reads what the next request will be measured against.
-    pub fn set_context_window(&self, tokens: Option<u64>) {
-        // A window of zero is no window: the config refuses one, so zero is free to
-        // mean unknown.
-        self.cells
-            .context_window
-            .store(tokens.unwrap_or(0), Ordering::Relaxed);
+    /// The host publishes one consistent view at start, on a model switch, and
+    /// when a reply lands, so a hook never sees half of a change.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_view(&self, view: SessionView) {
+        *lock(&self.cells.view) = view;
     }
 
     /// Record whether the session is closing for good, so a `SessionEnd`
     /// hook that is also called when a reload removes its plugin can tell the
     /// two apart.
+    #[cfg(any(feature = "host", test))]
     pub fn set_ending(&self, ending: bool) {
         self.cells.ending.store(ending, Ordering::Release);
-    }
-
-    /// Record the model the session asks now, or that it is not known yet.
-    ///
-    /// The host sets it at start and again when a model switch changes it, so a
-    /// hook reads the model the next request goes to.
-    pub fn set_model(&self, model: Option<ModelRef>) {
-        *lock(&self.cells.model) = model;
     }
 
     /// The context `plugin` is handed for this session.
@@ -249,6 +214,7 @@ impl SessionState {
     /// The host calls this before every hook, so a plugin that is handed a context
     /// twice sees what it left.
     #[must_use]
+    #[cfg(any(feature = "host", test))]
     pub fn ctx(&self, id: &SessionId, cwd: &Path, plugin: impl Into<String>) -> SessionCtx {
         SessionCtx {
             id: id.clone(),
@@ -257,6 +223,24 @@ impl SessionState {
             state: Arc::clone(&self.cells),
         }
     }
+}
+
+/// What a hook can read about the session it runs in.
+///
+/// One snapshot, published by the host, so a hook never reads a model from one
+/// turn beside a context window from another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionView {
+    /// The provider and model the session asks now.
+    pub model: Option<ModelRef>,
+    /// The provider API in use, such as `anthropic-messages` or `openai-chat`.
+    pub api: Option<String>,
+    /// The context window of the current model, in tokens, when known.
+    pub context_window: Option<u64>,
+    /// The usage the most recent reply reported, when it reported any.
+    pub last_usage: Option<Usage>,
+    /// How many child sessions deep this session is; the root is zero.
+    pub depth: u8,
 }
 
 /// What a hook is given besides the event itself.
@@ -281,11 +265,12 @@ impl SessionCtx {
         &self.cwd
     }
 
-    /// The context window of the model the session asks, in tokens, when the
-    /// config states it.
+    /// What the host has published about the session right now.
     #[must_use]
-    pub fn context_window(&self) -> Option<u64> {
-        Some(self.state.context_window.load(Ordering::Relaxed)).filter(|tokens| *tokens > 0)
+    pub fn info(&self) -> SessionView {
+        let mut view = lock(&self.state.view).clone();
+        view.context_window = view.context_window.filter(|tokens| *tokens > 0);
+        view
     }
 
     /// `text` with what the host would scrub from it removed: the session's
@@ -318,12 +303,6 @@ impl SessionCtx {
         lock(&self.state.session_dir)
             .as_ref()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
-    }
-
-    /// The provider and model the session asks, when the host has said.
-    #[must_use]
-    pub fn model(&self) -> Option<ModelRef> {
-        lock(&self.state.model).clone()
     }
 
     /// The session the hooks run in, as a command running there would hold it.
@@ -420,11 +399,9 @@ impl fmt::Debug for SessionCtx {
 #[derive(Debug, Default)]
 struct StateMap {
     cells: Mutex<BTreeMap<(String, TypeId), Arc<dyn Any + Send + Sync>>>,
-    /// The model's context window, shared by every plugin because it is the
-    /// session's fact and not any plugin's. Zero is unknown.
-    context_window: AtomicU64,
-    /// The model the session asks, shared for the same reason as the window.
-    model: Mutex<Option<ModelRef>>,
+    /// The session facts every hook shares: the model, its API and window, the
+    /// last reply's usage, and the session's depth.
+    view: Mutex<SessionView>,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// The session's own directory, from which each plugin's is named.
@@ -463,73 +440,9 @@ impl fmt::Debug for Warner {
     }
 }
 
-/// The point of the loop a hook is being asked at, and what it may change there.
-///
-/// One point is one variant. The borrows are the turn's own: a variant that hands
-/// out `&mut` is the point's permission to change that thing, and a variant that
-/// hands out `&` cannot change it at all.
-#[non_exhaustive]
-pub enum HookEvent<'a> {
-    /// The session is about to run its first turn.
-    SessionStart { session: &'a SessionInfo },
-    /// The session is over.
-    SessionEnd {
-        session: &'a SessionInfo,
-        reason: EndReason,
-    },
-    /// A turn is starting, with the transcript the next request would send.
-    ///
-    /// That is the whole of what a live session holds: everything else a reader of
-    /// the log can see is derived from it, and a session does not re-derive it every
-    /// turn. A hook that needs the log's own view asks for a snapshot through the
-    /// session API when there is one.
-    TurnStart {
-        turn: &'a TurnId,
-        messages: &'a [Message],
-    },
-    /// The input about to be committed as a user message: the one that opens the
-    /// turn, or one steered into it while it runs.
-    UserMessage { input: &'a mut String },
-    /// The request about to be encoded and sent.
-    ModelRequest { request: &'a mut ModelRequest },
-    /// The reply that came back, before its calls run. It is read-only: a reply is
-    /// what the model said, and a plugin that changed it would be putting words in
-    /// the model's mouth in the transcript.
-    ModelResponse { reply: &'a ModelReply },
-    /// A `bash` call that is about to run.
-    ToolBefore { call: &'a mut BashCall },
-    /// What a `bash` call produced, before it is recorded.
-    ToolAfter { output: &'a mut BashOutput },
-}
-
-impl HookEvent<'_> {
-    /// Which point this is.
-    ///
-    /// A hook registered for one point uses it to say so; a hook registered for
-    /// several branches on it.
-    #[must_use]
-    pub fn point(&self) -> HookPoint {
-        match self {
-            Self::SessionStart { .. } => HookPoint::SessionStart,
-            Self::SessionEnd { .. } => HookPoint::SessionEnd,
-            Self::TurnStart { .. } => HookPoint::TurnStart,
-            Self::UserMessage { .. } => HookPoint::UserMessage,
-            Self::ModelRequest { .. } => HookPoint::ModelRequest,
-            Self::ModelResponse { .. } => HookPoint::ModelResponse,
-            Self::ToolBefore { .. } => HookPoint::ToolBefore,
-            Self::ToolAfter { .. } => HookPoint::ToolAfter,
-        }
-    }
-}
-
-impl fmt::Debug for HookEvent<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("HookEvent").field(&self.point()).finish()
-    }
-}
-
 /// Why a session ended, as [`HookPoint::SessionEnd`] reports it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum EndReason {
     /// The frontend finished with it.
@@ -572,75 +485,621 @@ pub enum FaultPolicy {
     FailOpen,
 }
 
-/// One plugin's answer at one point.
+/// Where a hook runs in its point's chain.
 ///
-/// Called in the turn's task, in ascending [`priority`](Hook::priority) order,
-/// then by plugin id. A hook writes to a scratch copy of the event; the host
-/// commits its changes only when it returns an honourable answer (`Continue`,
-/// `Stop` where allowed, or `Deny` at `ToolBefore`). An error, panic, timeout,
-/// invalid answer, or cancellation discards the copy and follows
-/// [`fault_policy`](Hook::fault_policy): enforcement fails closed, while an
-/// observer fails open and is turned off for the rest of the session.
-#[async_trait]
-pub trait Hook: Send + Sync + 'static {
-    /// Which point this hook is for.
-    fn point(&self) -> HookPoint;
-
-    /// Where in the point's chain it runs: lower first.
-    ///
-    /// Two hooks of one plugin order by this and nothing else, so a plugin that
-    /// both rewrites a call and checks it can say which happens first.
-    fn priority(&self) -> i32 {
-        0
-    }
-
-    /// What a fault in this hook means to the loop.
-    ///
-    /// The default treats a hook on a point that can end the action as
-    /// enforcement and fails closed; observers at read-only points fail open. A
-    /// hook on a gating point that only observes or records state overrides this
-    /// to [`FaultPolicy::FailOpen`].
-    fn fault_policy(&self) -> FaultPolicy {
-        match self.point() {
-            HookPoint::TurnStart
-            | HookPoint::UserMessage
-            | HookPoint::ModelRequest
-            | HookPoint::ToolBefore => FaultPolicy::FailClosed,
-            _ => FaultPolicy::FailOpen,
-        }
-    }
-
-    /// Answer the point, and change what the point allows changing.
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome>;
+/// Four named phases replace magic numbers, distinct from the manifest's
+/// [`PluginPriority`](crate::PluginPriority), because the two order different
+/// things. Lower phases run first; ties break by plugin id, then registration
+/// order.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HookPhase {
+    /// Before ordinary hooks: redaction and input reshaping.
+    Early,
+    /// The default.
+    #[default]
+    Normal,
+    /// After ordinary hooks: accounting and throttling.
+    Late,
+    /// Last: observers and snapshots that read the final result.
+    Last,
 }
 
-/// A [`Hook`] and the plugin that registered it.
+impl HookPhase {
+    /// The lowercase name shown in listings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Early => "early",
+            Self::Normal => "normal",
+            Self::Late => "late",
+            Self::Last => "last",
+        }
+    }
+}
+
+impl fmt::Display for HookPhase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The session is about to run its first turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SessionStartInput {
+    pub session: SessionInfo,
+}
+
+impl SessionStartInput {
+    #[must_use]
+    pub fn new(session: SessionInfo) -> Self {
+        Self { session }
+    }
+}
+
+/// The session is over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SessionEndInput {
+    pub session: SessionInfo,
+    pub reason: EndReason,
+}
+
+impl SessionEndInput {
+    #[must_use]
+    pub fn new(session: SessionInfo, reason: EndReason) -> Self {
+        Self { session, reason }
+    }
+}
+
+/// A turn is starting, with the transcript the next request would send.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TurnStartInput {
+    pub turn: TurnId,
+    pub messages: Vec<Message>,
+}
+
+impl TurnStartInput {
+    #[must_use]
+    pub fn new(turn: TurnId, messages: Vec<Message>) -> Self {
+        Self { turn, messages }
+    }
+}
+
+/// The input about to be committed as a user message: the one that opens the
+/// turn, or one steered into it while it runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct UserMessageInput {
+    pub input: String,
+}
+
+impl UserMessageInput {
+    #[must_use]
+    pub fn new(input: impl Into<String>) -> Self {
+        Self {
+            input: input.into(),
+        }
+    }
+}
+
+/// The request about to be encoded and sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ModelRequestInput {
+    pub request: ModelRequest,
+}
+
+impl ModelRequestInput {
+    #[must_use]
+    pub fn new(request: ModelRequest) -> Self {
+        Self { request }
+    }
+}
+
+/// The reply that came back, before its calls run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ModelResponseInput {
+    pub reply: ModelReply,
+}
+
+impl ModelResponseInput {
+    #[must_use]
+    pub fn new(reply: ModelReply) -> Self {
+        Self { reply }
+    }
+}
+
+/// A `bash` call that is about to run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ToolBeforeInput {
+    pub call: BashCall,
+}
+
+impl ToolBeforeInput {
+    #[must_use]
+    pub fn new(call: BashCall) -> Self {
+        Self { call }
+    }
+}
+
+/// What a `bash` call produced, before it is recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ToolAfterInput {
+    pub output: BashOutput,
+}
+
+impl ToolAfterInput {
+    #[must_use]
+    pub fn new(output: BashOutput) -> Self {
+        Self { output }
+    }
+}
+
+/// A change a hook returns for the input about to be committed as a user
+/// message. The host applies it only when the hook's answer is valid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct UserMessagePatch {
+    pub input: String,
+}
+
+impl UserMessagePatch {
+    #[must_use]
+    pub fn new(input: impl Into<String>) -> Self {
+        Self {
+            input: input.into(),
+        }
+    }
+}
+
+/// A change a hook returns for the request about to be sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ModelRequestPatch {
+    pub request: ModelRequest,
+}
+
+impl ModelRequestPatch {
+    #[must_use]
+    pub fn new(request: ModelRequest) -> Self {
+        Self { request }
+    }
+}
+
+/// A change a hook returns for the call about to run. The call id is not part
+/// of the patch: it has to be the one the reply asked with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ToolBeforePatch {
+    pub args: BashArgs,
+}
+
+impl ToolBeforePatch {
+    #[must_use]
+    pub fn new(args: BashArgs) -> Self {
+        Self { args }
+    }
+}
+
+/// A change a hook returns for the output the model reads. The host applies it
+/// through [`BashOutput::set_text`], keeping the counts honest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ToolAfterPatch {
+    pub text: String,
+}
+
+impl ToolAfterPatch {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
+    }
+}
+
+/// One answer at [`HookPoint::SessionStart`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SessionStartAnswer {
+    /// Carry on.
+    Continue,
+}
+
+/// One answer at [`HookPoint::SessionEnd`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SessionEndAnswer {
+    /// Carry on.
+    Continue,
+}
+
+/// One answer at [`HookPoint::TurnStart`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TurnStartAnswer {
+    /// Carry on with the turn.
+    Continue,
+    /// End the turn here, without an error.
+    Stop {
+        /// Why, in the plugin's own words; it is recorded on the turn.
+        reason: String,
+    },
+}
+
+impl TurnStartAnswer {
+    /// End the turn.
+    #[must_use]
+    pub fn stop(reason: impl Into<String>) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+        }
+    }
+}
+
+/// One answer at [`HookPoint::UserMessage`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum UserMessageAnswer {
+    /// Carry on, optionally replacing the message.
+    Continue { patch: Option<UserMessagePatch> },
+    /// End the turn here, after committing any patch.
+    Stop {
+        reason: String,
+        patch: Option<UserMessagePatch>,
+    },
+}
+
+impl UserMessageAnswer {
+    /// Carry on without changing the message.
+    #[must_use]
+    pub fn unchanged() -> Self {
+        Self::Continue { patch: None }
+    }
+    /// Carry on with a changed message.
+    #[must_use]
+    pub fn changed(input: impl Into<String>) -> Self {
+        Self::Continue {
+            patch: Some(UserMessagePatch::new(input)),
+        }
+    }
+    /// End the turn without changing the message.
+    #[must_use]
+    pub fn stop(reason: impl Into<String>) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+            patch: None,
+        }
+    }
+    /// End the turn after changing the message.
+    #[must_use]
+    pub fn stop_with(reason: impl Into<String>, input: impl Into<String>) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+            patch: Some(UserMessagePatch::new(input)),
+        }
+    }
+}
+
+/// One answer at [`HookPoint::ModelRequest`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ModelRequestAnswer {
+    /// Carry on, optionally replacing the request.
+    Continue { patch: Option<ModelRequestPatch> },
+    /// End the turn here, after committing any patch.
+    Stop {
+        reason: String,
+        patch: Option<ModelRequestPatch>,
+    },
+}
+
+impl ModelRequestAnswer {
+    /// Carry on without changing the request.
+    #[must_use]
+    pub fn unchanged() -> Self {
+        Self::Continue { patch: None }
+    }
+    /// Carry on with a changed request.
+    #[must_use]
+    pub fn changed(request: ModelRequest) -> Self {
+        Self::Continue {
+            patch: Some(ModelRequestPatch::new(request)),
+        }
+    }
+    /// End the turn without changing the request.
+    #[must_use]
+    pub fn stop(reason: impl Into<String>) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+            patch: None,
+        }
+    }
+    /// End the turn after changing the request.
+    #[must_use]
+    pub fn stop_with(reason: impl Into<String>, request: ModelRequest) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+            patch: Some(ModelRequestPatch::new(request)),
+        }
+    }
+}
+
+/// One answer at [`HookPoint::ModelResponse`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ModelResponseAnswer {
+    /// Carry on.
+    Continue,
+}
+
+/// One answer at [`HookPoint::ToolBefore`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ToolBeforeAnswer {
+    /// Let the call run, optionally with rewritten arguments.
+    Continue { patch: Option<ToolBeforePatch> },
+    /// Refuse the call; the command does not run.
+    Deny {
+        /// Why, in the plugin's own words; it is what the model reads.
+        reason: String,
+        patch: Option<ToolBeforePatch>,
+    },
+}
+
+impl ToolBeforeAnswer {
+    /// Let the call run unchanged.
+    #[must_use]
+    pub fn unchanged() -> Self {
+        Self::Continue { patch: None }
+    }
+    /// Let the call run with changed arguments.
+    #[must_use]
+    pub fn changed(args: BashArgs) -> Self {
+        Self::Continue {
+            patch: Some(ToolBeforePatch::new(args)),
+        }
+    }
+    /// Refuse the call.
+    #[must_use]
+    pub fn deny(reason: impl Into<String>) -> Self {
+        Self::Deny {
+            reason: reason.into(),
+            patch: None,
+        }
+    }
+    /// Refuse the call after changing its arguments.
+    #[must_use]
+    pub fn deny_with(reason: impl Into<String>, args: BashArgs) -> Self {
+        Self::Deny {
+            reason: reason.into(),
+            patch: Some(ToolBeforePatch::new(args)),
+        }
+    }
+}
+
+/// One answer at [`HookPoint::ToolAfter`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ToolAfterAnswer {
+    /// Carry on, optionally replacing the text the model reads.
+    Continue { patch: Option<ToolAfterPatch> },
+}
+
+impl ToolAfterAnswer {
+    /// Carry on without changing the output.
+    #[must_use]
+    pub fn unchanged() -> Self {
+        Self::Continue { patch: None }
+    }
+    /// Carry on with changed output text.
+    #[must_use]
+    pub fn changed(text: impl Into<String>) -> Self {
+        Self::Continue {
+            patch: Some(ToolAfterPatch::new(text)),
+        }
+    }
+}
+
+/// A hook asked before the first turn: a place to warm clients and reap what a
+/// previous process left behind.
+#[async_trait]
+pub trait SessionStartHook: Send + Sync + 'static {
+    /// Id of the plugin that registered the hook, for diagnostics.
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    /// What a fault in this hook means to the loop.
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    /// Answer the point.
+    async fn call(&self, input: SessionStartInput, ctx: &SessionCtx) -> Result<SessionStartAnswer>;
+}
+
+/// A hook asked when the session ends.
+#[async_trait]
+pub trait SessionEndHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    async fn call(&self, input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer>;
+}
+
+/// A hook asked when a turn starts, with the transcript the next request sends.
+#[async_trait]
+pub trait TurnStartHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailClosed
+    }
+    async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer>;
+}
+
+/// A hook asked before a user message is committed.
+#[async_trait]
+pub trait UserMessageHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailClosed
+    }
+    async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer>;
+}
+
+/// A hook asked before a request is encoded and sent.
+#[async_trait]
+pub trait ModelRequestHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailClosed
+    }
+    async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer>;
+}
+
+/// A hook asked when the model's reply arrives, before its calls run.
+#[async_trait]
+pub trait ModelResponseHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    async fn call(
+        &self,
+        input: ModelResponseInput,
+        ctx: &SessionCtx,
+    ) -> Result<ModelResponseAnswer>;
+}
+
+/// A hook asked before a `bash` call runs.
+#[async_trait]
+pub trait ToolBeforeHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailClosed
+    }
+    async fn call(&self, input: ToolBeforeInput, ctx: &SessionCtx) -> Result<ToolBeforeAnswer>;
+}
+
+/// A hook asked after a `bash` call ran, before its output is recorded.
+#[async_trait]
+pub trait ToolAfterHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer>;
+}
+
+/// One point's hook and the plugin that registered it.
 #[derive(Clone)]
 pub struct RegisteredHook {
     plugin: String,
-    hook: Arc<dyn Hook>,
+    hook: HookKind,
+}
+
+#[derive(Clone)]
+enum HookKind {
+    SessionStart(Arc<dyn SessionStartHook>),
+    SessionEnd(Arc<dyn SessionEndHook>),
+    TurnStart(Arc<dyn TurnStartHook>),
+    UserMessage(Arc<dyn UserMessageHook>),
+    ModelRequest(Arc<dyn ModelRequestHook>),
+    ModelResponse(Arc<dyn ModelResponseHook>),
+    ToolBefore(Arc<dyn ToolBeforeHook>),
+    ToolAfter(Arc<dyn ToolAfterHook>),
+}
+
+macro_rules! registered_points {
+    ($($trait:ident, $variant:ident, $ctor:ident, $getter:ident, $point:ident);* $(;)?) => {
+        impl RegisteredHook {
+            $(
+                /// Tag a hook with the plugin that registered it.
+                #[must_use]
+                pub fn $ctor(plugin: impl Into<String>, hook: Arc<dyn $trait>) -> Self {
+                    Self { plugin: plugin.into(), hook: HookKind::$variant(hook) }
+                }
+                /// The hook for this point, when it was registered for it.
+                #[must_use]
+                pub fn $getter(&self) -> Option<Arc<dyn $trait>> {
+                    match &self.hook {
+                        HookKind::$variant(hook) => Some(Arc::clone(hook)),
+                        _ => None,
+                    }
+                }
+            )*
+            /// Which point this hook answers.
+            #[must_use]
+            pub fn point(&self) -> HookPoint {
+                match &self.hook {
+                    $(HookKind::$variant(_) => HookPoint::$point,)*
+                }
+            }
+            /// Where in the point's chain the hook runs.
+            #[must_use]
+            pub fn phase(&self) -> HookPhase {
+                match &self.hook {
+                    $(HookKind::$variant(hook) => hook.phase(),)*
+                }
+            }
+            /// What a fault in the hook means to the loop.
+            #[must_use]
+            pub fn fault_policy(&self) -> FaultPolicy {
+                match &self.hook {
+                    $(HookKind::$variant(hook) => hook.fault_policy(),)*
+                }
+            }
+        }
+    };
+}
+
+registered_points! {
+    SessionStartHook, SessionStart, session_start, session_start_hook, SessionStart;
+    SessionEndHook, SessionEnd, session_end, session_end_hook, SessionEnd;
+    TurnStartHook, TurnStart, turn_start, turn_start_hook, TurnStart;
+    UserMessageHook, UserMessage, user_message, user_message_hook, UserMessage;
+    ModelRequestHook, ModelRequest, model_request, model_request_hook, ModelRequest;
+    ModelResponseHook, ModelResponse, model_response, model_response_hook, ModelResponse;
+    ToolBeforeHook, ToolBefore, tool_before, tool_before_hook, ToolBefore;
+    ToolAfterHook, ToolAfter, tool_after, tool_after_hook, ToolAfter;
 }
 
 impl RegisteredHook {
-    /// A hook, tagged with the plugin that registered it.
-    #[must_use]
-    pub fn new(plugin: impl Into<String>, hook: Arc<dyn Hook>) -> Self {
-        Self {
-            plugin: plugin.into(),
-            hook,
-        }
-    }
-
     /// The id of the plugin that registered it.
     #[must_use]
     pub fn plugin(&self) -> &str {
         &self.plugin
-    }
-
-    /// The hook itself.
-    #[must_use]
-    pub fn hook(&self) -> Arc<dyn Hook> {
-        Arc::clone(&self.hook)
     }
 }
 
@@ -648,8 +1107,8 @@ impl fmt::Debug for RegisteredHook {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RegisteredHook")
             .field("plugin", &self.plugin)
-            .field("point", &self.hook.point())
-            .field("priority", &self.hook.priority())
+            .field("point", &self.point())
+            .field("phase", &self.phase())
             .finish_non_exhaustive()
     }
 }

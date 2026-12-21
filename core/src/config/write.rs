@@ -167,7 +167,7 @@ fn candidate(
 /// `text` with `key` set to `value`, or removed when `value` is `None`.
 ///
 /// The error is a problem and a hint, for the caller to attach the file.
-fn edit_text(
+pub(crate) fn edit_text(
     text: &str,
     key: &[String],
     value: Option<&Value>,

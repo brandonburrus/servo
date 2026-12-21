@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContextInfo, FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, ModelRef, Result,
-    SessionCtx, SessionHandle,
+    ContextInfo, FaultPolicy, ModelRef, Result, SessionCtx, SessionHandle, TurnStartAnswer,
+    TurnStartHook, TurnStartInput,
 };
 
 use crate::compact::{Outcome, compact};
@@ -21,8 +21,9 @@ const MAX_BACKOFF_TURNS: u32 = 15;
 /// What the plugin keeps for a session.
 #[derive(Debug, Default)]
 struct Reading {
-    /// The input tokens the last reply reported for its request.
-    input_tokens: Option<u64>,
+    /// The reply usage a compaction already acted on, until a new reply reports
+    /// different usage.
+    compacted_input: Option<u64>,
     /// Whether the person was already told the model's window is unknown.
     warned_unknown_window: bool,
     /// The summarizer attempt that failed and the context it failed on.
@@ -72,29 +73,6 @@ fn retry_skip(attempts: u32) -> u32 {
     (1u32 << exponent).min(MAX_BACKOFF_TURNS)
 }
 
-/// Remembers the input tokens each reply reports.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RecordUsage;
-
-#[async_trait]
-impl Hook for RecordUsage {
-    fn point(&self) -> HookPoint {
-        HookPoint::ModelResponse
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        if let HookEvent::ModelResponse { reply } = event {
-            // A provider that reports no usage says zero, which is not a size.
-            if reply.usage.input_tokens > 0 {
-                ctx.with_state(|reading: &mut Reading| {
-                    reading.input_tokens = Some(reply.usage.input_tokens);
-                });
-            }
-        }
-        Ok(HookOutcome::Continue)
-    }
-}
-
 /// Compacts at the start of a turn once the context nears the window.
 ///
 /// It never stops the turn: whatever goes wrong, the turn runs on the context it
@@ -106,22 +84,26 @@ pub(crate) struct AutoCompact {
 }
 
 #[async_trait]
-impl Hook for AutoCompact {
-    fn point(&self) -> HookPoint {
-        HookPoint::TurnStart
-    }
-
+impl TurnStartHook for AutoCompact {
     fn fault_policy(&self) -> FaultPolicy {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         // Nothing has been measured yet: the first turn of a session, or the first
         // after a resume, has no reply to read a size from.
-        let Some(used) = ctx.with_state(|reading: &mut Reading| reading.input_tokens) else {
-            return Ok(HookOutcome::Continue);
+        let info = ctx.info();
+        let Some(used) = info
+            .last_usage
+            .map(|usage| usage.input_tokens)
+            .filter(|tokens| *tokens > 0)
+        else {
+            return Ok(TurnStartAnswer::Continue);
         };
-        let Some(window) = ctx.context_window() else {
+        if ctx.with_state(|reading: &mut Reading| reading.compacted_input == Some(used)) {
+            return Ok(TurnStartAnswer::Continue);
+        }
+        let Some(window) = info.context_window else {
             let first = ctx.with_state(|reading: &mut Reading| {
                 !std::mem::replace(&mut reading.warned_unknown_window, true)
             });
@@ -132,18 +114,18 @@ impl Hook for AutoCompact {
                      providers.<name>.models.<id>.context_window",
                 );
             }
-            return Ok(HookOutcome::Continue);
+            return Ok(TurnStartAnswer::Continue);
         };
         if u128::from(used) * 100 < u128::from(window) * u128::from(self.threshold_percent) {
             // The context came back below the threshold, so the next crossing is
             // a fresh attempt cycle rather than a continuation of a failure.
             ctx.with_state(|reading: &mut Reading| reading.failure = None);
-            return Ok(HookOutcome::Continue);
+            return Ok(TurnStartAnswer::Continue);
         }
         let Some(session) = ctx.session() else {
-            return Ok(HookOutcome::Continue);
+            return Ok(TurnStartAnswer::Continue);
         };
-        let model = ctx.model();
+        let model = info.model;
         let mark = read_context_mark(&*session).await;
         let retry = ctx.with_state(|reading: &mut Reading| {
             let Some(failure) = reading.failure.as_mut() else {
@@ -167,7 +149,7 @@ impl Hook for AutoCompact {
             true
         });
         if !retry {
-            return Ok(HookOutcome::Continue);
+            return Ok(TurnStartAnswer::Continue);
         }
         let attempt = match tokio::time::timeout(ATTEMPT_TIMEOUT, compact(&*session)).await {
             Ok(result) => result,
@@ -184,7 +166,7 @@ impl Hook for AutoCompact {
                 // The count described the context before it was replaced; the next
                 // reply measures the new one.
                 ctx.with_state(|reading: &mut Reading| {
-                    reading.input_tokens = None;
+                    reading.compacted_input = Some(used);
                     reading.failure = None;
                 });
                 ctx.warn(&compacted.describe());
@@ -210,7 +192,7 @@ impl Hook for AutoCompact {
                 ));
             }
         }
-        Ok(HookOutcome::Continue)
+        Ok(TurnStartAnswer::Continue)
     }
 }
 

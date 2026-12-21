@@ -52,10 +52,22 @@ pub struct ContextInfo {
 /// The host-selected view of a session's transcript.
 ///
 /// Policies are registered by plugins and selected internally by the host; there
-/// is no `context.policy` config key and the loop itself never changes.
+/// is no `context.policy` config key and the loop itself never changes. A policy
+/// that wraps another names it from [`wraps`](Self::wraps), so composition is
+/// explicit: the host never guesses which policy should win by plugin priority.
 pub trait ContextPolicy: Send + Sync {
     /// The id this policy is known by.
     fn id(&self) -> &str;
+
+    /// The id of the policy this one wraps, when it decorates another view.
+    ///
+    /// The host requires at most one outer policy and rejects a cycle or a wrapper
+    /// of an unknown policy. The wrapped policy is always available when it is one
+    /// of the SDK built-ins, even when the plugin that normally registers it is
+    /// disabled.
+    fn wraps(&self) -> Option<&str> {
+        None
+    }
 
     /// The messages to send for this snapshot.
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message>;

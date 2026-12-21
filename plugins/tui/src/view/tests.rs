@@ -541,7 +541,7 @@ fn a_thoughts_clock_moves_without_rebuilding_its_rows() {
     let first: Vec<String> = rendered
         .lines(&[thinking(1_000)], 60, 0, ink(), level(), 20, None)
         .iter()
-        .flatten()
+        .flat_map(|block| block.iter())
         .map(ToString::to_string)
         .collect();
     assert!(first.iter().any(|row| row.contains("1.0s")), "{first:?}");
@@ -554,7 +554,7 @@ fn a_thoughts_clock_moves_without_rebuilding_its_rows() {
     let second: Vec<String> = rendered
         .lines(&[thinking(2_000)], 60, 1, ink(), level(), 20, None)
         .iter()
-        .flatten()
+        .flat_map(|block| block.iter())
         .map(ToString::to_string)
         .collect();
     assert!(second.iter().any(|row| row.contains("2.0s")), "{second:?}");
@@ -600,6 +600,135 @@ fn the_transcript_is_built_again_from_the_block_that_changed() {
     assert_eq!(
         rendered.lines(&two, 30, 0, ink(), level(), 8, None).len(),
         2
+    );
+}
+
+/// A reply arrives a delta at a time. Rendering between every delta must land
+/// on the same rows as rendering the finished reply in one go, and must keep
+/// the work to the growing tail rather than parsing the whole reply each time.
+#[test]
+fn a_scripted_reply_stream_draws_each_delta_through_its_cache() {
+    let script = [
+        "# Heading\n\n",
+        "A paragraph that ",
+        "grows across several ",
+        "deltas.\n\n",
+        "```rust\n",
+        "fn main() {\n",
+        "    println!(\"hi\");\n",
+        "}\n",
+        "```\n\n",
+        "| a | b |\n",
+        "| - | - |\n",
+        "| 1 | 2 |\n",
+    ];
+    let mut text = String::new();
+    let mut rendered = Rendered::default();
+    let mut blocks = Vec::new();
+    let mut rows = Vec::new();
+    for chunk in script {
+        text.push_str(chunk);
+        blocks = vec![Block::Reply {
+            reasoning: String::new(),
+            text: text.clone(),
+            running: true,
+            thought: None,
+            thinking: false,
+        }];
+        rows = rendered
+            .lines(&blocks, 40, 0, ink(), level(), 10, None)
+            .iter()
+            .flat_map(|block| block.iter())
+            .map(ToString::to_string)
+            .collect();
+        assert!(!rows.is_empty(), "every delta has a row to draw");
+    }
+    let fresh: Vec<String> = Rendered::default()
+        .lines(&blocks, 40, 0, ink(), level(), 10, None)
+        .iter()
+        .flat_map(|block| block.iter())
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        rows, fresh,
+        "the incremental stream settles on the one-shot rendering"
+    );
+}
+
+/// A large transcript keeps its earlier rows when only the tail changes.
+/// Rebuilding the whole history for one opened block or one more line is the
+/// cost the caches exist to avoid.
+#[test]
+fn a_large_transcript_reuses_its_prefix_when_the_tail_changes() {
+    let make = |index: usize| Block::Reply {
+        reasoning: String::new(),
+        text: format!("answer {index}\n\na second paragraph\n"),
+        running: false,
+        thought: None,
+        thinking: false,
+    };
+    let mut blocks: Vec<Block> = (0..3_000).map(make).collect();
+    let mut rendered = Rendered::default();
+    let first = rendered.lines(&blocks, 80, 0, ink(), level(), 24, None);
+    let rows: usize = first.iter().map(|block| block.len()).sum();
+    assert!(rows > 10_000, "the transcript is a large one: {rows} rows");
+    let kept: Vec<_> = rendered.blocks.iter().map(Arc::clone).collect();
+    blocks.push(make(3_000));
+    rendered.lines(&blocks, 80, blocks.len(), ink(), level(), 24, None);
+    for (index, kept) in kept.iter().enumerate() {
+        assert!(
+            Arc::ptr_eq(&rendered.blocks[index], kept),
+            "block {index} was kept rather than rebuilt"
+        );
+    }
+    let last = blocks.len() - 1;
+    if let Block::Reply { text, .. } = &mut blocks[last] {
+        text.push_str("and a growing tail\n");
+    }
+    rendered.lines(&blocks, 80, last, ink(), level(), 24, None);
+    for (index, kept) in kept.iter().enumerate() {
+        assert!(
+            Arc::ptr_eq(&rendered.blocks[index], kept),
+            "changing the tail keeps block {index}"
+        );
+    }
+}
+
+/// Changing a flag that only reaches the live rows rebuilds from the first
+/// block it reaches, not the whole transcript above it.
+#[test]
+fn a_live_height_change_keeps_the_quiet_history_above_it() {
+    let blocks = vec![
+        Block::Reply {
+            reasoning: String::new(),
+            text: "an earlier answer\n".to_owned(),
+            running: false,
+            thought: None,
+            thinking: false,
+        },
+        Block::Tool(finished("tail\n")),
+    ];
+    let mut rendered = Rendered::default();
+    rendered.lines(&blocks, 60, 0, ink(), level(), 8, None);
+    let quiet = Arc::clone(&rendered.blocks[0]);
+    rendered.frame(
+        &blocks,
+        &units(&blocks, TranscriptVerbosity::Full),
+        60,
+        blocks.len(),
+        ink(),
+        level(),
+        24,
+        None,
+        TranscriptVerbosity::Full,
+        None,
+        false,
+        0,
+        false,
+    );
+    assert!(
+        Arc::ptr_eq(&rendered.blocks[0], &quiet),
+        "the earlier reply did not change with the live height"
     );
 }
 
@@ -1661,7 +1790,7 @@ fn a_turn_is_a_band_of_its_own_with_page_rows_around_it() {
     let band = palette().style(Role::Band);
     let mut rendered = Rendered::default();
     let rows = rendered.lines(&blocks, 40, 0, ink(), level(), 8, None);
-    let all: Vec<&Line<'_>> = rows.iter().flatten().collect();
+    let all: Vec<&Line<'_>> = rows.iter().flat_map(|block| block.iter()).collect();
     let mark = all
         .iter()
         .position(|row| row.to_string().contains('◆'))
@@ -1734,7 +1863,7 @@ fn exactly_one_blank_row_separates_any_two_blocks() {
     for (what, blocks, band_rows) in cases {
         let mut rendered = Rendered::default();
         let rows = rendered.lines(&blocks, 60, 0, ink(), level(), 8, None);
-        let drawn: Vec<&Line<'_>> = rows.iter().flatten().collect();
+        let drawn: Vec<&Line<'_>> = rows.iter().flat_map(|block| block.iter()).collect();
         let text: Vec<String> = drawn.iter().map(|row| row.to_string()).collect();
         let banded: Vec<usize> = drawn
             .iter()
@@ -1799,7 +1928,7 @@ fn description_level_joins_successive_tool_calls_without_a_blank_row() {
         let rows = rendered
             .lines(&blocks, 60, 0, ink(), level, 8, None)
             .iter()
-            .flatten()
+            .flat_map(|block| block.iter())
             .map(ToString::to_string)
             .collect::<Vec<_>>();
         let at = |needle: &str| {
@@ -3225,7 +3354,7 @@ fn a_thought_is_drawn_with_a_mark_of_its_own() {
     let blocks = [blocks];
     let mut rendered = Rendered::default();
     let rows = rendered.lines(&blocks[0], 40, 0, ink(), level(), 8, None);
-    let all: Vec<&Line<'_>> = rows.iter().flatten().collect();
+    let all: Vec<&Line<'_>> = rows.iter().flat_map(|block| block.iter()).collect();
     let head = all
         .iter()
         .position(|row| row.to_string().contains("Thinking"))
@@ -3574,6 +3703,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         false,
         false,
         &mut stream,
+        &mut MarkdownCache::default(),
     );
     rows.clear();
     block_lines_stream(
@@ -3587,6 +3717,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         false,
         false,
         &mut stream,
+        &mut MarkdownCache::default(),
     );
     rows.clear();
     block_lines_stream(
@@ -3600,6 +3731,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         false,
         false,
         &mut stream,
+        &mut MarkdownCache::default(),
     );
     assert!(
         stream.window.contains("new step"),

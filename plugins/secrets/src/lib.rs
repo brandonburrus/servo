@@ -12,7 +12,7 @@ mod store;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{HookPoint, Manifest, Plugin, PluginConfig, Registry, Result, SecretStore};
+use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result, SecretStore};
 
 use backend::OsBackend;
 use redact::{PatternRedactor, RedactionHook};
@@ -104,14 +104,11 @@ impl Plugin for Secrets {
         registry.secret_store(secret_store);
         registry.redactor(Arc::new(PatternRedactor::new()));
 
-        for point in [
-            HookPoint::SessionStart,
-            HookPoint::UserMessage,
-            HookPoint::ModelRequest,
-            HookPoint::ToolAfter,
-        ] {
-            registry.hook(Arc::new(RedactionHook::new(Arc::clone(&store), point)));
-        }
+        let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));
+        registry.hook_session_start(hook.clone());
+        registry.hook_user_message(hook.clone());
+        registry.hook_model_request(hook.clone());
+        registry.hook_tool_after(hook);
         Ok(())
     }
 }

@@ -9,6 +9,10 @@ repository.workspace = true
 publish = true
 license = "FSL-1.1-MIT"
 
+[features]
+# Exposes parser entry points for the out-of-workspace fuzz crate only.
+fuzz = []
+
 [dependencies]
 async-trait.workspace = true
 globset.workspace = true
@@ -20,5 +24,8 @@ servo-agent-sdk.workspace = true
 workspace = true
 
 [dev-dependencies]
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host"] }
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

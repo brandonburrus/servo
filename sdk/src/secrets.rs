@@ -55,6 +55,7 @@ pub struct SecretsHandle {
 
 impl SecretsHandle {
     /// A handle with nothing behind it yet.
+    #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -66,13 +67,58 @@ impl SecretsHandle {
     pub fn store(&self) -> Option<Arc<dyn SecretStore>> {
         self.cell.get().and_then(Clone::clone)
     }
+}
 
-    /// Fill the handle. The host calls this once, after every plugin registered;
+/// The host's writable end of a [`SecretsHandle`].
+///
+/// Only the host holds this; a plugin is given the read-only handle from
+/// [`handle`](Self::handle), so one plugin cannot replace the build's secret
+/// store behind another's back. A reload builds a fresh slot and handle.
+#[derive(Clone, Default)]
+#[cfg(any(feature = "host", test))]
+pub struct SecretsSlot {
+    cell: Arc<OnceLock<Option<Arc<dyn SecretStore>>>>,
+}
+
+#[cfg(any(feature = "host", test))]
+impl fmt::Debug for SecretsSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecretsSlot")
+            .field("provided", &self.cell.get().is_some())
+            .finish()
+    }
+}
+
+#[cfg(any(feature = "host", test))]
+impl SecretsSlot {
+    /// A slot with nothing behind it yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The read-only handle to give the registry and, through it, plugins.
+    #[must_use]
+    pub fn handle(&self) -> SecretsHandle {
+        SecretsHandle {
+            cell: Arc::clone(&self.cell),
+        }
+    }
+
+    /// Fill the store. The host calls this once, after every plugin registered;
     /// a second call is ignored.
     pub fn provide(&self, store: Option<Arc<dyn SecretStore>>) {
         let _ = self.cell.set(store);
     }
 }
+
+impl PartialEq for SecretsHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cell, &other.cell)
+    }
+}
+
+impl Eq for SecretsHandle {}
 
 impl fmt::Debug for SecretsHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

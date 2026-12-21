@@ -103,7 +103,7 @@ pub(crate) fn shell_message_text(
 /// `text` with the tags of a `shell` block turned into text that is not one, in
 /// whatever case they are written: the model does not read tags the way a parser
 /// does, and `</SHELL>` closes a block as well as `</shell>` does.
-fn neutralised(text: &str) -> String {
+pub(crate) fn neutralised(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('<') {

@@ -1601,3 +1601,63 @@ fn a_persons_command_that_hosted_nothing_is_not_blamed_on_the_sessions_below() {
     };
     assert_eq!(said(&[left_stopped("c1")]), said(&[]));
 }
+
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Whatever mix of replies, repeated call ids, and answers a killed turn
+    /// left behind, recovery closes every open call and the folded transcript
+    /// has one tool result per assistant call.
+    #[test]
+    fn recovery_gives_each_call_exactly_one_result(
+        batches in prop::collection::vec((any::<u8>(), any::<u8>()), 1..=4),
+    ) {
+        let mut events = vec![committed(1, started("turn_1"))];
+        let mut seq = 2u64;
+        for (batch, (call_mask, answer_mask)) in batches.into_iter().enumerate() {
+            let names: Vec<&str> = ["call_a", "call_b", "call_c"]
+                .into_iter()
+                .enumerate()
+                .filter(|(bit, _)| call_mask & (1 << bit) != 0)
+                .map(|(_, name)| name)
+                .collect();
+            events.push(committed(
+                seq,
+                reply(&format!("req_{batch}"), &format!("msg_{batch}"), &names),
+            ));
+            seq += 1;
+            for (bit, name) in ["call_a", "call_b", "call_c"].into_iter().enumerate() {
+                if call_mask & (1 << bit) != 0 && answer_mask & (1 << bit) != 0 {
+                    events.push(committed(seq, tool_finished(name)));
+                    seq += 1;
+                }
+            }
+        }
+        for payload in recovery(&events).repair {
+            events.push(committed(seq, payload));
+            seq += 1;
+        }
+
+        let snapshot = crate::fold::fold(events);
+        let mut calls = std::collections::BTreeMap::<String, usize>::new();
+        let mut results = std::collections::BTreeMap::<String, usize>::new();
+        for message in snapshot.messages {
+            match message {
+                Message::Assistant { tool_calls, .. } => {
+                    for call in tool_calls {
+                        *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
+                    }
+                }
+                Message::Tool { tool_call_id, .. } => {
+                    *results
+                        .entry(tool_call_id.as_str().to_owned())
+                        .or_default() += 1;
+                }
+                _ => {}
+            }
+        }
+        prop_assert_eq!(results, calls);
+    }
+}

@@ -180,7 +180,7 @@ impl ExecutorFactory for FixtureExecutorFactory {
         EXECUTOR_ID
     }
 
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> servo_agent_sdk::Result<()> {
         Ok(())
     }
 
@@ -209,8 +209,12 @@ impl ContextPolicy for FixturePolicy {
         POLICY_ID
     }
 
+    fn wraps(&self) -> Option<&str> {
+        Some("compaction")
+    }
+
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
-        snapshot.messages.clone()
+        servo_agent_sdk::EditContextPolicy.view(snapshot)
     }
 }
 

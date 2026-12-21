@@ -42,6 +42,6 @@ expect:
     - exit: 2
       stderr_contains: ["Error: -c is not available from a bash tool call"]
     - exit: 2
-      stderr_contains: ["Error: -c does not apply to servo config or servo plugin enable|disable"]
+      stderr_contains: ["Error: -c does not apply to servo config, servo mcp add|rm, or servo plugin enable|disable"]
     - exit: 2
-      stderr_contains: ["Error: -c does not apply to servo config or servo plugin enable|disable"]
+      stderr_contains: ["Error: -c does not apply to servo config, servo mcp add|rm, or servo plugin enable|disable"]

@@ -16,7 +16,9 @@ mod slash;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Command, CommandSpec, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    Command, CommandSpec, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+};
 
 use crate::catalog::{Catalog, Skill, discover};
 pub use crate::command::Audience;
@@ -71,7 +73,12 @@ impl Plugin for Skills {
         let mut untypeable = Vec::new();
         for skill in catalog.skills.iter().filter(|skill| skill.user_invocable) {
             if CommandSpec::is_valid_spelling(&skill.name) {
-                registry.slash_command(Arc::new(SkillSlash::new(skill.clone())));
+                registry.slash_command_with(
+                    Arc::new(SkillSlash::new(skill.clone())),
+                    SlashCommandOptions::default()
+                        .yielding()
+                        .with_kind("Skill"),
+                );
             } else {
                 untypeable.push(skill);
             }

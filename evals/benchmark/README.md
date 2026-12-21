@@ -15,10 +15,14 @@ subset rule, and baseline procedure are in
 The harness is implemented: the Harbor installed-agent adapter installs the
 musl `servo` binary in each task container, runs
 `servo run --no-stream --json -`, and writes an atomic JSON report. The fixed
-10-task subset and the three-task smoke subset are committed. CI builds and
-uploads the musl binary and runs the smoke subset on a weekly schedule and on
-manual dispatch. Recording the first live 10-task baseline is still `S173` and
-needs a frontier-model run; the compare command and workflow artifacts are in
+10-task subset and the three-task smoke subset are committed. The `Lint` CI job
+runs the harness's ruff checks and unit tests through `task invariants`; the
+`Invariants` job builds the musl binary and uploads it as the `servo-musl-x86_64`
+artifact (and the release preflight builds it on pull requests). The weekly
+`evals` workflow runs the three-task smoke subset on its schedule and on manual
+dispatch. Recording the first live
+10-task baseline is still `S173` and needs a frontier-model run; the compare
+command, the guarded report comparison, and the unmeasured template are in
 place for it.
 
 ## The subset
@@ -74,13 +78,17 @@ still required.
 
 ## Comparing runs
 
-`uv run python -m servo_bench compare --base baseline.json --candidate latest.json`
-reports per-task status, cost, and wall-time changes and fails with exit code
-`1` on a regression: a lost pass, a new infrastructure error, a lower pass
-rate, or per-task cost or wall time more than 20% above the baseline
+`task compare BASE=results/baseline.json CANDIDATE=results/latest.json` (or
+the same `uv run python -m servo_bench compare --base ... --candidate ...`
+command) reports per-task status, cost, and wall-time changes and fails with
+exit code `1` on a regression: a lost pass, a new infrastructure error, a lower
+pass rate, or per-task cost or wall time more than 20% above the baseline
 (`--max-cost-increase` and `--max-wall-increase` override the thresholds). A
-report that cannot be read or does not match schema version 1, model, or task
-set exits `2`.
+report that cannot be read, or does not match schema version 1, model, or task
+set, exits `2`. The committed `results/baseline.template.json` is an
+unmeasured template, not a recorded result: it carries no measurements and
+`compare` refuses a template as either side. Use it to see the report shape,
+then record a live 10-task run as the real baseline.
 
 ## Report
 
@@ -102,7 +110,9 @@ one entry per task in `tasks.txt` order, and totals:
   million output tokens; `input_tokens` includes cached tokens.
 
 Reports and Harbor job directories are written under `results/` and are
-gitignored, except for a baseline kept for comparison.
+gitignored, except for the unmeasured `results/baseline.template.json` template
+and `.gitkeep`; record a live baseline under its own tracked filename when the
+first run happens.
 
 ## Development
 
@@ -114,4 +124,5 @@ task evals:test       # unit tests; no Docker or model calls
 
 The tests use Harbor's in-process types and fake trial results. They do not
 build containers or call the model, so a live baseline remains a separate
-owner-run step.
+owner-run step. `Lint` runs `task evals:lint` and `task evals:test` on every PR
+and push through `task invariants`.

@@ -6,6 +6,7 @@
 //! written once for every frontend rather than once per surface.
 
 use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -310,7 +311,7 @@ pub trait Frontend: Send + Sync + 'static {
     /// declared, so uniqueness and `/help` read the same list whichever surface is
     /// showing it. A surface that never runs `/name` lines can ignore this, which
     /// is why it has a body here.
-    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+    fn install(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         let _ = commands;
     }
 
@@ -387,31 +388,6 @@ pub trait SlashCommand: Send + Sync + 'static {
         &[]
     }
 
-    /// Whether this command gives way when another plugin's command already
-    /// holds one of its spellings.
-    ///
-    /// A command is normally claimed by name, and two plugins claiming one name
-    /// stop the build from starting. A command whose names come from the
-    /// workspace rather than the build, such as one per skill file in a
-    /// repository, cannot be known to be free: a file called `help` must not be
-    /// able to stop every session. Such a command returns `true`, and the host
-    /// drops it with a warning instead of refusing. Two commands that both yield
-    /// to nothing but each other are still a conflict.
-    fn yields(&self) -> bool {
-        false
-    }
-
-    /// What kind of command this is, for a list that sets one kind apart: `Skill`.
-    ///
-    /// A singular noun, capitalised. A surface may mark the command with it where
-    /// commands are completed, and list the commands of one kind in a table of
-    /// their own, headed by the kind in the plural. `None`, the default, is an
-    /// ordinary command, and every command a build ships is that unless it says
-    /// otherwise.
-    fn kind(&self) -> Option<&str> {
-        None
-    }
-
     /// One line for `/help`.
     fn summary(&self) -> &str;
 
@@ -463,6 +439,128 @@ pub trait SlashCommand: Send + Sync + 'static {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()>;
+}
+
+/// How a slash command is registered: whether its names are fixed, and what a
+/// listing calls it.
+///
+/// These are properties of the registration rather than of the command itself:
+/// a command's code answers what it does, while the plugin that installs it
+/// knows whether its names come from the build and how a surface should group
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlashCommandOptions {
+    yields: bool,
+    kind: Option<String>,
+}
+
+impl SlashCommandOptions {
+    /// The options for an ordinary command: it owns its names and has no kind
+    /// of its own.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Let another plugin's command keep a spelling this one shares.
+    ///
+    /// A command whose names come from the workspace rather than the build,
+    /// such as one per skill file in a repository, cannot be known to be free:
+    /// a file called `help` must not be able to stop every session or take
+    /// `/help` away. The host drops such a command with a warning when another
+    /// non-yielding command already holds one of its spellings. Two commands
+    /// that both yield to nothing but each other are still a conflict.
+    #[must_use]
+    pub fn yielding(mut self) -> Self {
+        self.yields = true;
+        self
+    }
+
+    /// A singular noun, capitalised: what kind of command this is, for a list
+    /// that sets one kind apart, such as `Skill`.
+    #[must_use]
+    pub fn with_kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
+    }
+
+    /// Whether this command gives way to another plugin's command.
+    #[must_use]
+    pub fn yields(&self) -> bool {
+        self.yields
+    }
+
+    /// What kind of command this is, when it is not an ordinary one.
+    #[must_use]
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+}
+
+/// A [`SlashCommand`] and the metadata its registration attached to it.
+///
+/// Frontends route and list these rather than bare commands, so a command's
+/// behaviour stays in the plugin and the host's registration policy stays in
+/// the entry.
+#[derive(Clone)]
+pub struct SlashCommandEntry {
+    command: Arc<dyn SlashCommand>,
+    options: SlashCommandOptions,
+}
+
+impl SlashCommandEntry {
+    /// Wrap `command` with `options`.
+    #[must_use]
+    pub fn new(command: Arc<dyn SlashCommand>, options: SlashCommandOptions) -> Self {
+        Self { command, options }
+    }
+
+    /// Wrap `command` as an ordinary command.
+    #[must_use]
+    pub fn ordinary(command: Arc<dyn SlashCommand>) -> Self {
+        Self::new(command, SlashCommandOptions::default())
+    }
+
+    /// The command itself.
+    #[must_use]
+    pub fn command(&self) -> Arc<dyn SlashCommand> {
+        Arc::clone(&self.command)
+    }
+
+    /// What the registration said about the command.
+    #[must_use]
+    pub fn options(&self) -> &SlashCommandOptions {
+        &self.options
+    }
+
+    /// Whether this command gives way to another plugin's command.
+    #[must_use]
+    pub fn yields(&self) -> bool {
+        self.options.yields
+    }
+
+    /// What kind of command this is, when it is not an ordinary one.
+    #[must_use]
+    pub fn kind(&self) -> Option<&str> {
+        self.options.kind.as_deref()
+    }
+}
+
+impl Deref for SlashCommandEntry {
+    type Target = dyn SlashCommand;
+
+    fn deref(&self) -> &Self::Target {
+        self.command.as_ref()
+    }
+}
+
+impl fmt::Debug for SlashCommandEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SlashCommandEntry")
+            .field("name", &self.name())
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a slash command can do to the surface it runs in.
@@ -584,7 +682,7 @@ pub trait FrontendServices: Send + Sync {
     fn slash_docs(&self) -> Vec<CommandDoc>;
 
     /// Replace the surface's routable slash-command list after a reload.
-    fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+    fn replace_slash_commands(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         let _ = commands;
     }
 
@@ -648,7 +746,7 @@ impl CommandDoc {
         self
     }
 
-    /// What kind of command it is, as [`SlashCommand::kind`] gives it.
+    /// What kind of command it is, as [`SlashCommandEntry::kind`] gives it.
     #[must_use]
     pub fn with_kind(mut self, kind: Option<String>) -> Self {
         self.kind = kind;

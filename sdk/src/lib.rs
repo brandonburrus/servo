@@ -26,9 +26,12 @@ mod background;
 mod command;
 mod context;
 mod error;
+mod extensions;
 mod executor;
 mod frontend;
 mod hooks;
+#[cfg(feature = "host")]
+pub mod host;
 mod manager;
 mod manifest;
 pub mod paths;
@@ -41,6 +44,7 @@ mod provider;
 pub mod redaction;
 mod sandbox;
 mod secrets;
+mod tokens;
 mod session;
 pub mod signals;
 
@@ -64,18 +68,25 @@ pub use context::{
     ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
     IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
-pub use error::{Error, Result};
+pub use error::{
+    Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError, SessionError,
+};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, PromptAdornment,
-    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SubmitWhileRunning,
-    TranscriptVerbosity,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
-    BashCall, BashOutput, EndReason, FaultPolicy, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
-    RegisteredHook, SessionCtx, SessionState, WarnFn,
+    BashCall, BashOutput, EndReason, FaultPolicy, HookPhase, ModelRef, ModelRequestAnswer,
+    ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
+    ModelResponseInput, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, SessionView,
+    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
+    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 pub use manager::{
     CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
@@ -83,7 +94,7 @@ pub use manager::{
 };
 pub use manifest::{
     API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
-    negotiate_api_version,
+    PluginPriority, negotiate_api_version,
 };
 pub use palette::{Paint, Palette, Role, Tone};
 pub use paths::{
@@ -94,8 +105,8 @@ pub use paths::{
     SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, default_read_deny, resolve_read_deny,
 };
 pub use plugin::{
-    BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
-    PluginWarning, ProjectApproval, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
+    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
     RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
     Registry, SettingsLayer,
@@ -110,10 +121,13 @@ pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
     NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
+pub use tokens::estimate_tokens;
 pub use secrets::{
     Redaction, RedactionStream, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle,
     StreamRedaction,
 };
+#[cfg(feature = "host")]
+pub use secrets::SecretsSlot;
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
     ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,

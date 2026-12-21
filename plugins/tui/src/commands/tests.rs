@@ -2,7 +2,8 @@ use std::sync::Mutex;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
+    ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, SlashCommandEntry, Spawned,
+    TurnOutcome,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
@@ -546,7 +547,7 @@ struct Said {
     asked: Mutex<Vec<Vec<PickItem>>>,
     switched: Mutex<Vec<String>>,
     quit: Mutex<bool>,
-    replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
+    replaced: Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
 }
 
 impl Said {
@@ -606,7 +607,7 @@ impl Said {
         *self.quit.lock().expect("the record is not poisoned")
     }
 
-    fn replaced(&self) -> Option<Vec<Arc<dyn SlashCommand>>> {
+    fn replaced(&self) -> Option<Vec<Arc<SlashCommandEntry>>> {
         self.replaced
             .lock()
             .expect("the record is not poisoned")
@@ -658,7 +659,7 @@ impl FrontendServices for Said {
         crate::surface::listed(&builtins())
     }
 
-    fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+    fn replace_slash_commands(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         *self.replaced.lock().expect("the record is not poisoned") = Some(commands);
     }
 
@@ -2410,7 +2411,7 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
         commands: vec!["run".into()],
         hooks: vec![servo_agent_sdk::HookListing {
             point: "session.start".into(),
-            priority: 0,
+            phase: "normal".into(),
         }],
         prompts: vec![servo_agent_sdk::PluginPromptListing {
             id: "base".into(),
@@ -2453,7 +2454,7 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
     assert!(said[0].contains("`alpha` 1.2.3 | enabled |"), "{}", said[0]);
     assert!(said[0].contains("commands: `run`"), "{}", said[0]);
     assert!(
-        said[0].contains("hooks: `session.start` (0)"),
+        said[0].contains("hooks: `session.start` (normal)"),
         "{}",
         said[0]
     );

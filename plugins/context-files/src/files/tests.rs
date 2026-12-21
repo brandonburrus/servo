@@ -195,3 +195,49 @@ fn a_path_that_does_not_exist_uses_its_nearest_directory() {
         .is_empty()
     );
 }
+
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Capping never splits a character or exceeds the byte and line limits,
+    /// and rendering adds the footer exactly when the excerpt was cut short.
+    #[test]
+    fn capping_arbitrary_text_respects_limits_and_renders_a_footer(
+        text in "[a-zA-Z0-9 \\n\\té😀]{0,300}",
+        tokens in 1usize..=64,
+        lines in 1usize..=16,
+        extra in 0u64..=64,
+    ) {
+        let limits = Limits::new(tokens, lines);
+        let capped = cap(&text, limits);
+        prop_assert!(text.starts_with(&capped.text));
+        prop_assert!(capped.text.len() <= limits.bytes);
+        let kept_lines = capped.text.split_inclusive('\n').count();
+        prop_assert!(kept_lines <= limits.lines);
+        prop_assert_eq!(capped.total, text.len() as u64);
+        let rendered = capped.render("AGENTS.md");
+        if (capped.text.len() as u64) < capped.total {
+            let footer = format!(
+                "[truncated: shown {} of {} bytes; read AGENTS.md for the rest]",
+                capped.text.len(),
+                capped.total
+            );
+            prop_assert!(rendered.ends_with(&footer));
+        } else {
+            prop_assert_eq!(rendered, capped.text.trim_end());
+        }
+
+        let whole = cap_of(&text, limits, text.len() as u64 + extra);
+        let whole_rendered = whole.render("sub/AGENTS.md");
+        if extra > 0 {
+            let footer = format!(
+                "[truncated: shown {} of {} bytes; read sub/AGENTS.md for the rest]",
+                whole.text.len(),
+                whole.total
+            );
+            prop_assert!(whole_rendered.ends_with(&footer));
+        }
+    }
+}

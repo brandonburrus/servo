@@ -552,7 +552,7 @@ pub struct ReloadReport {
     /// The enabled plugins after reload.
     pub plugins: Vec<crate::PluginRef>,
     /// The rebuilt slash-command list for the active surface.
-    pub slash_commands: Vec<std::sync::Arc<dyn crate::SlashCommand>>,
+    pub slash_commands: Vec<std::sync::Arc<crate::SlashCommandEntry>>,
     /// The rebuilt prompt adornments for the active surface.
     pub prompt_adornments: Vec<std::sync::Arc<dyn crate::PromptAdornment>>,
     /// What a person should be told about the reloaded session, one line each:

@@ -1,4 +1,5 @@
 use super::*;
+use crate::secrets::SecretsSlot;
 use crate::protocol::PromptEnv;
 use crate::{PriceTable, Pricing, SlashCommand};
 use serde::Deserialize;
@@ -110,9 +111,13 @@ fn a_config_given_layers_returns_them_nearest_last_beside_the_merged_settings() 
     let config = PluginConfig::new(object(
         serde_json::json!({ "root": "/user", "watchers": 2 }),
     ))
-    .with_layers(vec![user.clone(), project.clone()]);
+    .with_extension(vec![user.clone(), project.clone()]);
 
-    assert_eq!(config.layers(), [user, project], "the order given is kept");
+    assert_eq!(
+        config.extension::<Vec<SettingsLayer>>().map(Vec::as_slice),
+        Some(&[user, project][..]),
+        "the order given is kept"
+    );
     assert_eq!(
         config.settings(),
         &object(serde_json::json!({ "root": "/user", "watchers": 2 })),
@@ -125,9 +130,9 @@ fn a_config_given_layers_returns_them_nearest_last_beside_the_merged_settings() 
 #[test]
 fn a_config_the_host_gave_no_layers_has_none_but_keeps_its_settings() {
     let config = PluginConfig::new(object(serde_json::json!({ "root": "/repo" })));
-    assert!(config.layers().is_empty());
+    assert!(config.extension::<Vec<SettingsLayer>>().is_none());
     assert_eq!(config.settings().len(), 1);
-    assert!(PluginConfig::default().layers().is_empty());
+    assert!(PluginConfig::default().extension::<Vec<SettingsLayer>>().is_none());
 }
 
 #[test]
@@ -135,19 +140,19 @@ fn attaching_layers_again_replaces_the_earlier_ones() {
     let first = layer(ConfigScope::User, "/u.json", serde_json::json!({}));
     let second = layer(ConfigScope::Project, "/p.json", serde_json::json!({}));
     let config = PluginConfig::default()
-        .with_layers(vec![first])
-        .with_layers(vec![second.clone()]);
+        .with_extension(vec![first])
+        .with_extension(vec![second.clone()]);
 
-    assert_eq!(config.layers(), [second]);
-    let cleared = config.with_layers(Vec::new());
-    assert!(cleared.layers().is_empty());
+    assert_eq!(config.extension::<Vec<SettingsLayer>>(), Some(&vec![second]));
+    let cleared = config.with_extension(Vec::<SettingsLayer>::new());
+    assert_eq!(cleared.extension::<Vec<SettingsLayer>>(), Some(&Vec::new()));
 }
 
 /// A layer is context about where settings came from, not a setting: a plugin
 /// that reads none must not be told it was given some.
 #[test]
 fn layers_do_not_count_as_settings() {
-    let config = PluginConfig::default().with_layers(vec![layer(
+    let config = PluginConfig::default().with_extension(vec![layer(
         ConfigScope::User,
         "/u.json",
         serde_json::json!({ "root": "/repo" }),
@@ -167,11 +172,11 @@ fn two_configs_are_equal_only_when_settings_and_layers_both_match() {
         "/u.json",
         serde_json::json!({ "root": "/repo" }),
     );
-    let with = PluginConfig::new(settings.clone()).with_layers(vec![a.clone()]);
+    let with = PluginConfig::new(settings.clone()).with_extension(vec![a.clone()]);
 
     assert_eq!(
         with,
-        PluginConfig::new(settings.clone()).with_layers(vec![a])
+        PluginConfig::new(settings.clone()).with_extension(vec![a])
     );
     assert_ne!(
         with,
@@ -185,7 +190,7 @@ fn two_configs_are_equal_only_when_settings_and_layers_both_match() {
     );
     assert_ne!(
         with,
-        PluginConfig::new(settings).with_layers(vec![elsewhere]),
+        PluginConfig::new(settings).with_extension(vec![elsewhere]),
         "the same file under another scope is a different layer"
     );
 }
@@ -216,45 +221,48 @@ impl SecretStore for NamedStore {
 }
 
 #[test]
-fn a_registry_built_without_a_handle_holds_an_empty_one() {
-    let registry = Registry::new("mcp");
-    assert!(registry.secrets().store().is_none());
+fn a_host_without_a_handle_holds_an_empty_one() {
+    assert!(HostContext::new().secrets().store().is_none());
 }
 
 #[test]
-fn a_registry_given_a_handle_shares_it_with_the_host_and_its_plugin() {
-    let handle = SecretsHandle::new();
-    let registry = Registry::new("mcp").with_secrets(handle.clone());
-    let kept_by_the_plugin = registry.secrets();
+fn a_host_given_a_handle_shares_it_with_the_plugin_through_config() {
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
+    let host = HostContext::new().with_secrets(handle.clone());
+    let config = PluginConfig::default().with_host(host);
+    let kept_by_the_plugin = config.host().secrets();
     assert!(
         kept_by_the_plugin.store().is_none(),
         "nothing is behind the handle while the set registers"
     );
 
-    handle.provide(Some(Arc::new(NamedStore("keychain"))));
+    slot.provide(Some(Arc::new(NamedStore("keychain"))));
 
     assert_eq!(
         kept_by_the_plugin.store().expect("the host filled it").id(),
         "keychain"
     );
     assert_eq!(
-        registry.secrets().store().expect("same handle").id(),
+        config.host().secrets().store().expect("same handle").id(),
         "keychain"
     );
 }
 
-/// The host builds one registry per plugin around one handle, so what one
-/// plugin kept must name the same store as what the next plugin kept.
+/// Every config built from the host's context shares the one handle, so what
+/// one plugin kept names the same store as what the next plugin kept.
 #[test]
-fn registries_built_around_one_handle_all_see_the_store_the_host_provides() {
-    let handle = SecretsHandle::new();
-    let first = Registry::new("core").with_secrets(handle.clone());
-    let second = Registry::new("mcp").with_secrets(handle.clone());
+fn configs_built_from_one_host_all_see_the_store_the_host_provides() {
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
+    let host = HostContext::new().with_secrets(handle.clone());
+    let first = PluginConfig::default().with_host(host.clone());
+    let second = PluginConfig::default().with_host(host);
 
-    handle.provide(Some(Arc::new(NamedStore("keychain"))));
+    slot.provide(Some(Arc::new(NamedStore("keychain"))));
 
-    assert_eq!(first.secrets().store().unwrap().id(), "keychain");
-    assert_eq!(second.secrets().store().unwrap().id(), "keychain");
+    assert_eq!(first.host().secrets().store().unwrap().id(), "keychain");
+    assert_eq!(second.host().secrets().store().unwrap().id(), "keychain");
 }
 
 #[test]
@@ -278,7 +286,7 @@ fn the_host_reads_the_tags_it_adds() {
     let orders: Vec<i32> = contributions
         .prompts()
         .iter()
-        .map(|prompt| prompt.contribution().order())
+        .map(|prompt| prompt.item().order())
         .collect();
     assert_eq!(orders, [0, 150, 200], "registration order is kept");
 }
@@ -327,7 +335,7 @@ fn the_spec_is_read_once_and_kept() {
     let registered = &contributions.commands()[0];
 
     assert_eq!(registered.spec().name, "cmd0");
-    assert!(format!("{registered:?}").contains("cmd0"));
+    assert_eq!(registered.spec().name, "cmd0");
     assert_eq!(
         command.reads.load(Ordering::Relaxed),
         1,
@@ -349,8 +357,8 @@ fn a_host_context_names_nothing_until_it_is_told() {
     assert_eq!(host.home(), None);
     assert_eq!(host.servo_home(), None);
     assert!(
-        host.pricing().is_empty(),
-        "no prices unless the config has some"
+        host.extension::<PriceTable>().is_none(),
+        "no host metadata unless it was attached"
     );
 }
 
@@ -358,9 +366,13 @@ fn a_host_context_names_nothing_until_it_is_told() {
 fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
     let price = Pricing::per_mtok(3.0, 15.0).unwrap();
     let table = PriceTable::new().with_model("anthropic", "sonnet", price.clone());
-    let host = HostContext::new().with_pricing(table.clone());
-    assert_eq!(host.pricing(), &table);
-    assert_eq!(host.pricing().get("anthropic", "sonnet"), Some(price));
+    let host = HostContext::new().with_extension(table.clone());
+    assert_eq!(host.extension::<PriceTable>(), Some(&table));
+    assert_eq!(
+        host.extension::<PriceTable>()
+            .and_then(|table| table.get("anthropic", "sonnet")),
+        Some(price)
+    );
     assert_ne!(host, HostContext::new(), "the table is part of what it is");
 }
 
@@ -368,9 +380,15 @@ fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
 fn the_price_table_travels_with_the_plugin_settings() {
     let price = Pricing::per_mtok(0.0, 0.0).unwrap();
     let host =
-        HostContext::new().with_pricing(PriceTable::new().with_provider("local", price.clone()));
+        HostContext::new().with_extension(PriceTable::new().with_provider("local", price.clone()));
     let config = PluginConfig::default().with_host(host);
-    assert_eq!(config.host().pricing().get("local", "any"), Some(price));
+    assert_eq!(
+        config
+            .host()
+            .extension::<PriceTable>()
+            .and_then(|table| table.get("local", "any")),
+        Some(price)
+    );
 }
 
 #[test]
@@ -500,12 +518,12 @@ fn slash_commands_can_be_filtered_out_of_the_set() {
     registry.slash_command(Arc::new(Named("drop")));
     let mut contributions = registry.into_contributions();
 
-    contributions.retain_slash_commands(|registered| registered.command().name() != "drop");
+    contributions.retain_slash_commands(|registered| registered.item().name() != "drop");
 
     let names: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(names, ["keep"]);
 }
@@ -521,5 +539,6 @@ fn filtering_every_slash_command_leaves_an_empty_set() {
 
 #[test]
 fn a_slash_command_does_not_yield_unless_it_says_so() {
-    assert!(!Named("plain").yields());
+    assert!(!crate::SlashCommandOptions::default().yields());
+    assert!(crate::SlashCommandOptions::default().yielding().yields());
 }

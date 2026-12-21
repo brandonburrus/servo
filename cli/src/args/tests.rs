@@ -272,19 +272,31 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
     assert!(fail.to_string().contains("`-c`"), "{fail}");
     assert!(Access::Human.denies_overrides(&overrides).is_none());
     assert!(Access::AgentBash.denies_overrides(&[]).is_none());
+    let run = parse_args(&["run", "task"]).expect("a run");
+    let doctor = parse_args(&["doctor"]).expect("a doctor report");
     let fail = Access::AgentBash
-        .denies_env_overrides_with(|name| (name == "SERVO_BASE_URL").then(|| "http://x".into()))
+        .denies_env_overrides_with(&run, |name| {
+            (name == "SERVO_BASE_URL").then(|| "http://x".into())
+        })
         .expect("an env override is refused");
     assert!(fail.to_string().contains("SERVO_BASE_URL"), "{fail}");
     assert!(
         Access::AgentBash
-            .denies_env_overrides_with(|name| (name == "SERVO_MODEL").then(|| "".into()))
+            .denies_env_overrides_with(&run, |name| {
+                (name == "SERVO_MODEL").then(|| "".into())
+            })
             .is_none()
     );
     assert!(
         Access::Human
-            .denies_env_overrides_with(|_| Some("1".into()))
+            .denies_env_overrides_with(&run, |_| Some("1".into()))
             .is_none()
+    );
+    assert!(
+        Access::AgentBash
+            .denies_env_overrides_with(&doctor, |_| Some("1".into()))
+            .is_none(),
+        "a read-only surface stays available"
     );
     let root = help(HelpTopic::Root, Access::AgentBash);
     assert!(!root.contains("config <cmd>"), "{root}");

@@ -30,6 +30,7 @@ use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::mention::{self, Mentioned};
 use crate::menu::{Candidate, Menu};
+use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
 /// How much of a running command's output is kept to draw.
@@ -38,9 +39,9 @@ use servo_agent_sdk::palette::Palette;
 /// is the tail, and the file the rest went to is what expansion reads.
 /// How many ticks of the surface one turn of the spinner takes.
 ///
-/// Two: the surface redraws every 60ms, and a mark that turned faster than
-/// 120ms would be motion without a shape.
-const SPIN_EVERY: u64 = 2;
+/// Four: the surface ticks every 33ms, and a mark that turned faster than about
+/// 130ms would be motion without a shape.
+const SPIN_EVERY: u64 = 4;
 
 const TAIL: usize = 4096;
 
@@ -1281,13 +1282,17 @@ impl App {
     }
 
     /// Record how many background jobs the session has running, closing the
-    /// force-stop pop-up when there is nothing left to stop.
-    pub(crate) fn set_background_jobs(&mut self, count: usize) {
+    /// force-stop pop-up when there is nothing left to stop. Says whether
+    /// anything drawn changed.
+    pub(crate) fn set_background_jobs(&mut self, count: usize) -> bool {
+        let mut changed = self.background_jobs != count;
         self.background_jobs = count;
         if count == 0 {
+            changed |= self.force_stop || self.force_stop_shown;
             self.force_stop = false;
             self.force_stop_shown = false;
         }
+        changed
     }
 
     /// Float a box for an answer that has not landed, in place of one that was open.
@@ -1422,25 +1427,34 @@ impl App {
         self.branch = dir.or(self.checkout.as_deref()).and_then(branch_at);
     }
 
-    /// Move the clocks and the marks that turn inside the transcript.
+    /// Move the clocks and the marks that turn inside the transcript, and say
+    /// whether anything the screen draws changed.
     ///
     /// Every clock in a block is counted here rather than when a frame is built, so
     /// a draw stays a function of numbers the surface already has. The clocks move
-    /// on every tick; a wedge turns every other one, because a 60ms tick and a mark
-    /// that turns every 120ms is as fast as a person reads a spinner, and a block
-    /// built twice as often as it changes is a block built for nothing.
-    pub(crate) fn spin(&mut self) {
-        self.collect_files();
+    /// on every tick; a wedge turns every fourth one, because a 33ms tick and a mark
+    /// that turns about every 130ms is as fast as a person reads a spinner, and a
+    /// block built four times as often as it changes is a block built for nothing.
+    ///
+    /// An idle surface with nothing moving changes nothing, so the loop can skip
+    /// its frame: the ticks still run, and the first tick that has something to
+    /// turn draws again.
+    pub(crate) fn spin(&mut self) -> bool {
+        let mut changed = self.collect_files();
         // The box turns on its own count: the one below only moves while a turn is
         // running, and an answer is pending just as often with the session idle.
         if let Some(open) = &mut self.aside {
-            open.tick();
+            changed |= open.tick();
         }
-        self.clock();
+        changed |= self.clock();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
-        if !self.status.busy() {
-            return;
+        if self.background_jobs > 0 && self.adornment_ticks.is_multiple_of(WEDGE) {
+            changed = true;
         }
+        if !self.status.busy() {
+            return changed;
+        }
+        changed = true;
         self.ticks = self.ticks.wrapping_add(1);
         let now = Instant::now();
         // The thought the model is having, counted while it has it. This is the
@@ -1450,6 +1464,7 @@ impl App {
             self.tick_thought(now.duration_since(since));
         }
         self.tick_calls(now, self.ticks.is_multiple_of(SPIN_EVERY));
+        changed
     }
 
     /// Move the clock on the thought being streamed, if one is.
@@ -1532,15 +1547,18 @@ impl App {
         }
     }
 
-    /// Count the turn, in whole milliseconds.
+    /// Count the turn, in whole milliseconds, and say whether the number moved.
     ///
     /// The row that shows it is drawn fresh on every frame, so counting it is all
     /// this does: nothing in the transcript depends on this clock, and a redraw
     /// that only moved its number rebuilds no block.
-    fn clock(&mut self) {
-        self.turn_ms = self
+    fn clock(&mut self) -> bool {
+        let next = self
             .turn_since
             .map(|since| millis(Instant::now().duration_since(since)));
+        let changed = next != self.turn_ms;
+        self.turn_ms = next;
+        changed
     }
 
     /// Say what the surface is doing.
@@ -1669,14 +1687,17 @@ impl App {
     }
 
     /// What the wheel does: two rows a notch, the same way the arrows' page keys
-    /// count from the row the reader is on.
+    /// count from the row the reader is on. Says whether the scroll moved, so a
+    /// notch that changed nothing draws no frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
-        match event.kind {
-            MouseEventKind::ScrollUp => self.scroll_by(true, WHEEL),
-            MouseEventKind::ScrollDown => self.scroll_by(false, WHEEL),
+        let up = match event.kind {
+            MouseEventKind::ScrollUp => true,
+            MouseEventKind::ScrollDown => false,
             _ => return false,
-        }
-        true
+        };
+        let before = (self.scroll, self.follow);
+        self.scroll_by(up, WHEEL);
+        (self.scroll, self.follow) != before
     }
 
     /// The end of the reply being written, for the status row.
@@ -1704,8 +1725,8 @@ impl App {
                 self.composing
                     .iter()
                     .rev()
-                    .find_map(|call| call.call.command())
-                    .map(Cow::Owned)
+                    .find_map(|call| call.call.command_text())
+                    .map(Cow::Borrowed)
             })
     }
 
@@ -2375,6 +2396,7 @@ impl App {
                 let Some(at) = self.tool(&call_id) else {
                     return false;
                 };
+                let replaying = self.replaying;
                 let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
                     return false;
                 };
@@ -2394,10 +2416,15 @@ impl App {
                 // arrived here is the only copy there is, so it is kept entire and
                 // the collapsed preview is what limits the drawing.
                 let captured = tool.output_path.is_some();
+                // A resume replays every tool block before the first frame, and
+                // reading each capture there would make the first frame wait on the
+                // disk for history nobody has opened. The log's inline text is the
+                // collapsed preview; the capture is read when the block is expanded.
+                let deferred = replaying && captured;
                 // A block expanded while its command ran reads the capture as soon
                 // as there is one: the preview it started with is the collapsed
                 // view, and it is not what the user asked to see.
-                let expanded = if tool.expanded {
+                let expanded = if tool.expanded && !deferred {
                     tool.output_path
                         .as_deref()
                         .and_then(|path| read_tail(path, EXPAND))
@@ -2410,18 +2437,23 @@ impl App {
                 // is the output, so a bounded tail of it is what a collapsed block
                 // draws -- read only when the note leads, so a hook's rewrite and a
                 // binary's summary stay the text they were written as.
-                let collapsed = || match (captured, is_omission(&output_inline)) {
-                    (true, true) => tool
-                        .output_path
-                        .as_deref()
-                        .and_then(|path| read_tail(path, TAIL as u64))
-                        .unwrap_or_else(|| (tail(&output_inline), false)),
-                    // A capture holds the output and the preview is of it, so this
-                    // text is a preview however much of it a hook rewrote.
-                    (true, false) => (tail(&output_inline), false),
-                    (false, _) => (output_inline.clone(), true),
+                let collapsed = || {
+                    if deferred {
+                        return (tail(&output_inline), false);
+                    }
+                    match (captured, is_omission(&output_inline)) {
+                        (true, true) => tool
+                            .output_path
+                            .as_deref()
+                            .and_then(|path| read_tail(path, TAIL as u64))
+                            .unwrap_or_else(|| (tail(&output_inline), false)),
+                        // A capture holds the output and the preview is of it, so
+                        // this text is a preview however much of it a hook rewrote.
+                        (true, false) => (tail(&output_inline), false),
+                        (false, _) => (output_inline.clone(), true),
+                    }
                 };
-                tool.output_head = if captured && is_omission(&output_inline) {
+                tool.output_head = if !deferred && captured && is_omission(&output_inline) {
                     tool.output_path
                         .as_deref()
                         .and_then(|path| read_head(path, TAIL))
@@ -2814,16 +2846,21 @@ impl App {
         // before it, so the head is read on every fragment and not only when the
         // row first opens: a row that kept the stand-in after the model said what
         // it meant would be showing the wrong label for the rest of the call.
-        let said = call.said();
-        let head = call.description();
-        let placeholder = call.placeholder();
+        let said = call.said_text();
+        let placeholder = said.is_none();
+        let has_said = said.is_some();
+        let head = match said {
+            Some(said) => said.to_owned(),
+            None if call.call.is_bash() => "Writing bash command...".to_owned(),
+            None => "Writing a command".to_owned(),
+        };
         let slot = call.block;
         // The model may say what it is about to do before it says how, and the
         // sentence is the row's label either way, so it opens the row on its own:
         // waiting for the command would keep the model's own words off the screen
         // for exactly as long as they are the only thing it has said. A named bash
         // call opens at once with the placeholder, before either has arrived.
-        let opens = command.is_some() || said.is_some() || call.call.is_bash();
+        let opens = command.is_some() || has_said || call.call.is_bash();
         match slot {
             Some(slot) => {
                 // Whatever arrived, the row already on screen says the same thing

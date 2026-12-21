@@ -12,7 +12,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BashArgs, FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx,
+    BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
 use crate::git::Refusal;
@@ -194,13 +197,13 @@ impl Shared {
 }
 
 /// The hooks one plugin registers, in the order it registers them.
-pub(crate) fn all(shared: &Arc<Shared>) -> Vec<Arc<dyn Hook>> {
+pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     vec![
-        Arc::new(Reset),
-        Arc::new(Prompt),
-        Arc::new(Before(shared.clone())),
-        Arc::new(After(shared.clone())),
-        Arc::new(End(shared.clone())),
+        RegisteredHook::turn_start(crate::ID, Arc::new(Reset)),
+        RegisteredHook::user_message(crate::ID, Arc::new(Prompt)),
+        RegisteredHook::tool_before(crate::ID, Arc::new(Before(shared.clone()))),
+        RegisteredHook::tool_after(crate::ID, Arc::new(After(shared.clone()))),
+        RegisteredHook::session_end(crate::ID, Arc::new(End(shared.clone()))),
     ]
 }
 
@@ -208,21 +211,17 @@ pub(crate) fn all(shared: &Arc<Shared>) -> Vec<Arc<dyn Hook>> {
 struct Reset;
 
 #[async_trait]
-impl Hook for Reset {
-    fn point(&self) -> HookPoint {
-        HookPoint::TurnStart
-    }
-
+impl TurnStartHook for Reset {
     fn fault_policy(&self) -> FaultPolicy {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         ctx.with_state(|state: &mut State| {
             state.prompt = None;
             state.calls.clear();
         });
-        Ok(HookOutcome::Continue)
+        Ok(TurnStartAnswer::Continue)
     }
 }
 
@@ -233,42 +232,39 @@ impl Hook for Reset {
 struct Prompt;
 
 #[async_trait]
-impl Hook for Prompt {
-    fn point(&self) -> HookPoint {
-        HookPoint::UserMessage
-    }
-
-    fn priority(&self) -> i32 {
-        1000
+impl UserMessageHook for Prompt {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
     fn fault_policy(&self) -> FaultPolicy {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::UserMessage { input } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
+        let mut text = input.input;
         ctx.with_state(|state: &mut State| {
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
             if state.prompt.is_none() {
-                state.prompt = first_line(input);
+                state.prompt = first_line(&text);
             }
         });
         if ctx.session().is_some()
             && let Some(dir) = ctx.plugin_dir()
-            && let Some(text) = Notes::shared().take(&dir)
+            && let Some(note) = Notes::shared().take(&dir)
         {
             // Appended, never prepended: a surface that recognises a message by how
             // it begins, as the terminal does a skill's, still does. One that
             // recognises it by how it ends shows the note too, which is what the
             // model was told.
-            input.push_str("\n\n");
-            input.push_str(&text);
+            text.push_str("\n\n");
+            text.push_str(&note);
+            return Ok(UserMessageAnswer::Continue {
+                patch: Some(UserMessagePatch::new(text)),
+            });
         }
-        Ok(HookOutcome::Continue)
+        Ok(UserMessageAnswer::unchanged())
     }
 }
 
@@ -279,25 +275,19 @@ impl Hook for Prompt {
 struct Before(Arc<Shared>);
 
 #[async_trait]
-impl Hook for Before {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolBefore
-    }
-
+impl ToolBeforeHook for Before {
     // After every plugin that may rewrite the call, so the label is the command
     // that runs.
-    fn priority(&self) -> i32 {
-        1000
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
     fn fault_policy(&self) -> FaultPolicy {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ToolBefore { call } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: ToolBeforeInput, ctx: &SessionCtx) -> Result<ToolBeforeAnswer> {
+        let call = input.call;
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
         ctx.with_state(|state: &mut State| state.calls.insert(id, label));
@@ -316,7 +306,7 @@ impl Hook for Before {
                 )
                 .await;
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 
@@ -324,19 +314,13 @@ impl Hook for Before {
 struct After(Arc<Shared>);
 
 #[async_trait]
-impl Hook for After {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolAfter
+impl ToolAfterHook for After {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
-    fn priority(&self) -> i32 {
-        1000
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ToolAfter { output } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        let output = input.output;
         let id = output.call_id.as_str().to_owned();
         let (label, prompt) =
             ctx.with_state(|state: &mut State| (state.calls.remove(&id), state.prompt.clone()));
@@ -348,7 +332,7 @@ impl Hook for After {
                 })
                 .await;
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolAfterAnswer::unchanged())
     }
 }
 
@@ -360,20 +344,16 @@ impl Hook for After {
 struct End(Arc<Shared>);
 
 #[async_trait]
-impl Hook for End {
-    fn point(&self) -> HookPoint {
-        HookPoint::SessionEnd
-    }
-
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+impl SessionEndHook for End {
+    async fn call(&self, _input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer> {
         if ctx.session().is_none() {
-            return Ok(HookOutcome::Continue);
+            return Ok(SessionEndAnswer::Continue);
         }
         let Some(dir) = ctx.plugin_dir() else {
-            return Ok(HookOutcome::Continue);
+            return Ok(SessionEndAnswer::Continue);
         };
         if !dir.join(PRUNE_DUE).is_file() {
-            return Ok(HookOutcome::Continue);
+            return Ok(SessionEndAnswer::Continue);
         }
         if let Some(shadow) = self.0.shadow(ctx).await {
             self.0
@@ -382,7 +362,7 @@ impl Hook for End {
                 })
                 .await;
         }
-        Ok(HookOutcome::Continue)
+        Ok(SessionEndAnswer::Continue)
     }
 }
 

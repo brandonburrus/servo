@@ -1174,18 +1174,14 @@ async fn the_fork_holds_the_conversation_it_was_cut_from_and_its_own_exchange() 
 struct Counts(Arc<AtomicUsize>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for Counts {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::ModelRequest
-    }
-
+impl servo_agent_sdk::ModelRequestHook for Counts {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::ModelRequestInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> Result<servo_agent_sdk::HookOutcome> {
+    ) -> Result<servo_agent_sdk::ModelRequestAnswer> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())
     }
 }
 
@@ -1199,7 +1195,7 @@ async fn the_fork_runs_none_of_the_sessions_hooks() {
     let parent = tuned(
         &model,
         |set| {
-            set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            set.hooks = vec![servo_agent_sdk::RegisteredHook::model_request(
                 "counter",
                 Arc::new(Counts(Arc::clone(&seen))),
             )];

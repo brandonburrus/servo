@@ -256,18 +256,20 @@ impl ReasoningEffort {
     ///
     /// # Errors
     ///
-    /// Returns a message naming the problem when `value` is not a single
-    /// non-empty token without control characters.
-    pub fn parse(value: impl Into<String>) -> Result<Self, String> {
+    /// Returns an invalid-argument error naming the problem when `value` is
+    /// not a single non-empty token without control characters.
+    pub fn parse(value: impl Into<String>) -> crate::Result<Self> {
         let value = value.into();
         let trimmed = value.trim();
         if trimmed.is_empty() {
-            return Err("a reasoning effort cannot be empty".to_owned());
+            return Err(crate::Error::Invalid(
+                "a reasoning effort cannot be empty".to_owned(),
+            ));
         }
         if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(format!(
+            return Err(crate::Error::Invalid(format!(
                 "reasoning effort `{trimmed}` must be a single token without spaces"
-            ));
+            )));
         }
         Ok(Self(trimmed.to_owned()))
     }
@@ -285,7 +287,7 @@ impl std::fmt::Display for ReasoningEffort {
 }
 
 impl std::str::FromStr for ReasoningEffort {
-    type Err = String;
+    type Err = crate::Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::parse(value)

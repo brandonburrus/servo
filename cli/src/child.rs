@@ -490,7 +490,7 @@ pub(crate) fn resumed_child(
             plugins
                 .external_commands()
                 .iter()
-                .map(|registered| registered.command.spec.name.clone()),
+                .map(|registered| registered.item().spec.name.clone()),
         );
     let allowed = names
         .filter(|name| claims.iter().rev().all(|claim| claim.allows(name)))

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Hook, HookEvent, HookOutcome, HookPoint, Manifest, Plugin, PluginConfig, Registry, Result,
-    SessionCtx,
+    Manifest, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
 };
 
 use crate::command::McpCommand;
@@ -43,7 +43,7 @@ impl Plugin for Mcp {
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let resolved = config::resolve(config)?;
-        let secrets = registry.secrets();
+        let secrets = config.host().secrets();
         let connections = Arc::new(Connections::new(
             resolved.clone(),
             &secrets,
@@ -68,41 +68,41 @@ impl Plugin for Mcp {
             resolved,
             secrets,
         )));
-        for point in [HookPoint::SessionStart, HookPoint::SessionEnd] {
-            registry.hook(Arc::new(Lifecycle {
-                point,
-                connections: Arc::clone(&connections),
-            }));
-        }
+        let lifecycle = Arc::new(Lifecycle {
+            connections: Arc::clone(&connections),
+        });
+        registry.hook_session_start(lifecycle.clone());
+        registry.hook_session_end(lifecycle);
         Ok(())
     }
 }
 
 /// Starts the servers when the session begins and stops them when it ends.
 struct Lifecycle {
-    point: HookPoint,
     connections: Arc<Connections>,
 }
 
 #[async_trait]
-impl Hook for Lifecycle {
-    fn point(&self) -> HookPoint {
-        self.point
+impl SessionStartHook for Lifecycle {
+    async fn call(
+        &self,
+        _input: SessionStartInput,
+        ctx: &SessionCtx,
+    ) -> Result<SessionStartAnswer> {
+        self.connections.reap_stale_pids().await;
+        self.connections.set_cwd(ctx.cwd());
+        // Started in the background: a hook that waits on a slow server would be
+        // timed out and switched off for the session.
+        self.connections.warm(ctx.cwd());
+        Ok(SessionStartAnswer::Continue)
     }
+}
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        match event {
-            HookEvent::SessionStart { .. } => {
-                self.connections.reap_stale_pids().await;
-                self.connections.set_cwd(ctx.cwd());
-                // Started in the background: a hook that waits on a slow server
-                // would be timed out and switched off for the session.
-                self.connections.warm(ctx.cwd());
-            }
-            HookEvent::SessionEnd { .. } => self.connections.shutdown().await,
-            _ => {}
-        }
-        Ok(HookOutcome::Continue)
+#[async_trait]
+impl SessionEndHook for Lifecycle {
+    async fn call(&self, _input: SessionEndInput, _ctx: &SessionCtx) -> Result<SessionEndAnswer> {
+        self.connections.shutdown().await;
+        Ok(SessionEndAnswer::Continue)
     }
 }
 

@@ -23,7 +23,7 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
-    SessionHandle, SessionManager, SlashCommand, StreamItem,
+    SessionHandle, SessionManager, SlashCommandEntry, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -114,7 +114,7 @@ pub(crate) struct Shared {
     /// Opened on the first read rather than with the surface: opening it takes
     /// the controlling terminal, which a test has none of.
     keys: tokio::sync::Mutex<Option<EventStream>>,
-    commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
+    commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
     /// The keys the surface was started with, handed to every app that replaces the
     /// first so a switch is a different session, not a different keyboard.
@@ -142,7 +142,7 @@ impl Shared {
         screen: Screen,
         terminal: Tty,
         keys: Option<EventStream>,
-        commands: Vec<Arc<dyn SlashCommand>>,
+        commands: Vec<Arc<SlashCommandEntry>>,
         adornments: Vec<Arc<dyn PromptAdornment>>,
         manager: Arc<dyn SessionManager>,
         signals: Arc<Signals>,
@@ -339,19 +339,30 @@ impl Shared {
         }
     }
 
-    /// Put one item of the session's stream into the app.
+    /// Put one item of the session's stream into the app, and say whether it
+    /// changed anything the screen would show.
     ///
     /// The delta clock starts when the session handed the event over, not when
     /// this line runs: an event that waited in the fanout while the loop was
     /// running a slash command waited there, and timing it from here would report
     /// that the surface drew it sooner than it could have.
-    pub(crate) fn fold(&self, item: StreamItem) {
+    pub(crate) fn fold(&self, item: StreamItem) -> bool {
         let queued_at = match &item {
             StreamItem::Event { queued_at, .. } => *queued_at,
             StreamItem::Lagged { .. } | _ => None,
         };
         self.frames().delta(queued_at);
-        self.app().apply(item);
+        self.app().apply(item)
+    }
+
+    /// Whether a plugin contributed prompt adornments, which may draw from the
+    /// tick and so need the idle tick to keep drawing.
+    pub(crate) fn plugin_adornments(&self) -> bool {
+        let held = self
+            .adornments
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        held.len() > crate::adornments::builtin_slice().len()
     }
 
     /// A batch of replayed items was folded at `at`, so the frame that draws
@@ -423,7 +434,7 @@ impl Shared {
     }
 
     /// The command `name` routes to, by its own name or by an alias.
-    pub(crate) fn find(&self, name: &str) -> Option<Arc<dyn SlashCommand>> {
+    pub(crate) fn find(&self, name: &str) -> Option<Arc<SlashCommandEntry>> {
         let commands = self
             .commands
             .lock()
@@ -668,9 +679,9 @@ impl Submitted {
 
 /// The command `name` routes to, by its own name or by an alias.
 pub(crate) fn named<'a>(
-    commands: &'a [Arc<dyn SlashCommand>],
+    commands: &'a [Arc<SlashCommandEntry>],
     name: &str,
-) -> Option<&'a Arc<dyn SlashCommand>> {
+) -> Option<&'a Arc<SlashCommandEntry>> {
     commands
         .iter()
         .find(|command| command.name() == name || command.aliases().contains(&name))
@@ -824,7 +835,7 @@ impl FrontendServices for Shared {
         listed(&commands)
     }
 
-    fn replace_slash_commands(&self, mut commands: Vec<Arc<dyn SlashCommand>>) {
+    fn replace_slash_commands(&self, mut commands: Vec<Arc<SlashCommandEntry>>) {
         // The surface's own builtins stay routable even if a host rebuilt a plugin
         // list that did not include them. A command already running keeps its own
         // `Arc`; only the table routes later lines to the replacement.
@@ -863,7 +874,7 @@ impl FrontendServices for Shared {
 ///
 /// The same list `/help` prints and the router dispatches, derived rather than
 /// kept beside them, so a command that can be typed can be completed.
-pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
+pub(crate) fn candidates(commands: &[Arc<SlashCommandEntry>]) -> Vec<Candidate> {
     let keys: Vec<(&str, Option<&str>)> = commands
         .iter()
         .map(|command| (command.name(), command.kind()))
@@ -904,7 +915,7 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
 /// that offers nothing for the rest of the surface's life, which is what a `/new`
 /// or a `/resume` used to leave behind, and an app built without the level shows
 /// `description` commands to someone whose config asked for `output`.
-fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel) -> App {
+fn adopted(mut app: App, commands: &[Arc<SlashCommandEntry>], level: CommandLevel) -> App {
     app.candidates = candidates(commands);
     app.commands = level;
     app
@@ -915,7 +926,7 @@ fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel
 /// One entry per command, under the name it is typed by. An alias is a spelling of
 /// a command and not a second one, so it belongs on that command's entry rather
 /// than as a peer: see [`crate::commands::listing`], which is where it is named.
-pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
+pub(crate) fn listed(commands: &[Arc<SlashCommandEntry>]) -> Vec<CommandDoc> {
     commands
         .iter()
         .map(|command| {
@@ -982,9 +993,12 @@ impl Frames {
     /// A session event is waiting for its frame, from when it was handed over.
     ///
     /// An event with no moment of its own — one replayed from the log — starts
-    /// the clock now, because there is no wait to include.
+    /// the clock now, because there is no wait to include. The first undrawn
+    /// delta is the one the frame waits on: keeping the oldest keeps the metric
+    /// honest when a burst of deltas arrives before the next frame.
     pub(crate) fn delta(&mut self, queued_at: Option<Instant>) {
-        self.delta_at = Some(queued_at.unwrap_or_else(Instant::now));
+        self.delta_at
+            .get_or_insert_with(|| queued_at.unwrap_or_else(Instant::now));
     }
 
     /// One frame went up: how long it took, how long the run has been going, and

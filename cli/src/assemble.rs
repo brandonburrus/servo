@@ -26,7 +26,7 @@ use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
+    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommandEntry,
 };
 
 use crate::app;
@@ -586,7 +586,7 @@ pub(crate) struct Installed {
     config: Config,
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
-    pub(crate) slash_commands: Vec<Arc<dyn SlashCommand>>,
+    pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
 }
 

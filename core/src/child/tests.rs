@@ -133,22 +133,16 @@ static PARKED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 struct Ended(std::sync::Arc<Mutex<Vec<String>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for Ended {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::SessionEnd
-    }
-
+impl servo_agent_sdk::SessionEndHook for Ended {
     async fn call(
         &self,
-        event: &mut servo_agent_sdk::HookEvent<'_>,
+        input: servo_agent_sdk::SessionEndInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-        if let servo_agent_sdk::HookEvent::SessionEnd { session, .. } = event
-            && let Ok(mut ended) = self.0.lock()
-        {
-            ended.push(session.session_id.to_string());
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        if let Ok(mut ended) = self.0.lock() {
+            ended.push(input.session.session_id.to_string());
         }
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::SessionEndAnswer::Continue)
     }
 }
 
@@ -224,7 +218,7 @@ impl ChildHost for Host {
         // directory a grandchild defaulted to.
         Ok(session_reasoning(
             &self.cwd.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::new(
+            vec![servo_agent_sdk::RegisteredHook::session_end(
                 "recorder",
                 std::sync::Arc::new(Ended(std::sync::Arc::clone(&self.ended))),
             )],
@@ -772,16 +766,12 @@ impl EventSink for Refuses {
 struct FaultsAtEnd;
 
 #[async_trait]
-impl servo_agent_sdk::Hook for FaultsAtEnd {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::SessionEnd
-    }
-
+impl servo_agent_sdk::SessionEndHook for FaultsAtEnd {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::SessionEndInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
         panic!("the teardown hook panicked")
     }
 }
@@ -810,7 +800,7 @@ impl ChildHost for LostEnd {
     ) -> servo_agent_sdk::Result<Session> {
         Ok(session_with(
             &self.0.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::new(
+            vec![servo_agent_sdk::RegisteredHook::session_end(
                 "faulty",
                 std::sync::Arc::new(FaultsAtEnd),
             )],
@@ -1020,22 +1010,16 @@ type Ends = std::sync::Arc<Mutex<Vec<EndReason>>>;
 struct EndedBecause(Ends);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for EndedBecause {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::SessionEnd
-    }
-
+impl servo_agent_sdk::SessionEndHook for EndedBecause {
     async fn call(
         &self,
-        event: &mut servo_agent_sdk::HookEvent<'_>,
+        input: servo_agent_sdk::SessionEndInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-        if let servo_agent_sdk::HookEvent::SessionEnd { reason, .. } = event
-            && let Ok(mut ends) = self.0.lock()
-        {
-            ends.push(*reason);
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        if let Ok(mut ends) = self.0.lock() {
+            ends.push(input.reason);
         }
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::SessionEndAnswer::Continue)
     }
 }
 
@@ -1054,7 +1038,7 @@ impl ChildHost for Logs {
     ) -> servo_agent_sdk::Result<Session> {
         Ok(session_with(
             &self.cwd.join(request.depth.to_string()),
-            vec![servo_agent_sdk::RegisteredHook::new(
+            vec![servo_agent_sdk::RegisteredHook::session_end(
                 "reasons",
                 std::sync::Arc::new(EndedBecause(std::sync::Arc::clone(&self.ends))),
             )],

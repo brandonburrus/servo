@@ -24,7 +24,7 @@ fn it_adds_the_two_slash_commands_and_nothing_the_model_can_run() {
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["worktree", "branch"]);
     assert!(contributions.commands().is_empty());

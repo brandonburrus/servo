@@ -337,3 +337,111 @@ fn duplicate_properties_edit_and_remove_the_effective_last_property() {
     let nested = unset(r#"{"a":{"b":1},"a":{"b":2}}"#, &["a", "b"]);
     assert_eq!(files::parse_jsonc(&nested).unwrap(), Some(json!({"a": {}})));
 }
+
+use proptest::prelude::*;
+
+fn json_value() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Bool),
+        any::<i64>().prop_map(|number| json!(number)),
+        "[a-zA-Z0-9 \"\\\\\\n\\t<>&é😀]{0,24}".prop_map(Value::String),
+        prop::collection::vec(any::<i64>(), 0..4).prop_map(|items| json!(items)),
+        prop::collection::vec(("[a-z_]{0,8}", any::<i64>()), 0..3).prop_map(|pairs| Value::Object(
+            pairs
+                .into_iter()
+                .map(|(key, value)| (key, Value::from(value)))
+                .collect()
+        )),
+    ]
+}
+
+fn at_path<'a>(mut value: &'a Value, path: &[String]) -> Option<&'a Value> {
+    for segment in path {
+        value = value.as_object()?.get(segment)?;
+    }
+    Some(value)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Setting a value into arbitrary JSONC text either refuses a document that
+    /// is not an object or produces parseable JSONC holding that value, with a
+    /// leading BOM kept.
+    #[test]
+    fn setting_a_value_round_trips_through_the_parser(
+        bytes in prop::collection::vec(any::<u8>(), 0..160),
+        value in json_value(),
+    ) {
+        let text = String::from_utf8_lossy(&bytes);
+        let key = key(&["tui", "bash_verbosity"]);
+        match edit_text(&text, &key, Some(&value)) {
+            Ok(updated) => {
+                if text.starts_with('\u{feff}') {
+                    let bom = '\u{feff}';
+                    prop_assert!(updated.starts_with(bom));
+                }
+                let parsed = files::parse_jsonc(&updated)
+                    .expect("an edit produces valid JSONC")
+                    .expect("an edit produces a document");
+                prop_assert_eq!(at_path(&parsed, &key), Some(&value));
+            }
+            Err((problem, _)) => {
+                prop_assert!(problem.contains("not valid JSONC")
+                    || problem.contains("top level")
+                    || problem.contains("other than an object"));
+            }
+        }
+    }
+
+    /// A set followed by an unset on a removed path restores the original
+    /// document's settings, whatever shape the value had.
+    #[test]
+    fn setting_then_unsetting_restores_the_original_settings(
+        segment in "[a-zA-Z0-9_-]{1,12}",
+        value in json_value(),
+    ) {
+        let base = "{\n  // keep me\n  \"model\": {\"default\": \"a/b\",},\n  \"tui\": {\"theme\": \"dark\",},\n}\n";
+        let path = key(&["property_fuzz", &segment, "leaf"]);
+        let updated = edit_text(base, &path, Some(&value)).expect("valid base edits");
+        prop_assert!(updated.contains("// keep me"));
+        let parsed = files::parse_jsonc(&updated).unwrap().unwrap();
+        prop_assert_eq!(at_path(&parsed, &path), Some(&value));
+        let restored = edit_text(&updated, &path, None).expect("written key can be removed");
+        prop_assert!(restored.contains("// keep me"));
+        let restored_value = files::parse_jsonc(&restored).unwrap().unwrap();
+        prop_assert!(at_path(&restored_value, &path).is_none());
+        prop_assert_eq!(
+            at_path(&restored_value, &key(&["model", "default"])),
+            Some(&json!("a/b"))
+        );
+        prop_assert_eq!(
+            at_path(&restored_value, &key(&["tui", "theme"])),
+            Some(&json!("dark"))
+        );
+    }
+
+    /// Unsetting arbitrary text never panics; when the input is an object, the
+    /// result still parses and no longer offers that key through its object.
+    #[test]
+    fn unsetting_arbitrary_text_keeps_valid_jsonc(bytes in prop::collection::vec(any::<u8>(), 0..160)) {
+        let text = String::from_utf8_lossy(&bytes);
+        let path = key(&["tui", "bash_verbosity"]);
+        if let Ok(updated) = edit_text(&text, &path, None) {
+            if text.starts_with('\u{feff}') {
+                let bom = '\u{feff}';
+                prop_assert!(updated.starts_with(bom));
+            }
+            if let Ok(Some(Value::Object(before))) = files::parse_jsonc(&text) {
+                let after = files::parse_jsonc(&updated)
+                    .expect("unset keeps valid JSONC")
+                    .expect("unset keeps a document");
+                let tui_was_object = before.get("tui").is_some_and(Value::is_object);
+                if tui_was_object {
+                    prop_assert!(at_path(&after, &path).is_none());
+                }
+            }
+        }
+    }
+}

@@ -60,7 +60,7 @@ impl Outcome {
             } => {
                 // Four bytes a token is the usual rough rule, and it is only a rough
                 // one: the real number is the next reply's `input_tokens`.
-                let saved = removed_bytes.saturating_sub(*summary_bytes) / 4;
+                let saved = servo_agent_sdk::estimate_tokens(removed_bytes.saturating_sub(*summary_bytes));
                 let folded = match merged {
                     0 => String::new(),
                     1 => " (and the earlier summary)".to_owned(),

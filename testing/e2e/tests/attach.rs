@@ -332,7 +332,7 @@ fn a_file_already_in_the_history_becomes_a_note_for_a_model_that_takes_text_only
 
     let [session] = sessions(scratch.path()).try_into().expect("one session");
     let log = events(&session);
-    let warnings: Vec<&Value> = of_type(&log, "warning")
+    let warnings: Vec<&Value> = of_type(&log, "session.warning")
         .into_iter()
         .filter(|event| event["code"] == "attachments")
         .collect();
@@ -378,7 +378,7 @@ fn an_endpoint_refusing_a_file_points_at_the_declaration() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let [session] = sessions(scratch.path()).try_into().expect("one session");
     let log = events(&session);
-    let hints: Vec<&Value> = of_type(&log, "warning")
+    let hints: Vec<&Value> = of_type(&log, "session.warning")
         .into_iter()
         .filter(|event| event["code"] == "attachments")
         .collect();

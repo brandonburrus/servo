@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use servo_agent_sdk::Error;
 
 use super::*;
 use crate::keymap::Key;

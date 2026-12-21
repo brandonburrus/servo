@@ -69,9 +69,6 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
         return usage(fail);
     }
-    if let Some(fail) = access.denies_env_overrides() {
-        return usage(fail);
-    }
     let args::Invocation { overrides, command } = match args::parse_invocation(raw_args) {
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
@@ -81,6 +78,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     if let Some(fail) = access
         .denied(&command)
         .or_else(|| access.denies_overrides(&overrides))
+        .or_else(|| access.denies_env_overrides(&command))
     {
         return usage(fail);
     }

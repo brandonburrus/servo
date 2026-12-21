@@ -1,8 +1,10 @@
+use servo_agent_sdk::host::SessionState;
 use super::*;
 use servo_agent_sdk::{
-    BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId, SessionState,
-    Sha256Hex, ToolCall,
+    BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId, Sha256Hex,
+    ToolCall,
 };
+use servo_agent_sdk::{ModelRequestHook, SessionStartHook, ToolAfterHook, UserMessageHook};
 use servo_agent_sdk::{Redaction, StreamRedaction};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -266,7 +268,7 @@ async fn tool_after_redacts_stored_values_and_keeps_counts_honest() {
             &servo_agent_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
-    let hook = RedactionHook::new(store, HookPoint::ToolAfter);
+    let hook = RedactionHook::new(store);
     let (_state, ctx) = context();
     let mut output = BashOutput::new(
         CallId::from("call_1"),
@@ -282,14 +284,7 @@ async fn tool_after_redacts_stored_values_and_keeps_counts_honest() {
         1,
         false,
     );
-    hook.call(
-        &mut HookEvent::ToolAfter {
-            output: &mut output,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_tool_after(&hook, &mut output, &ctx).await;
     assert!(
         !output.text.contains("stored-secret-value"),
         "{}",
@@ -303,7 +298,7 @@ async fn tool_after_redacts_stored_values_and_keeps_counts_honest() {
 #[tokio::test]
 async fn tool_after_leaves_a_truncated_tails_counts_describing_the_file() {
     let (_dir, store) = test_store();
-    let hook = RedactionHook::new(store, HookPoint::ToolAfter);
+    let hook = RedactionHook::new(store);
     let (_state, ctx) = context();
     let tail = "last line sk-abcdefghijklmnopqrstuvwxyz\n".to_owned();
     let mut output = BashOutput::new(
@@ -320,14 +315,7 @@ async fn tool_after_leaves_a_truncated_tails_counts_describing_the_file() {
         80,
         false,
     );
-    hook.call(
-        &mut HookEvent::ToolAfter {
-            output: &mut output,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_tool_after(&hook, &mut output, &ctx).await;
     assert!(!output.text.contains("sk-abcdefghijklmnopqrstuvwxyz"));
     assert_eq!(output.output_bytes, 4096);
     assert_eq!(output.output_lines, 80);
@@ -343,15 +331,12 @@ async fn user_message_and_model_request_are_scrubbed() {
             &servo_agent_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
-    let user_hook = RedactionHook::new(Arc::clone(&store), HookPoint::UserMessage);
-    let request_hook = RedactionHook::new(store, HookPoint::ModelRequest);
+    let user_hook = RedactionHook::new(Arc::clone(&store));
+    let request_hook = RedactionHook::new(store);
     let (_state, ctx) = context();
 
     let mut input = "my key is stored-secret-value and sk-abcdefghijklmnopqrstuvwxyz".to_owned();
-    user_hook
-        .call(&mut HookEvent::UserMessage { input: &mut input }, &ctx)
-        .await
-        .unwrap();
+    run_user_message(&user_hook, &mut input, &ctx).await;
     assert!(!input.contains("stored-secret-value"), "{input}");
     assert!(!input.contains("sk-abcdefghijklmnopqrstuvwxyz"), "{input}");
 
@@ -379,15 +364,7 @@ async fn user_message_and_model_request_are_scrubbed() {
         false,
         servo_agent_sdk::Media::default(),
     );
-    request_hook
-        .call(
-            &mut HookEvent::ModelRequest {
-                request: &mut request,
-            },
-            &ctx,
-        )
-        .await
-        .unwrap();
+    run_model_request(&request_hook, &mut request, &ctx).await;
     assert!(
         !request.system_prompt.contains("stored-secret-value"),
         "{}",
@@ -423,7 +400,7 @@ async fn user_message_and_model_request_are_scrubbed() {
 #[tokio::test]
 async fn session_start_and_unchanged_events_do_not_read_the_keychain() {
     let (_dir, store, gets) = indexed_store(&[("provider/openai", "alpha-lazy-value-12345")]);
-    let hook = RedactionHook::new(Arc::clone(&store), HookPoint::SessionStart);
+    let hook = RedactionHook::new(Arc::clone(&store));
     let state = SessionState::new();
     let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "secrets");
     let info = servo_agent_sdk::SessionInfo::new(
@@ -437,14 +414,13 @@ async fn session_start_and_unchanged_events_do_not_read_the_keychain() {
         Sha256Hex::new("abc"),
         None,
     );
-    let outcome = hook
-        .call(&mut HookEvent::SessionStart { session: &info }, &ctx)
+    let outcome = SessionStartHook::call(&hook, SessionStartInput::new(info), &ctx)
         .await
         .unwrap();
-    assert_eq!(outcome, HookOutcome::Continue);
+    assert_eq!(outcome, SessionStartAnswer::Continue);
     assert_eq!(gets.load(Ordering::SeqCst), 0);
 
-    let tool_hook = RedactionHook::new(store, HookPoint::ToolAfter);
+    let tool_hook = RedactionHook::new(store);
     let mut output = BashOutput::new(
         CallId::from("call_1"),
         Some(0),
@@ -459,15 +435,7 @@ async fn session_start_and_unchanged_events_do_not_read_the_keychain() {
         1,
         false,
     );
-    tool_hook
-        .call(
-            &mut HookEvent::ToolAfter {
-                output: &mut output,
-            },
-            &ctx,
-        )
-        .await
-        .unwrap();
+    run_tool_after(&tool_hook, &mut output, &ctx).await;
     assert_eq!(output.text, "nothing secret here");
     assert_eq!(gets.load(Ordering::SeqCst), 0);
 }
@@ -478,18 +446,11 @@ async fn exact_redaction_uses_only_values_resolved_in_this_process() {
         ("provider/a", "alpha-lazy-value-12345"),
         ("provider/b", "beta-lazy-value-67890"),
     ]);
-    let hook = RedactionHook::new(Arc::clone(&store), HookPoint::ToolAfter);
+    let hook = RedactionHook::new(Arc::clone(&store));
     let (_state, ctx) = context();
 
     let mut unresolved = output_with("values alpha-lazy-value-12345 and beta-lazy-value-67890");
-    hook.call(
-        &mut HookEvent::ToolAfter {
-            output: &mut unresolved,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_tool_after(&hook, &mut unresolved, &ctx).await;
     assert_eq!(
         unresolved.text,
         "values alpha-lazy-value-12345 and beta-lazy-value-67890"
@@ -503,14 +464,7 @@ async fn exact_redaction_uses_only_values_resolved_in_this_process() {
     assert_eq!(gets.load(Ordering::SeqCst), 1);
 
     let mut one_resolved = output_with("values alpha-lazy-value-12345 and beta-lazy-value-67890");
-    hook.call(
-        &mut HookEvent::ToolAfter {
-            output: &mut one_resolved,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_tool_after(&hook, &mut one_resolved, &ctx).await;
     assert!(one_resolved.text.contains(MARKER), "{}", one_resolved.text);
     assert!(!one_resolved.text.contains("alpha-lazy-value-12345"));
     assert!(one_resolved.text.contains("beta-lazy-value-67890"));
@@ -540,19 +494,51 @@ async fn denied_keychain_falls_back_to_pattern_redaction() {
     let store = Arc::new(KeychainStore::new(Arc::new(DeniedBackend), index));
     assert!(store.known_values().is_empty());
 
-    let hook = RedactionHook::new(store, HookPoint::ToolAfter);
+    let hook = RedactionHook::new(store);
     let (_state, ctx) = context();
     let mut output = output_with("Authorization: Bearer supersecrettoken");
-    hook.call(
-        &mut HookEvent::ToolAfter {
-            output: &mut output,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_tool_after(&hook, &mut output, &ctx).await;
     assert!(!output.text.contains("supersecrettoken"), "{}", output.text);
     assert!(output.text.contains(MARKER), "{}", output.text);
+}
+
+async fn run_tool_after(
+    hook: &RedactionHook,
+    output: &mut BashOutput,
+    ctx: &servo_agent_sdk::SessionCtx,
+) {
+    let answer = ToolAfterHook::call(hook, ToolAfterInput::new(output.clone()), ctx)
+        .await
+        .unwrap();
+    if let ToolAfterAnswer::Continue { patch: Some(patch) } = answer {
+        output.set_text(patch.text);
+    }
+}
+
+async fn run_user_message(
+    hook: &RedactionHook,
+    input: &mut String,
+    ctx: &servo_agent_sdk::SessionCtx,
+) {
+    let answer = UserMessageHook::call(hook, UserMessageInput::new(input.clone()), ctx)
+        .await
+        .unwrap();
+    if let UserMessageAnswer::Continue { patch: Some(patch) } = answer {
+        *input = patch.input;
+    }
+}
+
+async fn run_model_request(
+    hook: &RedactionHook,
+    request: &mut ModelRequest,
+    ctx: &servo_agent_sdk::SessionCtx,
+) {
+    let answer = ModelRequestHook::call(hook, ModelRequestInput::new(request.clone()), ctx)
+        .await
+        .unwrap();
+    if let ModelRequestAnswer::Continue { patch: Some(patch) } = answer {
+        *request = patch.request;
+    }
 }
 
 fn output_with(text: &str) -> BashOutput {
@@ -575,18 +561,11 @@ fn output_with(text: &str) -> BashOutput {
 #[tokio::test]
 async fn stored_values_are_redacted_after_storage_changes() {
     let (_dir, store) = test_store();
-    let hook = RedactionHook::new(Arc::clone(&store), HookPoint::ToolAfter);
+    let hook = RedactionHook::new(Arc::clone(&store));
     let (_state, ctx) = context();
 
     let mut before = output_with("value rotated-secret-value here");
-    hook.call(
-        &mut HookEvent::ToolAfter {
-            output: &mut before,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_tool_after(&hook, &mut before, &ctx).await;
     assert_eq!(before.text, "value rotated-secret-value here");
 
     store
@@ -597,9 +576,7 @@ async fn stored_values_are_redacted_after_storage_changes() {
         .unwrap();
 
     let mut after = output_with("value rotated-secret-value here");
-    hook.call(&mut HookEvent::ToolAfter { output: &mut after }, &ctx)
-        .await
-        .unwrap();
+    run_tool_after(&hook, &mut after, &ctx).await;
     assert!(
         !after.text.contains("rotated-secret-value"),
         "{}",
@@ -617,7 +594,7 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
             &servo_agent_sdk::SecretValue::new("stored-secret-value"),
         )
         .unwrap();
-    let hook = RedactionHook::new(store, HookPoint::ModelRequest);
+    let hook = RedactionHook::new(store);
     let (_state, ctx) = context();
 
     let clean_raw = r#"{"z":1,"command":"echo clean"}"#;
@@ -630,14 +607,7 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
                     ToolCall::new(CallId::from("call_malformed"), "bash".to_owned(), "not-json sk-abcdefghijklmnopqrstuvwxyz".to_owned()),
                 ],
             }], Vec::new(), serde_json::Map::new(), None, false, servo_agent_sdk::Media::default());
-    hook.call(
-        &mut HookEvent::ModelRequest {
-            request: &mut request,
-        },
-        &ctx,
-    )
-    .await
-    .unwrap();
+    run_model_request(&hook, &mut request, &ctx).await;
 
     let Message::Assistant { tool_calls, .. } = &request.messages[0] else {
         panic!("assistant")
@@ -1145,20 +1115,18 @@ fn a_huge_known_value_is_dropped_without_buffering_it_all() {
 #[test]
 fn every_redaction_point_fails_closed() {
     let (_dir, store) = test_store();
-    for point in [
-        HookPoint::SessionStart,
-        HookPoint::SessionEnd,
-        HookPoint::TurnStart,
-        HookPoint::UserMessage,
-        HookPoint::ModelRequest,
-        HookPoint::ModelResponse,
-        HookPoint::ToolBefore,
-        HookPoint::ToolAfter,
-    ] {
-        assert_eq!(
-            RedactionHook::new(Arc::clone(&store), point).fault_policy(),
-            FaultPolicy::FailClosed,
-            "{point:?}"
-        );
-    }
+    let hook = RedactionHook::new(Arc::clone(&store));
+    assert_eq!(
+        SessionStartHook::fault_policy(&hook),
+        FaultPolicy::FailClosed
+    );
+    assert_eq!(
+        UserMessageHook::fault_policy(&hook),
+        FaultPolicy::FailClosed
+    );
+    assert_eq!(
+        ModelRequestHook::fault_policy(&hook),
+        FaultPolicy::FailClosed
+    );
+    assert_eq!(ToolAfterHook::fault_policy(&hook), FaultPolicy::FailClosed);
 }

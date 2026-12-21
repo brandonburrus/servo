@@ -1,7 +1,11 @@
+use servo_agent_sdk::host::SessionState;
 use super::*;
 use crate::Settings;
 use servo_agent_sdk::protocol::{BashArgs, ModelRequest, SessionId};
-use servo_agent_sdk::{BashCall, BashOutput, SessionState};
+use servo_agent_sdk::{
+    BashCall, BashOutput, ModelRequestAnswer, ModelRequestInput, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
+};
 use std::fs;
 
 struct Fixture {
@@ -45,6 +49,32 @@ impl Fixture {
         self.ctx = SessionState::new().ctx(&SessionId::from("sess_1"), &root, "context_files");
     }
 
+    async fn track(&self, call: &mut BashCall) {
+        let answer =
+            ToolBeforeHook::call(&self.track, ToolBeforeInput::new(call.clone()), &self.ctx)
+                .await
+                .unwrap();
+        if let ToolBeforeAnswer::Continue {
+            patch: Some(patch), ..
+        } = answer
+        {
+            call.args = patch.args;
+        }
+    }
+
+    async fn attach(&self, output: &mut BashOutput) {
+        let answer =
+            ToolAfterHook::call(&self.attach, ToolAfterInput::new(output.clone()), &self.ctx)
+                .await
+                .unwrap();
+        if let ToolAfterAnswer::Continue {
+            patch: Some(patch), ..
+        } = answer
+        {
+            output.set_text(patch.text);
+        }
+    }
+
     /// A model request carrying `messages`, as the context policy left them.
     async fn model_request(&self, messages: Vec<Message>) {
         let mut request = ModelRequest::new(
@@ -56,15 +86,17 @@ impl Fixture {
             false,
             servo_agent_sdk::Media::default(),
         );
-        Resync
-            .call(
-                &mut HookEvent::ModelRequest {
-                    request: &mut request,
-                },
-                &self.ctx,
-            )
-            .await
-            .unwrap();
+        let answer =
+            ModelRequestHook::call(&Resync, ModelRequestInput::new(request.clone()), &self.ctx)
+                .await
+                .unwrap();
+        if let ModelRequestAnswer::Continue {
+            patch: Some(patch), ..
+        } = answer
+        {
+            request = patch.request;
+        }
+        let _ = request;
     }
 
     /// Run one bash call through both hooks and return what the model reads.
@@ -75,10 +107,7 @@ impl Fixture {
             args: BashArgs::new(command.to_owned(), String::new(), None, None),
             call_id: call_id.clone(),
         };
-        self.track
-            .call(&mut HookEvent::ToolBefore { call: &mut call }, &self.ctx)
-            .await
-            .unwrap();
+        self.track(&mut call).await;
         let mut result = BashOutput::new(
             call_id,
             Some(0),
@@ -93,17 +122,7 @@ impl Fixture {
             1,
             false,
         );
-        let outcome = self
-            .attach
-            .call(
-                &mut HookEvent::ToolAfter {
-                    output: &mut result,
-                },
-                &self.ctx,
-            )
-            .await
-            .unwrap();
-        assert_eq!(outcome, HookOutcome::Continue);
+        self.attach(&mut result).await;
         result.text
     }
 }
@@ -288,17 +307,9 @@ async fn a_pending_path_does_not_outlive_its_call_id() {
         call_id: CallId::new("reused"),
     };
     // A call that never reached `tool_after`, then the same id with no path.
-    fixture
-        .track
-        .call(&mut HookEvent::ToolBefore { call: &mut call }, &fixture.ctx)
-        .await
-        .unwrap();
+    fixture.track(&mut call).await;
     call.args.command = "pwd".to_owned();
-    fixture
-        .track
-        .call(&mut HookEvent::ToolBefore { call: &mut call }, &fixture.ctx)
-        .await
-        .unwrap();
+    fixture.track(&mut call).await;
     let mut result = BashOutput::new(
         CallId::new("reused"),
         Some(0),
@@ -313,16 +324,7 @@ async fn a_pending_path_does_not_outlive_its_call_id() {
         1,
         false,
     );
-    fixture
-        .attach
-        .call(
-            &mut HookEvent::ToolAfter {
-                output: &mut result,
-            },
-            &fixture.ctx,
-        )
-        .await
-        .unwrap();
+    fixture.attach(&mut result).await;
     assert_eq!(result.text, "/work");
     let _ = &mut fixture;
 }
@@ -405,16 +407,7 @@ async fn a_call_that_never_reached_tool_before_is_ignored() {
         1,
         false,
     );
-    fixture
-        .attach
-        .call(
-            &mut HookEvent::ToolAfter {
-                output: &mut result,
-            },
-            &fixture.ctx,
-        )
-        .await
-        .unwrap();
+    fixture.attach(&mut result).await;
     assert_eq!(result.text, "x");
 }
 
@@ -434,4 +427,40 @@ async fn tracking_resolves_a_tilde_against_the_host_home() {
 fn bookkeeping_hooks_fail_open() {
     assert_eq!(Resync.fault_policy(), FaultPolicy::FailOpen);
     assert_eq!(Track { home: None }.fault_policy(), FaultPolicy::FailOpen);
+}
+
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Context-file attachment framing puts exactly one unescaped opening and
+    /// closing tag around arbitrary output and body text, escaping any tag the
+    /// body itself carries, and ends with a JSON manifest of labels.
+    #[test]
+    fn attachment_framing_escapes_context_file_tags_in_arbitrary_content(
+        output in "[a-zA-Z0-9 \\n]{0,40}",
+        body in "[a-zA-Z0-9 <>\\/\\n]{0,120}",
+    ) {
+        let root = Path::new("/workspace");
+        let path = root.join("AGENTS.md");
+        let fresh = vec![(
+            path,
+            Excerpt {
+                text: body.clone(),
+                total: body.len() as u64,
+            },
+        )];
+        let rendered = render(&output, root, &fresh, &[]);
+        prop_assert!(rendered.starts_with(&output));
+        prop_assert_eq!(rendered.matches("<context_files>").count(), 1);
+        prop_assert_eq!(rendered.matches("</context_files>").count(), 1);
+        prop_assert!(rendered.ends_with("attached: [\"AGENTS.md\"]\n</context_files>\n"));
+        let escaped = body
+            .trim_end()
+            .replace("</context_files>", "<\\/context_files>")
+            .replace("<context_files>", "<\\context_files>");
+        let block = format!("[AGENTS.md]\n{escaped}\n\n");
+        prop_assert!(rendered.contains(&block));
+    }
 }

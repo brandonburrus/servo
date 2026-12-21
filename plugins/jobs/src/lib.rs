@@ -51,7 +51,7 @@ impl Plugin for Jobs {
         registry.command(Arc::new(JobCommand::new(settings.clone())));
         registry.slash_command(Arc::new(JobsSlash));
         for hook in hooks::all(settings) {
-            registry.hook(hook);
+            registry.register(hook);
         }
         Ok(())
     }

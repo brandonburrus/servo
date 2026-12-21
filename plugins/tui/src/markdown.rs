@@ -108,6 +108,10 @@ pub(crate) fn render_styled(
     chrome: Chrome,
     base: Style,
 ) -> Vec<Line<'static>> {
+    render_chunk(text, width, chrome, base)
+}
+
+fn render_chunk(text: &str, width: usize, chrome: Chrome, base: Style) -> Vec<Line<'static>> {
     let width = width.max(1);
     let mut cur = Cursor::new(text);
     let blocks = normalize_blocks(parse_blocks(&mut cur));
@@ -122,14 +126,16 @@ pub(crate) fn render_styled(
     );
     logicals
         .into_iter()
-        .map(|line| {
-            let mut spans = line.spans;
-            for span in &mut spans {
-                span.style = base.patch(span.style);
-            }
-            Line::from(spans)
-        })
+        .map(|line| to_line(line, base))
         .collect()
+}
+
+fn to_line(line: Logical, base: Style) -> Line<'static> {
+    let mut spans = line.spans;
+    for span in &mut spans {
+        span.style = base.patch(span.style);
+    }
+    Line::from(spans)
 }
 
 enum Block {
@@ -1127,8 +1133,8 @@ fn render_code(
             })
             .collect();
 
-    let base = clamp_indent(ctx.indent);
-    if width < 5 {
+    let Some(frame) = CodeBox::new(width, chrome, ctx) else {
+        let base = clamp_indent(ctx.indent);
         let mut out = Vec::new();
         for spans in highlighted {
             if spans.is_empty() {
@@ -1151,84 +1157,120 @@ fn render_code(
             ));
         }
         return out;
-    }
-
-    let box_left = base.min(width.saturating_sub(5));
-    let box_width = width.saturating_sub(box_left).max(2);
-    let content_width = box_width.saturating_sub(4).max(1);
-    let border_style = chrome.dim.add_modifier(Modifier::DIM);
-    let border = |text: &str| Span::styled(text.to_owned(), border_style);
+    };
 
     let mut lines = Vec::new();
-
-    let mut top = Vec::new();
-    if let Some(spaces) = spaces_span(box_left) {
-        top.push(spaces);
+    lines.push(frame.top(lang, chrome));
+    for spans in highlighted {
+        lines.extend(frame.rows(&spans));
     }
-    top.push(border("╭"));
-    let inner = box_width.saturating_sub(2);
-    let mut labeled = false;
-    if !lang.is_empty() && inner >= 5 {
-        let label = clip_spans(
-            &[Span::styled(lang.to_owned(), chrome.dim)],
-            inner.saturating_sub(4),
-        );
-        let label_width = spans_width(&label);
-        let left = inner.saturating_sub(label_width + 3);
-        if label_width > 0 && left >= 1 {
-            top.push(border(&"─".repeat(left)));
-            top.push(border(" "));
-            top.extend(label);
-            top.push(border(" "));
-            top.push(border("─"));
-            top.push(border("╮"));
-            labeled = true;
+    lines.push(frame.bottom());
+    lines
+}
+
+/// The outline of a fenced code block: where it sits, how wide its content is,
+/// and the style its border is drawn in. Keeping it apart from the rows lets a
+/// streaming block draw only the code lines that changed.
+#[derive(Clone, Copy)]
+struct CodeBox {
+    box_left: usize,
+    box_width: usize,
+    content_width: usize,
+    border_style: Style,
+}
+
+impl CodeBox {
+    fn new(width: usize, chrome: Chrome, ctx: RenderContext) -> Option<Self> {
+        if width < 5 {
+            return None;
         }
+        let base = clamp_indent(ctx.indent);
+        let box_left = base.min(width.saturating_sub(5));
+        let box_width = width.saturating_sub(box_left).max(2);
+        let content_width = box_width.saturating_sub(4).max(1);
+        Some(Self {
+            box_left,
+            box_width,
+            content_width,
+            border_style: chrome.dim.add_modifier(Modifier::DIM),
+        })
     }
-    if !labeled {
-        top.push(border(&"─".repeat(inner)));
-        top.push(border("╮"));
-    }
-    lines.push(final_line(top));
 
-    let mut outlined_row = |content: Vec<Span<'static>>| {
+    fn border(&self, text: &str) -> Span<'static> {
+        Span::styled(text.to_owned(), self.border_style)
+    }
+
+    fn top(&self, lang: &str, chrome: Chrome) -> Logical {
+        let mut top = Vec::new();
+        if let Some(spaces) = spaces_span(self.box_left) {
+            top.push(spaces);
+        }
+        top.push(self.border("╭"));
+        let inner = self.box_width.saturating_sub(2);
+        let mut labeled = false;
+        if !lang.is_empty() && inner >= 5 {
+            let label = clip_spans(
+                &[Span::styled(lang.to_owned(), chrome.dim)],
+                inner.saturating_sub(4),
+            );
+            let label_width = spans_width(&label);
+            let left = inner.saturating_sub(label_width + 3);
+            if label_width > 0 && left >= 1 {
+                top.push(self.border(&"─".repeat(left)));
+                top.push(self.border(" "));
+                top.extend(label);
+                top.push(self.border(" "));
+                top.push(self.border("─"));
+                top.push(self.border("╮"));
+                labeled = true;
+            }
+        }
+        if !labeled {
+            top.push(self.border(&"─".repeat(inner)));
+            top.push(self.border("╮"));
+        }
+        final_line(top)
+    }
+
+    fn bottom(&self) -> Logical {
+        let mut bottom = Vec::new();
+        if let Some(spaces) = spaces_span(self.box_left) {
+            bottom.push(spaces);
+        }
+        bottom.push(self.border(&format!(
+            "╰{}╯",
+            "─".repeat(self.box_width.saturating_sub(2))
+        )));
+        final_line(bottom)
+    }
+
+    fn row(&self, content: Vec<Span<'static>>) -> Logical {
         let mut spans = Vec::new();
-        if let Some(spaces) = spaces_span(box_left) {
+        if let Some(spaces) = spaces_span(self.box_left) {
             spans.push(spaces);
         }
-        spans.push(border("│"));
+        spans.push(self.border("│"));
         spans.push(Span::raw(" "));
         let content_width_drawn = spans_width(&content);
         spans.extend(content);
-        let pad = content_width.saturating_sub(content_width_drawn);
+        let pad = self.content_width.saturating_sub(content_width_drawn);
         if pad > 0 {
             spans.push(Span::raw(" ".repeat(pad)));
         }
         spans.push(Span::raw(" "));
-        spans.push(border("│"));
-        lines.push(final_line(spans));
-    };
+        spans.push(self.border("│"));
+        final_line(spans)
+    }
 
-    for spans in highlighted {
+    fn rows(&self, spans: &[Span<'static>]) -> Vec<Logical> {
         if spans.is_empty() {
-            outlined_row(Vec::new());
-            continue;
+            return vec![self.row(Vec::new())];
         }
-        for chunk in split_spans_by_cells(&spans, content_width) {
-            outlined_row(chunk);
-        }
+        split_spans_by_cells(spans, self.content_width)
+            .into_iter()
+            .map(|chunk| self.row(chunk))
+            .collect()
     }
-
-    let mut bottom = Vec::new();
-    if let Some(spaces) = spaces_span(box_left) {
-        bottom.push(spaces);
-    }
-    bottom.push(border(&format!(
-        "╰{}╯",
-        "─".repeat(box_width.saturating_sub(2))
-    )));
-    lines.push(final_line(bottom));
-    lines
 }
 
 fn styled_spans(tokens: &[crate::highlight::Styled], chrome: Chrome) -> Vec<Span<'static>> {
@@ -1750,6 +1792,452 @@ fn highlight(code: &str, language: &str, chrome: Chrome) -> Vec<Vec<Span<'static
             None => vec![Span::styled(source[index].clone(), Style::new())],
         })
         .collect()
+}
+
+/// Loads the syntax set away from the UI task, so the first fenced block in a
+/// reply does not pay for building it while a frame is due.
+pub(crate) fn warm_syntaxes() {
+    let set = syntaxes();
+    let _ = crate::highlight::lines(set, "rust", &["fn main() {}".to_owned()]);
+}
+
+/// A growing markdown document rendered incrementally.
+///
+/// The prefix up to the last blank line followed by a top-level block is
+/// stable: appending text cannot change how it parses, so its rendered rows
+/// are kept. Only the tail after it is parsed again. An open fence at the tail
+/// goes further and keeps its highlighter state, so only its final partial
+/// line is highlighted anew.
+#[derive(Default)]
+pub(crate) struct MarkdownCache {
+    state: Option<MarkdownState>,
+}
+
+impl MarkdownCache {
+    pub(crate) fn render(
+        &mut self,
+        text: &str,
+        width: usize,
+        chrome: Chrome,
+        base: Style,
+    ) -> Vec<Line<'static>> {
+        let width = width.max(1);
+        let reuse = match self.state.as_ref() {
+            Some(state) => {
+                state.width == width
+                    && state.chrome == chrome
+                    && state.base == base
+                    && text.starts_with(&state.source)
+            }
+            None => false,
+        };
+        if !reuse {
+            let mut state = MarkdownState::new(width, chrome, base);
+            state.absorb(text);
+            self.state = Some(state);
+        } else if let Some(state) = self.state.as_mut() {
+            state.absorb(text);
+        }
+        self.state
+            .as_ref()
+            .map(|state| state.lines.clone())
+            .unwrap_or_default()
+    }
+}
+
+struct MarkdownState {
+    width: usize,
+    chrome: Chrome,
+    base: Style,
+    source: String,
+    prefix_end: usize,
+    prefix: Vec<Line<'static>>,
+    scan_offset: usize,
+    scan_pending: String,
+    scan_fence: Option<ScanFence>,
+    boundary: Option<usize>,
+    unsafe_doc: bool,
+    open: Option<OpenFence>,
+    open_blocked: Option<usize>,
+    lines: Vec<Line<'static>>,
+    #[cfg(test)]
+    parsed_bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ScanFence {
+    marker: char,
+    len: usize,
+}
+
+struct OpenFence {
+    marker: char,
+    len: usize,
+    frame: CodeBox,
+    chrome: Chrome,
+    base: Style,
+    highlighter: crate::highlight::Highlighter,
+    header: Line<'static>,
+    body: Vec<Line<'static>>,
+    footer: Line<'static>,
+    pending: String,
+    #[cfg(test)]
+    highlighted: usize,
+}
+
+impl MarkdownState {
+    fn new(width: usize, chrome: Chrome, base: Style) -> Self {
+        Self {
+            width,
+            chrome,
+            base,
+            source: String::new(),
+            prefix_end: 0,
+            prefix: Vec::new(),
+            scan_offset: 0,
+            scan_pending: String::new(),
+            scan_fence: None,
+            boundary: None,
+            unsafe_doc: false,
+            open: None,
+            open_blocked: None,
+            lines: Vec::new(),
+            #[cfg(test)]
+            parsed_bytes: 0,
+        }
+    }
+
+    fn absorb(&mut self, text: &str) {
+        let old_len = self.source.len();
+        let delta = &text[old_len..];
+        if !self.unsafe_doc {
+            self.scan_pending.push_str(delta);
+            self.drain_scan(text);
+        }
+        if let Some(open) = self.open.as_mut() {
+            open.pending.push_str(delta);
+        }
+        self.drain_open();
+        if self.open.is_none() && !self.unsafe_doc && self.open_blocked != Some(self.prefix_end) {
+            self.try_start_open(text);
+        }
+        self.source.clear();
+        self.source.push_str(text);
+        self.lines = self.compose(text);
+    }
+
+    fn drain_scan(&mut self, text: &str) {
+        let pending = std::mem::take(&mut self.scan_pending);
+        let mut rest = pending.as_str();
+        while !self.unsafe_doc {
+            let Some(pos) = rest.find('\n') else {
+                break;
+            };
+            let piece = &rest[..=pos];
+            let end = self.scan_offset + piece.len();
+            let raw = &piece[..pos];
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            self.scan_line(text, line, end);
+            self.scan_offset = end;
+            rest = &rest[pos + 1..];
+        }
+        if self.unsafe_doc {
+            self.scan_pending.clear();
+            self.scan_offset = text.len();
+        } else {
+            self.scan_pending = rest.to_owned();
+        }
+    }
+
+    fn scan_line(&mut self, text: &str, line: &str, end: usize) {
+        if let Some(fence) = self.scan_fence {
+            if is_fence_close(line, fence.marker, fence.len) {
+                self.scan_fence = None;
+            }
+            return;
+        }
+        if line.trim().is_empty() {
+            self.boundary = Some(end);
+            return;
+        }
+        if is_unsafe_block(line) {
+            self.unsafe_doc = true;
+            self.prefix.clear();
+            self.prefix_end = 0;
+            self.boundary = None;
+            self.open = None;
+            self.open_blocked = None;
+            return;
+        }
+        if let Some((marker, len, _)) = fence_open_line(line) {
+            if let Some(boundary) = self.boundary.take()
+                && is_safe_block_start(line)
+            {
+                self.promote(text, boundary);
+            }
+            self.scan_fence = Some(ScanFence { marker, len });
+            return;
+        }
+        if is_safe_block_start(line) {
+            if let Some(boundary) = self.boundary.take() {
+                self.promote(text, boundary);
+            }
+        } else {
+            self.boundary = None;
+        }
+    }
+
+    fn promote(&mut self, text: &str, boundary: usize) {
+        if boundary <= self.prefix_end || boundary > text.len() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.parsed_bytes += boundary - self.prefix_end;
+        }
+        let chunk = render_chunk(
+            &text[self.prefix_end..boundary],
+            self.width,
+            self.chrome,
+            self.base,
+        );
+        if !chunk.is_empty() {
+            if !self.prefix.is_empty() {
+                self.prefix.push(Line::default());
+            }
+            self.prefix.extend(chunk);
+        }
+        self.prefix_end = boundary;
+        if self.open_blocked.is_some_and(|at| at != boundary) {
+            self.open_blocked = None;
+        }
+    }
+
+    fn drain_open(&mut self) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let (marker, len) = (open.marker, open.len);
+        let pending = std::mem::take(&mut self.open.as_mut().expect("open").pending);
+        let mut rest = pending.as_str();
+        let mut closed = false;
+        while let Some(pos) = rest.find('\n') {
+            let piece = &rest[..=pos];
+            let raw = &piece[..pos];
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            if is_fence_close(line, marker, len) {
+                closed = true;
+                break;
+            }
+            self.open
+                .as_mut()
+                .expect("open")
+                .push_line(line, marker, len);
+            rest = &rest[pos + 1..];
+        }
+        if closed {
+            self.open = None;
+            self.open_blocked = Some(self.prefix_end);
+        } else if let Some(open) = self.open.as_mut() {
+            open.pending = rest.to_owned();
+        }
+    }
+
+    fn try_start_open(&mut self, text: &str) {
+        let tail = &text[self.prefix_end..];
+        let Some(nl) = tail.find('\n') else {
+            return;
+        };
+        let first = &tail[..nl];
+        let first = first.strip_suffix('\r').unwrap_or(first);
+        if first.starts_with([' ', '\t']) {
+            return;
+        }
+        let Some((marker, len, info)) = fence_open_line(first) else {
+            return;
+        };
+        let Some(frame) = CodeBox::new(
+            self.width,
+            self.chrome,
+            RenderContext {
+                indent: 0,
+                italic_prose: false,
+            },
+        ) else {
+            return;
+        };
+        let language = language_name(&info);
+        let header = to_line(frame.top(&language, self.chrome), self.base);
+        let footer = to_line(frame.bottom(), self.base);
+        let mut open = OpenFence {
+            marker,
+            len,
+            frame,
+            chrome: self.chrome,
+            base: self.base,
+            highlighter: crate::highlight::Highlighter::new(syntaxes(), &language),
+            header,
+            body: Vec::new(),
+            footer,
+            pending: String::new(),
+            #[cfg(test)]
+            highlighted: 0,
+        };
+        let mut rest = &tail[nl + 1..];
+        while let Some(pos) = rest.find('\n') {
+            let piece = &rest[..=pos];
+            let raw = &piece[..pos];
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            if is_fence_close(line, marker, len) {
+                self.open_blocked = Some(self.prefix_end);
+                return;
+            }
+            open.push_line(line, marker, len);
+            rest = &rest[pos + 1..];
+        }
+        let pending_line = rest.strip_suffix('\r').unwrap_or(rest);
+        if is_fence_close(pending_line, marker, len) {
+            return;
+        }
+        open.pending = rest.to_owned();
+        self.open = Some(open);
+    }
+
+    fn compose(&mut self, text: &str) -> Vec<Line<'static>> {
+        let mut out = self.prefix.clone();
+        if let Some(open) = self.open.as_ref() {
+            let pending_line = open.pending.strip_suffix('\r').unwrap_or(&open.pending);
+            if !is_fence_close(pending_line, open.marker, open.len) {
+                if !out.is_empty() {
+                    out.push(Line::default());
+                }
+                out.push(open.header.clone());
+                out.extend(open.body.iter().cloned());
+                open.preview_into(&mut out);
+                out.push(open.footer.clone());
+                return out;
+            }
+        }
+        let tail = &text[self.prefix_end..];
+        #[cfg(test)]
+        {
+            self.parsed_bytes += tail.len();
+        }
+        let tail_lines = render_chunk(tail, self.width, self.chrome, self.base);
+        if !tail_lines.is_empty() {
+            if !out.is_empty() {
+                out.push(Line::default());
+            }
+            out.extend(tail_lines);
+        }
+        out
+    }
+}
+
+impl OpenFence {
+    fn push_line(&mut self, line: &str, _marker: char, _len: usize) {
+        let spans = match self.highlighter.line(line, syntaxes()) {
+            Some(tokens) => styled_spans(&tokens, self.chrome),
+            None => vec![Span::styled(line.to_owned(), Style::new())],
+        };
+        #[cfg(test)]
+        {
+            self.highlighted += 1;
+        }
+        for row in self.frame.rows(&spans) {
+            self.body.push(to_line(row, self.base));
+        }
+    }
+
+    fn preview_into(&self, out: &mut Vec<Line<'static>>) {
+        let line = self.pending.strip_suffix('\r').unwrap_or(&self.pending);
+        // The parser does not emit a final line that is only up to three
+        // spaces wide at the end of the document; it waits for the line to
+        // complete first.
+        if line.len() <= 3 && line.chars().all(|ch| ch == ' ' || ch == '\t') {
+            return;
+        }
+        let mut highlighter = self.highlighter.clone();
+        let spans = match highlighter.line(line, syntaxes()) {
+            Some(tokens) => styled_spans(&tokens, self.chrome),
+            None => vec![Span::styled(line.to_owned(), Style::new())],
+        };
+        for row in self.frame.rows(&spans) {
+            out.push(to_line(row, self.base));
+        }
+    }
+}
+
+fn fence_open_line(line: &str) -> Option<(char, usize, String)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let marker @ ('`' | '~') = trimmed.chars().next()? else {
+        return None;
+    };
+    let run = trimmed.chars().take_while(|ch| *ch == marker).count();
+    if run < 3 {
+        return None;
+    }
+    let info = trimmed[run..].trim();
+    if marker == '`' && info.contains('`') {
+        return None;
+    }
+    Some((marker, run, info.to_owned()))
+}
+
+fn is_fence_close(line: &str, marker: char, len: usize) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return false;
+    }
+    if !trimmed.starts_with(marker) {
+        return false;
+    }
+    let run = trimmed.chars().take_while(|ch| *ch == marker).count();
+    run >= len && trimmed[run..].trim().is_empty()
+}
+
+fn is_unsafe_block(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() <= 3 && trimmed.starts_with('<') {
+        return true;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[')
+        && let Some(close) = rest.find(']')
+        && rest[close + 1..].starts_with(':')
+    {
+        return true;
+    }
+    false
+}
+
+fn is_safe_block_start(line: &str) -> bool {
+    let Some(first) = line.chars().next() else {
+        return false;
+    };
+    if line.starts_with(char::is_whitespace) {
+        return false;
+    }
+    if matches!(first, '>' | '<') {
+        return false;
+    }
+    if matches!(first, '-' | '*' | '+') {
+        let mut chars = line.chars();
+        chars.next();
+        if matches!(chars.next(), Some(' ' | '\t')) {
+            return false;
+        }
+    }
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0
+        && matches!(line.as_bytes().get(digits), Some(b'.' | b')'))
+        && matches!(line.as_bytes().get(digits + 1), Some(b' ' | b'\t'))
+    {
+        return false;
+    }
+    true
 }
 
 fn syntaxes() -> &'static SyntaxSet {

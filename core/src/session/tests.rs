@@ -1211,13 +1211,13 @@ async fn a_hook_cannot_smuggle_an_unsupported_effort_into_a_request() {
     let hooks = vec![pointed(
         "smuggler",
         servo_agent_sdk::HookPoint::ModelRequest,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ModelRequest { request } = event else {
                 panic!("asked at another point");
             };
             request.reasoning_effort =
                 Some(servo_agent_sdk::ReasoningEffort::parse("max").expect("a valid level"));
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     )];
     let mut set = settings(&cwd);
@@ -1315,12 +1315,12 @@ async fn a_hook_that_turns_markers_off_leaves_a_record_that_says_they_were_off()
     set.hooks = vec![pointed(
         "unmarker",
         servo_agent_sdk::HookPoint::ModelRequest,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ModelRequest { request } = event else {
                 panic!("asked at another point");
             };
             request.cache_markers = false;
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     )];
     let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
@@ -1342,13 +1342,13 @@ async fn a_hook_cannot_exceed_what_the_provider_can_carry_for_an_effort() {
     let hooks = vec![pointed(
         "smuggler",
         servo_agent_sdk::HookPoint::ModelRequest,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ModelRequest { request } = event else {
                 panic!("asked at another point");
             };
             request.reasoning_effort =
                 Some(servo_agent_sdk::ReasoningEffort::parse("low").expect("a valid level"));
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     )];
     let mut set = settings(&cwd);
@@ -2233,21 +2233,15 @@ async fn a_prompt_a_hook_rewrote_that_cannot_be_stored_is_an_error() {
     struct RewritesPrompt;
 
     #[async_trait]
-    impl servo_agent_sdk::Hook for RewritesPrompt {
-        fn point(&self) -> servo_agent_sdk::HookPoint {
-            servo_agent_sdk::HookPoint::ModelRequest
-        }
-
+    impl servo_agent_sdk::ModelRequestHook for RewritesPrompt {
         async fn call(
             &self,
-            event: &mut servo_agent_sdk::HookEvent<'_>,
+            input: servo_agent_sdk::ModelRequestInput,
             _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-            let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
-                panic!("asked at another point");
-            };
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
+            let mut request = input.request;
             request.system_prompt = "a prompt a hook wrote".to_owned();
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(servo_agent_sdk::ModelRequestAnswer::changed(request))
         }
     }
 
@@ -2257,7 +2251,7 @@ async fn a_prompt_a_hook_rewrote_that_cannot_be_stored_is_an_error() {
     let mut session = Session::start(
         SessionSettings {
             blobs: Some(Arc::new(FailingBlobs)),
-            hooks: vec![servo_agent_sdk::RegisteredHook::new(
+            hooks: vec![servo_agent_sdk::RegisteredHook::model_request(
                 "guard",
                 Arc::new(RewritesPrompt),
             )],
@@ -3318,33 +3312,269 @@ fn running(command: &str) -> Vec<super::Result<ModelDelta>> {
     ]
 }
 
+/// What a test's hook closure is offered, mirroring the old event enum so a
+/// closure can describe a verdict where it is used.
+#[allow(dead_code)]
+enum TestEvent<'a> {
+    SessionStart {
+        session: &'a mut servo_agent_sdk::SessionInfo,
+    },
+    SessionEnd {
+        session: &'a mut servo_agent_sdk::SessionInfo,
+        reason: &'a mut servo_agent_sdk::EndReason,
+    },
+    TurnStart {
+        turn: &'a servo_agent_sdk::TurnId,
+        messages: &'a mut Vec<servo_agent_sdk::Message>,
+    },
+    UserMessage {
+        input: &'a mut String,
+    },
+    ModelRequest {
+        request: &'a mut servo_agent_sdk::ModelRequest,
+    },
+    ModelResponse {
+        reply: &'a mut servo_agent_sdk::ModelReply,
+    },
+    ToolBefore {
+        call: &'a mut servo_agent_sdk::BashCall,
+    },
+    ToolAfter {
+        output: &'a mut servo_agent_sdk::BashOutput,
+    },
+}
+
+enum TestOutcome {
+    Continue,
+    Stop { reason: String },
+    Deny { reason: String },
+}
+
 /// A hook that answers one point with the closure a test gives it, so a verdict
 /// can be described where it is used instead of in a struct per behaviour.
 struct Hooked<F> {
-    point: servo_agent_sdk::HookPoint,
     act: F,
 }
 
-#[async_trait]
-impl<F> servo_agent_sdk::Hook for Hooked<F>
+impl<F> Hooked<F>
 where
-    F: Fn(
-            &mut servo_agent_sdk::HookEvent<'_>,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome>
-        + Send
-        + Sync
-        + 'static,
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{}
+
+#[async_trait]
+impl<F> servo_agent_sdk::SessionStartHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
 {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        self.point
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
     }
 
     async fn call(
         &self,
-        event: &mut servo_agent_sdk::HookEvent<'_>,
+        input: servo_agent_sdk::SessionStartInput,
         _ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-        (self.act)(event)
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionStartAnswer> {
+        let mut session = input.session;
+        (self.act)(&mut TestEvent::SessionStart {
+            session: &mut session,
+        })?;
+        Ok(servo_agent_sdk::SessionStartAnswer::Continue)
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::SessionEndHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::SessionEndInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        let mut session = input.session;
+        let mut reason = input.reason;
+        (self.act)(&mut TestEvent::SessionEnd {
+            session: &mut session,
+            reason: &mut reason,
+        })?;
+        Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::TurnStartHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::TurnStartInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnStartAnswer> {
+        let mut messages = input.messages;
+        let outcome = (self.act)(&mut TestEvent::TurnStart {
+            turn: &input.turn,
+            messages: &mut messages,
+        })?;
+        Ok(match outcome {
+            TestOutcome::Stop { reason } => servo_agent_sdk::TurnStartAnswer::stop(reason),
+            TestOutcome::Continue | TestOutcome::Deny { .. } => {
+                servo_agent_sdk::TurnStartAnswer::Continue
+            }
+        })
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::UserMessageHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::UserMessageInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
+        let original = input.input;
+        let mut text = original.clone();
+        let outcome = (self.act)(&mut TestEvent::UserMessage { input: &mut text })?;
+        Ok(match outcome {
+            TestOutcome::Stop { reason } => {
+                servo_agent_sdk::UserMessageAnswer::stop_with(reason, text)
+            }
+            TestOutcome::Deny { reason } => {
+                servo_agent_sdk::UserMessageAnswer::stop_with(reason, text)
+            }
+            TestOutcome::Continue if text == original => {
+                servo_agent_sdk::UserMessageAnswer::unchanged()
+            }
+            TestOutcome::Continue => servo_agent_sdk::UserMessageAnswer::changed(text),
+        })
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::ModelRequestHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::ModelRequestInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelRequestAnswer> {
+        let mut request = input.request;
+        let outcome = (self.act)(&mut TestEvent::ModelRequest {
+            request: &mut request,
+        })?;
+        Ok(match outcome {
+            TestOutcome::Stop { reason } => {
+                servo_agent_sdk::ModelRequestAnswer::stop_with(reason, request)
+            }
+            TestOutcome::Deny { reason } => {
+                servo_agent_sdk::ModelRequestAnswer::stop_with(reason, request)
+            }
+            TestOutcome::Continue => servo_agent_sdk::ModelRequestAnswer::changed(request),
+        })
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::ModelResponseHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::ModelResponseInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelResponseAnswer> {
+        let mut reply = input.reply;
+        (self.act)(&mut TestEvent::ModelResponse { reply: &mut reply })?;
+        Ok(servo_agent_sdk::ModelResponseAnswer::Continue)
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::ToolBeforeHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::ToolBeforeInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ToolBeforeAnswer> {
+        let mut call = input.call;
+        let original = call.args.clone();
+        let outcome = (self.act)(&mut TestEvent::ToolBefore { call: &mut call })?;
+        let changed = call.args != original;
+        Ok(match outcome {
+            TestOutcome::Deny { reason } => {
+                if changed {
+                    servo_agent_sdk::ToolBeforeAnswer::deny_with(reason, call.args)
+                } else {
+                    servo_agent_sdk::ToolBeforeAnswer::deny(reason)
+                }
+            }
+            TestOutcome::Continue | TestOutcome::Stop { .. } if changed => {
+                servo_agent_sdk::ToolBeforeAnswer::changed(call.args)
+            }
+            _ => servo_agent_sdk::ToolBeforeAnswer::unchanged(),
+        })
+    }
+}
+
+#[async_trait]
+impl<F> servo_agent_sdk::ToolAfterHook for Hooked<F>
+where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: servo_agent_sdk::ToolAfterInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ToolAfterAnswer> {
+        let mut output = input.output;
+        let original = output.text.clone();
+        (self.act)(&mut TestEvent::ToolAfter {
+            output: &mut output,
+        })?;
+        Ok(if output.text == original {
+            servo_agent_sdk::ToolAfterAnswer::unchanged()
+        } else {
+            servo_agent_sdk::ToolAfterAnswer::changed(output.text)
+        })
     }
 }
 
@@ -3354,14 +3584,36 @@ fn pointed<F>(
     act: F,
 ) -> servo_agent_sdk::RegisteredHook
 where
-    F: Fn(
-            &mut servo_agent_sdk::HookEvent<'_>,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome>
-        + Send
-        + Sync
-        + 'static,
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
 {
-    servo_agent_sdk::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
+    let hook = Arc::new(Hooked { act });
+    match point {
+        servo_agent_sdk::HookPoint::SessionStart => {
+            servo_agent_sdk::RegisteredHook::session_start(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::SessionEnd => {
+            servo_agent_sdk::RegisteredHook::session_end(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::TurnStart => {
+            servo_agent_sdk::RegisteredHook::turn_start(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::UserMessage => {
+            servo_agent_sdk::RegisteredHook::user_message(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::ModelRequest => {
+            servo_agent_sdk::RegisteredHook::model_request(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::ModelResponse => {
+            servo_agent_sdk::RegisteredHook::model_response(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::ToolBefore => {
+            servo_agent_sdk::RegisteredHook::tool_before(plugin, hook)
+        }
+        servo_agent_sdk::HookPoint::ToolAfter => {
+            servo_agent_sdk::RegisteredHook::tool_after(plugin, hook)
+        }
+        _ => unreachable!("tests use a declared point"),
+    }
 }
 
 /// A hook that writes down who was asked what, and how many times the
@@ -3372,17 +3624,8 @@ struct Lifecycle {
     heard: Arc<Mutex<Vec<String>>>,
 }
 
-#[async_trait]
-impl servo_agent_sdk::Hook for Lifecycle {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        self.point
-    }
-
-    async fn call(
-        &self,
-        _: &mut servo_agent_sdk::HookEvent<'_>,
-        ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+impl Lifecycle {
+    fn called(&self, ctx: &servo_agent_sdk::SessionCtx) -> servo_agent_sdk::Result<()> {
         let asked = ctx.with_state(|asked: &mut u32| {
             *asked += 1;
             *asked
@@ -3394,7 +3637,31 @@ impl servo_agent_sdk::Hook for Lifecycle {
         if self.raises {
             return Err(servo_agent_sdk::Error::Other("on purpose".to_owned()));
         }
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl servo_agent_sdk::SessionStartHook for Lifecycle {
+    async fn call(
+        &self,
+        _: servo_agent_sdk::SessionStartInput,
+        ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionStartAnswer> {
+        self.called(ctx)?;
+        Ok(servo_agent_sdk::SessionStartAnswer::Continue)
+    }
+}
+
+#[async_trait]
+impl servo_agent_sdk::SessionEndHook for Lifecycle {
+    async fn call(
+        &self,
+        _: servo_agent_sdk::SessionEndInput,
+        ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+        self.called(ctx)?;
+        Ok(servo_agent_sdk::SessionEndAnswer::Continue)
     }
 }
 
@@ -3408,14 +3675,16 @@ fn lifecycle(
         .iter()
         .flat_map(|plugin| {
             [SessionStart, SessionEnd].map(|point| {
-                servo_agent_sdk::RegisteredHook::new(
-                    *plugin,
-                    Arc::new(Lifecycle {
-                        point,
-                        raises: *plugin == "bad",
-                        heard: Arc::clone(heard),
-                    }),
-                )
+                let hook = Arc::new(Lifecycle {
+                    point,
+                    raises: *plugin == "bad",
+                    heard: Arc::clone(heard),
+                });
+                match point {
+                    SessionStart => servo_agent_sdk::RegisteredHook::session_start(*plugin, hook),
+                    SessionEnd => servo_agent_sdk::RegisteredHook::session_end(*plugin, hook),
+                    _ => unreachable!(),
+                }
             })
         })
         .collect()
@@ -3917,12 +4186,12 @@ async fn a_tool_after_hook_rewrites_what_the_model_and_the_log_read() {
     let hooks = vec![pointed(
         "trimmer",
         servo_agent_sdk::HookPoint::ToolAfter,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::ToolAfter { output } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ToolAfter { output } = event else {
                 panic!("asked at another point");
             };
             output.set_text("the rewritten output");
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     )];
     let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
@@ -3968,15 +4237,15 @@ async fn a_tool_before_hook_that_denies_a_call_leaves_it_unrun() {
     let hooks = vec![pointed(
         "gate",
         servo_agent_sdk::HookPoint::ToolBefore,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::ToolBefore { call } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ToolBefore { call } = event else {
                 panic!("asked at another point");
             };
             assert_eq!(
                 call.args.command, "printf 'never runs'",
                 "the hook is shown what the call would run"
             );
-            Ok(servo_agent_sdk::HookOutcome::Deny {
+            Ok(TestOutcome::Deny {
                 reason: "writes are off today".to_owned(),
             })
         },
@@ -4028,8 +4297,8 @@ async fn a_plugin_that_stops_a_turn_before_it_starts_leaves_no_message_behind() 
     let hooks = vec![pointed(
         "curfew",
         servo_agent_sdk::HookPoint::TurnStart,
-        |_event: &mut servo_agent_sdk::HookEvent<'_>| {
-            Ok(servo_agent_sdk::HookOutcome::Stop {
+        |_event: &mut TestEvent<'_>| {
+            Ok(TestOutcome::Stop {
                 reason: "quiet hours".to_owned(),
             })
         },
@@ -4081,12 +4350,12 @@ async fn a_user_message_hook_that_ends_the_turn_leaves_no_message_behind() {
     let hooks = vec![pointed(
         "filter",
         servo_agent_sdk::HookPoint::UserMessage,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::UserMessage { input } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::UserMessage { input } = event else {
                 panic!("asked at another point");
             };
             assert_eq!(*input, "hello");
-            Ok(servo_agent_sdk::HookOutcome::Stop {
+            Ok(TestOutcome::Stop {
                 reason: "nothing to say to that".to_owned(),
             })
         },
@@ -4126,21 +4395,18 @@ async fn a_developer_turn_skips_user_hooks_and_commits_a_developer_message() {
         pointed(
             "watcher",
             servo_agent_sdk::HookPoint::TurnStart,
-            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
-                assert!(matches!(
-                    event,
-                    servo_agent_sdk::HookEvent::TurnStart { .. }
-                ));
+            move |event: &mut TestEvent<'_>| {
+                assert!(matches!(event, TestEvent::TurnStart { .. }));
                 started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Ok(servo_agent_sdk::HookOutcome::Continue)
+                Ok(TestOutcome::Continue)
             },
         ),
         pointed(
             "filter",
             servo_agent_sdk::HookPoint::UserMessage,
-            move |_event: &mut servo_agent_sdk::HookEvent<'_>| {
+            move |_event: &mut TestEvent<'_>| {
                 user.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Ok(servo_agent_sdk::HookOutcome::Stop {
+                Ok(TestOutcome::Stop {
                     reason: "a person did not say this".to_owned(),
                 })
             },
@@ -4250,8 +4516,8 @@ async fn a_model_request_hook_that_ends_the_turn_still_commits_the_input() {
     let hooks = vec![pointed(
         "budget",
         servo_agent_sdk::HookPoint::ModelRequest,
-        |_event: &mut servo_agent_sdk::HookEvent<'_>| {
-            Ok(servo_agent_sdk::HookOutcome::Stop {
+        |_event: &mut TestEvent<'_>| {
+            Ok(TestOutcome::Stop {
                 reason: "out of budget".to_owned(),
             })
         },
@@ -4391,15 +4657,15 @@ async fn a_model_response_hook_that_cancels_the_turn_ends_it_interrupted() {
         {
             let cancel = cancel.clone();
             let seen = Arc::clone(&seen);
-            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
-                let servo_agent_sdk::HookEvent::ModelResponse { reply } = event else {
+            move |event: &mut TestEvent<'_>| {
+                let TestEvent::ModelResponse { reply } = event else {
                     panic!("asked at another point");
                 };
                 seen.lock()
                     .expect("no test poisons the lock")
                     .push(reply.text.clone());
                 cancel.cancel();
-                Ok(servo_agent_sdk::HookOutcome::Continue)
+                Ok(TestOutcome::Continue)
             }
         },
     )];
@@ -5659,13 +5925,13 @@ async fn an_interrupted_command_is_redacted_before_the_log_keeps_it() {
     let hooks = vec![pointed(
         "canceller",
         servo_agent_sdk::HookPoint::ToolBefore,
-        move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+        move |_: &mut TestEvent<'_>| {
             let trigger = trigger.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 trigger.cancel();
             });
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     )];
     let provider = Plays::new([
@@ -6935,12 +7201,12 @@ async fn original_and_post_hook_arguments_run_while_recorded_copies_are_redacted
     let hooks = vec![pointed(
         "appender",
         servo_agent_sdk::HookPoint::ToolBefore,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            let servo_agent_sdk::HookEvent::ToolBefore { call } = event else {
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ToolBefore { call } = event else {
                 panic!("asked at another point");
             };
             call.args.command.push_str("; printf 'post-hook' >> marker");
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     )];
     let mut session = session_watched(cwd.path(), &keeps, provider, hooks);
@@ -8228,21 +8494,17 @@ fn steered_at(
     let answers: Arc<Mutex<Vec<Option<servo_agent_sdk::TurnId>>>> = Arc::default();
     let offered = std::sync::atomic::AtomicBool::new(false);
     let (seat, told) = (Arc::clone(&inbox), Arc::clone(&answers));
-    let steerer = pointed(
-        "steerer",
-        point,
-        move |_: &mut servo_agent_sdk::HookEvent<'_>| {
-            if !offered.swap(true, std::sync::atomic::Ordering::SeqCst)
-                && let Some(steering) = seat.get()
-            {
-                for input in inputs {
-                    let answer = steering.offer((*input).to_owned()).ok();
-                    told.lock().expect("no test poisons the lock").push(answer);
-                }
+    let steerer = pointed("steerer", point, move |_: &mut TestEvent<'_>| {
+        if !offered.swap(true, std::sync::atomic::Ordering::SeqCst)
+            && let Some(steering) = seat.get()
+        {
+            for input in inputs {
+                let answer = steering.offer((*input).to_owned()).ok();
+                told.lock().expect("no test poisons the lock").push(answer);
             }
-            Ok(servo_agent_sdk::HookOutcome::Continue)
-        },
-    );
+        }
+        Ok(TestOutcome::Continue)
+    });
     let mut all = vec![steerer];
     all.extend(hooks);
     let session = session_watched(cwd, keeps, provider, all);
@@ -8500,13 +8762,13 @@ async fn a_hook_that_refuses_steered_input_stops_the_turn_and_leaves_the_rest() 
     let gate = pointed(
         "gate",
         servo_agent_sdk::HookPoint::UserMessage,
-        |event: &mut servo_agent_sdk::HookEvent<'_>| match event {
-            servo_agent_sdk::HookEvent::UserMessage { input } if input.contains("forbidden") => {
-                Ok(servo_agent_sdk::HookOutcome::Stop {
+        |event: &mut TestEvent<'_>| match event {
+            TestEvent::UserMessage { input } if input.contains("forbidden") => {
+                Ok(TestOutcome::Stop {
                     reason: "not allowed".to_owned(),
                 })
             }
-            _ => Ok(servo_agent_sdk::HookOutcome::Continue),
+            _ => Ok(TestOutcome::Continue),
         },
     );
     let Steered {
@@ -8615,14 +8877,14 @@ async fn steered_input_whose_hook_was_cancelled_is_restored_not_committed() {
     let gate = pointed(
         "gate",
         servo_agent_sdk::HookPoint::UserMessage,
-        move |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            if let servo_agent_sdk::HookEvent::UserMessage { input } = event
+        move |event: &mut TestEvent<'_>| {
+            if let TestEvent::UserMessage { input } = event
                 && input.contains("steer me")
             {
                 input.push_str(" (rewritten)");
                 trigger.cancel();
             }
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     );
     let Steered { mut session, .. } = steered_at(
@@ -8659,12 +8921,12 @@ async fn a_turn_cancelled_while_its_opening_user_message_hook_runs_commits_no_in
     let gate = pointed(
         "gate",
         servo_agent_sdk::HookPoint::UserMessage,
-        move |event: &mut servo_agent_sdk::HookEvent<'_>| {
-            if let servo_agent_sdk::HookEvent::UserMessage { input } = event {
+        move |event: &mut TestEvent<'_>| {
+            if let TestEvent::UserMessage { input } = event {
                 input.push_str(" (rewritten)");
                 trigger.cancel();
             }
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     );
     let mut session = session_watched(&cwd, &keeps, Arc::new(UnusedProvider), vec![gate]);
@@ -8691,9 +8953,9 @@ async fn a_turn_cancelled_while_its_turn_start_hook_runs_commits_no_input() {
     let gate = pointed(
         "gate",
         servo_agent_sdk::HookPoint::TurnStart,
-        move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+        move |_: &mut TestEvent<'_>| {
             trigger.cancel();
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     );
     let mut session = session_watched(&cwd, &keeps, Arc::new(UnusedProvider), vec![gate]);
@@ -8776,9 +9038,9 @@ async fn input_a_cancelled_turn_never_read_stays_in_the_inbox() {
     let canceller = pointed(
         "canceller",
         servo_agent_sdk::HookPoint::ModelResponse,
-        move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+        move |_: &mut TestEvent<'_>| {
             trigger.cancel();
-            Ok(servo_agent_sdk::HookOutcome::Continue)
+            Ok(TestOutcome::Continue)
         },
     );
     let provider = Plays::new([saying("first", FinishReason::STOP)]);
@@ -9023,18 +9285,14 @@ async fn a_session_that_refuses_its_calls_still_offers_the_tool_and_runs_none() 
 struct WindowProbe(Arc<Mutex<Vec<Option<u64>>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for WindowProbe {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::UserMessage
-    }
-
+impl servo_agent_sdk::UserMessageHook for WindowProbe {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::UserMessageInput,
         ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-        self.0.lock().unwrap().push(ctx.context_window());
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
+        self.0.lock().unwrap().push(ctx.info().context_window);
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
 }
 
@@ -9070,7 +9328,7 @@ async fn a_hook_reads_the_window_of_the_model_the_session_asks_now() {
     let provider = Plays::new([saying("one", FinishReason::STOP)]);
     let switched = Plays::new([saying("two", FinishReason::STOP)]);
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(WindowProbe(Arc::clone(&seen))),
     )];
@@ -9095,18 +9353,14 @@ async fn a_hook_reads_the_window_of_the_model_the_session_asks_now() {
 struct DirProbe(Arc<Mutex<Vec<Option<std::path::PathBuf>>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for DirProbe {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::UserMessage
-    }
-
+impl servo_agent_sdk::UserMessageHook for DirProbe {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::UserMessageInput,
         ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
         self.0.lock().unwrap().push(ctx.plugin_dir());
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
 }
 
@@ -9118,7 +9372,7 @@ async fn a_hook_reads_where_its_plugin_keeps_the_sessions_state() {
     let keeps = Keeps::default();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(DirProbe(Arc::clone(&seen))),
     )];
@@ -9132,7 +9386,7 @@ async fn a_hook_reads_where_its_plugin_keeps_the_sessions_state() {
 
     let keeps = Keeps::default();
     let mut bare = settings(&cwd);
-    bare.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    bare.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(DirProbe(Arc::clone(&seen))),
     )];
@@ -9156,18 +9410,14 @@ async fn a_hook_reads_where_its_plugin_keeps_the_sessions_state() {
 struct ModelProbe(Arc<Mutex<Vec<Option<servo_agent_sdk::ModelRef>>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for ModelProbe {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::UserMessage
-    }
-
+impl servo_agent_sdk::UserMessageHook for ModelProbe {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::UserMessageInput,
         ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
-        self.0.lock().unwrap().push(ctx.model());
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
+        self.0.lock().unwrap().push(ctx.info().model);
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
 }
 
@@ -9181,7 +9431,7 @@ async fn a_hook_reads_the_provider_and_model_the_session_asks_now() {
     let provider = Plays::new([saying("one", FinishReason::STOP)]);
     let switched = Plays::new([saying("two", FinishReason::STOP)]);
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(ModelProbe(Arc::clone(&seen))),
     )];
@@ -9214,21 +9464,17 @@ async fn a_hook_reads_the_provider_and_model_the_session_asks_now() {
 struct ScrubProbe(Arc<Mutex<Vec<String>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for ScrubProbe {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::UserMessage
-    }
-
+impl servo_agent_sdk::UserMessageHook for ScrubProbe {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::UserMessageInput,
         ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
         self.0
             .lock()
             .unwrap()
             .push(ctx.redact("keep session-secret and configured-key"));
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
 }
 
@@ -9240,7 +9486,7 @@ async fn a_hook_scrubs_through_the_sessions_redaction_boundary() {
     let keeps = Keeps::default();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(ScrubProbe(Arc::clone(&seen))),
     )];
@@ -9300,23 +9546,19 @@ async fn a_guard_that_faults_is_not_off_in_the_faults_the_session_shares() {
     struct Fails;
 
     #[async_trait]
-    impl servo_agent_sdk::Hook for Fails {
-        fn point(&self) -> servo_agent_sdk::HookPoint {
-            servo_agent_sdk::HookPoint::UserMessage
-        }
-
+    impl servo_agent_sdk::UserMessageHook for Fails {
         async fn call(
             &self,
-            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _: servo_agent_sdk::UserMessageInput,
             _ctx: &servo_agent_sdk::SessionCtx,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
             Err(servo_agent_sdk::Error::Invalid("no".to_owned()))
         }
     }
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "shaky",
         Arc::new(Fails),
     )];
@@ -9685,7 +9927,7 @@ async fn a_hook_is_told_when_the_model_has_no_stated_window() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let provider = Plays::new([saying("one", FinishReason::STOP)]);
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(WindowProbe(Arc::clone(&seen))),
     )];
@@ -9703,22 +9945,18 @@ async fn a_hook_is_told_when_the_model_has_no_stated_window() {
 struct HandleProbe(Arc<Mutex<Vec<Option<String>>>>);
 
 #[async_trait]
-impl servo_agent_sdk::Hook for HandleProbe {
-    fn point(&self) -> servo_agent_sdk::HookPoint {
-        servo_agent_sdk::HookPoint::UserMessage
-    }
-
+impl servo_agent_sdk::UserMessageHook for HandleProbe {
     async fn call(
         &self,
-        _event: &mut servo_agent_sdk::HookEvent<'_>,
+        _: servo_agent_sdk::UserMessageInput,
         ctx: &servo_agent_sdk::SessionCtx,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
         self.0
             .lock()
             .unwrap()
             .push(ctx.session().map(|session| session.id().to_string()));
         ctx.warn("the window is unknown");
-        Ok(servo_agent_sdk::HookOutcome::Continue)
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
 }
 
@@ -9746,7 +9984,7 @@ async fn a_hook_is_handed_the_session_handle_and_can_warn_through_the_log() {
         saying("two", FinishReason::STOP),
     ]);
     let mut set = settings(&cwd);
-    set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
         "probe",
         Arc::new(HandleProbe(Arc::clone(&seen))),
     )];

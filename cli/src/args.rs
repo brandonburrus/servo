@@ -160,15 +160,18 @@ impl Access {
 
     /// Environment overrides that redirect a run's config, home, or provider
     /// endpoint are refused under a bash tool call for the same reason as `-c`.
-    pub(crate) fn denies_env_overrides(self) -> Option<Fail> {
-        self.denies_env_overrides_with(|name| std::env::var_os(name))
+    /// Only commands that start a run read them, so read-only surfaces such as
+    /// `doctor` and `usage` stay available to the agent.
+    pub(crate) fn denies_env_overrides(self, command: &Command) -> Option<Fail> {
+        self.denies_env_overrides_with(command, |name| std::env::var_os(name))
     }
 
     fn denies_env_overrides_with(
         self,
+        command: &Command,
         get: impl Fn(&str) -> Option<std::ffi::OsString>,
     ) -> Option<Fail> {
-        if self != Self::AgentBash {
+        if self != Self::AgentBash || !matches!(command, Command::Run(_)) {
             return None;
         }
         const DENIED: [&str; 7] = [
@@ -611,9 +614,9 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                         "pass one of the model's reasoning effort levels",
                     )
                 })?;
-                let effort = ReasoningEffort::parse(&value).map_err(|problem| {
+                let effort = ReasoningEffort::parse(&value).map_err(|error| {
                     Fail::new(
-                        format!("`--effort {value}` is not a reasoning level: {problem}"),
+                        format!("`--effort {value}` is not a reasoning level: {}", error.message()),
                         "pass a single level name, such as `low`, `medium`, or `high`",
                     )
                 })?;

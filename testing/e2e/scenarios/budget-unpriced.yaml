@@ -34,7 +34,7 @@ expect:
         - "Error: budget cannot be checked: mock/scenario has no known price for budgeting.limits.cost"
         - "Hint: set a price for the model under providers.<id>.models.<model>.pricing or remove budgeting.limits.cost, then resume the session with servo run -r"
       stdout_absent:
-        - '"type":"warning"'
+        - '"type":"session.warning"'
         - "spend carefully"
     - exit: 0
       stdout_contains:

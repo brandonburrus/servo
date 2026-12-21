@@ -46,7 +46,7 @@ impl ExecutorFactory for Local {
         "none"
     }
 
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> servo_agent_sdk::Result<()> {
         Ok(())
     }
 
@@ -60,6 +60,10 @@ struct Marking;
 impl ContextPolicy for Marking {
     fn id(&self) -> &str {
         "marking"
+    }
+
+    fn wraps(&self) -> Option<&str> {
+        Some(servo_agent_fixture_plugin::POLICY_ID)
     }
 
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message> {

@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason, Error,
-    EventStream, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, Result, SessionHandle,
+    EventStream, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, Result, SessionError,
+    SessionHandle,
     Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
@@ -516,9 +517,10 @@ impl SessionHandle for Driven {
 fn reached_itself(hosted: &SessionId) -> Result<()> {
     let executing = crate::child::EXECUTING.try_with(|executing| executing == hosted) == Ok(true);
     if executing {
-        return Err(Error::Reentrant(format!(
+        return Err(SessionError::Reentrant(format!(
             "session {hosted} is running the command that asked"
-        )));
+        ))
+        .into());
     }
     Ok(())
 }

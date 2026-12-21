@@ -119,6 +119,68 @@ pub fn negotiate_api_version(plugin: u32) -> Result<(), ApiVersionError> {
     Ok(())
 }
 
+/// The manifest's contribution priority, distinct from
+/// [`HookPhase`](crate::HookPhase). It orders prompt blocks, commands,
+/// providers, executors, and frontends registered by different plugins against
+/// each other; lower runs first and ties break by plugin id. Hooks order by
+/// their [`HookPhase`](crate::HookPhase) and then plugin id, and context
+/// policies compose explicitly through
+/// [`ContextPolicy::wraps`](crate::ContextPolicy::wraps), not by this value.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct PluginPriority(i32);
+
+impl PluginPriority {
+    /// The default priority.
+    pub const DEFAULT: Self = Self(0);
+    /// Wrap a numeric priority.
+    #[must_use]
+    pub const fn new(value: i32) -> Self {
+        Self(value)
+    }
+    /// The numeric value.
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+impl From<i32> for PluginPriority {
+    fn from(value: i32) -> Self {
+        Self(value)
+    }
+}
+
+impl PartialEq<i32> for PluginPriority {
+    fn eq(&self, other: &i32) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialOrd<i32> for PluginPriority {
+    fn partial_cmp(&self, other: &i32) -> Option<std::cmp::Ordering> {
+        self.0.partial_cmp(other)
+    }
+}
+
+impl fmt::Display for PluginPriority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// A plugin's identity, and the priority its contributions run at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -134,10 +196,12 @@ pub struct Manifest {
     pub api_version: u32,
     /// One line, for `servo plugin ls`.
     pub description: &'static str,
-    /// Lower runs first, both for prompt contributions and for hooks. It orders a
-    /// plugin's contributions against other plugins' and never reorders the static
-    /// list the host loads.
-    pub priority: i32,
+    /// Lower runs first for prompt contributions, commands, providers, executors,
+    /// and frontends. It orders a plugin's contributions against other plugins'
+    /// and never reorders the static list the host loads. Hooks use
+    /// [`HookPhase`](crate::HookPhase); context policies declare their own
+    /// wrapping.
+    pub priority: PluginPriority,
     /// How many seconds this plugin's hooks get before the host gives up on them,
     /// when the plugin needs more than the host's default (a hook that waits on a
     /// child session is one). `<id>.hook_timeout_s` in config still overrides it.
@@ -201,7 +265,7 @@ impl Manifest {
             version,
             api_version: API_VERSION,
             description,
-            priority: 0,
+            priority: PluginPriority::DEFAULT,
             hook_timeout_s: None,
             narrow: &[],
         }

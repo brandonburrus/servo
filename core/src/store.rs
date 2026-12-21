@@ -1895,7 +1895,15 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
         }
         Err(error) => return Err(StoreError::io(&path, error)),
     };
+    parse_log(&path, &bytes, keep_lines)
+}
 
+/// Parse the bytes of a log, stopping at a torn final line.
+///
+/// Reading and repairing are separate because a listing or a committed read
+/// must not touch what someone else may be writing. Keeping the parser pure
+/// lets recovery tests cut a log at every byte without a directory per cut.
+fn parse_log(path: &Path, bytes: &[u8], keep_lines: bool) -> Result<Read, StoreError> {
     let mut events = Vec::new();
     let mut lines = Vec::new();
     let mut good = 0;
@@ -1904,7 +1912,7 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
             // No newline: the write was cut off mid-line.
             break;
         };
-        gate_schema_line(&path, text, index + 1)?;
+        gate_schema_line(path, text, index + 1)?;
         match Logged::parse_line(text) {
             Ok(record) => {
                 let expected = events.len() as u64 + 1;
@@ -1912,7 +1920,7 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
                     Some(seq) if seq == expected => {}
                     Some(seq) => {
                         return Err(StoreError::Corrupt {
-                            path,
+                            path: path.to_path_buf(),
                             reason: format!(
                                 "line {}: seq {seq} follows {}, expected {expected}",
                                 index + 1,
@@ -1922,7 +1930,7 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
                     }
                     None => {
                         return Err(StoreError::Corrupt {
-                            path,
+                            path: path.to_path_buf(),
                             reason: format!("line {}: committed record has no seq", index + 1),
                         });
                     }
@@ -1935,7 +1943,7 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
             }
             Err(error) => {
                 return Err(StoreError::Corrupt {
-                    path,
+                    path: path.to_path_buf(),
                     reason: format!("line {}: {error}", index + 1),
                 });
             }
@@ -1948,6 +1956,12 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
         good: good as u64,
         lines,
     })
+}
+
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_torn_tail(bytes: &[u8]) -> Result<(usize, u64), String> {
+    let read = parse_log(Path::new("events.jsonl"), bytes, false).map_err(|e| e.to_string())?;
+    Ok((read.events.len(), read.dropped))
 }
 
 /// Gate a log's `session.created` header without reading the rest of the log.

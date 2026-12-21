@@ -8,6 +8,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
+use servo_agent_sdk::SecretsHandle;
 
 /// A plugin the tests write inline, so a validation rule can be broken one field
 /// at a time.
@@ -27,6 +28,7 @@ struct TestPlugin {
     provider: Option<&'static str>,
     executor: Option<&'static str>,
     policy: Option<&'static str>,
+    policy_wraps: Option<&'static str>,
 }
 
 impl TestPlugin {
@@ -45,6 +47,7 @@ impl TestPlugin {
             provider: None,
             executor: None,
             policy: None,
+            policy_wraps: None,
         }
     }
 
@@ -60,6 +63,12 @@ impl TestPlugin {
 
     fn with_policy(mut self, id: &'static str) -> Self {
         self.policy = Some(id);
+        self
+    }
+
+    fn with_policy_wrapping(mut self, id: &'static str, wraps: &'static str) -> Self {
+        self.policy = Some(id);
+        self.policy_wraps = Some(wraps);
         self
     }
 
@@ -104,7 +113,7 @@ impl TestPlugin {
     }
 
     fn with_priority(mut self, priority: i32) -> Self {
-        self.manifest.priority = priority;
+        self.manifest.priority = priority.into();
         self
     }
 
@@ -141,18 +150,16 @@ impl Plugin for TestPlugin {
             registry.frontend(Arc::new(Surface { id }));
         }
         for (name, aliases) in &self.slash {
-            registry.slash_command(Arc::new(Typed {
-                name,
-                aliases,
-                yields: false,
-            }));
+            registry.slash_command(Arc::new(Typed { name, aliases }));
         }
         for name in &self.yielding {
-            registry.slash_command(Arc::new(Typed {
-                name,
-                aliases: &[],
-                yields: true,
-            }));
+            registry.slash_command_with(
+                Arc::new(Typed {
+                    name,
+                    aliases: &[],
+                }),
+                servo_agent_sdk::SlashCommandOptions::default().yielding(),
+            );
         }
         for message in &self.warnings {
             registry.warning(*message);
@@ -170,7 +177,7 @@ impl Plugin for TestPlugin {
             registry.executor(Arc::new(TestExecutorFactory(id)));
         }
         if let Some(id) = self.policy {
-            registry.context_policy(Arc::new(TestPolicy(id)));
+            registry.context_policy(Arc::new(TestPolicy(id, self.policy_wraps)));
         }
         Ok(())
     }
@@ -199,7 +206,7 @@ impl servo_agent_sdk::ExecutorFactory for TestExecutorFactory {
         self.0
     }
 
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> servo_agent_sdk::Result<()> {
         Ok(())
     }
 
@@ -213,11 +220,15 @@ impl servo_agent_sdk::ExecutorFactory for TestExecutorFactory {
     }
 }
 
-struct TestPolicy(&'static str);
+struct TestPolicy(&'static str, Option<&'static str>);
 
 impl servo_agent_sdk::ContextPolicy for TestPolicy {
     fn id(&self) -> &str {
         self.0
+    }
+
+    fn wraps(&self) -> Option<&str> {
+        self.1
     }
 
     fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
@@ -323,7 +334,6 @@ impl Frontend for Surface {
 struct Typed {
     name: &'static str,
     aliases: &'static [&'static str],
-    yields: bool,
 }
 
 #[async_trait]
@@ -334,10 +344,6 @@ impl SlashCommand for Typed {
 
     fn aliases(&self) -> &[&str] {
         self.aliases
-    }
-
-    fn yields(&self) -> bool {
-        self.yields
     }
 
     fn summary(&self) -> &str {
@@ -913,7 +919,7 @@ fn the_core_plugin_registers_the_base_prompt() {
         .unwrap();
     assert_eq!(
         registry.into_contributions().prompts()[0]
-            .contribution()
+            .item()
             .id(),
         "base"
     );
@@ -1348,10 +1354,13 @@ impl Plugin for Watcher {
         Manifest::new(self.id, "0.0.1", "a plugin that watches what it is given")
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         *self.seen.settings.lock().unwrap() = Some(config.settings().clone());
-        *self.seen.layers.lock().unwrap() = config.layers().to_vec();
-        let handle = registry.secrets();
+        *self.seen.layers.lock().unwrap() = config
+            .extension::<Vec<SettingsLayer>>()
+            .cloned()
+            .unwrap_or_default();
+        let handle = config.host().secrets();
         *self.seen.store_while_registering.lock().unwrap() = Some(handle.store().is_some());
         *self.seen.kept.lock().unwrap() = Some(handle);
         Ok(())
@@ -1745,7 +1754,7 @@ fn slash_names(set: &PluginSet) -> Vec<String> {
     set.contributions()
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name().to_owned())
+        .map(|registered| registered.item().name().to_owned())
         .collect()
 }
 
@@ -1865,7 +1874,18 @@ fn a_plugin_registers_with_the_context_the_set_was_built_for() {
         .with_project("/work", true);
     PluginSet::load_in(&plugins, &settings("{}"), &[], "servo", &host).unwrap();
     PluginSet::load_for_administration_in(&plugins, &settings("{}"), &[], "servo", &host).unwrap();
-    assert_eq!(*seen.lock().unwrap(), [host.clone(), host]);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    for context in seen.iter() {
+        assert_eq!(context.cwd(), host.cwd());
+        assert_eq!(context.project_root(), host.project_root());
+        assert_eq!(context.project_trusted(), host.project_trusted());
+        assert_eq!(context.home(), host.home());
+        assert_eq!(context.servo_home(), host.servo_home());
+        assert_eq!(context.approvals(), host.approvals());
+        assert_eq!(context.build_info(), host.build_info());
+        assert!(context.secrets().store().is_none());
+    }
 }
 
 #[test]
@@ -1894,7 +1914,13 @@ fn a_set_loaded_without_a_context_gives_plugins_an_empty_one() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Spy(Arc::clone(&seen)))];
     PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
-    assert_eq!(*seen.lock().unwrap(), [HostContext::default()]);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].cwd(), None);
+    assert_eq!(seen[0].project_root(), None);
+    assert_eq!(seen[0].home(), None);
+    assert_eq!(seen[0].servo_home(), None);
+    assert!(seen[0].secrets().store().is_none());
 }
 
 #[test]
@@ -2088,7 +2114,7 @@ fn a_manifest_that_declares_a_hook_timeout_sets_the_default_for_its_plugin_only(
 }
 
 #[test]
-fn the_highest_priority_policy_beats_identity_and_ties_keep_the_first_enabled() {
+fn context_policies_compose_by_explicit_wrapping_not_priority() {
     let identity_alone = PluginSet::load(
         &arced(vec![TestPlugin::new("core").with_policy("identity")]),
         &settings("{}"),
@@ -2110,28 +2136,41 @@ fn the_highest_priority_policy_beats_identity_and_ties_keep_the_first_enabled() 
     .unwrap();
     assert_eq!(beats_identity.context_policy().id(), "custom");
 
-    let by_priority = PluginSet::load(
+    let wrapped = PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_policy("identity"),
             TestPlugin::new("edits").with_policy("edits"),
             TestPlugin::new("compact")
-                .with_policy("compact")
-                .with_priority(10),
-            TestPlugin::new("other").with_policy("other"),
+                .with_policy_wrapping("compact", "edits")
+                .with_priority(100),
         ]),
         &settings("{}"),
         &[],
         "servo",
     )
     .unwrap();
-    assert_eq!(by_priority.context_policy().id(), "compact");
+    assert_eq!(wrapped.context_policy().id(), "compact");
+
+    let builtin_wrap = PluginSet::load(
+        &arced(vec![TestPlugin::new("compact")
+            .with_policy_wrapping("compact", servo_agent_sdk::EDIT_CONTEXT_POLICY_ID)]),
+        &settings("{}"),
+        &[],
+        "servo",
+    )
+    .unwrap();
+    assert_eq!(
+        builtin_wrap.context_policy().id(),
+        "compact",
+        "the SDK edit policy is available as a base even without the context plugin"
+    );
 
     let disabled = PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_policy("identity"),
             TestPlugin::new("compact")
-                .with_policy("compact")
-                .with_priority(10),
+                .with_policy_wrapping("compact", "identity")
+                .with_priority(100),
         ]),
         &settings(r#"{"compact": {"disabled": true}}"#),
         &[],
@@ -2147,7 +2186,7 @@ fn the_highest_priority_policy_beats_identity_and_ties_keep_the_first_enabled() 
     let empty = PluginSet::load(&[], &settings("{}"), &[], "servo").unwrap();
     assert_eq!(empty.context_policy().id(), "identity");
 
-    let fallback = PluginSet::load(
+    let conflict = PluginSet::load(
         &arced(vec![
             TestPlugin::new("first").with_policy("first-policy"),
             TestPlugin::new("second").with_policy("second-policy"),
@@ -2156,8 +2195,42 @@ fn the_highest_priority_policy_beats_identity_and_ties_keep_the_first_enabled() 
         &[],
         "servo",
     )
-    .unwrap();
-    assert_eq!(fallback.context_policy().id(), "first-policy");
+    .unwrap_err();
+    assert!(
+        conflict.problem().contains("unrelated context policies")
+            && conflict.problem().contains("`first` and `second`"),
+        "{conflict}"
+    );
+
+    let unknown = PluginSet::load(
+        &arced(vec![TestPlugin::new("first").with_policy_wrapping("outer", "missing")]),
+        &settings("{}"),
+        &[],
+        "servo",
+    )
+    .unwrap_err();
+    assert!(unknown.problem().contains("unknown policy `missing`"), "{unknown}");
+
+    let cycle = PluginSet::load(
+        &arced(vec![
+            TestPlugin::new("first").with_policy_wrapping("a", "b"),
+            TestPlugin::new("second").with_policy_wrapping("b", "a"),
+        ]),
+        &settings("{}"),
+        &[],
+        "servo",
+    )
+    .unwrap_err();
+    assert!(cycle.problem().contains("wrapping cycle"), "{cycle}");
+
+    let self_wrap = PluginSet::load(
+        &arced(vec![TestPlugin::new("first").with_policy_wrapping("a", "a")]),
+        &settings("{}"),
+        &[],
+        "servo",
+    )
+    .unwrap_err();
+    assert!(self_wrap.problem().contains("wrapping itself"), "{self_wrap}");
 
     let duplicate = PluginSet::load(
         &arced(vec![
@@ -2238,9 +2311,9 @@ fn an_external_command_registers_with_its_allowlist() {
     let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
     let external = set.external_commands();
     assert_eq!(external.len(), 1);
-    assert_eq!(external[0].plugin, "ext");
-    assert_eq!(external[0].command.spec.name, "probe-ext");
-    assert_eq!(external[0].command.spec.env_allowlist, ["HOME", "MY_VAR"]);
+    assert_eq!(external[0].plugin(), "ext");
+    assert_eq!(external[0].item().spec.name, "probe-ext");
+    assert_eq!(external[0].item().spec.env_allowlist, ["HOME", "MY_VAR"]);
 }
 
 struct HostedPlugin(Vec<&'static str>);

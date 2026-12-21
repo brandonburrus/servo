@@ -223,10 +223,8 @@ fn it_is_named_for_the_skill_and_yields_to_every_other_command() {
         "/x/review",
     ));
     assert_eq!(command.name(), "review");
-    assert!(command.yields());
     assert_eq!(command.usage(), "");
     assert_eq!(command.summary(), "Reviews code.");
-    assert_eq!(command.kind(), Some("Skill"));
     assert_eq!(command.details(), "Reviews code.");
     assert!(command.aliases().is_empty());
 }

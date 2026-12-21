@@ -1,4 +1,5 @@
 use super::*;
+use servo_agent_sdk::SlashCommand;
 
 /// A command that panics is a line in the transcript, not an unwind through
 /// the loop that closes the session: the surface is still there to say so.
@@ -48,6 +49,11 @@ fn only_escape_and_ctrl_c_cancel_a_command() {
 }
 
 /// Flags that the future holding it was dropped.
+
+fn entry<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
+    Arc::new(SlashCommandEntry::ordinary(Arc::new(command)))
+}
+
 struct Dropped(Arc<std::sync::atomic::AtomicBool>);
 
 impl Drop for Dropped {
@@ -1402,7 +1408,7 @@ impl SlashCommand for Switches {
 async fn a_command_that_moved_the_branch_shows_the_new_one() {
     let dir = checkout("slash", "main");
     let shared = surface(&Arc::new(Where::default()), Some(&dir));
-    shared.replace_slash_commands(vec![Arc::new(Switches { dir: dir.clone() })]);
+    shared.replace_slash_commands(vec![entry(Switches { dir: dir.clone() })]);
     let session: Arc<dyn SessionHandle> = Taking::working_in("s", Some(dir.clone()));
 
     let switched = slash(&shared, &session, "/switch").await;
@@ -1447,12 +1453,12 @@ fn the_surface_names_itself_and_keeps_the_first_commands_it_was_given() {
         format!("{frontend:?}").contains("commands: None"),
         "a surface that has been handed nothing says so"
     );
-    frontend.install(vec![Arc::new(Quiet("one"))]);
+    frontend.install(vec![entry(Quiet("one"))]);
     assert!(
         format!("{frontend:?}").contains("commands: Some(1)"),
         "what it was handed is what it reports"
     );
-    frontend.install(vec![Arc::new(Quiet("two")), Arc::new(Quiet("three"))]);
+    frontend.install(vec![entry(Quiet("two")), entry(Quiet("three"))]);
     assert_eq!(
         frontend.commands.get().map(Vec::len),
         Some(1),
@@ -1493,7 +1499,7 @@ impl SlashCommand for Unseen {
 #[test]
 fn a_command_line_is_echoed_unless_its_command_keeps_it_off_the_screen() {
     let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![Arc::new(Unseen), Arc::new(Quiet("seen"))]);
+    shared.replace_slash_commands(vec![entry(Unseen), entry(Quiet("seen"))]);
 
     echo(&shared, "/unseen what was that");
     assert!(shared.app().blocks.is_empty(), "nothing is shown");
@@ -1582,7 +1588,7 @@ fn floating(
     reply: futures::future::BoxFuture<'static, Result<String>>,
 ) -> (Shared, Arc<dyn SessionHandle>) {
     let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![Floats::with(reply)]);
+    shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(reply)))]);
     (shared, Taking::named("s"))
 }
 
@@ -1773,7 +1779,7 @@ async fn a_second_box_takes_over_from_the_first_reply() {
     slash(&shared, &session, "/float").await;
     waiting.follow(&shared);
 
-    shared.replace_slash_commands(vec![Floats::with(Box::pin(std::future::pending()))]);
+    shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(Box::pin(std::future::pending()))))]);
     slash(&shared, &session, "/float").await;
     waiting.follow(&shared);
 

@@ -16,8 +16,10 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, PromptAdornment, Provider, Reaped,
-    RegisteredCommand, RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
+    Error, IdentityContextPolicy, ModelRequestInput, ModelResponseInput, NetworkPolicy,
+    PromptAdornment, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
+    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
+    ToolBeforeInput, TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
@@ -211,7 +213,7 @@ pub struct SessionRefresh {
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
-    pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    pub slash_commands: Vec<Arc<servo_agent_sdk::SlashCommandEntry>>,
     /// Rebuilt prompt adornments for the active surface.
     pub prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     /// Who answers approval requests from now on, when the reloaded config says
@@ -663,6 +665,8 @@ pub struct Session {
     /// The input tokens the last reply reported for its request. Not read back
     /// from the log on a resume: it is unknown until the first reply lands.
     last_input_tokens: Option<u64>,
+    /// The usage the last reply reported, for hooks that need more than its input count.
+    last_usage: Option<servo_agent_sdk::Usage>,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
@@ -782,6 +786,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            last_usage: None,
             tools_disabled: false,
             tools_refused: false,
             last_reply_truncated: false,
@@ -1006,6 +1011,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            last_usage: None,
             tools_disabled: false,
             tools_refused: false,
             last_reply_truncated: false,
@@ -1294,10 +1300,16 @@ impl Session {
     /// Tell the hooks the model and its window and publish the context a command
     /// can read, as the transcript stands now.
     fn sync_context(&self) {
-        self.hooks
-            .set_model(&self.settings.provider, &self.settings.model);
-        self.hooks
-            .set_context_window(self.settings.reasoning.context_window);
+        self.hooks.set_view(servo_agent_sdk::SessionView {
+            model: Some(servo_agent_sdk::ModelRef {
+                provider: self.settings.provider.clone(),
+                model: self.settings.model.clone(),
+            }),
+            api: Some(self.settings.api.clone()),
+            context_window: self.settings.reasoning.context_window,
+            last_usage: self.last_usage,
+            depth: self.settings.depth,
+        });
         if let Some(shared) = &self.context_share {
             shared.sync_transcript(&self.transcript);
             shared.set(ContextInfo {
@@ -1383,7 +1395,7 @@ impl Session {
     pub fn set_reasoning(&mut self, effort: Option<&str>) -> Result<ReasoningInfo> {
         let requested = match effort {
             Some(raw) => {
-                let parsed = ReasoningEffort::parse(raw).map_err(Error::Invalid)?;
+                let parsed = ReasoningEffort::parse(raw)?;
                 self.check_supported(&parsed)?;
                 Some(parsed)
             }
@@ -1835,17 +1847,11 @@ impl Session {
         // owes nobody an end, and announces whatever it holds when it does.
         if self.announced && !self.ended {
             removed
-                .run(
-                    HookEvent::SessionEnd {
-                        session: &before,
-                        reason: EndReason::Completed,
-                    },
-                    None,
-                )
+                .run_session_end(SessionEndInput::new(before, EndReason::Completed), None)
                 .await;
             let info = self.info();
             added
-                .run(HookEvent::SessionStart { session: &info }, None)
+                .run_session_start(SessionStartInput::new(info), None)
                 .await;
         }
         Ok(report)
@@ -2052,7 +2058,7 @@ impl Session {
         }
         let info = self.info();
         self.hooks
-            .run(HookEvent::SessionStart { session: &info }, None)
+            .run_session_start(SessionStartInput::new(info), None)
             .await;
     }
 
@@ -2111,13 +2117,7 @@ impl Session {
         let stopped = self.stop_commands().await;
         let info = self.info();
         self.hooks
-            .run(
-                HookEvent::SessionEnd {
-                    session: &info,
-                    reason,
-                },
-                None,
-            )
+            .run_session_end(SessionEndInput::new(info, reason), None)
             .await;
         // Core's sweep does not depend on the jobs plugin being installed, enabled,
         // reloaded cleanly, or finishing inside its hook timeout.
@@ -2505,10 +2505,11 @@ impl Session {
             let mut text = self.steering.pop()?;
             if self.hooks.has(HookPoint::UserMessage) {
                 let typed = text.clone();
-                let verdict = self
+                let (edited, verdict) = self
                     .hooks
-                    .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                    .run_user_message(UserMessageInput::new(text), Some(cancel))
                     .await;
+                text = edited.input;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
                 // cannot be committed as though they had: it goes back as typed,
@@ -2545,13 +2546,7 @@ impl Session {
             let messages = self.messages();
             let verdict = self
                 .hooks
-                .run(
-                    HookEvent::TurnStart {
-                        turn: &turn_id,
-                        messages: &messages,
-                    },
-                    Some(cancel),
-                )
+                .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
                 .await;
             if cancel.is_cancelled() {
                 self.turn_started(&turn_id);
@@ -2566,10 +2561,11 @@ impl Session {
             TurnOrigin::User => {
                 let mut text = input.to_owned();
                 if self.hooks.has(HookPoint::UserMessage) {
-                    let verdict = self
+                    let (edited, verdict) = self
                         .hooks
-                        .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                        .run_user_message(UserMessageInput::new(text), Some(cancel))
                         .await;
+                    text = edited.input;
                     if cancel.is_cancelled() {
                         self.turn_started(&turn_id);
                         return Ok(self.finish_interrupted(&turn_id));
@@ -2770,15 +2766,11 @@ impl Session {
         // Asked once per round rather than per attempt: a hook that describes the
         // request is describing the round, and a retry is the same round sent again.
         if self.hooks.has(HookPoint::ModelRequest) {
-            let verdict = self
+            let (edited, verdict) = self
                 .hooks
-                .run(
-                    HookEvent::ModelRequest {
-                        request: &mut request,
-                    },
-                    Some(cancel),
-                )
+                .run_model_request(ModelRequestInput::new(request), Some(cancel))
                 .await;
+            request = edited.request;
             if verdict.is_stop() {
                 return Round::Stopped(verdict);
             }
@@ -3113,7 +3105,7 @@ impl Session {
                 reply.usage,
             );
             self.hooks
-                .run(HookEvent::ModelResponse { reply: &seen }, Some(cancel))
+                .run_model_response(ModelResponseInput::new(seen), Some(cancel))
                 .await;
         }
         let msg_id = MsgId::from(self.mint("msg"));
@@ -3141,6 +3133,7 @@ impl Session {
         // about the context's size, so the last reading stands.
         if reply.usage.input_tokens > 0 {
             self.last_input_tokens = Some(reply.usage.input_tokens);
+            self.last_usage = Some(reply.usage);
         }
         self.transcript.push((
             msg_id,
@@ -3275,32 +3268,34 @@ impl Session {
             args,
             call_id: call_id.clone(),
         };
-        if self.hooks.has(HookPoint::ToolBefore)
-            && let Verdict::Deny { plugin, reason } = self
+        if self.hooks.has(HookPoint::ToolBefore) {
+            let (edited, verdict) = self
                 .hooks
-                .run(HookEvent::ToolBefore { call: &mut call }, Some(cancel))
-                .await
-        {
-            let mut plugin = plugin;
-            let mut reason = reason;
-            if let Some(pass) = self.redaction.pass() {
-                pass.text(&mut plugin);
-                pass.text(&mut reason);
+                .run_tool_before(ToolBeforeInput::new(call), Some(cancel))
+                .await;
+            call = edited.call;
+            if let Verdict::Deny { plugin, reason } = verdict {
+                let mut plugin = plugin;
+                let mut reason = reason;
+                if let Some(pass) = self.redaction.pass() {
+                    pass.text(&mut plugin);
+                    pass.text(&mut reason);
+                }
+                // A refused call never ran, so it gets no `tool.started`: what it
+                // would have run is in the reply that asked for it, and the model is
+                // told who refused and why.
+                let note = format!("denied by {plugin}: {reason}");
+                self.finish_tool(
+                    &call_id,
+                    EventPayload::ToolVetoed {
+                        call_id: call_id.clone(),
+                        plugin,
+                        reason,
+                    },
+                    note,
+                );
+                return;
             }
-            // A refused call never ran, so it gets no `tool.started`: what it
-            // would have run is in the reply that asked for it, and the model is
-            // told who refused and why.
-            let note = format!("denied by {plugin}: {reason}");
-            self.finish_tool(
-                &call_id,
-                EventPayload::ToolVetoed {
-                    call_id: call_id.clone(),
-                    plugin,
-                    reason,
-                },
-                note,
-            );
-            return;
         }
         // The hooks and the shell see the executable arguments; only the
         // recorded copy goes through redaction, so a command that needs a
@@ -3492,14 +3487,11 @@ impl Session {
     ) -> BashOutput {
         let mut output = hook_output(call_id, outcome);
         if self.hooks.has(HookPoint::ToolAfter) {
-            self.hooks
-                .run(
-                    HookEvent::ToolAfter {
-                        output: &mut output,
-                    },
-                    Some(cancel),
-                )
+            let (edited, _) = self
+                .hooks
+                .run_tool_after(ToolAfterInput::new(output), Some(cancel))
                 .await;
+            output = edited.output;
         }
         output
     }
@@ -3803,8 +3795,16 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
         PathBuf::from(&settings.cwd),
         emitter,
     );
-    chain.set_model(&settings.provider, &settings.model);
-    chain.set_context_window(settings.reasoning.context_window);
+    chain.set_view(servo_agent_sdk::SessionView {
+        model: Some(servo_agent_sdk::ModelRef {
+            provider: settings.provider.clone(),
+            model: settings.model.clone(),
+        }),
+        api: Some(settings.api.clone()),
+        context_window: settings.reasoning.context_window,
+        last_usage: None,
+        depth: settings.depth,
+    });
     chain.set_session_dir(settings.session_dir.clone());
     chain
 }

@@ -75,14 +75,14 @@ fn a_trusted_project_contributes_the_command_the_index_and_a_slash_command_per_s
     let mut slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     slash.sort_unstable();
     assert_eq!(slash, ["from-home", "from-project"]);
 
     let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
     let block = contributions.prompts()[0]
-        .contribution()
+        .item()
         .render(&env)
         .unwrap();
     assert!(
@@ -108,7 +108,7 @@ fn an_untrusted_project_contributes_only_the_users_skills_and_says_so() {
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["from-home"]);
     let warnings = contributions.warnings();
@@ -147,7 +147,7 @@ fn configured_directories_replace_the_defaults() {
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["from-project"]);
 }
@@ -190,7 +190,7 @@ fn a_skill_whose_name_cannot_be_typed_is_loadable_but_has_no_slash_command() {
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert!(!slash.contains(&"3d-model"), "{slash:?}");
     let said = contributions.warnings()[0].message.as_str();
@@ -200,7 +200,7 @@ fn a_skill_whose_name_cannot_be_typed_is_loadable_but_has_no_slash_command() {
     );
     let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
     let block = contributions.prompts()[0]
-        .contribution()
+        .item()
         .render(&env)
         .unwrap();
     assert!(
@@ -236,7 +236,7 @@ fn slash_names(contributions: &servo_agent_sdk::Contributions) -> Vec<String> {
     let mut names: Vec<String> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name().to_owned())
+        .map(|registered| registered.item().name().to_owned())
         .collect();
     names.sort();
     names
@@ -247,7 +247,7 @@ fn prompt_text(contributions: &servo_agent_sdk::Contributions) -> Option<String>
     contributions
         .prompts()
         .first()
-        .and_then(|prompt| prompt.contribution().render(&env))
+        .and_then(|prompt| prompt.item().render(&env))
 }
 
 #[test]
@@ -340,8 +340,8 @@ fn the_argument_hint_is_what_help_shows_after_the_name() {
         .iter()
         .map(|registered| {
             (
-                registered.command().name().to_owned(),
-                registered.command().usage().to_owned(),
+                registered.item().name().to_owned(),
+                registered.item().usage().to_owned(),
             )
         })
         .collect();

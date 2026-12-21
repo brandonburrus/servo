@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::{Project, SECRET, Shape};
+use servo_agent_sdk::HookPoint;
 
 fn labels(project: &Project) -> Vec<String> {
     project.rows().into_iter().map(|row| row.label).collect()

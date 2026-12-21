@@ -25,7 +25,7 @@ fn it_adds_undo_and_one_hook_at_each_point_it_watches_and_no_model_command() {
     let slash: Vec<&str> = contributions
         .slash_commands()
         .iter()
-        .map(|registered| registered.command().name())
+        .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["undo"]);
     assert!(
@@ -36,7 +36,7 @@ fn it_adds_undo_and_one_hook_at_each_point_it_watches_and_no_model_command() {
     let mut points: Vec<HookPoint> = contributions
         .hooks()
         .iter()
-        .map(|registered| registered.hook().point())
+        .map(|registered| registered.point())
         .collect();
     points.sort_by_key(|point| point.as_str());
     let mut expected = vec![

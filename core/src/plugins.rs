@@ -3,8 +3,9 @@
 //! The order is the static list order. A build's plugins are listed once in
 //! `servo-agent`, and making that list the load order means the set a session runs
 //! with is a function of the build rather than of iteration order somewhere.
-//! `Manifest::priority` orders contributions against each other inside the prompt
-//! and chains hooks; it never reorders plugins.
+//! `Manifest::priority` orders prompt blocks and commands against each other;
+//! hooks order by their named phase and context policies compose by explicit
+//! wrapping. Priority never reorders plugins.
 //!
 //! A plugin registers once per `PluginSet`: at startup, and again when a session
 //! explicitly reloads ([`Session::reload`](crate::session::Session::reload)). The
@@ -22,7 +23,7 @@ use servo_agent_sdk::{
     CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext, Manifest, Message,
     ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor, RegisteredCommand,
     RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook, RegisteredProvider,
-    Registry, Result, SecretStore, SecretsHandle, SettingsLayer, StreamRedaction, ToolCall,
+    Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -217,7 +218,8 @@ impl PluginSet {
         let mut installed = Vec::with_capacity(manifests.len());
         let mut dormant_frontends = Vec::new();
         let mut contributions = Contributions::default();
-        let secrets = SecretsHandle::new();
+        let secrets = servo_agent_sdk::SecretsSlot::new();
+        let host = host.clone().with_secrets(secrets.handle());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest) {
@@ -229,10 +231,8 @@ impl PluginSet {
                 });
                 continue;
             }
-            let mut registry = Registry::new(manifest.id)
-                .with_priority(manifest.priority)
-                .with_secrets(secrets.clone());
-            let scoped = plugin_config(settings, manifest.id, host);
+            let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
+            let scoped = plugin_config(settings, manifest.id, &host);
             plugin.register(&mut registry, &scoped).map_err(|error| {
                 PluginError::new(
                     format!("the `{}` plugin could not register: {error}", manifest.id),
@@ -266,7 +266,7 @@ impl PluginSet {
             contributions
                 .secret_stores()
                 .first()
-                .map(|registered| registered.store_arc()),
+                .map(|registered| registered.item_arc()),
         );
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
@@ -353,7 +353,7 @@ impl PluginSet {
         self.contributions
             .executors()
             .iter()
-            .find(|registered| registered.executor.id() == id)
+            .find(|registered| registered.item().id() == id)
     }
 
     /// The provider factory registered for a `providers.*.api` value.
@@ -362,30 +362,35 @@ impl PluginSet {
         self.contributions
             .providers()
             .iter()
-            .find(|registered| registered.factory.api() == api)
+            .find(|registered| registered.item().api() == api)
     }
 
     /// The host-selected context policy.
     ///
-    /// Selection stays host code rather than configuration: the policy of the
-    /// enabled plugin with the highest manifest priority wins, `identity` is the
-    /// choice only when no other policy is registered, and a tie keeps the first
-    /// registration. Highest wins here, unlike hooks and prompt blocks, because a
-    /// policy that wraps another must outrank the one it wraps.
+    /// Selection stays host code rather than configuration: policies declare
+    /// composition explicitly with [`ContextPolicy::wraps`], and the host picks
+    /// the single outermost policy. `identity` is the choice only when no other
+    /// policy is registered. Priority plays no part, so a plugin cannot win
+    /// selection by outbidding another; `check_context_policies` rejects an
+    /// ambiguous set at load.
     #[must_use]
     pub fn context_policy(&self) -> Arc<dyn servo_agent_sdk::ContextPolicy> {
-        let mut chosen: Option<&RegisteredContextPolicy> = None;
-        for registered in self.contributions.context_policies() {
-            if registered.policy.id() == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
-                continue;
-            }
-            if chosen.is_none_or(|best| registered.priority > best.priority) {
-                chosen = Some(registered);
-            }
-        }
-        chosen.map_or_else(
+        let candidates: Vec<&RegisteredContextPolicy> = self
+            .contributions
+            .context_policies()
+            .iter()
+            .filter(|registered| {
+                registered.item().id() != servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
+            })
+            .collect();
+        let root = candidates.iter().copied().find(|registered| {
+            !candidates.iter().any(|outer| {
+                outer.item().wraps() == Some(registered.item().id())
+            })
+        });
+        root.map_or_else(
             || Arc::new(servo_agent_sdk::IdentityContextPolicy) as Arc<_>,
-            |registered| Arc::clone(&registered.policy),
+            |registered| registered.item_arc(),
         )
     }
 
@@ -423,7 +428,7 @@ impl PluginSet {
                     .contributions
                     .providers()
                     .iter()
-                    .map(|registered| registered.factory.api())
+                    .map(|registered| registered.item().api())
                     .collect();
                 let hint = if api == "messages" {
                     "the Anthropic-compatible `messages` encoder is planned with the Anthropic \
@@ -447,7 +452,7 @@ impl PluginSet {
                 .contributions
                 .executors()
                 .iter()
-                .map(|registered| registered.executor.id())
+                .map(|registered| registered.item().id())
                 .collect();
             let hint = match known.is_empty() {
                 true => "no executor plugins are enabled".to_owned(),
@@ -493,7 +498,7 @@ impl PluginSet {
         self.contributions
             .secret_stores()
             .first()
-            .map(|registered| Arc::clone(&registered.store_arc()))
+            .map(|registered| Arc::clone(&registered.item_arc()))
     }
 
     /// The redactor the enabled plugins contributed, when one did.
@@ -502,7 +507,7 @@ impl PluginSet {
         self.contributions
             .redactors()
             .first()
-            .map(|registered| Arc::clone(&registered.redactor_arc()))
+            .map(|registered| Arc::clone(&registered.item_arc()))
     }
 
     /// The host boundary that applies the contributed redactor and secret store
@@ -559,9 +564,9 @@ impl PluginSet {
                     .external_commands()
                     .iter()
                     .map(|registered| {
-                        let spec = &registered.command.spec;
+                        let spec = &registered.item().spec;
                         (
-                            registered.priority,
+                            registered.priority(),
                             IndexEntry::new(spec.name.clone(), spec.one_line_summary()),
                         )
                     }),
@@ -581,17 +586,17 @@ impl PluginSet {
 fn check_executors(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for registered in contributions.executors() {
-        let id = registered.executor.id();
+        let id = registered.item().id();
         if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
             return Err(PluginError::new(
                 format!(
                     "the `{first}` and `{}` plugins both register the `{id}` sandbox executor",
-                    registered.plugin
+                    registered.plugin()
                 ),
                 "disable one of the plugins that registers it, or remove the duplicate",
             ));
         }
-        seen.push((id, &registered.plugin));
+        seen.push((id, &registered.plugin()));
     }
     Ok(())
 }
@@ -599,49 +604,147 @@ fn check_executors(contributions: &Contributions) -> std::result::Result<(), Plu
 fn check_providers(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for registered in contributions.providers() {
-        let api = registered.factory.api();
+        let api = registered.item().api();
         if api.is_empty() {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin registered a provider with an empty api",
-                    registered.plugin
+                    registered.plugin()
                 ),
                 "an api id must be a non-empty string",
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(id, _)| *id == api) {
-            let (first, second) = (*first, &registered.plugin);
+            let (first, second) = (*first, &registered.plugin());
             return Err(PluginError::new(
                 format!("the `{first}` and `{second}` plugins both register provider api `{api}`"),
                 "only one provider factory can serve an api id; rename or disable one",
             ));
         }
-        seen.push((api, &registered.plugin));
+        seen.push((api, &registered.plugin()));
     }
     Ok(())
 }
 
 fn check_context_policies(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let policies = contributions.context_policies();
     let mut seen: Vec<(&str, &str)> = Vec::new();
-    for registered in contributions.context_policies() {
-        let id = registered.policy.id();
+    for registered in policies {
+        let id = registered.item().id();
         if id.is_empty() {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin registered a context policy with an empty id",
-                    registered.plugin
+                    registered.plugin()
                 ),
                 "a context policy id must be a non-empty string",
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
-            let (first, second) = (*first, &registered.plugin);
+            let (first, second) = (*first, &registered.plugin());
             return Err(PluginError::new(
                 format!("the `{first}` and `{second}` plugins both register context policy `{id}`"),
                 "only one context policy can own an id; rename or disable one",
             ));
         }
-        seen.push((id, &registered.plugin));
+        seen.push((id, &registered.plugin()));
+    }
+
+    let wraps_of = |id: &str| -> Option<(&str, Option<&str>)> {
+        policies
+            .iter()
+            .find(|registered| registered.item().id() == id)
+            .map(|registered| (registered.plugin(), registered.item().wraps()))
+    };
+    for registered in policies {
+        let id = registered.item().id();
+        let Some(target) = registered.item().wraps() else {
+            continue;
+        };
+        if id == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
+            return Err(PluginError::new(
+                format!("the `{}` plugin registered a wrapping identity context policy", registered.plugin()),
+                "identity is the empty view; register a named policy instead",
+            ));
+        }
+        if target.is_empty() {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registered context policy `{id}` wrapping an empty id",
+                    registered.plugin()
+                ),
+                "name the policy this one wraps in `ContextPolicy::wraps`",
+            ));
+        }
+        if target == id {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registered context policy `{id}` wrapping itself",
+                    registered.plugin()
+                ),
+                "a context policy cannot wrap itself; remove `wraps` or name another policy",
+            ));
+        }
+        let builtin = target == servo_agent_sdk::EDIT_CONTEXT_POLICY_ID
+            || target == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID;
+        if !builtin && !policies.iter().any(|other| other.item().id() == target) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registered context policy `{id}` wrapping unknown policy `{target}`",
+                    registered.plugin()
+                ),
+                "name an enabled policy or one of the SDK built-ins in `ContextPolicy::wraps`",
+            ));
+        }
+        // A cycle is reachable only through registered policies; the built-ins
+        // never wrap, so following registered edges terminates.
+        let mut cursor = target;
+        for _ in 0..policies.len() {
+            let Some((_, next)) = wraps_of(cursor) else {
+                break;
+            };
+            let Some(next) = next else {
+                break;
+            };
+            if next == id {
+                return Err(PluginError::new(
+                    format!(
+                        "the `{}` plugin registered context policy `{id}` in a wrapping cycle",
+                        registered.plugin()
+                    ),
+                    "remove the cycle from `ContextPolicy::wraps`; the chain must end at a base policy",
+                ));
+            }
+            cursor = next;
+        }
+    }
+
+    let candidates: Vec<&RegisteredContextPolicy> = policies
+        .iter()
+        .filter(|registered| registered.item().id() != servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID)
+        .collect();
+    let roots: Vec<&RegisteredContextPolicy> = candidates
+        .iter()
+        .copied()
+        .filter(|registered| {
+            !candidates
+                .iter()
+                .any(|outer| outer.item().wraps() == Some(registered.item().id()))
+        })
+        .collect();
+    if roots.len() > 1 {
+        let first = roots[0];
+        let second = roots[1];
+        return Err(PluginError::new(
+            format!(
+                "the `{}` and `{}` plugins register unrelated context policies `{}` and `{}`",
+                first.plugin(),
+                second.plugin(),
+                first.item().id(),
+                second.item().id()
+            ),
+            "only one outermost context policy can be selected; compose them explicitly with `ContextPolicy::wraps` or remove one",
+        ));
     }
     Ok(())
 }
@@ -653,20 +756,20 @@ fn check_external_commands(
 ) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for registered in contributions.external_commands() {
-        let spec = &registered.command.spec;
+        let spec = &registered.item().spec;
         if !CommandSpec::is_valid_name(&spec.name) {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin registers an external command named `{}`, which is not a \
                      valid command name",
-                    registered.plugin, spec.name
+                    registered.plugin(), spec.name
                 ),
                 "a command name is lower case letters, digits, and hyphens, between 2 and 32 \
                  characters, and starts with a letter",
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(name, _)| *name == spec.name) {
-            let (first, second) = (*first, &registered.plugin);
+            let (first, second) = (*first, &registered.plugin());
             return Err(PluginError::new(
                 format!(
                     "the `{first}` and `{second}` plugins both register a command named `{}`",
@@ -683,7 +786,7 @@ fn check_external_commands(
                 format!(
                     "the `{}` plugin registers an external command named `{}`, which the \
                      harness answers to itself",
-                    registered.plugin, spec.name
+                    registered.plugin(), spec.name
                 ),
                 format!("{why}; rename it"),
             ));
@@ -692,7 +795,7 @@ fn check_external_commands(
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin's external command `{}` collides with the harness binary",
-                    registered.plugin, spec.name
+                    registered.plugin(), spec.name
                 ),
                 format!(
                     "the harness binary is named `{program}`, so a shim with that name would start \
@@ -709,19 +812,19 @@ fn check_external_commands(
                 format!(
                     "the `{}` and `{}` plugins both register a command named `{}`",
                     existing.plugin(),
-                    registered.plugin,
+                    registered.plugin(),
                     spec.name
                 ),
                 "a command name is how the model reaches it, so it has to be unique; rename one",
             ));
         }
-        check_env_allowlist(&registered.plugin, "external command", spec)?;
-        let path = &registered.command.program;
+        check_env_allowlist(&registered.plugin(), "external command", spec)?;
+        let path = &registered.item().program;
         if !path.is_absolute() {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin's external command `{}` has a relative program path `{}`",
-                    registered.plugin,
+                    registered.plugin(),
                     spec.name,
                     path.display()
                 ),
@@ -736,18 +839,18 @@ fn check_external_commands(
                 format!(
                     "the `{}` plugin's external command `{}` points at `{}`, which is not an \
                      executable file",
-                    registered.plugin,
+                    registered.plugin(),
                     spec.name,
                     path.display()
                 ),
                 format!(
                     "install an executable there, or turn the plugin off with `{program} plugin \
                      disable {0}` (`{0}.disabled` in the config)",
-                    registered.plugin
+                    registered.plugin()
                 ),
             ));
         }
-        seen.push((spec.name.as_str(), &registered.plugin));
+        seen.push((spec.name.as_str(), &registered.plugin()));
     }
     Ok(())
 }
@@ -876,7 +979,7 @@ fn check_command_names(
 fn check_frontends(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(String, &str)> = Vec::new();
     for registered in contributions.frontends() {
-        let id = registered.frontend().id();
+        let id = registered.item().id();
         if !CommandSpec::is_valid_name(id) {
             return Err(PluginError::new(
                 format!(
@@ -908,7 +1011,7 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
 /// Take out the slash commands that give way to another plugin's spelling, and
 /// say which.
 ///
-/// A command that [yields](servo_agent_sdk::SlashCommand::yields) takes its names
+/// A command that [yields](servo_agent_sdk::SlashCommandEntry::yields) takes its names
 /// from the workspace, so it cannot promise they are free. If a command that does
 /// not yield already holds one of its spellings, the yielding one is dropped here
 /// and reported, so [`check_slash_commands`] only sees real conflicts: two
@@ -916,7 +1019,7 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
 fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String> {
     let mut held: Vec<(String, String)> = Vec::new();
     for registered in contributions.slash_commands() {
-        let command = registered.command();
+        let command = registered.item();
         if command.yields() {
             continue;
         }
@@ -927,7 +1030,7 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String
     }
     let mut warnings = Vec::new();
     contributions.retain_slash_commands(|registered| {
-        let command = registered.command();
+        let command = registered.item();
         if !command.yields() {
             return true;
         }
@@ -951,7 +1054,7 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
     // Every spelling ever claimed, with the command it reaches.
     let mut seen: Vec<(String, &str)> = Vec::new();
     for registered in contributions.slash_commands() {
-        let command = registered.command();
+        let command = registered.item();
         let canonical = command.name();
         let mut spellings = vec![canonical];
         spellings.extend(command.aliases().iter().copied());
@@ -1208,6 +1311,15 @@ impl RedactionBoundary {
             Error::Secret { problem, hint } => Error::Secret {
                 problem: redact(problem),
                 hint: redact(hint),
+            },
+            Error::Plugin {
+                plugin,
+                point,
+                message,
+            } => Error::Plugin {
+                plugin,
+                point: point.map(redact),
+                message: redact(message),
             },
             Error::Other(message) => Error::Other(redact(message)),
             other => other,
@@ -1854,7 +1966,7 @@ pub fn plugin_config(settings: &PluginSettings, id: &str, host: &HostContext) ->
         scoped.remove(*key);
     }
     PluginConfig::new(scoped)
-        .with_layers(layers)
+        .with_extension(layers)
         .with_host(host.clone())
 }
 
@@ -2073,7 +2185,6 @@ pub fn diagnose_plugins(
     }
 
     let mut contributions = Contributions::default();
-    let secrets = SecretsHandle::new();
     for (_, plugin, manifest) in &valid {
         let entry_index = diagnosis
             .plugins
@@ -2098,9 +2209,7 @@ pub fn diagnose_plugins(
             }
             continue;
         }
-        let mut registry = Registry::new(manifest.id)
-            .with_priority(manifest.priority)
-            .with_secrets(secrets.clone());
+        let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
         let scoped = plugin_config(settings, manifest.id, host);
         match plugin.register(&mut registry, &scoped) {
             Ok(()) => contributions.add(registry),
@@ -2158,7 +2267,7 @@ pub fn diagnose_plugins(
     diagnosis.secret_store_id = contributions
         .secret_stores()
         .first()
-        .map(|registered| registered.store().id().to_owned());
+        .map(|registered| registered.item().id().to_owned());
     diagnosis
 }
 

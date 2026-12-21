@@ -212,6 +212,11 @@ tasks:
     cmds:
       - cargo bench --workspace --locked
 
+  compare:
+    desc: 'Compare a candidate eval report against a baseline (task compare BASE=... CANDIDATE=...)'
+    cmds:
+      - task evals:compare BASE={{.BASE | default ""}} CANDIDATE={{.CANDIDATE | default ""}}
+
   bench:tui:
     desc: 'Measure TUI startup, keypress, and idle RSS (task bench:tui -- --json FILE --baseline FILE)'
     cmds:

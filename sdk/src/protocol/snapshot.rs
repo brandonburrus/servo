@@ -11,7 +11,7 @@ use crate::protocol::{
 };
 
 /// What `session.created` said about the session.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct SessionInfo {
     pub session_id: SessionId,

@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
+use crossterm::style::Print;
 use crossterm::terminal::{
     Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
     enable_raw_mode, supports_keyboard_enhancement,
@@ -136,13 +137,16 @@ impl Screen {
         // The wheel is the one pointer report the surface wants: the terminal's own
         // scrollback is hidden behind the alternate screen, so without capturing
         // mouse reports a transcript longer than the screen could not be moved at
-        // all. Clicks and drags are captured with it and dropped on arrival.
+        // all. Only normal tracking (`?1000h`) with SGR coordinates (`?1006h`) is
+        // asked for, not `?1003h` any-motion: every pointer move over the screen
+        // would otherwise be an event the loop has to wake for and drop. Clicks are
+        // still reported and dropped on arrival.
         execute!(
             stdout(),
             EnterAlternateScreen,
             Clear(ClearType::All),
             EnableBracketedPaste,
-            EnableMouseCapture,
+            Print("\x1b[?1000h\x1b[?1006h"),
             Hide
         )?;
         // Shift-Enter is the line break a prompt is written with, and without
@@ -213,7 +217,7 @@ impl Screen {
         if taken == Taken::Screen {
             let _ = execute!(
                 stdout(),
-                DisableMouseCapture,
+                Print("\x1b[?1000l\x1b[?1006l"),
                 DisableBracketedPaste,
                 LeaveAlternateScreen,
                 Show
@@ -236,7 +240,7 @@ fn install_hook() {
         let _ = disable_raw_mode();
         let _ = execute!(
             stdout(),
-            DisableMouseCapture,
+            Print("\x1b[?1000l\x1b[?1006l"),
             DisableBracketedPaste,
             LeaveAlternateScreen,
             Show

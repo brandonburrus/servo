@@ -2,9 +2,10 @@
 //!
 //! One file, one escaped entry per line, newest last. It is written whole on every
 //! send rather than appended to: a prompt can be several lines long, so each entry
-//! keeps its newlines as escapes and stays one line on disk. The rewrite is capped,
-//! so the file cannot grow without bound, and it goes through a temporary file so a
-//! crash mid-write leaves the previous history rather than half of this one.
+//! keeps its newlines as escapes and stays one line on disk. The rewrite is capped
+//! in both prompts and bytes, so the file cannot grow without bound, and it goes
+//! through a temporary file so a crash mid-write leaves the previous history rather
+//! than half of this one.
 //!
 //! Two sessions share this file, so a send is a reload, merge, and write under an
 //! exclusive lock on the file next to it. Without one, the second session to send
@@ -19,6 +20,10 @@ use servo_agent_sdk::{Error, Result};
 
 /// How many prompts are kept. A session's worth of recall, not a diary.
 const LIMIT: usize = 1000;
+
+/// How many bytes of escaped history are kept. A single enormous paste must not
+/// make every later send rewrite an unbounded file.
+const BYTES: usize = 256 * 1024;
 
 /// The prompts typed before, and where they live.
 #[derive(Debug)]
@@ -152,10 +157,7 @@ impl History {
         let fresh: HashSet<&str> = typed.iter().map(String::as_str).collect();
         entries.retain(|kept| !fresh.contains(kept.as_str()));
         entries.extend(typed);
-        if entries.len() > LIMIT {
-            let excess = entries.len() - LIMIT;
-            entries.drain(..excess);
-        }
+        trim(&mut entries);
         write(path, &entries)?;
         Ok(Some(entries))
     }
@@ -257,13 +259,34 @@ impl History {
     }
 }
 
-/// Append `entry`, keeping the list to its newest `LIMIT` distinct prompts.
+/// Append `entry`, keeping the list to its newest prompts within both caps.
 fn remember(entries: &mut Vec<String>, entry: &str) {
     entries.retain(|kept| kept != entry);
     entries.push(entry.to_owned());
+    trim(entries);
+}
+
+/// Keep the newest prompts within the count and byte caps.
+///
+/// The newest prompt is kept even when it alone passes the byte cap: the prompt
+/// just sent has to be recallable, and the next send evicts it if it does not fit.
+fn trim(entries: &mut Vec<String>) {
     if entries.len() > LIMIT {
         let excess = entries.len() - LIMIT;
         entries.drain(..excess);
+    }
+    let escaped = |entry: &String| escape(entry).len() + 1;
+    let mut total: usize = entries.iter().map(escaped).sum();
+    if total <= BYTES {
+        return;
+    }
+    let mut keep = entries.len();
+    while keep > 1 && total > BYTES {
+        keep -= 1;
+        total -= escaped(&entries[keep]);
+    }
+    if keep < entries.len() {
+        entries.drain(..keep);
     }
 }
 
@@ -279,11 +302,15 @@ fn remember(entries: &mut Vec<String>, entry: &str) {
 /// not read with the handful of prompts it happens to have.
 fn read(path: &Path) -> std::io::Result<Vec<String>> {
     match fs::read_to_string(path) {
-        Ok(text) => Ok(text
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(unescape)
-            .collect()),
+        Ok(text) => {
+            let mut entries: Vec<String> = text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(unescape)
+                .collect();
+            trim(&mut entries);
+            Ok(entries)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }

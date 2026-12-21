@@ -1,9 +1,12 @@
 use std::path::Path;
 
 use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, TurnId, Usage};
+use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::SessionView;
 use servo_agent_sdk::{
-    Contributions, HookEvent, HookOutcome, HookPoint, HostContext, ModelRef, PriceTable, Pricing,
-    SessionCtx, SessionState,
+    Contributions, HookPoint, HostContext, ModelRef, ModelRequestAnswer, ModelRequestHook,
+    ModelRequestInput, ModelResponseHook, ModelResponseInput, PriceTable, Pricing, SessionCtx,
+ TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use super::*;
@@ -61,17 +64,17 @@ fn any_limits_add_exactly_the_turn_request_and_reply_hooks_with_the_request_gate
     ] {
         let contributions = registered(settings.clone()).expect("registers");
 
-        let hooks: Vec<(HookPoint, i32)> = contributions
+        let hooks: Vec<(HookPoint, servo_agent_sdk::HookPhase)> = contributions
             .hooks()
             .iter()
-            .map(|registered| (registered.hook().point(), registered.hook().priority()))
+            .map(|registered| (registered.point(), registered.phase()))
             .collect();
         assert_eq!(
             hooks,
             [
-                (HookPoint::TurnStart, 0),
-                (HookPoint::ModelRequest, 900),
-                (HookPoint::ModelResponse, 0),
+                (HookPoint::TurnStart, servo_agent_sdk::HookPhase::Normal),
+                (HookPoint::ModelRequest, servo_agent_sdk::HookPhase::Late),
+                (HookPoint::ModelResponse, servo_agent_sdk::HookPhase::Normal),
             ],
             "{settings}"
         );
@@ -125,34 +128,46 @@ fn a_bad_setting_stops_the_plugin_registering() {
     }
 }
 
-fn hook_at(contributions: &Contributions, point: HookPoint) -> Arc<dyn servo_agent_sdk::Hook> {
+fn turn_start_hook(contributions: &Contributions) -> Arc<dyn TurnStartHook> {
     contributions
         .hooks()
         .iter()
-        .map(|registered| registered.hook())
-        .find(|hook| hook.point() == point)
-        .expect("the hook is registered")
+        .find_map(servo_agent_sdk::RegisteredHook::turn_start_hook)
+        .expect("the turn start hook is registered")
+}
+
+fn model_request_hook(contributions: &Contributions) -> Arc<dyn ModelRequestHook> {
+    contributions
+        .hooks()
+        .iter()
+        .find_map(servo_agent_sdk::RegisteredHook::model_request_hook)
+        .expect("the model request hook is registered")
+}
+
+fn model_response_hook(contributions: &Contributions) -> Arc<dyn ModelResponseHook> {
+    contributions
+        .hooks()
+        .iter()
+        .find_map(servo_agent_sdk::RegisteredHook::model_response_hook)
+        .expect("the model response hook is registered")
 }
 
 fn ctx(model: Option<(&str, &str)>) -> SessionCtx {
     let state = SessionState::new();
-    state.set_model(model.map(|(provider, model)| ModelRef {
-        provider: provider.to_owned(),
-        model: model.to_owned(),
-    }));
+    state.set_view(SessionView {
+        model: model.map(|(provider, model)| ModelRef {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        }),
+        ..Default::default()
+    });
     state.ctx(&SessionId::from("sess_1"), Path::new("/work"), PLUGIN_ID)
 }
 
-async fn run_turn_start(contributions: &Contributions, ctx: &SessionCtx) -> HookOutcome {
+async fn run_turn_start(contributions: &Contributions, ctx: &SessionCtx) -> TurnStartAnswer {
     let turn = TurnId::from("turn_9");
-    hook_at(contributions, HookPoint::TurnStart)
-        .call(
-            &mut HookEvent::TurnStart {
-                turn: &turn,
-                messages: &[],
-            },
-            ctx,
-        )
+    let hook = turn_start_hook(contributions);
+    TurnStartHook::call(hook.as_ref(), TurnStartInput::new(turn, Vec::new()), ctx)
         .await
         .expect("the hook answers")
 }
@@ -183,9 +198,7 @@ async fn a_session_whose_log_already_holds_the_cap_stops_at_its_first_turn() {
 
     assert_eq!(
         outcome,
-        HookOutcome::Stop {
-            reason: "budget reached: 2 of 2 requests".to_owned()
-        }
+        TurnStartAnswer::stop("budget reached: 2 of 2 requests")
     );
 }
 
@@ -196,7 +209,7 @@ async fn the_hosts_prices_cost_a_reply_so_a_cost_limit_can_stop_the_next_request
         PriceTable::new().with_model("openai", "gpt-5", Pricing::per_mtok(10.0, 30.0).unwrap());
     let contributions = registered_in(
         serde_json::json!({"limits": {"cost": 1.0}, "predictive_stopping": false}),
-        HostContext::new().with_pricing(prices),
+        HostContext::new().with_extension(prices),
     )
     .expect("registers");
     let ctx = ctx(Some(("openai", "gpt-5")));
@@ -209,11 +222,11 @@ async fn the_hosts_prices_cost_a_reply_so_a_cost_limit_can_stop_the_next_request
         FinishReason::new(FinishReason::STOP),
         Usage::new(100_000, 0, None, None),
     );
-    hook_at(&contributions, HookPoint::ModelResponse)
-        .call(&mut HookEvent::ModelResponse { reply: &reply }, &ctx)
+    let respond = model_response_hook(&contributions);
+    ModelResponseHook::call(respond.as_ref(), ModelResponseInput::new(reply), &ctx)
         .await
         .expect("the hook answers");
-    let mut request = ModelRequest::new(
+    let request = ModelRequest::new(
         String::new(),
         Vec::new(),
         Vec::new(),
@@ -223,21 +236,14 @@ async fn the_hosts_prices_cost_a_reply_so_a_cost_limit_can_stop_the_next_request
         servo_agent_sdk::Media::default(),
     );
 
-    let outcome = hook_at(&contributions, HookPoint::ModelRequest)
-        .call(
-            &mut HookEvent::ModelRequest {
-                request: &mut request,
-            },
-            &ctx,
-        )
+    let gate = model_request_hook(&contributions);
+    let outcome = ModelRequestHook::call(gate.as_ref(), ModelRequestInput::new(request), &ctx)
         .await
         .expect("the hook answers");
 
     assert_eq!(
         outcome,
-        HookOutcome::Stop {
-            reason: "budget reached: $1.00 of $1.00".to_owned()
-        }
+        ModelRequestAnswer::stop("budget reached: $1.00 of $1.00")
     );
 }
 
@@ -254,8 +260,8 @@ fn write_log(home: &Path, rounds: usize, input: u64) {
     std::fs::write(path, log.text()).unwrap();
 }
 
-async fn run_model_request(contributions: &Contributions, ctx: &SessionCtx) -> HookOutcome {
-    let mut request = ModelRequest::new(
+async fn run_model_request(contributions: &Contributions, ctx: &SessionCtx) -> ModelRequestAnswer {
+    let request = ModelRequest::new(
         String::new(),
         Vec::new(),
         Vec::new(),
@@ -264,13 +270,8 @@ async fn run_model_request(contributions: &Contributions, ctx: &SessionCtx) -> H
         false,
         servo_agent_sdk::Media::default(),
     );
-    hook_at(contributions, HookPoint::ModelRequest)
-        .call(
-            &mut HookEvent::ModelRequest {
-                request: &mut request,
-            },
-            ctx,
-        )
+    let hook = model_request_hook(contributions);
+    ModelRequestHook::call(hook.as_ref(), ModelRequestInput::new(request), ctx)
         .await
         .expect("the hook answers")
 }
@@ -287,7 +288,10 @@ async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_l
     let ctx = ctx(None);
 
     let before = registered_in(limited.clone(), host()).expect("registers");
-    assert_eq!(run_turn_start(&before, &ctx).await, HookOutcome::Continue);
+    assert_eq!(
+        run_turn_start(&before, &ctx).await,
+        TurnStartAnswer::Continue
+    );
 
     let without = registered_in(serde_json::json!({}), host()).expect("registers");
     assert!(without.hooks().is_empty(), "no limit, no hook");
@@ -296,9 +300,7 @@ async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_l
     let after = registered_in(limited, host()).expect("registers");
     assert_eq!(
         run_turn_start(&after, &ctx).await,
-        HookOutcome::Stop {
-            reason: "budget reached: 2 of 2 requests".to_owned()
-        },
+        TurnStartAnswer::stop("budget reached: 2 of 2 requests"),
         "the two requests sent while the plugin had no hooks count"
     );
 }
@@ -314,7 +316,7 @@ async fn a_reload_with_other_prices_reprices_what_was_already_spent() {
             serde_json::json!({"limits": {"cost": 1.0}, "predictive_stopping": false}),
             HostContext::new()
                 .with_servo_home(home.path())
-                .with_pricing(PriceTable::new().with_model(
+                .with_extension(PriceTable::new().with_model(
                     "openai",
                     "gpt-5",
                     Pricing::per_mtok(input_per_mtok, 0.0).unwrap(),
@@ -325,13 +327,14 @@ async fn a_reload_with_other_prices_reprices_what_was_already_spent() {
     let ctx = ctx(Some(("openai", "gpt-5")));
 
     // 100,000 input tokens at $1 per million is $0.10 of a $1.00 cap.
-    assert_eq!(run_turn_start(&at(1.0), &ctx).await, HookOutcome::Continue);
+    assert_eq!(
+        run_turn_start(&at(1.0), &ctx).await,
+        TurnStartAnswer::Continue
+    );
     // At $10 per million the same request cost $1.00.
     assert_eq!(
         run_turn_start(&at(10.0), &ctx).await,
-        HookOutcome::Stop {
-            reason: "budget reached: $1.00 of $1.00".to_owned()
-        }
+        TurnStartAnswer::stop("budget reached: $1.00 of $1.00")
     );
 }
 
@@ -346,11 +349,14 @@ async fn a_reload_rebuilds_the_totals_so_a_request_that_was_refused_after_the_ho
     let ctx = ctx(None);
     let first = registered_in(limited.clone(), host()).expect("registers");
     run_turn_start(&first, &ctx).await;
-    assert_eq!(run_model_request(&first, &ctx).await, HookOutcome::Continue);
+    assert_eq!(
+        run_model_request(&first, &ctx).await,
+        ModelRequestAnswer::unchanged()
+    );
     assert!(
         matches!(
             run_model_request(&first, &ctx).await,
-            HookOutcome::Stop { .. }
+            ModelRequestAnswer::Stop { .. }
         ),
         "the live count says the one request is used"
     );
@@ -359,7 +365,7 @@ async fn a_reload_rebuilds_the_totals_so_a_request_that_was_refused_after_the_ho
 
     assert_eq!(
         run_model_request(&second, &ctx).await,
-        HookOutcome::Continue,
+        ModelRequestAnswer::unchanged(),
         "the log holds no request, so none is used"
     );
 }

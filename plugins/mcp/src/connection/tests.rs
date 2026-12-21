@@ -1,3 +1,4 @@
+use servo_agent_sdk::host::SecretsSlot;
 use super::*;
 use crate::error::Kind;
 use crate::testing::store::MemoryStore;
@@ -41,8 +42,9 @@ fn text_of(result: &CallToolResult) -> String {
 }
 
 fn handle_with(store: MemoryStore) -> SecretsHandle {
-    let handle = SecretsHandle::new();
-    handle.provide(Some(Arc::new(store)));
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
+    slot.provide(Some(Arc::new(store)));
     handle
 }
 
@@ -944,7 +946,8 @@ async fn shutting_down_does_not_wait_out_a_connection_attempt_in_progress() {
 #[tokio::test]
 async fn the_handle_given_at_registration_resolves_secrets_when_it_is_filled_later() {
     let fake = Arc::new(Fake::serving());
-    let handle = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
     let entry = entry_with_env(
         "fixture",
         ConfigScope::User,
@@ -952,7 +955,7 @@ async fn the_handle_given_at_registration_resolves_secrets_when_it_is_filled_lat
         sources(&[("TOKEN", ValueSource::Secret("fixture-token".into()))]),
     );
     let server = Server::new(entry, handle.clone(), fake.clone());
-    handle.provide(Some(Arc::new(
+    slot.provide(Some(Arc::new(
         MemoryStore::new().with("fixture-token", "s3cret"),
     )));
 
@@ -1042,10 +1045,10 @@ async fn a_secret_that_is_not_stored_fails_naming_it_and_the_command_that_stores
 async fn a_secret_reference_in_a_build_without_a_store_fails_saying_so() {
     let values = sources(&[("TOKEN", ValueSource::Secret("github-pat".into()))]);
 
-    for handle in [SecretsHandle::new(), {
-        let handle = SecretsHandle::new();
-        handle.provide(None);
-        handle
+    for handle in [SecretsHandle::default(), {
+        let slot = SecretsSlot::new();
+        slot.provide(None);
+        slot.handle()
     }] {
         let error = resolve("github", &values, &handle)
             .await

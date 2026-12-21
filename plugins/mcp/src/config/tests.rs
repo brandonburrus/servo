@@ -364,7 +364,7 @@ fn an_entry_that_is_not_an_object_is_refused() {
 
 #[test]
 fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
-    let config = PluginConfig::new(Map::new()).with_layers(vec![
+    let config = PluginConfig::new(Map::new()).with_extension(vec![
         layer(
             ConfigScope::User,
             "/home/me/.servo/config.json",
@@ -415,7 +415,7 @@ fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
 
 #[test]
 fn a_layer_without_servers_adds_nothing() {
-    let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
+    let config = PluginConfig::new(Map::new()).with_extension(vec![layer(
         ConfigScope::User,
         "c.json",
         json!({}),
@@ -442,7 +442,7 @@ fn no_settings_at_all_is_no_servers() {
 
 #[test]
 fn an_unknown_key_under_mcp_is_refused_naming_the_file() {
-    let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
+    let config = PluginConfig::new(Map::new()).with_extension(vec![layer(
         ConfigScope::User,
         "/home/me/.servo/config.json",
         json!({ "serverz": {} }),
@@ -457,7 +457,7 @@ fn an_unknown_key_under_mcp_is_refused_naming_the_file() {
 
 #[test]
 fn servers_that_is_not_an_object_is_refused() {
-    let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
+    let config = PluginConfig::new(Map::new()).with_extension(vec![layer(
         ConfigScope::User,
         "c.json",
         json!({ "servers": [] }),
@@ -472,7 +472,7 @@ fn servers_that_is_not_an_object_is_refused() {
 
 #[test]
 fn an_invalid_entry_in_any_layer_fails_the_whole_resolution() {
-    let config = PluginConfig::new(Map::new()).with_layers(vec![
+    let config = PluginConfig::new(Map::new()).with_extension(vec![
         layer(
             ConfigScope::User,
             "u.json",
@@ -532,7 +532,7 @@ fn a_cwd_must_be_a_non_empty_string_and_stdio_only() {
 
 fn hosted(layers: Vec<SettingsLayer>, host: servo_agent_sdk::HostContext) -> Resolved {
     let config = PluginConfig::new(Map::new())
-        .with_layers(layers)
+        .with_extension(layers)
         .with_host(host);
     resolve(&config).expect("resolves")
 }
@@ -580,7 +580,7 @@ fn user_scope_gets_one_neutral_cwd_from_the_host_and_project_scope_gets_none() {
 #[test]
 fn a_project_root_travels_with_the_resolution() {
     let config = PluginConfig::new(Map::new())
-        .with_layers(vec![layer(
+        .with_extension(vec![layer(
             ConfigScope::Project,
             "/repo/.servo.json",
             json!({ "servers": { "local": { "command": "l" } } }),
@@ -721,7 +721,7 @@ fn project_servers_resolve_unapproved_until_the_exact_definition_is_approved() {
     let resolve_with = |host: servo_agent_sdk::HostContext| {
         resolve(
             &PluginConfig::new(Map::new())
-                .with_layers(layers.clone())
+                .with_extension(layers.clone())
                 .with_host(host),
         )
         .expect("resolves")

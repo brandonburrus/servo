@@ -4,7 +4,13 @@ use std::sync::Mutex;
 use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::{ModelRef, PriceCatalog, Pricing, Rates, SessionState, Tier};
+use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::SessionView;
+use servo_agent_sdk::{
+    HookPoint, ModelRef, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
+    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates,
+ Tier, TurnStartAnswer, TurnStartHook, TurnStartInput,
+};
 
 use super::*;
 use crate::ledger::fixtures::Log;
@@ -62,10 +68,13 @@ impl Setup {
             servo_home: self.has_home.then(|| home.path().to_path_buf()),
         });
         let state = SessionState::new();
-        state.set_model(self.model.map(|(provider, model)| ModelRef {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-        }));
+        state.set_view(SessionView {
+            model: self.model.map(|(provider, model)| ModelRef {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            }),
+            ..Default::default()
+        });
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&warnings);
         state.set_warner(Arc::new(move |plugin: &str, message: &str| {
@@ -85,38 +94,25 @@ impl Setup {
 }
 
 impl Rig {
-    async fn start_turn(&self, id: &str) -> HookOutcome {
+    async fn start_turn(&self, id: &str) -> TurnStartAnswer {
         let turn = TurnId::from(id);
-        self.turn
-            .call(
-                &mut HookEvent::TurnStart {
-                    turn: &turn,
-                    messages: &[],
-                },
-                &self.ctx,
-            )
+        TurnStartHook::call(&self.turn, TurnStartInput::new(turn, Vec::new()), &self.ctx)
             .await
             .expect("the hook answers")
     }
 
-    async fn ask(&self, mut request: ModelRequest) -> HookOutcome {
-        self.gate
-            .call(
-                &mut HookEvent::ModelRequest {
-                    request: &mut request,
-                },
-                &self.ctx,
-            )
+    async fn ask(&self, request: ModelRequest) -> ModelRequestAnswer {
+        ModelRequestHook::call(&self.gate, ModelRequestInput::new(request), &self.ctx)
             .await
             .expect("the hook answers")
     }
 
     /// A request of the smallest size.
-    async fn ask_small(&self) -> HookOutcome {
+    async fn ask_small(&self) -> ModelRequestAnswer {
         self.ask(request_of_bytes(0)).await
     }
 
-    async fn answer(&self, input_tokens: u64, output_tokens: u64) -> HookOutcome {
+    async fn answer(&self, input_tokens: u64, output_tokens: u64) -> ModelResponseAnswer {
         self.answer_cached(input_tokens, output_tokens, None).await
     }
 
@@ -126,15 +122,14 @@ impl Rig {
         input_tokens: u64,
         output_tokens: u64,
         cached_tokens: Option<u64>,
-    ) -> HookOutcome {
+    ) -> ModelResponseAnswer {
         let reply = ModelReply::new(
             "ok".to_owned(),
             Vec::new(),
             FinishReason::new(FinishReason::STOP),
             Usage::new(input_tokens, output_tokens, cached_tokens, None),
         );
-        self.reply
-            .call(&mut HookEvent::ModelResponse { reply: &reply }, &self.ctx)
+        ModelResponseHook::call(&self.reply, ModelResponseInput::new(reply), &self.ctx)
             .await
             .expect("the hook answers")
     }
@@ -170,10 +165,12 @@ fn request_of_bytes(bytes: usize) -> ModelRequest {
     )
 }
 
-fn stopped(reason: &str) -> HookOutcome {
-    HookOutcome::Stop {
-        reason: reason.to_owned(),
-    }
+fn stopped_turn(reason: &str) -> TurnStartAnswer {
+    TurnStartAnswer::stop(reason)
+}
+
+fn stopped_request(reason: &str) -> ModelRequestAnswer {
+    ModelRequestAnswer::stop(reason)
 }
 
 fn only(limits: Limits) -> Setup {
@@ -239,18 +236,33 @@ fn each_hook_sits_at_its_point_and_the_request_gate_runs_after_the_mutators() {
         prices: PriceTable::new(),
         servo_home: None,
     });
-    assert_eq!(CheckTurn(Arc::clone(&config)).point(), HookPoint::TurnStart);
     assert_eq!(
-        GateRequest(Arc::clone(&config)).point(),
+        servo_agent_sdk::RegisteredHook::turn_start(
+            "budgeting",
+            Arc::new(CheckTurn(Arc::clone(&config)))
+        )
+        .point(),
+        HookPoint::TurnStart
+    );
+    assert_eq!(
+        servo_agent_sdk::RegisteredHook::model_request(
+            "budgeting",
+            Arc::new(GateRequest(Arc::clone(&config)))
+        )
+        .point(),
         HookPoint::ModelRequest
     );
     assert_eq!(
-        RecordReply(Arc::clone(&config)).point(),
+        servo_agent_sdk::RegisteredHook::model_response(
+            "budgeting",
+            Arc::new(RecordReply(Arc::clone(&config)))
+        )
+        .point(),
         HookPoint::ModelResponse
     );
     assert_eq!(
-        GateRequest(config).priority(),
-        900,
+        GateRequest(config).phase(),
+        servo_agent_sdk::HookPhase::Late,
         "after the context-files and secrets mutators, so it sees the final request"
     );
 }
@@ -270,8 +282,8 @@ async fn a_turn_and_a_request_under_every_limit_go_ahead_and_are_counted() {
     }
     .build();
 
-    assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.start_turn("turn_1").await, TurnStartAnswer::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
 
     let totals = rig.totals();
     assert_eq!((totals.turns, totals.requests), (1, 1));
@@ -282,11 +294,11 @@ async fn the_requests_limit_refuses_the_request_after_the_last_one_allowed() {
     let rig = only(requests(2)).build();
     rig.start_turn("turn_1").await;
 
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: 2 of 2 requests")
+        stopped_request("budget reached: 2 of 2 requests")
     );
     assert_eq!(rig.totals().requests, 2, "a refused request is not counted");
 }
@@ -299,7 +311,7 @@ async fn a_new_turn_is_refused_at_its_start_once_the_requests_are_used() {
 
     assert_eq!(
         rig.start_turn("turn_2").await,
-        stopped("budget reached: 1 of 1 requests")
+        stopped_turn("budget reached: 1 of 1 requests")
     );
 }
 
@@ -309,20 +321,20 @@ async fn the_turns_limit_refuses_the_next_turn_and_never_cuts_a_turn_short() {
 
     rig.start_turn("turn_1").await;
     for _ in 0..3 {
-        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+        assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
     }
-    assert_eq!(rig.start_turn("turn_2").await, HookOutcome::Continue);
+    assert_eq!(rig.start_turn("turn_2").await, TurnStartAnswer::Continue);
     for _ in 0..3 {
         assert_eq!(
             rig.ask_small().await,
-            HookOutcome::Continue,
+            ModelRequestAnswer::unchanged(),
             "the second turn is the last one allowed, not one that is over"
         );
     }
 
     assert_eq!(
         rig.start_turn("turn_3").await,
-        stopped("budget reached: 2 of 2 turns")
+        stopped_turn("budget reached: 2 of 2 turns")
     );
 }
 
@@ -349,7 +361,7 @@ async fn a_turn_the_plugin_stopped_never_counts_so_repeated_stops_do_not_inflate
     for turn in ["turn_2", "turn_3", "turn_4"] {
         assert_eq!(
             rig.start_turn(turn).await,
-            stopped("budget reached: 1 of 1 turns")
+            stopped_turn("budget reached: 1 of 1 turns")
         );
     }
 
@@ -368,14 +380,22 @@ async fn the_tokens_limit_counts_what_replies_report_and_stops_at_the_cap() {
 
     rig.ask_small().await;
     rig.answer(400, 100).await;
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue, "500 of 1,000");
+    assert_eq!(
+        rig.ask_small().await,
+        ModelRequestAnswer::unchanged(),
+        "500 of 1,000"
+    );
     rig.answer(400, 99).await;
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue, "999 of 1,000");
+    assert_eq!(
+        rig.ask_small().await,
+        ModelRequestAnswer::unchanged(),
+        "999 of 1,000"
+    );
     rig.answer(1, 0).await;
 
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: 1,000 of 1,000 tokens")
+        stopped_request("budget reached: 1,000 of 1,000 tokens")
     );
 }
 
@@ -395,14 +415,14 @@ async fn the_cost_limit_counts_priced_replies_and_stops_at_the_cap() {
     rig.answer(99_999, 0).await;
     assert_eq!(
         rig.ask_small().await,
-        HookOutcome::Continue,
+        ModelRequestAnswer::unchanged(),
         "just under $1.00"
     );
     rig.answer(1, 0).await;
 
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: $1.00 of $1.00")
+        stopped_request("budget reached: $1.00 of $1.00")
     );
 }
 
@@ -430,12 +450,12 @@ async fn a_model_only_the_catalog_prices_counts_toward_the_cost_limit_without_a_
 
     rig.ask_small().await;
     rig.answer(99_999, 0).await;
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
     rig.answer(1, 0).await;
 
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: $1.00 of $1.00")
+        stopped_request("budget reached: $1.00 of $1.00")
     );
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
@@ -461,7 +481,9 @@ async fn a_catalog_tier_raises_the_cost_projection_of_a_long_request() {
     // million, which would fit, and $1.20 at the tier's $4, which does not.
     assert_eq!(
         rig.ask(request_of_bytes(1_200_000)).await,
-        stopped("budget reached: the next request would bring cost to about $1.20 of $1.00")
+        stopped_request(
+            "budget reached: the next request would bring cost to about $1.20 of $1.00"
+        )
     );
 }
 
@@ -490,7 +512,7 @@ async fn a_reply_that_read_its_prompt_from_the_cache_costs_the_cache_read_rate()
     // 10,000 fresh at $10 per million and 90,000 cached at $1: $0.19, where the
     // input rate for all of it would be $1.00 and the cap.
     assert_eq!(rig.totals().cost_units, crate::cost::from_usd(0.19));
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
 }
 
 /// At $1 per million input tokens each of these is exactly $0.10 and the ten are
@@ -513,13 +535,13 @@ async fn ten_requests_that_cost_exactly_the_cap_stop_the_eleventh() {
     rig.start_turn("turn_1").await;
 
     for _ in 0..10 {
-        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+        assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
         rig.answer(100_000, 0).await;
     }
 
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: $1.00 of $1.00")
+        stopped_request("budget reached: $1.00 of $1.00")
     );
 }
 
@@ -532,11 +554,11 @@ async fn a_model_priced_at_zero_never_reaches_a_cost_limit() {
         ..Setup::default()
     }
     .build();
-    assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.start_turn("turn_1").await, TurnStartAnswer::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
     rig.answer(9_000_000, 9_000_000).await;
 
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
     assert_eq!(rig.totals().cost_units, 0);
     assert!(rig.warnings().is_empty(), "free is priced, not unpriced");
 }
@@ -559,7 +581,7 @@ async fn with_two_limits_hit_at_once_the_first_in_order_is_the_reason() {
 
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: 1 of 1 requests")
+        stopped_request("budget reached: 1 of 1 requests")
     );
 }
 
@@ -573,7 +595,9 @@ async fn a_request_whose_input_would_cross_the_token_limit_is_refused_before_it_
     // 80,000 bytes is about 20,000 tokens: 110,000 in all.
     assert_eq!(
         rig.ask(request_of_bytes(80_000)).await,
-        stopped("budget reached: the next request would bring tokens to about 110,000 of 100,000")
+        stopped_request(
+            "budget reached: the next request would bring tokens to about 110,000 of 100,000"
+        )
     );
     assert_eq!(
         rig.totals().requests,
@@ -591,7 +615,7 @@ async fn a_request_that_just_fits_the_token_limit_is_sent() {
 
     assert_eq!(
         rig.ask(request_of_bytes(80_000)).await,
-        HookOutcome::Continue,
+        ModelRequestAnswer::unchanged(),
         "80,000 + 20,000 is exactly the cap"
     );
 }
@@ -610,12 +634,12 @@ async fn with_predictive_stopping_off_the_same_request_is_sent_and_the_next_is_r
 
     assert_eq!(
         rig.ask(request_of_bytes(80_000)).await,
-        HookOutcome::Continue
+        ModelRequestAnswer::unchanged()
     );
     rig.answer(20_000, 1_000).await;
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: 111,000 of 100,000 tokens")
+        stopped_request("budget reached: 111,000 of 100,000 tokens")
     );
 }
 
@@ -633,7 +657,9 @@ async fn a_request_whose_input_would_cross_the_cost_limit_is_refused() {
     // 800,000 bytes is about 200,000 input tokens: $2.00 at $10 per million.
     assert_eq!(
         rig.ask(request_of_bytes(800_000)).await,
-        stopped("budget reached: the next request would bring cost to about $2.00 of $1.00")
+        stopped_request(
+            "budget reached: the next request would bring cost to about $2.00 of $1.00"
+        )
     );
 }
 
@@ -645,7 +671,7 @@ async fn the_estimate_is_not_made_when_no_token_or_cost_limit_could_use_it() {
     // A request this large would cross any token limit; none is set.
     assert_eq!(
         rig.ask(request_of_bytes(40_000_000)).await,
-        HookOutcome::Continue
+        ModelRequestAnswer::unchanged()
     );
     assert_eq!(
         rig.ctx
@@ -666,7 +692,7 @@ async fn an_estimate_learns_from_the_reply_so_the_next_request_is_judged_as_the_
     // About 1,000 estimated tokens; the provider counts twice that.
     assert_eq!(
         rig.ask(request_of_bytes(4_000)).await,
-        HookOutcome::Continue
+        ModelRequestAnswer::unchanged()
     );
     rig.answer(2_000, 0).await;
     assert!((rig.ratio() - 2.0).abs() < 1e-9, "{}", rig.ratio());
@@ -674,7 +700,9 @@ async fn an_estimate_learns_from_the_reply_so_the_next_request_is_judged_as_the_
     // 2,000 used + 1,000 estimated * 2 is 4,000: over. At a ratio of 1.0 it fit.
     assert_eq!(
         rig.ask(request_of_bytes(4_000)).await,
-        stopped("budget reached: the next request would bring tokens to about 4,000 of 3,500")
+        stopped_request(
+            "budget reached: the next request would bring tokens to about 4,000 of 3,500"
+        )
     );
 }
 
@@ -711,8 +739,8 @@ async fn an_unpriced_model_under_a_cost_limit_stops_at_turn_start_and_before_a_r
 
     let reason =
         "budget cannot be checked: openai/mystery has no known price for budgeting.limits.cost";
-    assert_eq!(rig.start_turn("turn_1").await, stopped(reason));
-    assert_eq!(rig.ask_small().await, stopped(reason));
+    assert_eq!(rig.start_turn("turn_1").await, stopped_turn(reason));
+    assert_eq!(rig.ask_small().await, stopped_request(reason));
     assert_eq!(
         rig.totals().requests,
         0,
@@ -726,8 +754,8 @@ async fn a_cost_limit_with_no_known_model_stops_at_turn_start_and_before_a_reque
     let rig = only(cost(5.0)).build();
 
     let reason = "budget cannot be checked: no session model is known for budgeting.limits.cost";
-    assert_eq!(rig.start_turn("turn_1").await, stopped(reason));
-    assert_eq!(rig.ask_small().await, stopped(reason));
+    assert_eq!(rig.start_turn("turn_1").await, stopped_turn(reason));
+    assert_eq!(rig.ask_small().await, stopped_request(reason));
     assert_eq!(rig.totals().requests, 0);
 }
 
@@ -740,12 +768,12 @@ async fn an_unpriced_model_without_a_cost_limit_still_runs_under_the_other_limit
     }
     .build();
 
-    assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.start_turn("turn_1").await, TurnStartAnswer::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: 2 of 2 requests")
+        stopped_request("budget reached: 2 of 2 requests")
     );
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
@@ -760,15 +788,18 @@ async fn a_cost_limit_names_the_model_that_has_no_known_price_after_a_switch() {
     }
     .build();
     rig.start_turn("turn_1").await;
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
 
-    rig.state.set_model(Some(ModelRef {
-        provider: "local".to_owned(),
-        model: "qwen".to_owned(),
-    }));
+    rig.state.set_view(SessionView {
+        model: Some(ModelRef {
+            provider: "local".to_owned(),
+            model: "qwen".to_owned(),
+        }),
+        ..Default::default()
+    });
     assert_eq!(
         rig.ask_small().await,
-        stopped(
+        stopped_request(
             "budget cannot be checked: local/qwen has no known price for budgeting.limits.cost"
         )
     );
@@ -793,7 +824,7 @@ async fn a_reply_adds_its_tokens_and_priced_cost_and_never_stops_the_turn() {
 
     assert_eq!(
         outcome,
-        HookOutcome::Continue,
+        ModelResponseAnswer::Continue,
         "a reply is not a point to stop at"
     );
     let totals = rig.totals();
@@ -839,10 +870,13 @@ async fn a_second_model_that_reports_no_usage_gets_its_own_warning() {
     .build();
     rig.answer(0, 0).await;
 
-    rig.state.set_model(Some(ModelRef {
-        provider: "local".to_owned(),
-        model: "qwen".to_owned(),
-    }));
+    rig.state.set_view(SessionView {
+        model: Some(ModelRef {
+            provider: "local".to_owned(),
+            model: "qwen".to_owned(),
+        }),
+        ..Default::default()
+    });
     rig.answer(0, 0).await;
     rig.answer(0, 0).await;
 
@@ -914,7 +948,7 @@ async fn a_resumed_session_already_at_its_cap_stops_at_its_first_turn() {
 
     assert_eq!(
         rig.start_turn("turn_3").await,
-        stopped("budget reached: 2 of 2 turns")
+        stopped_turn("budget reached: 2 of 2 turns")
     );
 }
 
@@ -931,11 +965,15 @@ async fn a_resumed_session_under_its_cap_carries_the_old_totals_into_the_live_on
     }
     .build();
 
-    assert_eq!(rig.start_turn("turn_3").await, HookOutcome::Continue);
-    assert_eq!(rig.ask_small().await, HookOutcome::Continue, "the fourth");
+    assert_eq!(rig.start_turn("turn_3").await, TurnStartAnswer::Continue);
     assert_eq!(
         rig.ask_small().await,
-        stopped("budget reached: 4 of 4 requests")
+        ModelRequestAnswer::unchanged(),
+        "the fourth"
+    );
+    assert_eq!(
+        rig.ask_small().await,
+        stopped_request("budget reached: 4 of 4 requests")
     );
 }
 
@@ -956,7 +994,7 @@ async fn a_resumed_log_whose_requests_have_no_timestamp_still_enforces_its_caps(
 
     assert_eq!(
         rig.start_turn("turn_2").await,
-        stopped("budget reached: 1 of 1 requests")
+        stopped_turn("budget reached: 1 of 1 requests")
     );
 }
 
@@ -973,7 +1011,7 @@ async fn a_resumed_sessions_tokens_and_cost_are_priced_at_todays_prices() {
     // The log's request says openai/gpt-5, which costs $1.00 for 100,000 input.
     assert_eq!(
         rig.start_turn("turn_2").await,
-        stopped("budget reached: $1.00 of $1.00")
+        stopped_turn("budget reached: $1.00 of $1.00")
     );
     assert_eq!(rig.totals().tokens, 100_000);
 }
@@ -999,7 +1037,7 @@ async fn a_forks_copied_requests_are_not_its_spend() {
     }
     .build();
 
-    assert_eq!(rig.start_turn("turn_2").await, HookOutcome::Continue);
+    assert_eq!(rig.start_turn("turn_2").await, TurnStartAnswer::Continue);
     assert_eq!(rig.totals(), Totals::default());
 }
 
@@ -1014,8 +1052,8 @@ async fn a_session_with_no_log_yet_and_a_host_with_no_servo_home_both_start_from
         }
         .build(),
     ] {
-        assert_eq!(rig.start_turn("turn_1").await, HookOutcome::Continue);
-        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+        assert_eq!(rig.start_turn("turn_1").await, TurnStartAnswer::Continue);
+        assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
         assert_eq!(rig.totals().requests, 1);
     }
 }
@@ -1031,7 +1069,7 @@ async fn a_torn_last_line_in_the_log_does_not_stop_the_session() {
     }
     .build();
 
-    assert_eq!(rig.start_turn("turn_2").await, HookOutcome::Continue);
+    assert_eq!(rig.start_turn("turn_2").await, TurnStartAnswer::Continue);
     assert_eq!(rig.totals().requests, 1);
 }
 
@@ -1051,7 +1089,7 @@ async fn a_corrupt_log_stops_the_turn_rather_than_letting_a_cap_lapse_and_a_repa
 
     let first = rig.start_turn("turn_1").await;
 
-    let HookOutcome::Stop { reason } = first else {
+    let TurnStartAnswer::Stop { reason, .. } = first else {
         panic!("a log that cannot be read stops the turn: {first:?}");
     };
     assert_eq!(
@@ -1066,7 +1104,7 @@ async fn a_corrupt_log_stops_the_turn_rather_than_letting_a_cap_lapse_and_a_repa
     std::fs::write(rig.log_path(), good).unwrap();
     assert_eq!(
         rig.start_turn("turn_1").await,
-        HookOutcome::Continue,
+        TurnStartAnswer::Continue,
         "the next call reads it again"
     );
     assert_eq!(rig.totals().requests, 1);
@@ -1087,7 +1125,7 @@ async fn a_malformed_complete_last_line_stops_the_turn_where_a_torn_one_does_not
 
     let outcome = rig.start_turn("turn_2").await;
 
-    let HookOutcome::Stop { reason } = outcome else {
+    let TurnStartAnswer::Stop { reason, .. } = outcome else {
         panic!("a corrupt log stops the turn: {outcome:?}");
     };
     assert!(
@@ -1110,7 +1148,7 @@ async fn a_log_that_is_a_symbolic_link_fails_closed() {
 
     let outcome = rig.start_turn("turn_1").await;
 
-    let HookOutcome::Stop { reason } = outcome else {
+    let TurnStartAnswer::Stop { reason, .. } = outcome else {
         panic!("a linked log stops the turn: {outcome:?}");
     };
     assert!(
@@ -1132,7 +1170,7 @@ async fn a_log_that_cannot_be_opened_fails_closed_at_a_request_too() {
 
     let outcome = rig.ask_small().await;
 
-    let HookOutcome::Stop { reason } = outcome else {
+    let ModelRequestAnswer::Stop { reason, .. } = outcome else {
         panic!("an unreadable log stops the request: {outcome:?}");
     };
     assert!(
@@ -1162,25 +1200,4 @@ async fn the_log_is_read_once_per_session() {
     rig.ask_small().await;
 
     assert_eq!(rig.totals().requests, 2);
-}
-
-#[tokio::test]
-async fn each_hook_ignores_an_event_from_another_point() {
-    let rig = only(requests(1)).build();
-    let mut input = String::from("hello");
-
-    for outcome in [
-        rig.turn
-            .call(&mut HookEvent::UserMessage { input: &mut input }, &rig.ctx)
-            .await,
-        rig.gate
-            .call(&mut HookEvent::UserMessage { input: &mut input }, &rig.ctx)
-            .await,
-        rig.reply
-            .call(&mut HookEvent::UserMessage { input: &mut input }, &rig.ctx)
-            .await,
-    ] {
-        assert_eq!(outcome.expect("the hook answers"), HookOutcome::Continue);
-    }
-    assert_eq!(rig.totals(), Totals::default());
 }

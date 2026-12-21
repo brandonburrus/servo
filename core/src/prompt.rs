@@ -182,14 +182,7 @@ impl Prompt {
     }
 }
 
-/// A token count from a byte count.
-///
-/// `bytes / 4` is the estimate the spec fixes (A9). It is not a tokenizer: the
-/// budget is soft, and the number is recalibrated per provider from the usage of
-/// the first response.
-pub fn estimate_tokens(bytes: usize) -> u64 {
-    u64::try_from(bytes / 4).unwrap_or(u64::MAX)
-}
+pub use servo_agent_sdk::estimate_tokens;
 
 /// The base prompt, as a contribution core registers.
 ///
@@ -267,7 +260,7 @@ pub fn render_with(
         .prompts()
         .iter()
         .filter_map(|registered| {
-            let id = format!("{}.{}", registered.plugin(), registered.contribution().id());
+            let id = format!("{}.{}", registered.plugin(), registered.item().id());
             // The replacement takes the place the original block would have had,
             // order and priority included: a base a caller chose renders exactly
             // where the registered one would, and the rest of the prompt is
@@ -277,10 +270,10 @@ pub fn render_with(
                     replaced = true;
                     base.to_owned()
                 }
-                _ => registered.contribution().render(env)?,
+                _ => registered.item().render(env)?,
             };
             Some(Block {
-                order: registered.contribution().order(),
+                order: registered.item().order(),
                 priority: registered.priority(),
                 id,
                 text,

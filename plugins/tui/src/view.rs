@@ -36,6 +36,7 @@ use crate::app::{
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
+use crate::markdown::MarkdownCache;
 use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
@@ -46,8 +47,6 @@ use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
-
-use crate::markdown;
 
 /// How many rows of transcript the field may never take.
 ///
@@ -308,7 +307,7 @@ impl Default for Settled {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     width: usize,
-    blocks: Vec<Vec<Line<'static>>>,
+    blocks: Vec<Arc<[Line<'static>]>>,
     expandable: Vec<bool>,
     /// The block index each drawn unit starts at, so `Ctrl+O` opens the unit the
     /// reader is looking at even after the live transcript has moved on.
@@ -319,7 +318,7 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     fn new(
-        blocks: &[Vec<Line<'static>>],
+        blocks: &[Arc<[Line<'static>]>],
         layout: &[Unit],
         opens: &[bool],
         width: usize,
@@ -335,7 +334,7 @@ impl Snapshot {
     }
 
     fn total(&self) -> usize {
-        self.blocks.iter().map(Vec::len).sum::<usize>() + 1
+        self.blocks.iter().map(|block| block.len()).sum::<usize>() + 1
     }
 
     fn opens(&self, at: usize) -> bool {
@@ -1076,7 +1075,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         view.turn_start,
         view.hide_timers,
     );
-    let live_total: usize = live_blocks.iter().map(Vec::len).sum::<usize>() + 1;
+    let live_total: usize = live_blocks.iter().map(|block| block.len()).sum::<usize>() + 1;
     let bottom_of = |total: usize| match (total > height, height > 1) {
         (true, true) => total - height + 1,
         (true, false) => total - height,
@@ -1532,7 +1531,8 @@ pub(crate) struct Rendered {
     hide_timers: bool,
     /// The units the cached rows were built for, in order.
     layout: Vec<Unit>,
-    blocks: Vec<Vec<Line<'static>>>,
+    /// The rows of each unit, shared with any frozen snapshot rather than cloned.
+    blocks: Vec<Arc<[Line<'static>]>>,
     /// The summary row each unit draws, parallel to `blocks`.
     ///
     /// A trailing prose reply's closed thought folds into the group before it
@@ -1553,6 +1553,12 @@ pub(crate) struct Rendered {
     /// keep the source window it last laid out instead of re-reading and
     /// re-parsing everything the model has thought since the turn began.
     streams: Vec<ThoughtStream>,
+    /// The stable-prefix markdown cache for each block's prose, parallel to the
+    /// transcript's blocks.
+    ///
+    /// A streaming reply appends to the same source, so only the growing tail is
+    /// parsed again; a block whose text is replaced starts over.
+    caches: Vec<MarkdownCache>,
     /// How many rows each folded group member has arrived in, parallel to the
     /// transcript's blocks.
     ///
@@ -1621,7 +1627,7 @@ impl Rendered {
         commands: CommandLevel,
         live: usize,
         expanded: Option<usize>,
-    ) -> &[Vec<Line<'static>>] {
+    ) -> &[Arc<[Line<'static>]>] {
         let layout = units(blocks, TranscriptVerbosity::Full);
         self.frame(
             blocks,
@@ -1658,35 +1664,78 @@ impl Rendered {
         busy: bool,
         turn_start: usize,
         hide_timers: bool,
-    ) -> (&[Vec<Line<'static>>], usize) {
-        let reset = self.width != width
-            || self.ink != Some(ink)
-            || self.commands != commands
-            || self.live != live
-            || self.expanded != expanded
-            || self.transcript != transcript
-            || self.hide_timers != hide_timers;
+    ) -> (&[Arc<[Line<'static>]>], usize) {
+        // A new width, palette, or verbosity changes every row. The other flags
+        // decide individually which units their change reaches, so a reply opened
+        // or a terminal resized keeps the history above it rather than throwing
+        // every parsed block away.
+        let reset = self.width != width || self.ink != Some(ink) || self.transcript != transcript;
         let mut from = 0;
         if reset {
             self.blocks.clear();
             self.arrived.clear();
             self.summaries.clear();
             self.streams.clear();
+            self.caches.clear();
             self.folded.clear();
             self.layout.clear();
-            self.width = width;
-            self.ink = Some(ink);
-            self.commands = commands;
-            self.live = live;
-            self.expanded = expanded;
-            self.transcript = transcript;
-            self.hide_timers = hide_timers;
         } else {
             // A grouped layout that gained, lost, or moved a member invalidates
             // from the first unit that differs. A layout whose units are all in
             // place still changes the tail when the turn starts or stops, and the
             // opened group when `Ctrl+O` opens or closes it.
             from = first_layout_diff(&self.layout, layout);
+            if self.commands != commands {
+                from = from.min(first_unit(layout, |unit| {
+                    range(unit, blocks).any(|block| matches!(block, Block::Tool(_)))
+                }));
+            }
+            if self.live != live {
+                from = from.min(first_unit(layout, |unit| {
+                    range(unit, blocks).any(|block| {
+                        matches!(
+                            block,
+                            Block::Tool(_)
+                                | Block::Reply {
+                                    running: true,
+                                    thinking: true,
+                                    ..
+                                }
+                        )
+                    })
+                }));
+            }
+            if self.expanded != expanded {
+                for at in [self.expanded, expanded].into_iter().flatten() {
+                    if let Some(unit) = layout
+                        .iter()
+                        .position(|unit| unit.start() <= at && at < unit.end())
+                    {
+                        from = from.min(unit);
+                    }
+                }
+            }
+            if self.hide_timers != hide_timers {
+                from = from.min(first_unit(layout, |unit| {
+                    range(unit, blocks).any(|block| {
+                        matches!(
+                            block,
+                            Block::Tool(_)
+                                | Block::Reply {
+                                    thought: Some(_),
+                                    ..
+                                }
+                                | Block::Reply {
+                                    running: true,
+                                    thinking: true,
+                                    ..
+                                }
+                        )
+                    }) || (matches!(unit, Unit::Group { .. })
+                        && group_summary_text(blocks, busy, turn_start, unit, hide_timers)
+                            .is_some())
+                }));
+            }
             if self.expanded_group != expanded_group {
                 from = from.min(
                     [self.expanded_group, expanded_group]
@@ -1719,6 +1768,13 @@ impl Rendered {
                 }
             }
         }
+        self.width = width;
+        self.ink = Some(ink);
+        self.commands = commands;
+        self.live = live;
+        self.expanded = expanded;
+        self.transcript = transcript;
+        self.hide_timers = hide_timers;
         self.expanded_group = expanded_group;
         self.busy = busy;
         self.turn_start = turn_start;
@@ -1734,31 +1790,33 @@ impl Rendered {
         } else {
             self.streams.truncate(blocks.len());
         }
+        if self.caches.len() < blocks.len() {
+            self.caches
+                .resize_with(blocks.len(), MarkdownCache::default);
+        } else {
+            self.caches.truncate(blocks.len());
+        }
         if self.folded.len() < blocks.len() {
             self.folded.resize(blocks.len(), None);
         } else {
             self.folded.truncate(blocks.len());
         }
         self.layout = layout.to_vec();
-        let last_shown =
-            |unit: Unit, cache: &[Vec<Line<'static>>], index: usize| -> Option<&Block> {
-                match unit {
-                    Unit::Block(at) => {
-                        (!cache.get(index).is_some_and(Vec::is_empty)).then(|| &blocks[at])
-                    }
-                    Unit::Group { start, end } => {
-                        let normal = group_normal_start(blocks, busy, turn_start, unit);
-                        let expanded = expanded_group == Some(start);
-                        let shows_member = expanded || normal < end;
-                        (shows_member && !cache.get(index).is_some_and(Vec::is_empty))
-                            .then(|| &blocks[end - 1])
-                    }
+        let last_shown = |unit: Unit, nonempty: bool| -> Option<&Block> {
+            match unit {
+                Unit::Block(at) => nonempty.then(|| &blocks[at]),
+                Unit::Group { start, end } => {
+                    let normal = group_normal_start(blocks, busy, turn_start, unit);
+                    let expanded = expanded_group == Some(start);
+                    let shows_member = expanded || normal < end;
+                    (shows_member && nonempty).then(|| &blocks[end - 1])
                 }
-            };
+            }
+        };
         let mut previous = (0..from)
             .rev()
             .find(|&index| !self.blocks[index].is_empty())
-            .and_then(|index| last_shown(layout[index], &self.blocks, index));
+            .and_then(|index| last_shown(layout[index], true));
         for (unit_index, &unit) in layout.iter().enumerate().skip(from) {
             let mut lines = Vec::new();
             let summary = match unit {
@@ -1796,6 +1854,7 @@ impl Rendered {
                         suppress_thought,
                         hide_timers,
                         &mut self.streams[at],
+                        &mut self.caches[at],
                     )
                     .0;
                     self.folded[at] = None;
@@ -1833,6 +1892,7 @@ impl Rendered {
                                         false,
                                         hide_timers,
                                         &mut self.streams[at],
+                                        &mut self.caches[at],
                                     );
                                     self.folded[at] = Some(rows);
                                     rows
@@ -1859,6 +1919,7 @@ impl Rendered {
                                 false,
                                 hide_timers,
                                 &mut self.streams[at],
+                                &mut self.caches[at],
                             )
                             .0;
                             self.folded[at] = None;
@@ -1869,9 +1930,9 @@ impl Rendered {
                 }
             };
             if arrived > 0 {
-                previous = last_shown(unit, std::slice::from_ref(&lines), 0);
+                previous = last_shown(unit, !lines.is_empty());
             }
-            self.blocks.push(lines);
+            self.blocks.push(Arc::from(lines));
             self.arrived.push(arrived);
             self.summaries.push(summary);
         }
@@ -1898,7 +1959,7 @@ impl Rendered {
             let Some(rows) = self.blocks.get_mut(unit_index) else {
                 continue;
             };
-            let mut headings = rows.iter_mut().filter(|row| {
+            let mut headings = Arc::make_mut(rows).iter_mut().filter(|row| {
                 row.spans
                     .iter()
                     .any(|span| span.content.contains("Thinking…"))
@@ -1917,6 +1978,23 @@ impl Rendered {
         let total = self.arrived.iter().sum::<usize>() + 1;
         (&self.blocks, total)
     }
+}
+
+/// The blocks one unit draws, in order.
+fn range(unit: Unit, blocks: &[Block]) -> impl Iterator<Item = &Block> {
+    let (start, end) = (unit.start(), unit.end());
+    blocks[..end.min(blocks.len())]
+        .iter()
+        .skip(start)
+        .take(end.saturating_sub(start))
+}
+
+/// The first unit that matches, or the end of the layout when none does.
+fn first_unit(layout: &[Unit], matches: impl Fn(Unit) -> bool) -> usize {
+    layout
+        .iter()
+        .position(|&unit| matches(unit))
+        .unwrap_or(layout.len())
 }
 
 /// The first unit index where two layouts disagree.
@@ -1994,10 +2072,10 @@ const DOCK_SHOWN: usize = 2;
 /// than a reply or a command.
 const BLOCK_GAP: usize = 1;
 
-/// How long a wedge holds before it turns. Two ticks is long enough that the eye
-/// reads the turn as motion and short enough that a paused surface still looks
-/// awake.
-pub(crate) const WEDGE: u64 = 2;
+/// How long a wedge holds before it turns. Four ticks of the surface's 33ms
+/// clock is about 130ms: long enough that the eye reads the turn as motion and
+/// short enough that a paused surface still looks awake.
+pub(crate) const WEDGE: u64 = 4;
 
 /// The cells between two pieces of a chrome row.
 const GAP: usize = 2;
@@ -3417,6 +3495,7 @@ fn spaced(
     suppress_thought: bool,
     hide_timers: bool,
     stream: &mut ThoughtStream,
+    cache: &mut MarkdownCache,
 ) -> (usize, usize) {
     // The block is drawn where it is going to be kept, so the gap can be decided
     // from what it actually drew. A block with no rows of its own is not a block:
@@ -3434,6 +3513,7 @@ fn spaced(
         suppress_thought,
         hide_timers,
         stream,
+        cache,
     );
     if lines.is_empty() {
         return (0, 0);
@@ -3493,6 +3573,7 @@ fn block_lines(
         false,
         false,
         &mut ThoughtStream::default(),
+        &mut MarkdownCache::default(),
     )
 }
 
@@ -3509,6 +3590,7 @@ fn block_lines_stream(
     suppress_thought: bool,
     hide_timers: bool,
     stream: &mut ThoughtStream,
+    cache: &mut MarkdownCache,
 ) -> usize {
     let before = out.len();
     let mut thought_height = 0;
@@ -3663,8 +3745,14 @@ fn block_lines_stream(
             // as. It is the accent `$` and the branch glyph take, so the three are
             // the surface's own chrome and cannot drift apart.
             let style = ink.accent;
-            let mut body =
-                markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome).into_iter();
+            let mut body = cache
+                .render(
+                    text,
+                    width.saturating_sub(MARK).max(1),
+                    ink.chrome,
+                    Style::new(),
+                )
+                .into_iter();
             match body.next() {
                 Some(line) => out.push(marked_row(mark, style, line)),
                 // Words that rendered to nothing still came from the model, so the
@@ -3685,7 +3773,12 @@ fn block_lines_stream(
             // instead of running back to the edge and reading as a block of its own.
             // It carries no mark of its own: it is not a turn, and the one thing the
             // row would say is that nothing said it.
-            for line in markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome) {
+            for line in cache.render(
+                text,
+                width.saturating_sub(MARK).max(1),
+                ink.chrome,
+                Style::new(),
+            ) {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
                 spans.extend(line.spans);
                 out.push(Line::from(spans).style(line.style));

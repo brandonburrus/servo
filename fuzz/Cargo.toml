@@ -1,0 +1,52 @@
+[package]
+name = "servo-agent-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+servo-agent-core = { path = "../core", default-features = false, features = ["fuzz"] }
+servo-agent-plugin-context-files = { path = "../plugins/context-files", features = ["fuzz"] }
+
+[[bin]]
+name = "sse_parser"
+path = "fuzz_targets/sse_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shell_sentinel"
+path = "fuzz_targets/shell_sentinel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jsonc_writer"
+path = "fuzz_targets/jsonc_writer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "torn_tail_repair"
+path = "fuzz_targets/torn_tail_repair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "context_files_parser"
+path = "fuzz_targets/context_files_parser.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz crate has its own toolchain and lockfile and is deliberately outside
+# the workspace, so `cargo build`, `task verify`, and releases never compile it.
+[workspace]

@@ -1,3 +1,4 @@
+use servo_agent_sdk::host::SecretsSlot;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex as StdMutex;
@@ -35,8 +36,9 @@ impl FakeSecretStore {
     }
 
     fn handle(self: &Arc<Self>) -> SecretsHandle {
-        let handle = SecretsHandle::new();
-        handle.provide(Some(Arc::clone(self) as Arc<dyn SecretStore>));
+        let slot = SecretsSlot::new();
+    let handle = slot.handle();
+        slot.provide(Some(Arc::clone(self) as Arc<dyn SecretStore>));
         handle
     }
 
