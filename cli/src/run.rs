@@ -226,9 +226,13 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
 
     // A background job armed with `job wake` can wake this headless run into a
     // developer turn too. The listener is installed before the first turn so a job
-    // that settles while it runs is already heard.
+    // that settles while it runs is already heard. The guard clears it on every
+    // exit from this function, including a panic while a turn or teardown runs.
     let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
     let background = session.background();
+    let _wake_listener = background
+        .as_ref()
+        .map(|background| WakeListenerGuard(Arc::clone(background)));
     if let Some(background) = &background {
         background.set_wake_listener(Some(Arc::new(move |event| {
             let _ = wake_tx.send(event);
@@ -245,22 +249,23 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     loop {
         let (input, turn_attachments, wake) = match next_input.take() {
             Some(input) => (input, next_attachments.take().unwrap_or_default(), None),
-            None => {
-                let event = match wake_rx.try_recv() {
-                    Ok(event) => Some(event),
-                    Err(_) if background.as_ref().is_some_and(|b| b.has_pending_wake()) => {
-                        wake_rx.recv().await
-                    }
-                    Err(_) => wake_rx.try_recv().ok(),
-                };
-                match event {
-                    Some(event) => {
-                        let trigger = event.trigger();
-                        (wake_prompt(&event), Vec::new(), Some(trigger))
-                    }
-                    None => break,
+            None => match next_wake(
+                &mut wake_rx,
+                background.as_ref().is_some_and(|b| b.has_pending_wake()),
+                &cancel,
+            )
+            .await
+            {
+                Wake::Event(event) => {
+                    let trigger = event.trigger();
+                    (wake_prompt(&event), Vec::new(), Some(trigger))
                 }
-            }
+                Wake::Cancelled => {
+                    outcome = (3, EndReason::Interrupted, false);
+                    break;
+                }
+                Wake::Closed => break,
+            },
         };
         // Where this turn starts, so its answer is the one printed: a turn a hook
         // stopped before the input was committed adds nothing, and the newest
@@ -278,17 +283,16 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
                 for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
                     eprintln!("{line}");
                 }
-                let reason = if turn.reason == TurnReason::Interrupted {
-                    EndReason::Interrupted
-                } else {
-                    EndReason::Completed
-                };
+                let reason = end_reason(turn.reason);
                 outcome = (
                     exit_code(turn.reason, turn.stopped_by.as_ref()),
                     reason,
                     false,
                 );
-                if reason != EndReason::Completed || cancel.is_cancelled() {
+                // Only a turn that finished of its own accord leaves the session
+                // waiting for another wake. A stop, an interrupt and a failure all
+                // leave the loop with the outcome that turn earned.
+                if turn.reason != TurnReason::Completed || cancel.is_cancelled() {
                     break;
                 }
             }
@@ -383,7 +387,8 @@ fn placed(
 /// it could not settle, and what could not be done about any of it.
 pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<String>) {
     let mut recovery = Vec::new();
-    let (mut left_behind, rewrite) = pending_outcomes(locked.pending_reaped(), &mut recovery);
+    let (pending, rewrite) = pending_outcomes(locked.pending_reaped(), &mut recovery);
+    let (mut left_behind, mut background_pending) = split_pending(pending);
     // Each verdict is stored as the executor reaches it, before the next record is
     // touched. The executor deletes the record it settled, so the file is the only
     // account of that command until `Session::resume` commits it, and a crash
@@ -398,7 +403,10 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
         // no identity at all, which leaves the pid rule in charge.
         let record = record.file_name().and_then(std::ffi::OsStr::to_str);
         merge_verdict(&mut left_behind, record, outcome);
-        if rewrite && let Err(error) = locked.remember_reaped(&left_behind) {
+        if rewrite
+            && let Err(error) =
+                locked.remember_reaped(&encode_pending(&left_behind, &background_pending))
+        {
             // A store that cannot take one verdict cannot take the rest either.
             // The pass stops here so the records it has not reached are left on
             // disk for the next resume, instead of being settled into nothing.
@@ -415,15 +423,19 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
     // running. The resume goes on, but the person is told rather than left with a
     // workspace something might still be writing to.
     recovery.extend(found.failed.iter().cloned());
-    let background = servo_agent_core::Background::new(
-        std::sync::Arc::new(servo_agent_core::LocalExecutor::new()),
+    let service = Arc::new(servo_agent_core::Background::new(
+        Arc::new(servo_agent_core::LocalExecutor::new()),
         Vec::new(),
         std::time::Duration::from_secs(2),
         locked.dir(),
-    )
-    .reconcile();
+    ));
+    let background = service.reconcile();
     for outcome in &background.reaped {
-        merge_verdict(&mut left_behind, None, outcome);
+        // Each background verdict is its own fact: `merge_verdict` collapses
+        // unnamed `Gone` outcomes, so give every fresh one a distinct marker
+        // that cannot collide with the last encoded pending list.
+        let marker = format!("{BACKGROUND_RECORD_PREFIX}{}", background_pending.len());
+        merge_verdict(&mut background_pending, Some(&marker), outcome);
     }
     for job in &background.unverified {
         recovery.push(format!(
@@ -434,14 +446,32 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
     recovery.extend(background.failed.iter().cloned());
     if rewrite
         && !(background.reaped.is_empty() && background.failed.is_empty())
-        && let Err(error) = locked.remember_reaped(&left_behind)
+        && let Err(error) =
+            locked.remember_reaped(&encode_pending(&left_behind, &background_pending))
     {
-        unstoreable = true;
+        // Background findings are not the foreground command's verdict, so a
+        // sidecar write that only carries them cannot mark the foreground
+        // command unsettled. The recovery line still says what could not be
+        // kept for the next resume.
         recovery.push(format!(
             "what the resume found running in background jobs could not be stored: {error}"
         ));
     }
-    let background_unsettled = !background.unverified.is_empty() || !background.failed.is_empty();
+    let report = servo_agent_core::BackgroundReconciliation {
+        reaped: background_pending
+            .into_iter()
+            .map(|(reaped, _)| reaped)
+            .collect(),
+        unverified: background.unverified.clone(),
+        failed: background.failed.clone(),
+    };
+    if !report.reaped.is_empty() || !report.unverified.is_empty() || !report.failed.is_empty() {
+        // The live session adopts this service and reports this reconciliation:
+        // reconciling again would lose the job ids and unverified statuses this
+        // pass found, and reporting the verdicts here would attribute them to the
+        // foreground command the tuple belongs to.
+        Session::remember_background_handoff(locked.id().clone(), Arc::clone(&service), report);
+    }
     // A record this pass could not settle, a pass that could not read what an
     // earlier one found, and a pass that stopped because it could not store a
     // verdict all leave a command that may still be running. Nothing here can say
@@ -450,16 +480,53 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
     // A sidecar that could not be read is treated the same way because the outcome
     // it held — an unverified one included — is exactly the sort that says a group
     // may still be running.
-    let unsettled = !found.failed.is_empty() || !rewrite || unstoreable || background_unsettled;
+    let unsettled = !found.failed.is_empty() || !rewrite || unstoreable;
     // `Session::resume` reports the verdicts; the records they settled have done
     // their work by now, and the log's `command.reaped` names a process, not a
-    // file.
+    // file. Background outcomes travel through the handoff above instead, because
+    // a background job is not the foreground command that was running.
     (
         left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
         rewrite,
         unsettled,
         recovery,
     )
+}
+
+/// Sidecar record-name prefix marking a verdict that belongs to a background job
+/// rather than the foreground command. `run/` records keep their own names.
+const BACKGROUND_RECORD_PREFIX: &str = "background/job:";
+
+/// Put foreground verdicts first, then background ones under private marker names
+/// so a later resume can tell the two apart in the sidecar's flat list.
+fn encode_pending(foreground: &[Pending], background: &[Pending]) -> Vec<Pending> {
+    let mut encoded = foreground.to_vec();
+    encoded.extend(background.iter().enumerate().map(|(index, (reaped, _))| {
+        (
+            reaped.clone(),
+            Some(format!("{BACKGROUND_RECORD_PREFIX}{index}")),
+        )
+    }));
+    encoded
+}
+
+/// Split sidecar verdicts back into foreground and background lists. A marker
+/// record is background and has no `run/` file name of its own; everything else
+/// is a foreground record, legacy untagged entries included.
+fn split_pending(pending: Vec<Pending>) -> (Vec<Pending>, Vec<Pending>) {
+    let mut foreground = Vec::new();
+    let mut background = Vec::new();
+    for (reaped, record) in pending {
+        if record
+            .as_deref()
+            .is_some_and(|name| name.starts_with(BACKGROUND_RECORD_PREFIX))
+        {
+            background.push((reaped, None));
+        } else {
+            foreground.push((reaped, record));
+        }
+    }
+    (foreground, background)
 }
 
 /// A verdict and the name of the `run/` record that settled it, when the name is
@@ -824,6 +891,52 @@ fn budget_stop(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Option<&St
     stopped_by.filter(|stop| reason == TurnReason::Stopped && stop.plugin == PLUGIN_ID)
 }
 
+/// Clears the background wake listener when the headless run leaves, whether it
+/// returns or unwinds.
+struct WakeListenerGuard(Arc<servo_agent_core::Background>);
+
+impl Drop for WakeListenerGuard {
+    fn drop(&mut self) {
+        self.0.set_wake_listener(None);
+    }
+}
+
+enum Wake {
+    Event(servo_agent_sdk::BackgroundWakeEvent),
+    Cancelled,
+    Closed,
+}
+
+/// Wait for the next settled background job, racing an interrupt against the
+/// idle wait. A wake buffered before cancellation wins; a wait that would park
+/// with nothing to deliver ends as cancelled instead of hanging Ctrl-C.
+async fn next_wake(
+    wake_rx: &mut tokio::sync::mpsc::UnboundedReceiver<servo_agent_sdk::BackgroundWakeEvent>,
+    waiting: bool,
+    cancel: &CancellationToken,
+) -> Wake {
+    match wake_rx.try_recv() {
+        Ok(event) => Wake::Event(event),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty) if waiting => {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Wake::Cancelled,
+                event = wake_rx.recv() => event.map_or(Wake::Closed, Wake::Event),
+            }
+        }
+        Err(_) => Wake::Closed,
+    }
+}
+
+/// How a turn's reason is recorded on the session when it ends the run.
+fn end_reason(reason: TurnReason) -> EndReason {
+    match reason {
+        TurnReason::Interrupted => EndReason::Interrupted,
+        TurnReason::Error => EndReason::Error,
+        TurnReason::Completed | TurnReason::Stopped => EndReason::Completed,
+    }
+}
+
 /// Turn the first Ctrl-C into a cancel and the second into a hard exit.
 ///
 /// The loop unwinds on the token, which is what gives the tool's process group
@@ -870,9 +983,10 @@ mod tests {
     use crate::assemble::store_prompt;
 
     use super::{
-        Pending, StoreError, answer_since, check_declared_parts, command_level, exit_code,
-        failure_lines, merge_verdict, pending_outcomes, placed, read_attachment, read_attachments,
-        read_task, reconcile, report_teardown_failure, same_pid, stop_lines, torn_log_warning,
+        Pending, StoreError, Wake, answer_since, check_declared_parts, command_level,
+        encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake,
+        pending_outcomes, placed, read_attachment, read_attachments, read_task, reconcile,
+        report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
         turn_answer,
     };
     use servo_agent_sdk::{CallId, Message, TurnReason};
@@ -1746,22 +1860,32 @@ mod tests {
         let locked = store.lock_only(&id).expect("the lock");
         let guards = session_dir.join("jobs").join("run");
         fs::create_dir_all(&guards).expect("the jobs directory");
-        fs::write(
-            guards.join("1.guard"),
-            b"another-executor\t999999999\t1000\n",
-        )
-        .expect("a record");
+        for name in ["1.guard", "2.guard"] {
+            fs::write(guards.join(name), b"another-executor\t999999999\t1000\n").expect("a record");
+        }
 
+        let id = id.clone();
         let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
-        assert_eq!(left_behind, vec![Reaped::Gone], "{recovery:?}");
+        assert!(
+            left_behind.is_empty(),
+            "a background verdict is not the foreground command's: {left_behind:?}"
+        );
         assert!(rewrite);
         assert!(!unsettled, "{recovery:?}");
         assert!(recovery.is_empty(), "{recovery:?}");
         assert!(!guards.join("1.guard").exists());
+        assert!(!guards.join("2.guard").exists());
         assert_eq!(
             locked.pending_reaped().expect("the outcomes"),
-            vec![(Reaped::Gone, None)]
+            vec![
+                (Reaped::Gone, Some("background/job:0".to_owned())),
+                (Reaped::Gone, Some("background/job:1".to_owned())),
+            ],
+            "two gone background guards remain two outcomes in the sidecar"
         );
+        let (_, reconciliation) = servo_agent_core::Session::take_background_handoff(&id)
+            .expect("the live session takes the reconciled service and report");
+        assert_eq!(reconciliation.reaped, vec![Reaped::Gone, Reaped::Gone]);
     }
 
     /// A record that does not parse names no group that can be signalled or shown
@@ -1903,6 +2027,77 @@ mod tests {
         assert!(
             failure.to_string().contains("is not in a git checkout"),
             "{failure}"
+        );
+    }
+    #[tokio::test]
+    async fn a_wake_wait_ends_on_interrupt_instead_of_hanging() {
+        let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        assert!(matches!(
+            next_wake(&mut rx, true, &cancel).await,
+            Wake::Cancelled
+        ));
+    }
+
+    #[test]
+    fn a_stopped_or_failed_turn_does_not_keep_waiting_for_wakes() {
+        assert_eq!(
+            end_reason(TurnReason::Completed),
+            servo_agent_sdk::EndReason::Completed
+        );
+        assert_eq!(
+            end_reason(TurnReason::Stopped),
+            servo_agent_sdk::EndReason::Completed
+        );
+        assert_eq!(
+            end_reason(TurnReason::Interrupted),
+            servo_agent_sdk::EndReason::Interrupted
+        );
+        assert_eq!(
+            end_reason(TurnReason::Error),
+            servo_agent_sdk::EndReason::Error
+        );
+    }
+
+    #[test]
+    fn background_sidecar_verdicts_round_trip_as_background() {
+        let foreground = vec![(Reaped::Stopped { pid: 1 }, Some("5000-0.guard".to_owned()))];
+        let background = vec![(
+            Reaped::Unverified {
+                pid: 2,
+                reason: "unreadable".to_owned(),
+            },
+            None,
+        )];
+        let encoded = encode_pending(&foreground, &background);
+        assert_eq!(
+            encoded[1].1.as_deref(),
+            Some("background/job:0"),
+            "background entries carry a private marker"
+        );
+        assert_eq!(split_pending(encoded), (foreground, background));
+    }
+
+    #[test]
+    fn a_background_failure_does_not_mark_the_foreground_unsettled() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (_id, session_dir) = indexed_session(&store);
+        let locked = store.lock_only(&_id).expect("the lock");
+        let guards = session_dir.join("jobs").join("run");
+        fs::create_dir_all(&guards).expect("the jobs directory");
+        fs::write(guards.join("1.guard"), b"not a record\n").expect("a record");
+
+        let (left_behind, _, unsettled, recovery) = reconcile(&locked);
+        assert!(left_behind.is_empty(), "{left_behind:?}");
+        assert!(
+            !unsettled,
+            "a background failure cannot claim the foreground command is unknown: {recovery:?}"
+        );
+        assert!(
+            recovery.iter().any(|line| line.contains("background")),
+            "{recovery:?}"
         );
     }
 }
