@@ -5,7 +5,7 @@ use servo_agent_sdk::{BackgroundWake, Command, CommandIo, CommandSpec, Invocatio
 use tokio::io::AsyncWriteExt;
 
 use crate::manager::{self, Host, LogSelection};
-use crate::render::{render_rows, status_label};
+use crate::render::{render_rows, safe_text, status_label_with};
 use crate::settings::Settings;
 
 const SUMMARY: &str = "Use when work should continue in the background or a previous background \
@@ -119,19 +119,17 @@ impl Command for JobCommand {
                 manager::logs(&host, &id, selection, &redact).await
             }
             Request::Wake { selector } => match manager::wake(&host, selector).await {
-                Ok(manager::WakeOutcome::Armed(jobs)) => {
-                    Ok(format!("wake armed for {}\n", jobs.join(", ")))
-                }
-                Ok(manager::WakeOutcome::Settled(record)) => {
-                    Ok(format!("{}\n", status_label(&record)))
-                }
-                Ok(manager::WakeOutcome::NothingRunning) => {
-                    Ok("no background jobs are running\n".to_owned())
+                Ok(outcome) => {
+                    let redact = |text: &str| session.redact_text(text);
+                    Ok(wake_output(outcome, &redact))
                 }
                 Err(error) => Err(error),
             },
             Request::Kill { id } => match manager::kill(&host, &id).await {
-                Ok(record) => Ok(format!("{}\n", status_label(&record))),
+                Ok(record) => {
+                    let redact = |text: &str| session.redact_text(text);
+                    Ok(format!("{}\n", status_label_with(&record, &redact)))
+                }
                 Err(error) => Err(error),
             },
         };
@@ -147,6 +145,66 @@ impl Command for JobCommand {
                 say(io.stderr(), &format!("job: {message}\n")).await;
                 Ok(1)
             }
+        }
+    }
+}
+
+fn wake_output(
+    outcome: manager::WakeOutcome,
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) -> String {
+    let mut out = String::new();
+    match outcome {
+        manager::WakeOutcome::Armed {
+            jobs,
+            settled,
+            unverified,
+        } => {
+            let jobs = jobs
+                .iter()
+                .map(|id| safe_text(id, redact))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("wake armed for {jobs}\n"));
+            push_settled(&mut out, &settled, redact);
+            push_unverified(&mut out, &unverified, redact);
+        }
+        manager::WakeOutcome::Settled { jobs, unverified } => {
+            push_settled(&mut out, &jobs, redact);
+            push_unverified(&mut out, &unverified, redact);
+        }
+        manager::WakeOutcome::NothingRunning => {
+            out.push_str("no background jobs are running\n");
+        }
+    }
+    out
+}
+
+fn push_settled(
+    out: &mut String,
+    jobs: &[manager::Record],
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) {
+    for record in jobs {
+        out.push_str(&status_label_with(record, redact));
+        out.push('\n');
+    }
+}
+
+fn push_unverified(
+    out: &mut String,
+    items: &[servo_agent_sdk::BackgroundUnverified],
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) {
+    for item in items {
+        let id = safe_text(&item.id, redact);
+        let reason = safe_text(&item.reason, redact);
+        if reason.is_empty() {
+            out.push_str(&format!("unverified background job `{id}` was not armed\n"));
+        } else {
+            out.push_str(&format!(
+                "unverified background job `{id}` was not armed: {reason}\n"
+            ));
         }
     }
 }
@@ -459,6 +517,48 @@ mod tests {
         ] {
             assert!(parse(&bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
+        let mut exited = crate::manager::Record {
+            id: "2".to_owned(),
+            name: None,
+            argv: Vec::new(),
+            started_at_ms: 0,
+            ended_at_ms: Some(1),
+            status: crate::manager::JobStatus::Exited,
+            truncated: false,
+            exit_code: Some(0),
+            signal: None,
+            unverified: None,
+        };
+        let redact = |text: &str| text.replace("secret", "[redacted]");
+        let outcome = manager::WakeOutcome::Armed {
+            jobs: vec!["1".to_owned()],
+            settled: vec![exited.clone()],
+            unverified: vec![servo_agent_sdk::BackgroundUnverified {
+                id: "3".to_owned(),
+                reason: "secret\nwhy".to_owned(),
+            }],
+        };
+        assert_eq!(
+            wake_output(outcome, &redact),
+            "wake armed for 1\nexited 0\nunverified background job `3` was not armed: [redacted] why\n"
+        );
+        exited.unverified = Some("token=secret".to_owned());
+        let outcome = manager::WakeOutcome::Settled {
+            jobs: vec![exited],
+            unverified: Vec::new(),
+        };
+        assert_eq!(
+            wake_output(outcome, &redact),
+            "unverified: token=[redacted]\n"
+        );
+        assert_eq!(
+            wake_output(manager::WakeOutcome::NothingRunning, &redact),
+            "no background jobs are running\n"
+        );
     }
 
     #[test]

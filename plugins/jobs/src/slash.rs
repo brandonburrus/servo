@@ -7,7 +7,7 @@ use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
 
 use crate::command::{SlashRequest, parse_slash};
 use crate::manager::{self, Host};
-use crate::render::{MARKDOWN_HEADER, render_rows, status_label};
+use crate::render::{MARKDOWN_HEADER, render_rows, status_label_with};
 
 const SUMMARY: &str = "List this session's background jobs, read one's log, or kill one.";
 const USAGE: &str = "[list | logs <id> [--tail N | --from BYTE] | kill <id>]";
@@ -73,7 +73,7 @@ impl SlashCommand for JobsSlash {
                 }
             }
             SlashRequest::Kill { id } => match manager::kill(&host, &id).await {
-                Ok(record) => services.print(&status_label(&record)),
+                Ok(record) => services.print(&status_label_with(&record, &redact)),
                 Err(error) => services.print(&session.redact_text(&error.to_string())),
             },
         }

@@ -14,7 +14,6 @@ pub(crate) struct Row {
     age: String,
     log_bytes: u64,
     truncated: bool,
-    unverified: Option<String>,
 }
 
 impl Row {
@@ -33,14 +32,10 @@ impl Row {
         Self {
             id: cell(&record.id, redact),
             name,
-            status: status_label(record),
+            status: status_label_with(record, redact),
             age: format_age(now.saturating_sub(record.started_at_ms) / 1000),
             log_bytes: listed.log_bytes,
             truncated: record.truncated,
-            unverified: record
-                .unverified
-                .as_deref()
-                .map(|reason| cell(reason, redact)),
         }
     }
 
@@ -56,13 +51,6 @@ impl Row {
         if self.truncated {
             fields.push("truncated".to_owned());
         }
-        if let Some(reason) = &self.unverified {
-            fields.push(if reason.is_empty() {
-                "unverified".to_owned()
-            } else {
-                format!("unverified: {reason}")
-            });
-        }
         fields.join("\t")
     }
 
@@ -72,13 +60,6 @@ impl Row {
         let mut notes = Vec::new();
         if self.truncated {
             notes.push("truncated".to_owned());
-        }
-        if let Some(reason) = &self.unverified {
-            notes.push(if reason.is_empty() {
-                "unverified".to_owned()
-            } else {
-                format!("unverified: {reason}")
-            });
         }
         let notes = if notes.is_empty() {
             "-".to_owned()
@@ -102,7 +83,24 @@ pub(crate) const MARKDOWN_HEADER: &str =
     "| ID | Name | Status | Age | Log | Notes |\n|---|---|---|---|---|---|";
 
 /// The status word `job list`, `job wake`, and `job kill` print.
-pub(crate) fn status_label(record: &Record) -> String {
+#[cfg(test)]
+fn status_label(record: &Record) -> String {
+    status_label_with(record, &|text| text.to_owned())
+}
+
+/// The status word with a redactor applied to an unverified reason.
+pub(crate) fn status_label_with(
+    record: &Record,
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) -> String {
+    if let Some(reason) = &record.unverified {
+        let reason = cell(reason, redact);
+        return if reason.is_empty() {
+            "unverified".to_owned()
+        } else {
+            format!("unverified: {reason}")
+        };
+    }
     match record.status {
         crate::manager::JobStatus::Running => "running".to_owned(),
         crate::manager::JobStatus::Exited => {
@@ -134,6 +132,10 @@ pub(crate) fn render_rows(
         .iter()
         .map(|job| Row::from_listed(job, now, redact))
         .collect()
+}
+
+pub(crate) fn safe_text(raw: &str, redact: &(dyn Fn(&str) -> String + Send + Sync)) -> String {
+    cell(raw, redact)
 }
 
 /// Safe-render a metadata field to one line, then redact it. Metadata fields
@@ -200,6 +202,33 @@ mod tests {
     }
 
     #[test]
+    fn unverified_reason_takes_precedence_over_stored_status() {
+        for status in [JobStatus::Running, JobStatus::Exited, JobStatus::Killed] {
+            let mut job = record(status);
+            job.exit_code = Some(0);
+            job.unverified = Some("guard remains".to_owned());
+            let label = status_label(&job);
+            assert_eq!(label, "unverified: guard remains");
+            let row = Row::from_listed(&listed(job), 10_000, &|s| s.to_owned());
+            assert_eq!(row.status, "unverified: guard remains");
+            assert!(!row.plain_line().contains("exited"));
+            assert!(!row.plain_line().contains("killed"));
+        }
+    }
+
+    #[test]
+    fn status_label_without_a_reason_is_unverified() {
+        let mut job = record(JobStatus::Exited);
+        job.unverified = Some(String::new());
+        assert_eq!(status_label(&job), "unverified");
+        job.unverified = Some("guard\nremains\u{1b}[31m".to_owned());
+        let label = status_label(&job);
+        assert_eq!(label, "unverified: guard remains");
+        assert!(!label.contains('\n'));
+        assert!(!label.contains('\u{1b}'));
+    }
+
+    #[test]
     fn plain_rows_name_the_job_status_age_log_and_markers() {
         let id = |s: &str| s.to_owned();
         let mut job = record(JobStatus::Exited);
@@ -213,11 +242,10 @@ mod tests {
         let fields: Vec<_> = line.split('\t').collect();
         assert_eq!(fields[0], "1");
         assert_eq!(fields[1], "build");
-        assert_eq!(fields[2], "exited 0");
+        assert_eq!(fields[2], "unverified: guard remains");
         assert_eq!(fields[3], "15s");
         assert_eq!(fields[4], "42 bytes");
         assert_eq!(fields[5], "truncated");
-        assert_eq!(fields[6], "unverified: guard remains");
     }
 
     #[test]
@@ -235,7 +263,8 @@ mod tests {
         let redact = |text: &str| text.replace("abc", "[redacted]");
         let row = Row::from_listed(&listed(job), 10_000, &redact);
         assert_eq!(row.name, "secret next");
-        assert_eq!(row.unverified.as_deref(), Some("token=[redacted]"));
+        assert_eq!(row.status, "unverified: token=[redacted]");
+        assert!(!row.plain_line().contains("abc"));
         assert!(!row.plain_line().contains('\u{1b}'));
         assert!(!row.plain_line().contains('\n'));
     }
@@ -248,9 +277,7 @@ mod tests {
         job.unverified = Some("why".to_owned());
         let row = Row::from_listed(&listed(job), 10_000, &|s| s.to_owned());
         let line = row.markdown_row();
-        assert!(
-            line.contains("| `1` | a\\|b | killed | 0s | 42 bytes | truncated; unverified: why |")
-        );
+        assert!(line.contains("| `1` | a\\|b | unverified: why | 0s | 42 bytes | truncated |"));
         assert!(MARKDOWN_HEADER.contains("| ID | Name | Status | Age | Log | Notes |"));
     }
 }

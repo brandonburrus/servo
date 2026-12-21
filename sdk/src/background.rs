@@ -147,6 +147,38 @@ pub trait BackgroundProcesses: Send + Sync {
     /// with no running jobs is a no-op.
     async fn wake(&self, selector: BackgroundWake) -> Result<()>;
 
+    /// Arm a wake exactly as [`wake`](Self::wake) does and report the jobs the
+    /// host actually selected.
+    ///
+    /// Each returned entry is a job and the status the host observed while it
+    /// held its wake lock. A verified running job has a watch armed right now;
+    /// an unverified job has no watch and appears with its unverified status so
+    /// a caller can report it without claiming it was armed. For
+    /// [`BackgroundWake::Job`], a verified terminal job is reported with the
+    /// terminal status that was delivered to the listener. For
+    /// [`BackgroundWake::All`] and [`BackgroundWake::Any`], verified terminal
+    /// jobs are not selected.
+    ///
+    /// Implementations that only implement [`wake`](Self::wake) get a
+    /// best-effort report of the statuses currently visible for the selection.
+    async fn wake_with_outcome(
+        &self,
+        selector: BackgroundWake,
+    ) -> Result<Vec<(String, BackgroundStatus)>> {
+        let ids: Vec<String> = match &selector {
+            BackgroundWake::Job(id) => vec![id.clone()],
+            BackgroundWake::All | BackgroundWake::Any => self.active_ids(),
+        };
+        self.wake(selector).await?;
+        let mut report = Vec::new();
+        for id in ids {
+            if let Some(status) = self.status(&id).await {
+                report.push((id, status));
+            }
+        }
+        Ok(report)
+    }
+
     /// Install the one listener woke requests notify, or clear it.
     ///
     /// Clearing cancels watches that have not fired; a session clears it when

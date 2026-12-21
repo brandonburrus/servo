@@ -6,8 +6,8 @@
 //! terminal state backwards.
 
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake, Error, Result,
-    SessionCtx, SessionHandle, without_escapes,
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    Error, Result, SessionCtx, SessionHandle, without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -96,13 +96,27 @@ pub(crate) struct Listed {
 }
 
 /// What a non-blocking `job wake` request did.
+///
+/// The host reports which jobs it selected while holding its wake lock. A
+/// verified running job is armed; an unverified job is reported but never
+/// armed; and a verified job that settled before the host selected it is
+/// reported as settled instead of armed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum WakeOutcome {
-    /// A wake is armed for these running jobs.
-    Armed(Vec<String>),
-    /// The named job had already stopped, so its record is returned at once.
-    Settled(Record),
-    /// There was no running job to wake on.
+    /// At least one verified running job has a wake armed. `settled` and
+    /// `unverified` carry the other jobs the selection observed.
+    Armed {
+        jobs: Vec<String>,
+        settled: Vec<Record>,
+        unverified: Vec<BackgroundUnverified>,
+    },
+    /// No wake was armed because every verified selected job had stopped by
+    /// the time the host selected it.
+    Settled {
+        jobs: Vec<Record>,
+        unverified: Vec<BackgroundUnverified>,
+    },
+    /// There was no running or unverified job to report.
     NothingRunning,
 }
 
@@ -746,39 +760,150 @@ pub(crate) async fn logs(
         let _guard = store_lock().lock().await;
         get_locked(host, id).await?
     };
-    let bytes = match log {
-        Some(path) => {
-            in_store(move || match fs::read(&path) {
-                Ok(bytes) => Ok(bytes),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-                Err(error) => Err(error),
-            })
-            .await?
+    let path = log.unwrap_or_default();
+    let read = in_store(move || read_log_selection(&path, selection)).await?;
+    match read {
+        LogSelectionRead::Selected {
+            bytes,
+            selected_start,
+        } => {
+            let (context, selected) = bytes.split_at(selected_start);
+            Ok(render_redacted_log(context, selected, redact))
         }
-        None => Vec::new(),
+        LogSelectionRead::PastEnd(len) => {
+            let offset = match selection {
+                LogSelection::From(offset) => offset,
+                LogSelection::Tail(_) => 0,
+            };
+            Err(Error::Invalid(format!(
+                "--from {offset} is past the end of the log ({len} bytes)"
+            )))
+        }
+    }
+}
+
+const LOG_CONTEXT_BYTES: u64 = 64 * 1024;
+const TAIL_SCAN_BYTES: usize = 64 * 1024;
+
+enum LogSelectionRead {
+    Selected {
+        bytes: Vec<u8>,
+        selected_start: usize,
+    },
+    PastEnd(u64),
+}
+
+fn read_log_selection(path: &Path, selection: LogSelection) -> io::Result<LogSelectionRead> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(match selection {
+                LogSelection::From(offset) if offset > 0 => LogSelectionRead::PastEnd(0),
+                _ => LogSelectionRead::Selected {
+                    bytes: Vec::new(),
+                    selected_start: 0,
+                },
+            });
+        }
+        Err(error) => return Err(error),
     };
-    let sliced = match selection {
-        LogSelection::Tail(lines) => slice_tail(&bytes, lines),
-        LogSelection::From(offset) => match slice_from(&bytes, offset) {
-            Some(sliced) => sliced,
-            None => {
-                return Err(Error::Invalid(format!(
-                    "--from {offset} is past the end of the log ({} bytes)",
-                    bytes.len()
-                )));
+    let len = file.metadata()?.len();
+    let raw_start = match selection {
+        LogSelection::Tail(lines) => tail_start(&mut file, len, lines)?,
+        LogSelection::From(offset) => {
+            if offset > len {
+                return Ok(LogSelectionRead::PastEnd(len));
             }
-        },
+            offset
+        }
     };
-    let text = String::from_utf8_lossy(sliced);
-    let safe = without_escapes(&text);
-    Ok(redact(&safe))
+    let context_start = raw_start.saturating_sub(LOG_CONTEXT_BYTES);
+    file.seek(SeekFrom::Start(context_start))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let selected_start = usize::try_from(raw_start.saturating_sub(context_start))
+        .unwrap_or(bytes.len())
+        .min(bytes.len());
+    Ok(LogSelectionRead::Selected {
+        bytes,
+        selected_start,
+    })
+}
+
+fn tail_start(file: &mut File, len: u64, lines: usize) -> io::Result<u64> {
+    if len == 0 || lines == 0 {
+        return Ok(len);
+    }
+    file.seek(SeekFrom::Start(len - 1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    let trailing_newline = usize::from(last[0] == b'\n');
+    let Some(mut remaining) = lines.checked_add(trailing_newline) else {
+        return Ok(0);
+    };
+    let mut buffer = vec![0u8; TAIL_SCAN_BYTES];
+    let mut end = len;
+    while end > 0 {
+        let chunk = usize::try_from(end.min(buffer.len() as u64)).unwrap_or(buffer.len());
+        let start = end - chunk as u64;
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut buffer[..chunk])?;
+        for index in (0..chunk).rev() {
+            if buffer[index] == b'\n' {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Ok(start + index as u64 + 1);
+                }
+            }
+        }
+        end = start;
+    }
+    Ok(0)
+}
+
+fn render_redacted_log(
+    context: &[u8],
+    selected: &[u8],
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) -> String {
+    let selected_text = String::from_utf8_lossy(selected);
+    if context.is_empty() {
+        return redact(&without_escapes(&selected_text));
+    }
+    let context_text = String::from_utf8_lossy(context);
+    let selected_redacted = redact(&without_escapes(&selected_text));
+    let context_redacted = redact(&without_escapes(&context_text));
+    let combined_source = format!("{context_text}{selected_text}");
+    let combined_redacted = redact(&without_escapes(&combined_source));
+    if combined_redacted == format!("{context_redacted}{selected_redacted}") {
+        return selected_redacted;
+    }
+    // A value the redactor knows (or an escape sequence) spanned the boundary
+    // between context and selection. Return the redacted combined text only
+    // from the first byte where it differs from redacting the context alone,
+    // so no context bytes leak forward and no selected fragment of a secret is
+    // exposed on its own.
+    let prefix = common_prefix_len(&combined_redacted, &context_redacted);
+    combined_redacted[prefix..].to_owned()
+}
+
+fn common_prefix_len(left: &str, right: &str) -> usize {
+    let mut length = 0;
+    for ((offset, a), (_, b)) in left.char_indices().zip(right.char_indices()) {
+        if a != b {
+            break;
+        }
+        length = offset + a.len_utf8();
+    }
+    length
 }
 
 /// Arm a non-blocking wake for the selected jobs.
 ///
 /// This returns as soon as the host has armed its watch. The session wakes the
 /// agent with a new turn when the selected jobs settle; a job that already
-/// settled is returned here instead of arming a wake just for it.
+/// settled is returned here instead of arming a wake just for it. Unverified
+/// jobs are reported in the outcome but never armed.
 pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOutcome> {
     match &selector {
         BackgroundWake::Job(id) => {
@@ -787,39 +912,99 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                 get_locked(host, id).await?.0
             };
             if let Some(reason) = &record.unverified {
-                return Err(Error::Process(format!(
-                    "background job `{id}` is unverified and cannot be woken on: {reason}"
-                )));
+                return Err(unverified_wake_error(&[BackgroundUnverified {
+                    id: id.clone(),
+                    reason: reason.clone(),
+                }]));
             }
             if !record.status.is_running() {
-                return Ok(WakeOutcome::Settled(record));
+                return Ok(WakeOutcome::Settled {
+                    jobs: vec![record],
+                    unverified: Vec::new(),
+                });
             }
             let Some(background) = host.background() else {
                 return Err(Error::Invalid(format!(
                     "background job `{id}` has no live session host to wake on"
                 )));
             };
-            background.wake(selector.clone()).await?;
-            Ok(WakeOutcome::Armed(vec![id.clone()]))
+            let report = background
+                .wake_with_outcome(BackgroundWake::Job(id.clone()))
+                .await?;
+            let mut armed = Vec::new();
+            let mut settled = Vec::new();
+            let mut unverified = Vec::new();
+            for (reported_id, status) in report {
+                if let Some(reason) = status.unverified {
+                    push_unverified(
+                        &mut unverified,
+                        BackgroundUnverified {
+                            id: reported_id,
+                            reason,
+                        },
+                    );
+                } else if status.state.is_running() {
+                    armed.push(reported_id);
+                } else {
+                    let current = sync_after(host, &reported_id).await?;
+                    collect_settled(&reported_id, current, &mut settled, &mut unverified)?;
+                }
+            }
+            // If the host reported no entry for a job we saw running, do not
+            // claim a watch was armed. Reconcile it: a job that settled in the
+            // race is returned as settled; anything still running is refused.
+            if !armed.iter().any(|job| job == id)
+                && !settled.iter().any(|record| record.id == *id)
+                && unverified.is_empty()
+            {
+                let current = sync_after(host, id).await?;
+                if current.unverified.is_some() || !current.status.is_running() {
+                    collect_settled(id, current, &mut settled, &mut unverified)?;
+                } else if settled.is_empty() {
+                    return Err(Error::Process(format!(
+                        "background job `{id}` is still running but the session host did not arm a wake for it"
+                    )));
+                }
+            }
+            if !armed.is_empty() {
+                return Ok(WakeOutcome::Armed {
+                    jobs: armed,
+                    settled,
+                    unverified,
+                });
+            }
+            if settled.is_empty() {
+                if unverified.is_empty() {
+                    return Ok(WakeOutcome::NothingRunning);
+                }
+                return Err(unverified_wake_error(&unverified));
+            }
+            Ok(WakeOutcome::Settled {
+                jobs: settled,
+                unverified,
+            })
         }
         BackgroundWake::All | BackgroundWake::Any => {
             let listed = list(host).await?;
-            let running: Vec<&Record> = listed
-                .iter()
-                .map(|listed| &listed.record)
-                .filter(|record| record.status.is_running())
-                .collect();
-            let woken: Vec<String> = running
-                .iter()
-                .filter(|record| record.unverified.is_none())
-                .map(|record| record.id.clone())
-                .collect();
-            if woken.is_empty() {
-                if running.iter().any(|record| record.unverified.is_some()) {
-                    return Err(Error::Process(
-                        "the running background jobs are unverified and cannot be woken on"
-                            .to_owned(),
-                    ));
+            let records: Vec<Record> = listed.into_iter().map(|listing| listing.record).collect();
+            let mut running = Vec::new();
+            let mut listed_unverified = Vec::new();
+            for record in &records {
+                if let Some(reason) = &record.unverified {
+                    push_unverified(
+                        &mut listed_unverified,
+                        BackgroundUnverified {
+                            id: record.id.clone(),
+                            reason: reason.clone(),
+                        },
+                    );
+                } else if record.status.is_running() {
+                    running.push(record.id.clone());
+                }
+            }
+            if running.is_empty() {
+                if !listed_unverified.is_empty() {
+                    return Err(unverified_wake_error(&listed_unverified));
                 }
                 return Ok(WakeOutcome::NothingRunning);
             }
@@ -828,10 +1013,112 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                     "background jobs have no live session host to wake on".to_owned(),
                 ));
             };
-            background.wake(selector).await?;
-            Ok(WakeOutcome::Armed(woken))
+            let report = background.wake_with_outcome(selector.clone()).await?;
+            let mut armed = Vec::new();
+            let mut settled = Vec::new();
+            let mut unverified: Vec<BackgroundUnverified> = Vec::new();
+            let mut reported = BTreeSet::new();
+            for (id, status) in report {
+                reported.insert(id.clone());
+                if let Some(reason) = status.unverified {
+                    push_unverified(&mut unverified, BackgroundUnverified { id, reason });
+                } else if status.state.is_running() {
+                    armed.push(id);
+                } else {
+                    let current = sync_after(host, &id).await?;
+                    collect_settled(&id, current, &mut settled, &mut unverified)?;
+                }
+            }
+            for record in &records {
+                if reported.contains(&record.id) {
+                    continue;
+                }
+                if !record.status.is_running() && record.unverified.is_none() {
+                    continue;
+                }
+                // A job listed as running that the host did not report
+                // settled during the race. Reconcile before reporting it.
+                let current = sync_after(host, &record.id).await?;
+                collect_settled(&record.id, current, &mut settled, &mut unverified)?;
+            }
+            sort_unverified(&mut unverified);
+            sort_records(&mut settled);
+            if !armed.is_empty() {
+                armed.sort_by(|a, b| natural_cmp(a, b));
+                return Ok(WakeOutcome::Armed {
+                    jobs: armed,
+                    settled,
+                    unverified,
+                });
+            }
+            if settled.is_empty() {
+                if unverified.is_empty() {
+                    return Ok(WakeOutcome::NothingRunning);
+                }
+                return Err(unverified_wake_error(&unverified));
+            }
+            Ok(WakeOutcome::Settled {
+                jobs: settled,
+                unverified,
+            })
         }
     }
+}
+
+fn collect_settled(
+    id: &str,
+    current: Record,
+    settled: &mut Vec<Record>,
+    unverified: &mut Vec<BackgroundUnverified>,
+) -> Result<()> {
+    if let Some(reason) = &current.unverified {
+        push_unverified(
+            unverified,
+            BackgroundUnverified {
+                id: current.id.clone(),
+                reason: reason.clone(),
+            },
+        );
+        return Ok(());
+    }
+    if current.status.is_running() {
+        return Err(Error::Process(format!(
+            "background job `{id}` is still running but the session host did not arm a wake for it"
+        )));
+    }
+    if !settled.iter().any(|record| record.id == current.id) {
+        settled.push(current);
+    }
+    Ok(())
+}
+
+fn push_unverified(list: &mut Vec<BackgroundUnverified>, item: BackgroundUnverified) {
+    if let Some(existing) = list.iter_mut().find(|entry| entry.id == item.id) {
+        *existing = item;
+    } else {
+        list.push(item);
+    }
+}
+
+fn sort_unverified(items: &mut [BackgroundUnverified]) {
+    items.sort_by(|left, right| natural_cmp(&left.id, &right.id));
+}
+
+fn unverified_wake_error(items: &[BackgroundUnverified]) -> Error {
+    let details = items
+        .iter()
+        .map(|item| {
+            if item.reason.is_empty() {
+                format!("`{}`", item.id)
+            } else {
+                format!("`{}` ({})", item.id, item.reason)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Error::Process(format!(
+        "the running background jobs are unverified and cannot be woken on: {details}"
+    ))
 }
 
 /// Stop a job and return its terminal record.
@@ -861,61 +1148,131 @@ pub(crate) async fn kill(host: &Host, id: &str) -> Result<Record> {
     }
 }
 
-fn slice_tail(bytes: &[u8], lines: usize) -> &[u8] {
-    if lines == 0 || bytes.is_empty() {
-        return &[];
-    }
-    let newlines = bytes.iter().filter(|&&byte| byte == b'\n').count();
-    let total = newlines + usize::from(bytes.last() != Some(&b'\n'));
-    if total <= lines {
-        return bytes;
-    }
-    let skip = total - lines;
-    let mut seen = 0;
-    for (index, &byte) in bytes.iter().enumerate() {
-        if byte == b'\n' {
-            seen += 1;
-            if seen == skip {
-                return &bytes[index + 1..];
-            }
-        }
-    }
-    bytes
-}
-
-fn slice_from(bytes: &[u8], offset: u64) -> Option<&[u8]> {
-    if offset > bytes.len() as u64 {
-        return None;
-    }
-    Some(&bytes[offset as usize..])
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use servo_agent_sdk::{BackgroundWakeEvent, BackgroundWakeListener};
     use std::time::Duration;
 
-    #[test]
-    fn tail_reads_the_last_lines_and_preserves_an_incomplete_last_line() {
-        let bytes = b"one\ntwo\nthree\n";
-        assert_eq!(slice_tail(bytes, 2), b"two\nthree\n");
-        assert_eq!(slice_tail(bytes, 1), b"three\n");
-        assert_eq!(slice_tail(bytes, 3), bytes);
-        assert_eq!(slice_tail(bytes, 10), bytes);
-        assert_eq!(slice_tail(bytes, 0), b"");
-        assert_eq!(slice_tail(b"one\ntwo", 1), b"two");
-        assert_eq!(slice_tail(b"one\ntwo", 2), b"one\ntwo");
-        assert_eq!(slice_tail(b"a\n\nb", 2), b"\nb");
-        assert_eq!(slice_tail(b"", 2), b"");
+    fn selected_bytes(content: &[u8], selection: LogSelection) -> Option<Vec<u8>> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("job.log");
+        fs::write(&path, content).unwrap();
+        match read_log_selection(&path, selection).unwrap() {
+            LogSelectionRead::Selected {
+                bytes,
+                selected_start,
+            } => Some(bytes[selected_start..].to_vec()),
+            LogSelectionRead::PastEnd(_) => None,
+        }
     }
 
     #[test]
-    fn from_slice_reports_whether_the_offset_is_in_the_log() {
+    fn tail_reads_the_last_lines_and_preserves_an_incomplete_last_line() {
+        let bytes = b"one\ntwo\nthree\n";
+        assert_eq!(
+            selected_bytes(bytes, LogSelection::Tail(2)).unwrap(),
+            b"two\nthree\n"
+        );
+        assert_eq!(
+            selected_bytes(bytes, LogSelection::Tail(1)).unwrap(),
+            b"three\n"
+        );
+        assert_eq!(selected_bytes(bytes, LogSelection::Tail(3)).unwrap(), bytes);
+        assert_eq!(
+            selected_bytes(bytes, LogSelection::Tail(10)).unwrap(),
+            bytes
+        );
+        assert_eq!(selected_bytes(bytes, LogSelection::Tail(0)).unwrap(), b"");
+        assert_eq!(
+            selected_bytes(b"one\ntwo", LogSelection::Tail(1)).unwrap(),
+            b"two"
+        );
+        assert_eq!(
+            selected_bytes(b"one\ntwo", LogSelection::Tail(2)).unwrap(),
+            b"one\ntwo"
+        );
+        assert_eq!(
+            selected_bytes(b"a\n\nb", LogSelection::Tail(2)).unwrap(),
+            b"\nb"
+        );
+        assert_eq!(selected_bytes(b"", LogSelection::Tail(2)).unwrap(), b"");
+        assert_eq!(selected_bytes(b"", LogSelection::Tail(0)).unwrap(), b"");
+        assert_eq!(
+            selected_bytes(b"one\ntwo\nthree\n", LogSelection::Tail(usize::MAX)).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn tail_scans_across_multiple_blocks_and_keeps_large_logs_bounded() {
+        let mut content = Vec::new();
+        for line in 0..(TAIL_SCAN_BYTES + 20) {
+            content.extend_from_slice(format!("line-{line:06}\n").as_bytes());
+        }
+        let tail = selected_bytes(&content, LogSelection::Tail(2)).unwrap();
+        assert_eq!(
+            tail,
+            format!(
+                "line-{:06}\nline-{:06}\n",
+                TAIL_SCAN_BYTES + 18,
+                TAIL_SCAN_BYTES + 19
+            )
+            .as_bytes()
+        );
+    }
+
+    #[test]
+    fn from_reports_whether_the_offset_is_in_the_log() {
         let bytes = b"abc";
-        assert_eq!(slice_from(bytes, 0), Some(&b"abc"[..]));
-        assert_eq!(slice_from(bytes, 3), Some(&b""[..]));
-        assert_eq!(slice_from(bytes, 4), None);
+        assert_eq!(
+            selected_bytes(bytes, LogSelection::From(0)).as_deref(),
+            Some(&b"abc"[..])
+        );
+        assert_eq!(
+            selected_bytes(bytes, LogSelection::From(3)).as_deref(),
+            Some(&b""[..])
+        );
+        assert_eq!(selected_bytes(bytes, LogSelection::From(4)), None);
+    }
+
+    #[test]
+    fn redaction_context_stops_secret_fragments_at_the_selection_boundary() {
+        let redact = |text: &str| text.replace("secret", "[redacted]");
+        let content = b"secret\n";
+        let read = |offset| {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("job.log");
+            fs::write(&path, content).unwrap();
+            match read_log_selection(&path, LogSelection::From(offset)).unwrap() {
+                LogSelectionRead::Selected {
+                    bytes,
+                    selected_start,
+                } => {
+                    let (context, selected) = bytes.split_at(selected_start);
+                    render_redacted_log(context, selected, &redact)
+                }
+                LogSelectionRead::PastEnd(_) => panic!("offset should be in log"),
+            }
+        };
+        for offset in 1..=5 {
+            let output = read(offset);
+            assert_eq!(output, "[redacted]\n", "offset {offset}");
+            assert!(!output.contains("ecret"), "offset {offset}");
+        }
+        // At the byte after the secret the whole secret lies in context, so
+        // the selected newline is returned without repeating the redaction.
+        assert_eq!(read(6), "\n");
+        let context = b"before sec";
+        let selected = b"ret after\n";
+        assert_eq!(
+            render_redacted_log(context, selected, &redact),
+            "[redacted] after\n"
+        );
+        assert_eq!(
+            render_redacted_log(b"", b"secret\n", &redact),
+            "[redacted]\n"
+        );
     }
 
     #[test]
@@ -1075,6 +1432,8 @@ pub(crate) mod tests {
         pub(crate) stopped: std::sync::atomic::AtomicU64,
         pub(crate) stop_all_fails: std::sync::atomic::AtomicBool,
         pub(crate) log_cap: std::sync::atomic::AtomicU64,
+        pub(crate) settle_on_wake: std::sync::Mutex<Vec<String>>,
+        pub(crate) omit_wake_report: std::sync::atomic::AtomicBool,
     }
 
     impl FakeBackground {
@@ -1092,6 +1451,8 @@ pub(crate) mod tests {
                 stopped: std::sync::atomic::AtomicU64::new(0),
                 stop_all_fails: std::sync::atomic::AtomicBool::new(false),
                 log_cap: std::sync::atomic::AtomicU64::new(0),
+                settle_on_wake: std::sync::Mutex::new(Vec::new()),
+                omit_wake_report: std::sync::atomic::AtomicBool::new(false),
             }
         }
 
@@ -1191,6 +1552,44 @@ pub(crate) mod tests {
                 }
             }
             Ok(())
+        }
+
+        async fn wake_with_outcome(
+            &self,
+            selector: BackgroundWake,
+        ) -> Result<Vec<(String, BackgroundStatus)>> {
+            self.wake_calls.lock().unwrap().push(selector.clone());
+            let settle = std::mem::take(&mut *self.settle_on_wake.lock().unwrap());
+            let mut jobs = self.jobs.lock().unwrap();
+            let selected: Vec<String> = match selector {
+                BackgroundWake::Job(id) => vec![id],
+                BackgroundWake::All | BackgroundWake::Any => jobs
+                    .iter()
+                    .filter(|(_, status)| status.is_running() || status.unverified.is_some())
+                    .map(|(id, _)| id.clone())
+                    .collect(),
+            };
+            let mut report = Vec::new();
+            if self
+                .omit_wake_report
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Ok(report);
+            }
+            for id in selected {
+                let Some(status) = jobs.get_mut(&id) else {
+                    continue;
+                };
+                if settle.contains(&id) && status.unverified.is_none() && status.is_running() {
+                    status.state = BackgroundState::Exited(servo_agent_sdk::ExitStatus {
+                        code: Some(0),
+                        signal: None,
+                    });
+                    status.ended_at_ms = Some(200);
+                }
+                report.push((id, status.clone()));
+            }
+            Ok(report)
         }
 
         fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {
@@ -1351,7 +1750,14 @@ pub(crate) mod tests {
         let armed = wake(&host, BackgroundWake::Job("1".to_owned()))
             .await
             .unwrap();
-        assert_eq!(armed, WakeOutcome::Armed(vec!["1".to_owned()]));
+        assert_eq!(
+            armed,
+            WakeOutcome::Armed {
+                jobs: vec!["1".to_owned()],
+                settled: Vec::new(),
+                unverified: Vec::new(),
+            }
+        );
         assert_eq!(
             fake.wake_calls.lock().unwrap().as_slice(),
             &[BackgroundWake::Job("1".to_owned())]
@@ -1360,7 +1766,11 @@ pub(crate) mod tests {
         let armed = wake(&host, BackgroundWake::All).await.unwrap();
         assert_eq!(
             armed,
-            WakeOutcome::Armed(vec!["1".to_owned(), "2".to_owned()])
+            WakeOutcome::Armed {
+                jobs: vec!["1".to_owned(), "2".to_owned()],
+                settled: Vec::new(),
+                unverified: Vec::new(),
+            }
         );
 
         fake.wait("1", None).await.unwrap();
@@ -1368,9 +1778,11 @@ pub(crate) mod tests {
             .await
             .unwrap();
         match settled {
-            WakeOutcome::Settled(record) => {
-                assert_eq!(record.status, JobStatus::Exited);
-                assert_eq!(record.exit_code, Some(0));
+            WakeOutcome::Settled { jobs, unverified } => {
+                assert!(unverified.is_empty());
+                assert_eq!(jobs.len(), 1);
+                assert_eq!(jobs[0].status, JobStatus::Exited);
+                assert_eq!(jobs[0].exit_code, Some(0));
             }
             other => panic!("expected settled record, got {other:?}"),
         }
@@ -1451,6 +1863,188 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("cannot be woken on"), "{error}");
         assert!(fake.wake_calls.lock().unwrap().is_empty());
         assert_eq!(fake.killed.lock().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn wake_reports_unverified_jobs_alongside_armed_ones() {
+        let (temp, host, fake) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        let mut second = fake.status("2").await.unwrap();
+        second.unverified = Some("guard cannot be checked".to_owned());
+        fake.jobs.lock().unwrap().insert("2".to_owned(), second);
+
+        let outcome = wake(&host, BackgroundWake::All).await.unwrap();
+        assert_eq!(
+            outcome,
+            WakeOutcome::Armed {
+                jobs: vec!["1".to_owned()],
+                settled: Vec::new(),
+                unverified: vec![servo_agent_sdk::BackgroundUnverified {
+                    id: "2".to_owned(),
+                    reason: "guard cannot be checked".to_owned(),
+                }],
+            }
+        );
+        assert_eq!(
+            fake.wake_calls.lock().unwrap().as_slice(),
+            &[BackgroundWake::All]
+        );
+
+        let error = wake(&host, BackgroundWake::Job("2".to_owned()))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("unverified"), "{error}");
+        assert_eq!(fake.wake_calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn wake_reports_jobs_that_settle_while_the_host_selects_instead_of_arming() {
+        let (temp, host, fake) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        fake.settle_on_wake.lock().unwrap().push("1".to_owned());
+        let outcome = wake(&host, BackgroundWake::All).await.unwrap();
+        match outcome {
+            WakeOutcome::Armed {
+                jobs,
+                settled,
+                unverified,
+            } => {
+                assert_eq!(jobs, ["2"]);
+                assert_eq!(settled.len(), 1);
+                assert_eq!(settled[0].id, "1");
+                assert_eq!(settled[0].status, JobStatus::Exited);
+                assert!(unverified.is_empty());
+            }
+            other => panic!("expected mixed armed and settled, got {other:?}"),
+        }
+        let listed = list(&host).await.unwrap();
+        assert!(
+            listed
+                .iter()
+                .any(|item| item.record.id == "1" && item.record.status == JobStatus::Exited)
+        );
+
+        let (temp, host, fake) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        fake.settle_on_wake.lock().unwrap().push("1".to_owned());
+        let outcome = wake(&host, BackgroundWake::Any).await.unwrap();
+        match outcome {
+            WakeOutcome::Settled { jobs, unverified } => {
+                assert!(unverified.is_empty());
+                assert_eq!(jobs.len(), 1);
+                assert_eq!(jobs[0].id, "1");
+                assert_eq!(jobs[0].status, JobStatus::Exited);
+            }
+            other => panic!("expected settled instead of armed, got {other:?}"),
+        }
+
+        let (temp, host, fake) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        fake.settle_on_wake.lock().unwrap().push("1".to_owned());
+        let outcome = wake(&host, BackgroundWake::Job("1".to_owned()))
+            .await
+            .unwrap();
+        match outcome {
+            WakeOutcome::Settled { jobs, unverified } => {
+                assert!(unverified.is_empty());
+                assert_eq!(jobs.len(), 1);
+                assert_eq!(jobs[0].id, "1");
+            }
+            other => panic!("expected settled job, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn wake_refuses_when_a_running_job_was_not_reported_as_armed() {
+        let (temp, host, fake) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        fake.omit_wake_report
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let error = wake(&host, BackgroundWake::Job("1".to_owned()))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("did not arm a wake"), "{error}");
+        let error = wake(&host, BackgroundWake::All).await.unwrap_err();
+        assert!(error.to_string().contains("did not arm a wake"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn logs_read_only_the_selected_tail_and_redact_across_the_selection_boundary() {
+        let (temp, host, _fake) = test_host();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        start(&host, &words(&["echo"]), None, &work, 1 << 20)
+            .await
+            .unwrap();
+        let (_record, log) = {
+            let _guard = store_lock().lock().await;
+            get_locked(&host, "1").await.unwrap()
+        };
+        let log = log.unwrap();
+        let redact = |text: &str| text.replace("secret", "[redacted]");
+
+        fs::write(&log, b"secret\n").unwrap();
+        assert_eq!(
+            logs(&host, "1", LogSelection::From(3), &redact)
+                .await
+                .unwrap(),
+            "[redacted]\n"
+        );
+        assert_eq!(
+            logs(&host, "1", LogSelection::From(6), &redact)
+                .await
+                .unwrap(),
+            "\n"
+        );
+        assert_eq!(
+            logs(&host, "1", LogSelection::From(7), &redact)
+                .await
+                .unwrap(),
+            ""
+        );
+
+        let prefix = "a".repeat(200_000);
+        fs::write(&log, format!("{prefix}\nsecret-tail\nline\n")).unwrap();
+        assert_eq!(
+            logs(&host, "1", LogSelection::Tail(2), &redact)
+                .await
+                .unwrap(),
+            "[redacted]-tail\nline\n"
+        );
+        let start = prefix.len() + 1 + 3;
+        assert_eq!(
+            logs(&host, "1", LogSelection::From(start as u64), &redact)
+                .await
+                .unwrap(),
+            "[redacted]-tail\nline\n"
+        );
+        drop(temp);
     }
 
     #[tokio::test]

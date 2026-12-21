@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
     BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
-    ReasoningInfo, ReplyEnd, Result, SessionHandle, Spawned, TurnOutcome,
+    ReasoningInfo, ReplyEnd, Result, SessionHandle, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{
     ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
@@ -644,6 +644,9 @@ impl Hosting {
     /// The session's background process service, when it has one.
     #[must_use]
     pub fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        if let Some(adopted) = crate::session::adopted_background(&self.id) {
+            return Some(adopted);
+        }
         self.background.get()
     }
 
@@ -970,8 +973,18 @@ impl CurrentSession {
     }
 }
 
-/// What a plugin asks a child it started for.
-type Ask = (String, oneshot::Sender<Result<String>>);
+/// A turn queued for a child: an ask from a plugin, or a developer turn a
+/// settled background job woke it for.
+enum Ask {
+    User {
+        task: String,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Wake {
+        input: String,
+        trigger: WakeTrigger,
+    },
+}
 
 /// A session a plugin started, driven one turn at a time by the task that owns it.
 pub struct ChildSession {
@@ -1048,7 +1061,10 @@ impl SessionHandle for ChildSession {
         }
         let (reply, answer) = oneshot::channel();
         self.asks
-            .send((task.to_owned(), reply))
+            .send(Ask::User {
+                task: task.to_owned(),
+                reply,
+            })
             .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?;
         answer
             .await
@@ -1211,14 +1227,15 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A shutdown cancels this, so the turn the child is running -- the opening one
     // included -- is interrupted rather than waited for.
     let interrupt = CancellationToken::new();
-    let driver = lineage.children.spawn_driver(drive(
+    let driver = lineage.children.spawn_driver(drive(ChildDriver {
         session,
-        spec.task.clone(),
-        opening,
-        rx,
-        lineage.children.clone(),
-        interrupt.clone(),
-    ));
+        opening: spec.task.clone(),
+        started: opening,
+        asks: rx,
+        wake_sender: asks.downgrade(),
+        children: lineage.children.clone(),
+        interrupt: interrupt.clone(),
+    }));
     // A caller that stops waiting (its hook timed out, its own turn was interrupted)
     // drops this future; the child's opening turn is then interrupted rather than
     // run to the end for an answer nobody will read.
@@ -1266,19 +1283,57 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     })
 }
 
+/// Clears a child's background wake listener on teardown, including an unwind.
+struct WakeListenerGuard(Arc<crate::Background>);
+
+impl Drop for WakeListenerGuard {
+    fn drop(&mut self) {
+        self.0.set_wake_listener(None);
+    }
+}
+
 /// Run the child's turns one at a time until every handle on it is gone.
 ///
 /// The task it was started with is the first turn, and its outcome goes to the
 /// caller waiting in `spawn`. Dropping the last handle ends the session, which is
 /// where its `session.end` hooks run.
-async fn drive(
-    mut session: Session,
+struct ChildDriver {
+    session: Session,
     opening: String,
     started: oneshot::Sender<Result<(String, ReplyEnd)>>,
-    mut asks: mpsc::UnboundedReceiver<Ask>,
+    asks: mpsc::UnboundedReceiver<Ask>,
+    wake_sender: mpsc::WeakUnboundedSender<Ask>,
     children: Children,
     interrupt: CancellationToken,
-) -> Option<Error> {
+}
+
+async fn drive(driver: ChildDriver) -> Option<Error> {
+    let ChildDriver {
+        mut session,
+        opening,
+        started,
+        mut asks,
+        wake_sender,
+        children,
+        interrupt,
+    } = driver;
+    // Background jobs a child starts can wake it into a developer turn too. The
+    // weak sender is what keeps the listener from holding the queue open after
+    // the last handle is dropped, so the child still ends when its plugin lets go.
+    let background = session.background();
+    let _wake_listener = background.as_ref().map(|background| {
+        let guard = WakeListenerGuard(Arc::clone(background));
+        background.set_wake_listener(Some(Arc::new(move |event| {
+            let Some(asks) = wake_sender.upgrade() else {
+                return;
+            };
+            let _ = asks.send(Ask::Wake {
+                input: crate::background::wake_prompt(&event),
+                trigger: event.trigger(),
+            });
+        })));
+        guard
+    });
     let mut last;
     {
         let cancel = interrupt.child_token();
@@ -1303,13 +1358,33 @@ async fn drive(
         if *stopping.borrow_and_update() {
             break;
         }
-        let (task, mut reply) = tokio::select! {
+        let ask = tokio::select! {
+            biased;
             // Between turns, so the last thing a child was asked is answered.
             _ = stopping.changed() => break,
             ask = asks.recv() => match ask {
                 Some(ask) => ask,
                 None => break,
             },
+        };
+        let (task, mut reply) = match ask {
+            Ask::User { task, reply } => (task, reply),
+            Ask::Wake { input, trigger } => {
+                // A wake has no caller to answer: its failure belongs in the
+                // child's own log, as it does when a frontend session wakes.
+                let cancel = interrupt.child_token();
+                last = match session.send_developer(&input, Some(trigger), &cancel).await {
+                    Ok(ran) => ran.reason,
+                    Err(error) => {
+                        session.emitter().commit(EventPayload::Warning {
+                            code: "turn.failed".to_owned(),
+                            message: error.to_string(),
+                        });
+                        TurnReason::Error
+                    }
+                };
+                continue;
+            }
         };
         // An ask given up on while it queued behind another turn is not started:
         // the turn would be run, and written to the log, for nobody.
@@ -1339,6 +1414,9 @@ async fn drive(
         };
         last = reason;
         let _ = reply.send(outcome);
+    }
+    if let Some(background) = &background {
+        background.set_wake_listener(None);
     }
     // A child whose last turn failed ended on an error, and its `session.end` hooks
     // are the one place that can see it: the plugin that asked already got the error.
@@ -3835,7 +3913,9 @@ mod tests {
             asks,
         };
         let answering = tokio::spawn(async move {
-            let (_task, reply) = rx.recv().await.expect("the ask arrives");
+            let super::Ask::User { reply, .. } = rx.recv().await.expect("the ask arrives") else {
+                panic!("an ask is queued as a user ask");
+            };
             drop(reply);
         });
         assert_eq!(

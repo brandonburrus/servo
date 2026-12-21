@@ -5,11 +5,11 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::BackgroundProcesses;
@@ -36,6 +36,7 @@ pub(crate) use owner::OwnerRequests;
 
 use crate::aside::{AsideSeed, Seed};
 use crate::attachment::Attachment;
+use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
@@ -51,6 +52,44 @@ use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
+
+struct HandedBackground {
+    service: Arc<Background>,
+    reconciliation: BackgroundReconciliation,
+}
+
+/// Background reconciliation already done before a session was rebuilt. The CLI
+/// settles process groups and background guards before it can read the log or
+/// build the live shell, so it hands the reconciled service across that boundary
+/// instead of reconciling the same guards a second time and losing the job ids
+/// and unverified statuses the first pass found.
+static HANDED_BACKGROUNDS: LazyLock<Mutex<HashMap<SessionId, HandedBackground>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The service a resumed session adopted from the early pass. Weak because the
+/// session's shell owns it; a handle that asks for the session's background uses
+/// this instead of the fresh service its shell was built with before resume.
+static ADOPTED_BACKGROUNDS: LazyLock<Mutex<HashMap<SessionId, Weak<Background>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn adopted_background(id: &SessionId) -> Option<Arc<Background>> {
+    let mut adopted = ADOPTED_BACKGROUNDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match adopted.get(id).and_then(Weak::upgrade) {
+        Some(background) => Some(background),
+        None => {
+            adopted.remove(id);
+            None
+        }
+    }
+}
+
+fn forget_adopted_background(id: &SessionId) {
+    ADOPTED_BACKGROUNDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(id);
+}
 
 /// Where a `model.response`'s parsed reply bytes are written before the event
 /// that cites them is committed, so its blob reference in the log always resolves.
@@ -655,6 +694,37 @@ impl fmt::Debug for Session {
 }
 
 impl Session {
+    /// Hand background reconciliation done before this session was rebuilt to the
+    /// session that will adopt it.
+    #[doc(hidden)]
+    pub fn remember_background_handoff(
+        id: SessionId,
+        service: Arc<Background>,
+        reconciliation: BackgroundReconciliation,
+    ) {
+        HANDED_BACKGROUNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                id,
+                HandedBackground {
+                    service,
+                    reconciliation,
+                },
+            );
+    }
+
+    /// Take the background reconciliation handed to `id`, if this process has one.
+    #[doc(hidden)]
+    pub fn take_background_handoff(
+        id: &SessionId,
+    ) -> Option<(Arc<Background>, BackgroundReconciliation)> {
+        HANDED_BACKGROUNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+            .map(|handed| (handed.service, handed.reconciliation))
+    }
     /// Open a session, and commit its `session.created` when it is first used.
     pub fn start(
         settings: SessionSettings,
@@ -738,7 +808,7 @@ impl Session {
         mut settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
-        shell: Shell,
+        mut shell: Shell,
         emitter: Emitter,
         log: &crate::recover::StoredLog,
         findings: ResumeFindings,
@@ -846,27 +916,21 @@ impl Session {
         // resumed session's log is the one the person and the model read, and a
         // middle level does not repeat what a grandchild left.
         record_descendants(&emitter, &descendants);
-        let background = shell
-            .background()
-            .map(|service| service.reconcile())
-            .unwrap_or_default();
-        record_reaped(&emitter, &background.reaped, None);
-        if !background.unverified.is_empty() || !background.failed.is_empty() {
-            let mut parts: Vec<String> = background
-                .unverified
-                .iter()
-                .map(|item| format!("job {} could not be verified: {}", item.id, item.reason))
-                .collect();
-            parts.extend(
-                background
-                    .failed
-                    .iter()
-                    .map(|failure| format!("background guard could not be read: {failure}")),
-            );
-            emitter.commit(EventPayload::Warning {
-                code: "background_jobs".to_owned(),
-                message: parts.join("; "),
-            });
+        let handoff = Self::take_background_handoff(&settings.session_id);
+        let background = match &handoff {
+            Some((_, reconciliation)) => reconciliation.clone(),
+            None => shell
+                .background()
+                .map(|service| service.reconcile())
+                .unwrap_or_default(),
+        };
+        report_background(&emitter, &background);
+        if let Some((service, _)) = handoff {
+            shell.adopt_background(Some(Arc::clone(&service)));
+            ADOPTED_BACKGROUNDS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(settings.session_id.clone(), Arc::downgrade(&service));
         }
 
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
@@ -1607,7 +1671,6 @@ impl Session {
         // redactor when the reloaded set brought none.
         refresh.redaction.inherit_from(&self.redaction);
         refresh.shell.withhold(refresh.redaction.withheld());
-        refresh.shell.adopt_background(self.shell.background());
         refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
         let stored = match &self.settings.blobs {
@@ -1691,6 +1754,9 @@ impl Session {
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
+        // Adopt the surviving background service only once nothing fallible is
+        // left: a failed reload must leave the old shell's service untouched.
+        refresh.shell.adopt_background(self.shell.background());
         self.shell = refresh.shell;
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
@@ -1984,8 +2050,9 @@ impl Session {
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
         if !self.announced {
-            // Nothing began, so there is nothing to stop: a command is invoked by a
-            // turn, and no turn has run.
+            // Nothing announced the session, so no hook pair is spent. Background
+            // jobs are not commands a turn started: a plugin may have started one
+            // before the first turn, and this close still sweeps them.
             //
             // The trace stays open too. This close is not final -- the session is
             // still usable -- so finishing its span now would take away the parent
@@ -1999,7 +2066,10 @@ impl Session {
             // that turn ran would reach a shim that cannot connect. It is stopped by
             // the close that follows the first turn, and its socket is unlinked when
             // it is dropped.
-            return Ok(());
+            return match self.shell.background() {
+                Some(background) => background.stop_all().await,
+                None => Ok(()),
+            };
         }
         if std::mem::replace(&mut self.ended, true) {
             return Ok(());
@@ -2037,6 +2107,7 @@ impl Session {
         // emitter that a plugin kept would otherwise hold the log's lock, and the
         // session could not be resumed in this process.
         self.emitter.release();
+        forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {
             (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),
             (Err(error), _) | (_, Err(error)) => Err(error),
@@ -3679,6 +3750,28 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
     }
 }
 
+/// Report what background reconciliation found in the guard directory.
+fn report_background(emitter: &Emitter, background: &BackgroundReconciliation) {
+    record_reaped(emitter, &background.reaped, None);
+    if !background.unverified.is_empty() || !background.failed.is_empty() {
+        let mut parts: Vec<String> = background
+            .unverified
+            .iter()
+            .map(|item| format!("job {} could not be verified: {}", item.id, item.reason))
+            .collect();
+        parts.extend(
+            background
+                .failed
+                .iter()
+                .map(|failure| format!("background guard could not be read: {failure}")),
+        );
+        emitter.commit(EventPayload::Warning {
+            code: "background_jobs".to_owned(),
+            message: parts.join("; "),
+        });
+    }
+}
+
 /// Commit what became of the groups a set of records named.
 ///
 /// Both a resume and a turn that unwound settle records, and both owe the log the
@@ -3755,6 +3848,10 @@ impl crate::recover::Descendant {
             &self.children,
         );
         record_reaped(emitter, &self.reaped, None);
+        let background = Session::take_background_handoff(&self.id)
+            .map(|(_, reconciliation)| reconciliation)
+            .unwrap_or_default();
+        report_background(emitter, &background);
     }
 }
 

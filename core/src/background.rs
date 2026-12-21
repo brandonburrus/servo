@@ -20,7 +20,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::shell::DRAIN;
 
@@ -29,6 +29,9 @@ const KILL_SETTLE: Duration = Duration::from_secs(2);
 
 /// The largest job id accepted from a caller, in bytes.
 const MAX_ID_LEN: usize = 64;
+
+/// How long a finished job's process group has to be observed gone.
+const GROUP_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What one resume reconciliation found among background guards.
 #[derive(Clone, Debug, Default)]
@@ -66,6 +69,21 @@ impl Job {
 
     fn status(&self) -> BackgroundStatus {
         self.status.borrow().clone()
+    }
+}
+
+struct InflightGuard<'a> {
+    background: &'a Background,
+    id: String,
+}
+
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        self.background
+            .inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
     }
 }
 
@@ -234,12 +252,12 @@ impl Background {
             }
         };
         let (executor, _, _) = self.config();
-        let known: BTreeSet<String> = self
+        let known: BTreeMap<String, Arc<Job>> = self
             .jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
+            .iter()
+            .map(|(id, job)| (id.clone(), Arc::clone(job)))
             .collect();
         let inflight = self
             .inflight
@@ -264,79 +282,202 @@ impl Background {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if inflight.contains(&raw_id) {
+                continue;
+            }
+            let started_at_ms = file_mtime_ms(&path).unwrap_or_else(now_ms);
+            let id = safe_id(&raw_id).then_some(raw_id.clone());
+            if let Some(job) = known.get(&raw_id) {
+                let Ok(_guard) = job.kill.try_lock() else {
+                    continue;
+                };
+                if job.status().unverified.is_none() {
+                    continue;
+                }
+                let result = executor.reap(&path);
+                self.settle_reconciled_guard(
+                    &mut found,
+                    &path,
+                    &raw_id,
+                    id,
+                    started_at_ms,
+                    result,
+                    Some(job),
+                );
+                continue;
+            }
+            let result = executor.reap(&path);
+            self.settle_reconciled_guard(
+                &mut found,
+                &path,
+                &raw_id,
+                id,
+                started_at_ms,
+                result,
+                None,
+            );
+        }
+        found
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settle_reconciled_guard(
+        &self,
+        found: &mut BackgroundReconciliation,
+        path: &Path,
+        raw_id: &str,
+        id: Option<String>,
+        started_at_ms: u64,
+        result: Result<Reaped>,
+        existing: Option<&Arc<Job>>,
+    ) {
+        match result {
+            Ok(verdict @ (Reaped::Stopped { .. } | Reaped::Gone)) => {
+                let _ = std::fs::remove_file(path);
+                if let Some(job) = existing {
+                    let current = job.status();
+                    let status = BackgroundStatus {
+                        state: BackgroundState::Killed(reaped_kill_status()),
+                        truncated: current.truncated,
+                        log: current.log,
+                        started_at_ms: current.started_at_ms,
+                        ended_at_ms: Some(now_ms()),
+                        unverified: None,
+                    };
+                    job.status.send_replace(status);
+                    found.reaped.push(verdict);
+                } else if let Some(id) = id {
+                    let status = BackgroundStatus {
+                        state: BackgroundState::Killed(reaped_kill_status()),
+                        truncated: false,
+                        log: self.log_path(&id),
+                        started_at_ms,
+                        ended_at_ms: Some(now_ms()),
+                        unverified: None,
+                    };
+                    self.insert_reconciled(&id, status);
+                    found.reaped.push(verdict);
+                }
+            }
+            Ok(Reaped::Unverified { pid, reason }) => {
+                if let Some(job) = existing {
+                    job.status.send_modify(|status| {
+                        status.unverified = Some(reason.clone());
+                    });
+                } else if let Some(id) = id {
+                    let status = BackgroundStatus {
+                        state: BackgroundState::Running,
+                        truncated: false,
+                        log: self.log_path(&id),
+                        started_at_ms,
+                        ended_at_ms: None,
+                        unverified: Some(reason.clone()),
+                    };
+                    self.insert_reconciled(&id, status);
+                }
+                found.unverified.push(BackgroundUnverified {
+                    id: raw_id.to_owned(),
+                    reason: reason.clone(),
+                });
+                found.reaped.push(Reaped::Unverified { pid, reason });
+            }
+            Err(error) => {
+                let reason = error.to_string();
+                if let Some(job) = existing {
+                    job.status.send_modify(|status| {
+                        status.unverified = Some(reason.clone());
+                    });
+                } else if let Some(id) = id {
+                    let status = BackgroundStatus {
+                        state: BackgroundState::Running,
+                        truncated: false,
+                        log: self.log_path(&id),
+                        started_at_ms,
+                        ended_at_ms: None,
+                        unverified: Some(reason.clone()),
+                    };
+                    self.insert_reconciled(&id, status);
+                }
+                found.unverified.push(BackgroundUnverified {
+                    id: raw_id.to_owned(),
+                    reason,
+                });
+                found.failed.push(format!("{}: {error}", path.display()));
+            }
+        }
+    }
+
+    async fn reconcile_unknown_guards(&self) -> BackgroundReconciliation {
+        let mut found = BackgroundReconciliation::default();
+        let entries = match std::fs::read_dir(&self.guard_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return found,
+            Err(error) => {
+                found
+                    .failed
+                    .push(format!("{}: {error}", self.guard_dir.display()));
+                return found;
+            }
+        };
+        let (executor, _, _) = self.config();
+        let known: BTreeSet<String> = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        let inflight = self
+            .inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut guards = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    found
+                        .failed
+                        .push(format!("{}: {error}", self.guard_dir.display()));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if path.extension().and_then(std::ffi::OsStr::to_str) != Some("guard") {
+                continue;
+            }
+            let raw_id = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if known.contains(&raw_id) || inflight.contains(&raw_id) {
                 continue;
             }
             let started_at_ms = file_mtime_ms(&path).unwrap_or_else(now_ms);
             let id = safe_id(&raw_id).then_some(raw_id.clone());
-            match executor.reap(&path) {
-                Ok(Reaped::Stopped { pid }) => {
-                    let _ = std::fs::remove_file(&path);
-                    if let Some(id) = id {
-                        let status = BackgroundStatus {
-                            state: BackgroundState::Killed(reaped_kill_status()),
-                            truncated: false,
-                            log: self.log_path(&id),
-                            started_at_ms,
-                            ended_at_ms: Some(now_ms()),
-                            unverified: None,
-                        };
-                        self.insert_reconciled(&id, status);
-                        found.reaped.push(Reaped::Stopped { pid });
-                    }
+            guards.push((path, raw_id, id, started_at_ms));
+        }
+        let results = futures::future::join_all(guards.into_iter().map(
+            |(path, raw_id, id, started_at_ms)| {
+                let executor = Arc::clone(&executor);
+                async move {
+                    let result = reap_offloaded(executor, path.clone()).await;
+                    (path, raw_id, id, started_at_ms, result)
                 }
-                Ok(Reaped::Gone) => {
-                    let _ = std::fs::remove_file(&path);
-                    if let Some(id) = id {
-                        let status = BackgroundStatus {
-                            state: BackgroundState::Killed(reaped_kill_status()),
-                            truncated: false,
-                            log: self.log_path(&id),
-                            started_at_ms,
-                            ended_at_ms: Some(now_ms()),
-                            unverified: None,
-                        };
-                        self.insert_reconciled(&id, status);
-                        found.reaped.push(Reaped::Gone);
-                    }
-                }
-                Ok(Reaped::Unverified { pid, reason }) => {
-                    if let Some(id) = id {
-                        let status = BackgroundStatus {
-                            state: BackgroundState::Running,
-                            truncated: false,
-                            log: self.log_path(&id),
-                            started_at_ms,
-                            ended_at_ms: None,
-                            unverified: Some(reason.clone()),
-                        };
-                        self.insert_reconciled(&id, status);
-                    }
-                    found.unverified.push(BackgroundUnverified {
-                        id: raw_id,
-                        reason: reason.clone(),
-                    });
-                    found.reaped.push(Reaped::Unverified { pid, reason });
-                }
-                Err(error) => {
-                    let reason = error.to_string();
-                    if let Some(id) = id {
-                        let status = BackgroundStatus {
-                            state: BackgroundState::Running,
-                            truncated: false,
-                            log: self.log_path(&id),
-                            started_at_ms,
-                            ended_at_ms: None,
-                            unverified: Some(reason.clone()),
-                        };
-                        self.insert_reconciled(&id, status);
-                    }
-                    found
-                        .unverified
-                        .push(BackgroundUnverified { id: raw_id, reason });
-                    found.failed.push(format!("{}: {error}", path.display()));
-                }
-            }
+            },
+        ))
+        .await;
+        for (path, raw_id, id, started_at_ms, result) in results {
+            self.settle_reconciled_guard(
+                &mut found,
+                &path,
+                &raw_id,
+                id,
+                started_at_ms,
+                result,
+                None,
+            );
         }
         found
     }
@@ -364,13 +505,10 @@ impl Background {
         if !current.state.is_running() {
             return Ok(current);
         }
-        let Some(timeout) = timeout else {
-            return Ok(wait_status(&job.status, None).await);
-        };
-        if timeout.is_zero() {
+        if timeout.is_some_and(|timeout| timeout.is_zero()) {
             return Ok(current);
         }
-        let status = wait_status(&job.status, Some(timeout)).await;
+        let status = wait_status(&job.status, timeout).await;
         if let Some(reason) = &status.unverified {
             return Err(Error::Process(format!(
                 "background job `{id}` is unverified: {reason}"
@@ -474,27 +612,33 @@ impl Background {
             ended_at_ms: None,
             unverified: None,
         };
-        let job = Arc::new(Job::new(status.clone(), signal));
+        let job = Arc::new(Job::new(status.clone(), signal.clone()));
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.to_owned(), Arc::clone(&job));
         let sender = job.status.clone();
-        let log_cap = Arc::clone(&self.log_cap);
+        let log_cap = self.log_cap.load(Ordering::Relaxed);
         tokio::spawn(supervise(
-            child, output, log_file, guard_path, log_cap, sender,
+            child, output, log_file, guard_path, log_cap, executor, signal, sender,
         ));
         Ok(status)
     }
 }
 
 enum WakePlan {
-    Settled(Vec<(String, BackgroundStatus)>),
+    Settled {
+        deliver: Vec<(String, BackgroundStatus)>,
+        report: Vec<(String, BackgroundStatus)>,
+    },
     Watched {
         wait_all: bool,
         targets: Vec<(String, watch::Receiver<BackgroundStatus>)>,
+        report: Vec<(String, BackgroundStatus)>,
     },
-    Nothing,
+    Nothing {
+        report: Vec<(String, BackgroundStatus)>,
+    },
 }
 
 impl Background {
@@ -512,27 +656,75 @@ impl Background {
                     )));
                 }
                 if !status.state.is_running() {
-                    return Ok(WakePlan::Settled(vec![(id.clone(), status)]));
+                    let entry = vec![(id.clone(), status)];
+                    return Ok(WakePlan::Settled {
+                        deliver: entry.clone(),
+                        report: entry,
+                    });
                 }
                 Ok(WakePlan::Watched {
                     wait_all: true,
                     targets: vec![(id.clone(), job.status.subscribe())],
+                    report: vec![(id.clone(), status)],
                 })
             }
             BackgroundWake::All | BackgroundWake::Any => {
-                let targets: Vec<_> = jobs
-                    .iter()
-                    .filter(|(_, job)| job.status().is_running())
-                    .map(|(id, job)| (id.clone(), job.status.subscribe()))
-                    .collect();
+                let mut targets = Vec::new();
+                let mut report = Vec::new();
+                for (id, job) in jobs.iter() {
+                    let status = job.status();
+                    if status.unverified.is_some() {
+                        // Unverified jobs have no watch to arm, but their status
+                        // is part of the selection so a caller never mistakes an
+                        // all-unverified result for "nothing running".
+                        report.push((id.clone(), status));
+                    } else if status.state.is_running() {
+                        report.push((id.clone(), status));
+                        targets.push((id.clone(), job.status.subscribe()));
+                    }
+                }
                 if targets.is_empty() {
-                    return Ok(WakePlan::Nothing);
+                    return Ok(WakePlan::Nothing { report });
                 }
                 Ok(WakePlan::Watched {
                     wait_all: matches!(selector, BackgroundWake::All),
                     targets,
+                    report,
                 })
             }
+        }
+    }
+
+    fn wake_plan_locked(
+        &self,
+        selector: BackgroundWake,
+    ) -> Result<Vec<(String, BackgroundStatus)>> {
+        let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        if state.listener.is_none() {
+            return Err(Error::Invalid(
+                "no session is listening for background wake-ups".to_owned(),
+            ));
+        }
+        match self.wake_plan(&selector)? {
+            // Delivered with the lock held: clearing the listener is the session's
+            // teardown, and no wake may land after it returns.
+            WakePlan::Settled { deliver, report } => {
+                if let Some(listener) = &state.listener {
+                    listener(BackgroundWakeEvent { jobs: deliver });
+                }
+                Ok(report)
+            }
+            WakePlan::Watched {
+                wait_all,
+                targets,
+                report,
+            } => {
+                state.tasks.retain(|task| !task.is_finished());
+                let handle = tokio::spawn(dispatch_wake(wait_all, targets, Arc::clone(&self.wake)));
+                state.tasks.push(handle);
+                Ok(report)
+            }
+            WakePlan::Nothing { report } => Ok(report),
         }
     }
 
@@ -629,12 +821,11 @@ impl BackgroundProcesses for Background {
             }
             inflight.insert(id.to_owned());
         }
-        let result = self.start_inner(id, argv, cwd, guard_path, log_path).await;
-        self.inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
-        result
+        let _inflight = InflightGuard {
+            background: self,
+            id: id.to_owned(),
+        };
+        self.start_inner(id, argv, cwd, guard_path, log_path).await
     }
 
     async fn status(&self, id: &str) -> Option<BackgroundStatus> {
@@ -650,28 +841,14 @@ impl BackgroundProcesses for Background {
     }
 
     async fn wake(&self, selector: BackgroundWake) -> Result<()> {
-        let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-        if state.listener.is_none() {
-            return Err(Error::Invalid(
-                "no session is listening for background wake-ups".to_owned(),
-            ));
-        }
-        match self.wake_plan(&selector)? {
-            // Delivered with the lock held: clearing the listener is the session's
-            // teardown, and no wake may land after it returns.
-            WakePlan::Settled(jobs) => {
-                if let Some(listener) = &state.listener {
-                    listener(BackgroundWakeEvent { jobs });
-                }
-            }
-            WakePlan::Watched { wait_all, targets } => {
-                state.tasks.retain(|task| !task.is_finished());
-                let handle = tokio::spawn(dispatch_wake(wait_all, targets, Arc::clone(&self.wake)));
-                state.tasks.push(handle);
-            }
-            WakePlan::Nothing => {}
-        }
-        Ok(())
+        self.wake_plan_locked(selector).map(|_| ())
+    }
+
+    async fn wake_with_outcome(
+        &self,
+        selector: BackgroundWake,
+    ) -> Result<Vec<(String, BackgroundStatus)>> {
+        self.wake_plan_locked(selector)
     }
 
     fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {
@@ -706,21 +883,21 @@ impl BackgroundProcesses for Background {
         let (_, _, grace) = self.config();
         let _ = signal.signal_group(Signal::Term);
         let mut status = wait_status(&job.status, Some(grace)).await;
-        if !status.state.is_running() {
-            return Ok(status);
-        }
         if status.unverified.is_some() {
             drop(_guard);
             return self.retry_reap(id).await;
+        }
+        if !status.state.is_running() {
+            return Ok(status);
         }
         let kill_error = signal.signal_group(Signal::Kill).err();
         status = wait_status(&job.status, Some(KILL_SETTLE)).await;
-        if !status.state.is_running() {
-            return Ok(status);
-        }
         if status.unverified.is_some() {
             drop(_guard);
             return self.retry_reap(id).await;
+        }
+        if !status.state.is_running() {
+            return Ok(status);
         }
         Err(Error::Process(match kill_error {
             Some(error) => format!("background job `{id}` did not stop after KILL: {error}"),
@@ -737,7 +914,7 @@ impl BackgroundProcesses for Background {
         }
         let (executor, _, _) = self.config();
         let guard_path = self.guard_path(id);
-        match executor.reap(&guard_path) {
+        match reap_offloaded(executor, guard_path.clone()).await {
             Ok(Reaped::Stopped { .. }) | Ok(Reaped::Gone) => {
                 let _ = std::fs::remove_file(&guard_path);
                 let status = BackgroundStatus {
@@ -845,9 +1022,9 @@ impl BackgroundProcesses for Background {
             let _ = std::fs::remove_file(self.guard_path(&id));
         }
 
-        // Reap guards this host never knew about, or that a failed stop left
-        // behind. The same executor verdicts resume uses settle them.
-        let report = self.reconcile();
+        // Failed stops for known jobs were just retried above; settle any guards
+        // this host never knew about or that no job record names.
+        let report = self.reconcile_unknown_guards().await;
         for unverified in &report.unverified {
             let message = format!("{}: unverified: {}", unverified.id, unverified.reason);
             if !errors.iter().any(|error| error.contains(&message)) {
@@ -881,12 +1058,15 @@ async fn supervise(
     mut output: Box<dyn AsyncRead + Send + Unpin>,
     log_file: File,
     guard: PathBuf,
-    log_cap: Arc<AtomicU64>,
+    log_cap: u64,
+    executor: Arc<dyn Executor>,
+    signal: Option<Arc<dyn ProcessSignal>>,
     status: watch::Sender<BackgroundStatus>,
 ) {
     let mut log = tokio::fs::File::from_std(log_file);
     let mut written: u64 = 0;
     let mut stop_writing = false;
+    let mut pending: Vec<u8> = Vec::new();
     let mut buffer = [0u8; 8 * 1024];
     let mut exited: Option<Result<ExitStatus>> = None;
     let mut wait_failure: Option<String> = None;
@@ -921,20 +1101,45 @@ async fn supervise(
                     reader_done = true;
                 }
                 Ok(count) => {
-                    if !stop_writing {
-                        let cap = log_cap.load(Ordering::Relaxed);
-                        let remaining = cap.saturating_sub(written);
-                        let keep = (count as u64).min(remaining) as usize;
-                        if keep < count {
-                            mark_truncated(&status);
-                        }
-                        if keep > 0 {
-                            if log.write_all(&buffer[..keep]).await.is_err() {
+                    let mut offset = 0;
+                    while offset < count && !stop_writing {
+                        let remaining = log_cap.saturating_sub(written);
+                        let slice = &buffer[offset..count];
+                        if let Some(newline) = slice.iter().position(|&byte| byte == b'\n') {
+                            let piece = &slice[..=newline];
+                            offset += newline + 1;
+                            let line_len = pending.len() as u64 + piece.len() as u64;
+                            if line_len > remaining {
+                                pending.clear();
                                 stop_writing = true;
                                 mark_truncated(&status);
-                            } else {
-                                written += keep as u64;
+                                break;
                             }
+                            let write_result = async {
+                                if !pending.is_empty() {
+                                    log.write_all(&pending).await?;
+                                    written += pending.len() as u64;
+                                    pending.clear();
+                                }
+                                log.write_all(piece).await?;
+                                written += piece.len() as u64;
+                                Ok::<(), io::Error>(())
+                            }
+                            .await;
+                            if write_result.is_err() {
+                                pending.clear();
+                                stop_writing = true;
+                                mark_truncated(&status);
+                            }
+                        } else {
+                            if pending.len() as u64 + slice.len() as u64 > remaining {
+                                pending.clear();
+                                stop_writing = true;
+                                mark_truncated(&status);
+                                break;
+                            }
+                            pending.extend_from_slice(slice);
+                            offset = count;
                         }
                     }
                 }
@@ -942,6 +1147,12 @@ async fn supervise(
         }
     }
 
+    if !stop_writing && !pending.is_empty() {
+        let remaining = log_cap.saturating_sub(written);
+        if pending.len() as u64 > remaining || log.write_all(&pending).await.is_err() {
+            mark_truncated(&status);
+        }
+    }
     let exit = exited.unwrap_or(Ok(ExitStatus {
         code: None,
         signal: None,
@@ -956,15 +1167,54 @@ async fn supervise(
     };
     let _ = log.flush().await;
     drop(log);
-    if wait_failure.is_none() {
+    let settle_failure = if wait_failure.is_none() {
+        match signal {
+            Some(signal) => settle_process_group(executor, &guard, signal).await.err(),
+            None => None,
+        }
+    } else {
+        None
+    };
+    if wait_failure.is_none() && settle_failure.is_none() {
         let _ = tokio::fs::remove_file(&guard).await;
     }
     let mut final_status = status.borrow().clone();
     final_status.state = state;
     final_status.ended_at_ms = Some(now_ms());
-    final_status.unverified =
-        wait_failure.map(|reason| format!("the background job could not be waited for: {reason}"));
+    final_status.unverified = match (wait_failure, settle_failure) {
+        (Some(reason), _) => Some(format!(
+            "the background job could not be waited for: {reason}"
+        )),
+        (None, Some(reason)) => Some(format!(
+            "the background job's process group could not be settled: {reason}"
+        )),
+        (None, None) => None,
+    };
     status.send_replace(final_status);
+}
+
+async fn settle_process_group(
+    executor: Arc<dyn Executor>,
+    guard: &Path,
+    signal: Arc<dyn ProcessSignal>,
+) -> std::result::Result<(), String> {
+    let deadline = tokio::time::Instant::now() + GROUP_SETTLE_TIMEOUT;
+    let mut signalled = false;
+    loop {
+        let last_reason = match reap_offloaded(Arc::clone(&executor), guard.to_path_buf()).await {
+            Ok(Reaped::Stopped { .. } | Reaped::Gone) => return Ok(()),
+            Ok(Reaped::Unverified { reason, .. }) => reason,
+            Err(error) => error.to_string(),
+        };
+        if !signalled {
+            let _ = signal.signal_group(Signal::Kill);
+            signalled = true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(last_reason);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 fn mark_truncated(status: &watch::Sender<BackgroundStatus>) {
@@ -1021,6 +1271,12 @@ fn create_private_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+async fn reap_offloaded(executor: Arc<dyn Executor>, path: PathBuf) -> Result<Reaped> {
+    spawn_blocking(move || executor.reap(&path))
+        .await
+        .map_err(|error| Error::Process(format!("the process-group reap task failed: {error}")))?
+}
+
 async fn wait_status(
     status: &watch::Sender<BackgroundStatus>,
     timeout: Option<Duration>,
@@ -1058,7 +1314,9 @@ async fn wait_status(
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::future::Future;
     use std::pin::Pin;
+    use std::sync::atomic::AtomicUsize;
     use std::task::{Context, Poll};
 
     use servo_agent_sdk::ExecutorInfo;
@@ -1091,6 +1349,27 @@ mod tests {
         }
     }
 
+    struct GatedBytesReader {
+        inner: BytesReader,
+        gate: Option<tokio::sync::oneshot::Receiver<()>>,
+    }
+
+    impl AsyncRead for GatedBytesReader {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if let Some(gate) = self.gate.as_mut() {
+                match Pin::new(gate).poll(cx) {
+                    Poll::Ready(_) => self.gate = None,
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
     enum WaitPlan {
         Exits(ExitStatus),
         Pending(tokio::sync::oneshot::Receiver<ExitStatus>),
@@ -1100,6 +1379,8 @@ mod tests {
         output: Vec<u8>,
         wait: WaitPlan,
         fail_guard: bool,
+        signal: Option<Arc<FakeSignal>>,
+        output_gate: Option<tokio::sync::oneshot::Receiver<()>>,
     }
 
     impl SpawnPlan {
@@ -1111,6 +1392,8 @@ mod tests {
                     signal: None,
                 }),
                 fail_guard: false,
+                signal: None,
+                output_gate: None,
             }
         }
 
@@ -1124,6 +1407,8 @@ mod tests {
                 output: Vec::new(),
                 wait: WaitPlan::Pending(rx),
                 fail_guard: false,
+                signal: None,
+                output_gate: None,
             }
         }
 
@@ -1131,12 +1416,36 @@ mod tests {
             self.fail_guard = true;
             self
         }
+
+        fn with_signal(mut self, signal: Arc<FakeSignal>) -> Self {
+            self.signal = Some(signal);
+            self
+        }
+
+        fn with_output_gate(mut self, gate: tokio::sync::oneshot::Receiver<()>) -> Self {
+            self.output_gate = Some(gate);
+            self
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeSignal {
+        signals: Mutex<Vec<Signal>>,
+    }
+
+    impl ProcessSignal for FakeSignal {
+        fn signal_group(&self, sig: Signal) -> Result<()> {
+            self.signals.lock().unwrap().push(sig);
+            Ok(())
+        }
     }
 
     struct FakeChild {
         output: Option<Vec<u8>>,
         wait: WaitPlan,
         fail_guard: bool,
+        signal: Option<Arc<FakeSignal>>,
+        output_gate: Option<tokio::sync::oneshot::Receiver<()>>,
     }
 
     #[async_trait]
@@ -1146,11 +1455,20 @@ mod tests {
         }
 
         fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin> {
-            Box::new(BytesReader::new(self.output.take().unwrap_or_default()))
+            Box::new(GatedBytesReader {
+                inner: BytesReader::new(self.output.take().unwrap_or_default()),
+                gate: self.output_gate.take(),
+            })
         }
 
         fn signal_group(&self, _signal: Signal) -> Result<()> {
             Ok(())
+        }
+
+        fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> {
+            self.signal
+                .as_ref()
+                .map(|signal| Arc::clone(signal) as Arc<dyn ProcessSignal>)
         }
 
         fn guard(&self, path: &Path) -> Result<()> {
@@ -1171,12 +1489,27 @@ mod tests {
         }
     }
 
+    type PrepareWait = Option<(
+        tokio::sync::oneshot::Receiver<()>,
+        Option<tokio::sync::oneshot::Sender<()>>,
+    )>;
+
     #[derive(Default)]
     struct FakeExecutor {
         spawns: Mutex<Vec<SpawnSpec>>,
         plans: Mutex<VecDeque<SpawnPlan>>,
         reaps: Mutex<VecDeque<Result<Reaped>>>,
         reaped: Mutex<Vec<PathBuf>>,
+        prepare_wait: Mutex<PrepareWait>,
+        reap_probe: Mutex<Option<(Duration, Arc<ReapProbe>)>>,
+        sticky_unverified: Mutex<Option<String>>,
+    }
+
+    #[derive(Default)]
+    struct ReapProbe {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+        calls: AtomicUsize,
     }
 
     impl FakeExecutor {
@@ -1196,6 +1529,25 @@ mod tests {
 
         fn spawns(&self) -> Vec<SpawnSpec> {
             self.spawns.lock().unwrap().clone()
+        }
+
+        fn with_prepare_gate(
+            self,
+            rx: tokio::sync::oneshot::Receiver<()>,
+            started: Option<tokio::sync::oneshot::Sender<()>>,
+        ) -> Self {
+            *self.prepare_wait.lock().unwrap() = Some((rx, started));
+            self
+        }
+
+        fn with_reap_probe(self, delay: Duration, probe: Arc<ReapProbe>) -> Self {
+            *self.reap_probe.lock().unwrap() = Some((delay, probe));
+            self
+        }
+
+        fn with_sticky_unverified(self, reason: impl Into<String>) -> Self {
+            *self.sticky_unverified.lock().unwrap() = Some(reason.into());
+            self
         }
     }
 
@@ -1223,16 +1575,87 @@ mod tests {
                 output: Some(plan.output),
                 wait: plan.wait,
                 fail_guard: plan.fail_guard,
+                signal: plan.signal,
+                output_gate: plan.output_gate,
             }))
         }
 
+        fn prepare(&self) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            let wait = self
+                .prepare_wait
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            Box::pin(async move {
+                if let Some((rx, started)) = wait {
+                    if let Some(started) = started {
+                        let _ = started.send(());
+                    }
+                    let _ = rx.await;
+                }
+            })
+        }
+
         fn reap(&self, guard: &Path) -> Result<Reaped> {
+            if let Some(reason) = self
+                .sticky_unverified
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+            {
+                return Ok(Reaped::Unverified { pid: 12, reason });
+            }
+            let probe = self
+                .reap_probe
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some((delay, probe)) = probe {
+                probe.calls.fetch_add(1, Ordering::SeqCst);
+                let active = probe.active.fetch_add(1, Ordering::SeqCst) + 1;
+                probe.max_active.fetch_max(active, Ordering::SeqCst);
+                std::thread::sleep(delay);
+                probe.active.fetch_sub(1, Ordering::SeqCst);
+            }
             self.reaped.lock().unwrap().push(guard.to_path_buf());
             self.reaps
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .pop_front()
                 .unwrap_or(Ok(Reaped::Gone))
+        }
+    }
+
+    struct TrackedExecutor {
+        inner: FakeExecutor,
+        dropped: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Drop for TrackedExecutor {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Executor for TrackedExecutor {
+        fn id(&self) -> &str {
+            self.inner.id()
+        }
+
+        fn info(&self) -> ExecutorInfo {
+            self.inner.info()
+        }
+
+        fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+            self.inner.spawn(spec)
+        }
+
+        fn reap(&self, guard: &Path) -> Result<Reaped> {
+            self.inner.reap(guard)
+        }
+
+        fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            self.inner.prepare()
         }
     }
 
@@ -1487,8 +1910,12 @@ mod tests {
     #[tokio::test]
     async fn logs_are_capped_and_mark_truncation() {
         for (cap, output, expected, truncated) in [
-            (4, "abcdefgh".to_owned(), "abcd", true),
+            (4, "abcdefgh".to_owned(), "", true),
             (8, "abcdefgh".to_owned(), "abcdefgh", false),
+            (4, "abc\ndef\n".to_owned(), "abc\n", true),
+            (7, "abc\ndef".to_owned(), "abc\ndef", false),
+            (6, "abc\ndef".to_owned(), "abc\n", true),
+            (4, "abc\n".to_owned(), "abc\n", false),
             (0, "abc".to_owned(), "", true),
             (10, String::new(), "", false),
         ] {
@@ -2145,5 +2572,351 @@ mod tests {
         assert!(bg.unverified().is_empty());
         assert!(!bg.guard_dir().join("one.guard").exists());
         assert!(!bg.guard_dir().join("two.guard").exists());
+    }
+    #[tokio::test]
+    async fn wait_without_a_timeout_refuses_a_status_that_became_unverified() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([SpawnPlan::pending(pending)])),
+            root.path(),
+        );
+        bg.start("lost", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        drop(tx);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let error = bg.wait("lost", None).await.unwrap_err();
+        assert!(matches!(error, Error::Process(_)), "{error}");
+        assert!(error.to_string().contains("unverified"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn kill_retries_an_unverified_terminal_status_instead_of_reporting_it() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let signal = Arc::new(FakeSignal::default());
+        let executor = Arc::new(FakeExecutor {
+            plans: Mutex::new(VecDeque::from([
+                SpawnPlan::pending(pending).with_signal(Arc::clone(&signal))
+            ])),
+            reaps: Mutex::new(VecDeque::from([Ok(Reaped::Stopped { pid: 4242 })])),
+            ..FakeExecutor::default()
+        });
+        let bg = background(executor, root.path());
+        bg.start("stuck", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        let killer = {
+            let bg = Arc::clone(&bg);
+            tokio::spawn(async move { bg.kill("stuck").await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(tx);
+        let status = killer.await.unwrap().unwrap();
+        assert_eq!(status.unverified, None);
+        assert_eq!(status.state, BackgroundState::Killed(reaped_kill_status()));
+        assert!(!bg.guard_dir().join("stuck.guard").exists());
+    }
+
+    #[tokio::test]
+    async fn reconcile_retries_known_unverified_jobs_until_the_guard_settles() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let executor = Arc::new(FakeExecutor {
+            plans: Mutex::new(VecDeque::from([SpawnPlan::pending(pending)])),
+            reaps: Mutex::new(VecDeque::from([
+                Ok(Reaped::Unverified {
+                    pid: 77,
+                    reason: "the group is still alive".to_owned(),
+                }),
+                Ok(Reaped::Gone),
+            ])),
+            ..FakeExecutor::default()
+        });
+        let bg = background(executor, root.path());
+        bg.start("stuck", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        drop(tx);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let first = bg.reconcile();
+        assert_eq!(first.unverified.len(), 1);
+        let status = bg.status("stuck").await.unwrap();
+        assert_eq!(
+            status.unverified.as_deref(),
+            Some("the group is still alive")
+        );
+        assert!(bg.guard_dir().join("stuck.guard").exists());
+
+        let second = bg.reconcile();
+        assert_eq!(second.reaped, vec![Reaped::Gone]);
+        let status = bg.status("stuck").await.unwrap();
+        assert_eq!(status.unverified, None);
+        assert_eq!(status.state, BackgroundState::Killed(reaped_kill_status()));
+        assert!(!bg.guard_dir().join("stuck.guard").exists());
+        assert!(bg.reconcile().reaped.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_capped_log_does_not_keep_a_partial_line() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let mut plan = SpawnPlan::pending(pending);
+        plan.output = b"safe\nsecret-token\n".to_vec();
+        let executor = Arc::new(FakeExecutor::pushing([plan]));
+        let bg = background(executor, root.path());
+        bg.set_log_cap(8);
+        bg.start("work", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        tx.send(exit_of(0)).unwrap();
+        let status = bg.wait("work", Some(Duration::from_secs(2))).await.unwrap();
+        assert!(status.truncated);
+        let log = std::fs::read_to_string(bg.log_path("work")).unwrap();
+        assert_eq!(log, "safe\n");
+    }
+
+    #[tokio::test]
+    async fn each_supervisor_snapshots_its_log_cap() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let (gate_tx, gate_rx) = tokio::sync::oneshot::channel();
+        let mut plan = SpawnPlan::pending(pending).with_output_gate(gate_rx);
+        plan.output = b"abcdefghij".to_vec();
+        let executor = Arc::new(FakeExecutor::pushing([plan]));
+        let bg = background(executor, root.path());
+        bg.set_log_cap(100);
+        bg.start("work", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.set_log_cap(2);
+        let _ = gate_tx.send(());
+        tx.send(exit_of(0)).unwrap();
+        let status = bg.wait("work", Some(Duration::from_secs(2))).await.unwrap();
+        assert!(!status.truncated);
+        let log = std::fs::read_to_string(bg.log_path("work")).unwrap();
+        assert_eq!(log, "abcdefghij");
+    }
+
+    #[tokio::test]
+    async fn a_running_job_keeps_its_executor_after_reconfiguration() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let old: Arc<dyn Executor> = Arc::new(TrackedExecutor {
+            inner: FakeExecutor::pushing([SpawnPlan::pending(pending)]),
+            dropped: Arc::clone(&dropped),
+        });
+        let bg = background(old, root.path());
+        bg.start("work", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.reconfigure(
+            Arc::new(FakeExecutor::default()),
+            env(),
+            Duration::from_millis(50),
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!dropped.load(Ordering::SeqCst));
+        tx.send(exit_of(0)).unwrap();
+        bg.wait("work", Some(Duration::from_secs(2))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_start_releases_its_inflight_id() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (gate_tx, gate_rx) = tokio::sync::oneshot::channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let executor = Arc::new(
+            FakeExecutor::pushing([SpawnPlan::exit(0)])
+                .with_prepare_gate(gate_rx, Some(started_tx)),
+        );
+        let bg = background(executor, root.path());
+        let task = {
+            let bg = Arc::clone(&bg);
+            let argv = argv(&["/bin/sleep", "1"]);
+            let work = work.clone();
+            tokio::spawn(async move { bg.start("work", &argv, &work).await })
+        };
+        started_rx.await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        let _ = gate_tx.send(());
+        bg.start("work", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stop_all_reaps_unverified_jobs_concurrently_off_the_runtime() {
+        let root = dir();
+        let probe = Arc::new(ReapProbe::default());
+        let executor = Arc::new(
+            FakeExecutor::reaping([Ok(Reaped::Gone), Ok(Reaped::Gone)])
+                .with_reap_probe(Duration::from_millis(150), Arc::clone(&probe)),
+        );
+        let bg = background(executor, root.path());
+        bg.ensure_dirs().unwrap();
+        for id in ["one", "two"] {
+            let status = BackgroundStatus {
+                state: BackgroundState::Killed(EXIT_ZERO),
+                truncated: false,
+                log: bg.log_path(id),
+                started_at_ms: 1,
+                ended_at_ms: Some(2),
+                unverified: Some("wait failed".to_owned()),
+            };
+            bg.insert_reconciled(id, status);
+            std::fs::write(bg.guard_dir().join(format!("{id}.guard")), b"guard").unwrap();
+        }
+        let started = std::time::Instant::now();
+        bg.stop_all().await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(probe.max_active.load(Ordering::SeqCst), 2);
+        assert!(bg.unverified().is_empty());
+    }
+
+    #[tokio::test]
+    async fn settle_failure_keeps_the_guard_and_reports_unverified() {
+        let root = dir();
+        let work = workdir(root.path());
+        let signal = Arc::new(FakeSignal::default());
+        let plan = SpawnPlan::exit(0).with_signal(Arc::clone(&signal));
+        let executor =
+            Arc::new(FakeExecutor::pushing([plan]).with_sticky_unverified("descendants remain"));
+        let bg = background(executor, root.path());
+        bg.start("work", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        let status = bg
+            .wait("work", Some(Duration::from_secs(4)))
+            .await
+            .unwrap_err();
+        assert!(matches!(status, Error::Process(_)), "{status}");
+        assert!(status.to_string().contains("unverified"), "{status}");
+        let current = bg.status("work").await.unwrap();
+        assert!(
+            current
+                .unverified
+                .as_deref()
+                .is_some_and(|reason| reason.contains("process group could not be settled"))
+        );
+        assert!(bg.guard_dir().join("work.guard").exists());
+        assert!(signal.signals.lock().unwrap().contains(&Signal::Kill));
+    }
+    #[tokio::test]
+    async fn wake_with_outcome_reports_running_and_unverified_jobs() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let (lost_tx, lost_pending) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([
+                SpawnPlan::pending(pending),
+                SpawnPlan::pending(lost_pending),
+            ])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("live", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.start("lost", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        drop(lost_tx);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let report = bg.wake_with_outcome(BackgroundWake::All).await.unwrap();
+        assert_eq!(
+            report.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            vec!["live", "lost"]
+        );
+        assert!(report[0].1.is_running());
+        assert_eq!(report[0].1.unverified, None);
+        assert!(report[1].1.unverified.is_some());
+        assert!(rx.try_recv().is_err());
+
+        tx.send(exit_of(0)).unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.jobs.len(), 1);
+        assert_eq!(event.jobs[0].0, "live");
+    }
+
+    #[tokio::test]
+    async fn wake_with_outcome_any_keeps_all_unverified_jobs_in_its_report() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (lost_tx, lost_pending) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([SpawnPlan::pending(lost_pending)])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("lost", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        drop(lost_tx);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let report = bg.wake_with_outcome(BackgroundWake::All).await.unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].0, "lost");
+        assert!(report[0].1.unverified.is_some());
+        let report = bg.wake_with_outcome(BackgroundWake::Any).await.unwrap();
+        assert_eq!(report.len(), 1);
+        assert!(report[0].1.unverified.is_some());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn real_supervisor_settles_descendants_before_removing_the_guard() {
+        let root = dir();
+        let work = root.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let executor = Arc::new(crate::exec::LocalExecutor::new());
+        let bg = Background::new(executor, env(), Duration::from_millis(50), root.path());
+        bg.start(
+            "shell",
+            &argv(&["/bin/sh", "-c", "sleep 30 & echo $!"]),
+            &work,
+        )
+        .await
+        .unwrap();
+        let status = bg
+            .wait("shell", Some(Duration::from_secs(6)))
+            .await
+            .unwrap();
+        assert_eq!(status.state, BackgroundState::Exited(EXIT_ZERO));
+        assert_eq!(status.unverified, None);
+        assert!(!bg.guard_dir().join("shell.guard").exists());
+        let output = std::fs::read_to_string(bg.log_path("shell")).unwrap();
+        let pid = output.trim();
+        assert!(!pid.is_empty(), "child pid was printed: {output:?}");
+        let alive = std::process::Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "descendant {pid} was still alive");
     }
 }
