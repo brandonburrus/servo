@@ -20,7 +20,7 @@ The hue palette stays. The dark accent sits one step deeper so it reads as teal 
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--page` | `#e9edf3` | `#151a22` | Ground behind everything |
+| `--page` | `#dfe5ee` | `#10151c` | Ground behind everything |
 | `--surface` | `#edf1f6` | `#1a202a` | Quiet panel surface |
 | `--surface-strong` | `#f3f6fa` | `#1e2530` | Reading pane and glass base |
 | `--band` | `#e5e9f0` | `#1c222c` | Code wells and inset bands |
@@ -58,12 +58,12 @@ Edges and light:
 - Top edge highlight: `inset 0 1px 0 rgba(255, 255, 255, 0.7)` in light mode, `rgba(255, 255, 255, 0.07)` in dark mode.
 - Soft shadow, light: `0 1px 2px rgba(28, 36, 48, 0.05), 0 18px 40px -20px rgba(28, 36, 48, 0.28)`.
 - Soft shadow, dark: `0 1px 0 rgba(255, 255, 255, 0.03), 0 22px 48px -24px rgba(0, 0, 0, 0.7)`.
-- Topography backdrop: the landing cover draws a contour field directly on the page ground through the body's `has-backdrop` class; other pages keep the plain ground. Contours use flat `--dim` strokes: minor contours hold 26% light or 8.5% dark stroke opacity and index contours 38% light or 13% dark. Twenty evenly spaced elevation levels trace a fresh random surface on each load. Each landscape has a peak and a valley. All such features stay outside the central 75% of the frame and at least 45% of the frame height apart. A radial mask quiets the field behind the hero and lets it settle toward the edges. Two low-opacity `--accent` light bands sweep along the contour paths as ambient motion. The field appears only on the cover and is hidden under `prefers-contrast: more`.
+- Topography and grain backdrop: every page draws a contour field directly on the page ground through the body's `has-backdrop` class. The landing cover shows it at full strength, while docs pages use a more transparent version at 42% opacity so it stays quiet behind the glass. The landing cover adds two low-opacity `--accent` light bands that sweep along the contour paths as ambient motion; docs pages keep flat contours with no gradient sweep. A faint fractal-noise grain layer fills the same fixed ambient layer at 6% soft-light in light mode and 9% in dark mode. Contours use flat `--dim` strokes: minor contours hold 26% light or 15% dark stroke opacity and index contours 38% light or 22% dark. Twenty evenly spaced elevation levels trace a fresh random surface on each load. Each landscape has a peak and a valley. All such features stay outside the central 75% of the frame and at least 45% of the frame height apart. A radial mask quiets the field behind the hero and lets it settle toward the edges. The contour field is hidden under `prefers-contrast: more`.
 - Fallback: when `backdrop-filter` is unsupported or the visitor asks for reduced transparency or more contrast, glass surfaces become solid `--surface` with the same border and shadow. Text contrast never depends on the blur.
 
 ## Layering
 
-1. Ground: `--page`, with the topography backdrop on the cover.
+1. Ground: `--page`, with the grain and topography backdrop on every page; the landing cover carries the contour field at full strength and docs pages at reduced opacity.
 2. Reading plane: article sheet and standalone pages at reading glass strength, `22px` radius, soft shadow; the inline table of contents uses the same glass over a `14px` radius.
 3. Chrome: sticky header at chrome glass strength, hairline bottom border, deeper shadow once the page scrolls. The sidebar sits on a glass rail. The footer is a quiet glass band with a hairline top border, not a dark bar.
 4. Floating: search dialog over a blurred scrim, mobile nav sheet over a blurred scrim, header, footer, and mobile-sheet version menus, copy feedback tooltip.
@@ -103,7 +103,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
 - Page changes: internal navigations swap in place through Astro's ClientRouter and cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without View Transitions use Astro's animation fallback, and the page ground stays painted on the root canvas throughout.
-- Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover enters in sequence without a visibility flash: the title is visible immediately, the tagline fades in over `760ms` at `140ms`, the install row at `580ms`, the three area cards rise together over `760ms` with a `90ms` stagger starting at `1020ms`, and the titlebar slides down over `820ms` last at `1680ms` alongside the version label over `760ms`. The entrance uses the softer `--ease-entrance` curve so each fade spreads across its duration instead of snapping in. All motion and the fade stop under `prefers-reduced-motion`.
+- Ambient motion: the topography fades in and drifts on a 48 second loop across the cover and docs pages. On the cover, two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover enters in sequence without a visibility flash: the title is visible immediately, the tagline fades in over `760ms` at `140ms`, the install row at `580ms`, the three area cards rise together over `760ms` with a `90ms` stagger starting at `1020ms`, and the titlebar slides down over `820ms` last at `1680ms` alongside the version label over `760ms`. The entrance uses the softer `--ease-entrance` curve so each fade spreads across its duration instead of snapping in. All motion and the fade stop under `prefers-reduced-motion`.
 - Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
 
 ## Iconography

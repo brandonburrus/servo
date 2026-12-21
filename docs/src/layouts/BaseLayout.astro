@@ -35,7 +35,7 @@ const {
   noindex = false,
   pagefind = true,
   canonicalPath,
-  backdrop = false,
+  backdrop = true,
   landingEntrance = false,
 } = Astro.props;
 
@@ -58,8 +58,8 @@ const ogImage = new URL('/og/default.png', site).toString();
     {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon-180.png" />
-    <meta name="theme-color" content="#e9edf3" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#151a22" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#dfe5ee" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Servo" />
     <meta property="og:title" content={pageTitle} />
@@ -84,7 +84,7 @@ const ogImage = new URL('/og/default.png', site).toString();
   <body class:list={[backdrop && 'has-backdrop', landingEntrance && 'has-landing-entrance']}>
     {backdrop && (
       <div class="ambient" aria-hidden="true">
-        <TopographyBackdrop />
+        <TopographyBackdrop sweep={landingEntrance} />
       </div>
     )}
     <a class="skip-link" href="#main">Skip to content</a>

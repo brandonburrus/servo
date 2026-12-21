@@ -21,7 +21,7 @@
 
 :root {
   color-scheme: light;
-  --page: #e9edf3;
+  --page: #dfe5ee;
   --surface: #edf1f6;
   --surface-strong: #f3f6fa;
   --band: #e5e9f0;
@@ -87,7 +87,7 @@
 
 [data-theme='dark'] {
   color-scheme: dark;
-  --page: #151a22;
+  --page: #10151c;
   --surface: #1a202a;
   --surface-strong: #1e2530;
   --band: #1c222c;
@@ -377,6 +377,7 @@ svg {
 /* ---------- Topography backdrop ---------- */
 
 .topography {
+  --topography-opacity: 0.42;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -396,17 +397,18 @@ svg {
   );
 }
 
+.has-landing-entrance .topography {
+  --topography-opacity: 1;
+}
+
 .topography[data-ready='true'] {
-  opacity: 1;
+  opacity: var(--topography-opacity);
   animation: topography-in 1.8s var(--ease-out);
 }
 
 @keyframes topography-in {
   from {
     opacity: 0;
-  }
-  to {
-    opacity: 1;
   }
 }
 
@@ -1106,7 +1108,7 @@ html.menu-open body {
 
 /* ---------- Landing ---------- */
 
-.has-backdrop main {
+.has-landing-entrance main {
   display: flex;
   flex-direction: column;
 }
