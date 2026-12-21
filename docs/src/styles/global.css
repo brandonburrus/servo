@@ -74,6 +74,7 @@
   --tui-mono: 'JetBrains Mono TUI', 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-entrance: cubic-bezier(0.33, 0, 0.2, 1);
   --dur-fast: 160ms;
   --dur: 240ms;
   --dur-slow: 520ms;
@@ -4199,24 +4200,24 @@ details[open] > summary .ft-icon--open {
 /* ---------- Motion ---------- */
 
 .has-landing-entrance .landing-tagline {
-  animation: reveal-fade 520ms var(--ease-out) 140ms backwards;
+  animation: reveal-fade 760ms var(--ease-entrance) 140ms backwards;
 }
 
 .has-landing-entrance .landing-actions {
-  animation: reveal-fade 520ms var(--ease-out) 580ms backwards;
+  animation: reveal-fade 760ms var(--ease-entrance) 580ms backwards;
 }
 
 .has-landing-entrance .landing-areas .area-card {
-  animation: sheet-rise 560ms var(--ease-out) backwards;
+  animation: sheet-rise 760ms var(--ease-entrance) backwards;
   animation-delay: calc(1020ms + var(--card-index, 0) * 90ms);
 }
 
 .has-landing-entrance .site-header {
-  animation: titlebar-in 600ms var(--ease-out) 1680ms backwards;
+  animation: titlebar-in 820ms var(--ease-entrance) 1680ms backwards;
 }
 
 .has-landing-entrance .landing-version {
-  animation: reveal-fade 520ms var(--ease-out) 1680ms backwards;
+  animation: reveal-fade 760ms var(--ease-entrance) 1680ms backwards;
 }
 
 @keyframes reveal-fade {

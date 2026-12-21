@@ -97,13 +97,13 @@ Geist sets headings, body, and controls. Geist Mono sets code, commands, literal
 
 The feel is float and settle. Elements rise a short distance, decelerate, and stop. Nothing bounces, snaps, or shifts layout on hover.
 
-- Tokens: `--dur-fast: 160ms`, `--dur: 240ms`, `--dur-slow: 520ms`, `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`.
+- Tokens: `--dur-fast: 160ms`, `--dur: 240ms`, `--dur-slow: 520ms`, `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`, `--ease-entrance: cubic-bezier(0.33, 0, 0.2, 1)`.
 - Entrance: `14px` rise plus fade, staggered `70ms` across cards and list rows.
 - Hover: nothing moves and no glow or inset edge appears. Area cards deepen their glass, take a fixed cyan accent outline, and turn their title cyan. Index cards fill with a soft selected well. Icon tiles deepen their cyan wash and border. Controls brighten their glass edge and icons pick up the accent. No transform, no hard offsets, no box-shadow change.
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
 - Page changes: internal navigations swap in place through Astro's ClientRouter and cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without View Transitions use Astro's animation fallback, and the page ground stays painted on the root canvas throughout.
-- Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover enters in sequence without a visibility flash: the title is visible immediately, the tagline fades in at `140ms`, the install row at `580ms`, the three area cards rise together with a `90ms` stagger starting at `1020ms`, and the titlebar slides down last at `1680ms` alongside the version label. All motion and the fade stop under `prefers-reduced-motion`.
+- Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover enters in sequence without a visibility flash: the title is visible immediately, the tagline fades in over `760ms` at `140ms`, the install row at `580ms`, the three area cards rise together over `760ms` with a `90ms` stagger starting at `1020ms`, and the titlebar slides down over `820ms` last at `1680ms` alongside the version label over `760ms`. The entrance uses the softer `--ease-entrance` curve so each fade spreads across its duration instead of snapping in. All motion and the fade stop under `prefers-reduced-motion`.
 - Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
 
 ## Iconography
