@@ -38,6 +38,7 @@ pub fn applies(key: &[String]) -> ConfigApply {
         ["tui", "hook_timeout_s", ..] => ConfigApply::Reload,
         ["tui", ..] => ConfigApply::NextSession,
         ["logging", ..] => ConfigApply::NextSession,
+        ["session", ..] => ConfigApply::NextSession,
         ["telemetry", "otlp", "include_content", ..] => ConfigApply::NextSession,
         ["telemetry", ..] | ["trust", ..] | ["experimental", ..] => ConfigApply::Restart,
         [root, ..] if !is_reserved_root(root) => ConfigApply::Reload,
@@ -89,6 +90,8 @@ mod tests {
             "tui",
             "logging.level",
             "logging",
+            "session.auto_title",
+            "session",
             "telemetry.otlp.include_content",
         ] {
             assert_eq!(at(key), ConfigApply::NextSession, "{key}");
@@ -105,7 +108,6 @@ mod tests {
             "trust.deny_behavior",
             "trust",
             "experimental.anything",
-            "session",
             "theme",
         ] {
             assert_eq!(at(key), ConfigApply::Restart, "{key}");

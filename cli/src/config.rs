@@ -562,6 +562,23 @@ mod tests {
     }
 
     #[test]
+    fn session_auto_title_sets_gets_and_unsets_for_the_next_session() {
+        let (_dir, sources, path) = home(Some("{}"));
+        let set_change = set(&sources, "session.auto_title", "false", no_toggle).unwrap();
+        assert!(set_change.changed);
+        assert_eq!(set_change.apply, ConfigApply::NextSession);
+        assert_eq!(
+            get(&sources, "session.auto_title").unwrap(),
+            Some(json!(false))
+        );
+        let unset_change = unset(&sources, "session.auto_title", no_toggle).unwrap();
+        assert!(unset_change.changed);
+        assert_eq!(unset_change.apply, ConfigApply::NextSession);
+        assert_eq!(get(&sources, "session.auto_title").unwrap(), None);
+        assert!(!fs::read_to_string(&path).unwrap().contains("auto_title"));
+    }
+
+    #[test]
     fn set_creates_a_missing_file() {
         let (_dir, sources, path) = home(None);
         set(
