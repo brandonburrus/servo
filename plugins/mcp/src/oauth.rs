@@ -1,6 +1,8 @@
 //! OAuth for remote servers: stored credentials and the interactive login.
 
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +13,7 @@ use rmcp::transport::auth::{
 };
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{SecretStore, SecretValue, SecretsHandle};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -47,12 +50,13 @@ struct SecretCredentialStore {
     /// The pre-registered client the credentials must belong to, when config names one.
     pinned_client: Option<String>,
     secrets: SecretsHandle,
-    /// Serializes refreshes through this store. It is per store rather than global
-    /// because one process keeps one connection, and so one store, per server.
-    /// Two Servo processes refreshing the same server at once are not coordinated:
-    /// a server that rotates refresh tokens rejects the loser, whose request then
-    /// fails as needing a login, and the next load reads the winner's credentials.
+    /// Serializes refreshes through this store, including against another store
+    /// for the same server in this process.
     refresh: Arc<Mutex<()>>,
+    /// Where processes lock one stored credential's refresh and save. A server
+    /// that rotates refresh tokens rejects a second exchange of the old token, so
+    /// two Servo processes refreshing the same server must take turns.
+    lock_dir: Option<PathBuf>,
 }
 
 impl SecretCredentialStore {
@@ -63,7 +67,14 @@ impl SecretCredentialStore {
             pinned_client: oauth.and_then(|oauth| oauth.client_id.clone()),
             secrets: secrets.clone(),
             refresh: Arc::new(Mutex::new(())),
+            lock_dir: None,
         }
+    }
+
+    /// Coordinate refreshes with other processes by locking under `dir`.
+    fn with_lock_dir(mut self, dir: Option<&Path>) -> Self {
+        self.lock_dir = dir.map(Path::to_path_buf);
+        self
     }
 
     fn store(&self) -> Result<Arc<dyn SecretStore>, AuthError> {
@@ -136,8 +147,59 @@ impl CredentialStore for SecretCredentialStore {
     }
 
     async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        let guard = Arc::clone(&self.refresh).lock_owned().await;
-        Ok(Some(CredentialRefreshGuard::new(guard)))
+        let local = Arc::clone(&self.refresh).lock_owned().await;
+        let file = self.lock_file().await?;
+        Ok(Some(CredentialRefreshGuard::new((local, file))))
+    }
+}
+
+/// How long to wait between attempts to take a refresh lock held by another process.
+const REFRESH_LOCK_RETRY: Duration = Duration::from_millis(10);
+
+impl SecretCredentialStore {
+    /// The cross-process lock for this server's stored credentials, when a lock
+    /// directory is configured.
+    async fn lock_file(&self) -> Result<Option<File>, AuthError> {
+        let Some(dir) = self.lock_dir.clone() else {
+            return Ok(None);
+        };
+        // Only the stored entry's identity names the lock; a client setting may
+        // change between processes while both still read the same secret.
+        let mut digest = Sha256::new();
+        digest.update(self.name.as_bytes());
+        digest.update([0]);
+        digest.update(self.url.as_bytes());
+        let key: String = digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let path = dir.join(format!("{key}.lock"));
+        let file = tokio::task::spawn_blocking(move || -> std::io::Result<File> {
+            fs::create_dir_all(&dir)?;
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+        })
+        .await
+        .map_err(|_| AuthError::CredentialStoreError("the refresh lock call was cancelled".into()))?
+        .map_err(|error| {
+            AuthError::CredentialStoreError(format!("could not open the refresh lock: {error}"))
+        })?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(file)),
+                Err(TryLockError::WouldBlock) => tokio::time::sleep(REFRESH_LOCK_RETRY).await,
+                Err(TryLockError::Error(error)) => {
+                    return Err(AuthError::CredentialStoreError(format!(
+                        "could not take the refresh lock: {error}"
+                    )));
+                }
+            }
+        }
     }
 }
 
@@ -368,12 +430,15 @@ pub(crate) async fn load_manager(
     url: &Url,
     oauth: Option<&OAuthConfig>,
     secrets: &SecretsHandle,
+    lock_dir: Option<&Path>,
     http: Arc<dyn OAuthHttpClient>,
 ) -> Result<Option<AuthorizationManager>, McpError> {
     let mut manager = AuthorizationManager::new_with_oauth_http_client(url.as_str(), http)
         .await
         .map_err(|error| auth_error(server, &error))?;
-    manager.set_credential_store(SecretCredentialStore::new(server, url, oauth, secrets));
+    manager.set_credential_store(
+        SecretCredentialStore::new(server, url, oauth, secrets).with_lock_dir(lock_dir),
+    );
     let restored = manager
         .initialize_from_store()
         .await
@@ -998,6 +1063,47 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(second.is_some());
+    }
+
+    #[tokio::test]
+    async fn two_processes_refreshing_one_stored_credential_take_turns() {
+        let secrets = FakeSecretStore::new();
+        let dir = tempfile::tempdir().expect("a lock directory");
+        let store = |server: &str, url_text: &str| {
+            Arc::new(store_for(server, url_text, &secrets.handle()).with_lock_dir(Some(dir.path())))
+        };
+        let first = store("linear", "https://mcp.example/mcp");
+        let second = store("linear", "https://mcp.example/mcp");
+        let other = store("other", "https://mcp.example/other");
+
+        let held = first
+            .acquire_refresh_guard()
+            .await
+            .unwrap()
+            .expect("a guard");
+        let waiting = {
+            let second = Arc::clone(&second);
+            tokio::spawn(async move { second.acquire_refresh_guard().await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !waiting.is_finished(),
+            "another process's refresh of the same credential waits"
+        );
+        let unrelated = tokio::time::timeout(Duration::from_secs(1), other.acquire_refresh_guard())
+            .await
+            .expect("another credential's lock is independent")
+            .unwrap();
+        assert!(unrelated.is_some());
+        drop(unrelated);
+
+        drop(held);
+        let second_guard = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("released")
+            .unwrap()
+            .unwrap();
+        assert!(second_guard.is_some());
     }
 
     #[tokio::test]
@@ -1720,6 +1826,7 @@ mod tests {
             &harness.url,
             None,
             &harness.secrets.handle(),
+            None,
             TestHttp::new(),
         )
         .await
@@ -1767,6 +1874,7 @@ mod tests {
             &harness.url,
             None,
             &SecretsHandle::new(),
+            None,
             TestHttp::new(),
         )
         .await
@@ -1842,6 +1950,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_processes_share_one_rotating_refresh_without_failing_login() {
+        let harness = harness().await;
+        seed_expired_login(&harness, &harness.fake.base, "refresh-seed").await;
+        harness
+            .fake
+            .refresh_tokens
+            .lock()
+            .unwrap()
+            .insert("refresh-seed".to_owned());
+        let dir = tempfile::tempdir().expect("a lock directory");
+        let manager = || async {
+            load_manager(
+                "linear",
+                &harness.url,
+                None,
+                &harness.secrets.handle(),
+                Some(dir.path()),
+                TestHttp::new(),
+            )
+            .await
+            .expect("loading does not fail")
+            .expect("a manager")
+        };
+        let first = manager().await;
+        let second = manager().await;
+
+        let (one, two) = tokio::join!(first.get_access_token(), second.get_access_token());
+
+        let mut tokens = [one.unwrap(), two.unwrap()];
+        tokens.sort();
+        assert_eq!(tokens, ["access-1", "access-2"]);
+        assert_eq!(
+            harness.fake.form_value("refresh_token", "refresh_token"),
+            vec!["refresh-seed".to_owned(), "refresh-1".to_owned()],
+            "the second process reads the token the first saved instead of reusing the rotated one"
+        );
+        assert_eq!(
+            stored_entry(&harness)["credentials"]["token_response"]["refresh_token"],
+            "refresh-2"
+        );
+    }
+
+    #[tokio::test]
     async fn a_refresh_the_server_rejects_leaves_the_login_required() {
         let harness = harness().await;
         seed_expired_login(&harness, &harness.fake.base, "refresh-unknown").await;
@@ -1879,6 +2030,7 @@ mod tests {
             &harness.url,
             None,
             &harness.secrets.handle(),
+            None,
             TestHttp::new(),
         )
         .await
@@ -2008,6 +2160,7 @@ mod tests {
             &harness.url,
             Some(&oauth),
             &harness.secrets.handle(),
+            None,
             TestHttp::new(),
         )
         .await

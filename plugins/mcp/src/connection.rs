@@ -52,18 +52,23 @@ struct Live {
     stderr: Option<Arc<StderrTail>>,
 }
 
+/// Everything a start needs. `cwd` is where a stdio server runs.
+pub(crate) struct StartContext<'a> {
+    pub def: &'a ServerDef,
+    pub cwd: &'a Path,
+    pub project_root: Option<&'a Path>,
+    pub lock_dir: Option<&'a Path>,
+    pub secrets: &'a SecretsHandle,
+    pub stale: Arc<AtomicBool>,
+}
+
 /// Brings a connection up. The seam tests replace, so a connection's behavior can
 /// be exercised without starting a real program or opening a real socket.
 #[async_trait]
 pub(crate) trait Starter: Send + Sync {
-    /// Start `def` and run the handshake. `cwd` is where a stdio server runs.
     async fn start(
         &self,
-        def: &ServerDef,
-        cwd: &Path,
-        project_root: Option<&Path>,
-        secrets: &SecretsHandle,
-        stale: Arc<AtomicBool>,
+        context: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure>;
 }
 
@@ -81,11 +86,14 @@ pub(crate) struct Transports;
 impl Starter for Transports {
     async fn start(
         &self,
-        def: &ServerDef,
-        cwd: &Path,
-        project_root: Option<&Path>,
-        secrets: &SecretsHandle,
-        stale: Arc<AtomicBool>,
+        StartContext {
+            def,
+            cwd,
+            project_root,
+            lock_dir,
+            secrets,
+            stale,
+        }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let name = def.name.as_str();
         let started = match &def.transport {
@@ -124,6 +132,7 @@ impl Starter for Transports {
                     oauth: oauth.as_ref(),
                     secrets,
                     project_root,
+                    lock_dir,
                     stale,
                 })
                 .await
@@ -143,6 +152,7 @@ impl Starter for Transports {
                     oauth: oauth.as_ref(),
                     secrets,
                     project_root,
+                    lock_dir,
                     stale,
                 })
                 .await
@@ -230,6 +240,7 @@ pub(crate) struct Server {
     secrets: SecretsHandle,
     starter: Arc<dyn Starter>,
     project_root: Option<PathBuf>,
+    lock_dir: Option<PathBuf>,
     delays: Vec<Duration>,
     state: AsyncMutex<State>,
 }
@@ -241,6 +252,7 @@ impl Server {
             secrets,
             starter,
             project_root: None,
+            lock_dir: None,
             delays: RETRY_DELAYS.to_vec(),
             state: AsyncMutex::new(State::default()),
         }
@@ -248,6 +260,11 @@ impl Server {
 
     fn with_project_root(mut self, project_root: Option<PathBuf>) -> Self {
         self.project_root = project_root;
+        self
+    }
+
+    fn with_lock_dir(mut self, lock_dir: Option<PathBuf>) -> Self {
+        self.lock_dir = lock_dir;
         self
     }
 
@@ -280,10 +297,13 @@ impl Server {
         // that died is not left running half-way.
         state.live = None;
         state.tools = None;
-        let live = self.connect(cwd).await?;
+        state.next_generation = state.next_generation.wrapping_add(1).max(1);
+        let generation = state.next_generation;
+        let mut live = self.connect(cwd).await?;
+        live.generation = generation;
         let peer = live.client.peer().clone();
         state.live = Some(live);
-        Ok(peer)
+        Ok((peer, generation))
     }
 
     async fn connect(&self, cwd: &Path) -> Result<Live, McpError> {
@@ -382,16 +402,18 @@ impl Server {
     /// say so. A closed connection is dropped so the next request makes a new one;
     /// the failed request itself is not repeated, because a tool call may already
     /// have taken effect.
-    fn broken(&self, state: &mut State, error: ServiceError) -> McpError {
+    fn broken(&self, state: &mut State, generation: u64, error: ServiceError) -> McpError {
+        let current = state
+            .live
+            .as_ref()
+            .filter(|live| live.generation == generation);
         let closed = matches!(error, ServiceError::TransportClosed)
-            || state.live.as_ref().is_some_and(|live| {
+            || current.is_some_and(|live| {
                 live.client.is_closed() || live.client.peer().is_transport_closed()
             });
         if closed {
             // What the program wrote on its way out is usually why it went.
-            let said = state
-                .live
-                .as_ref()
+            let said = current
                 .and_then(|live| live.stderr.as_ref())
                 .map(|tail| tail.text())
                 .filter(|text| !text.is_empty());

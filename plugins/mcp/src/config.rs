@@ -707,6 +707,8 @@ pub struct Resolved {
     pub shadowed: Vec<Shadowed>,
     /// The project root exposed to servers as an MCP root.
     pub project_root: Option<PathBuf>,
+    /// Where processes coordinate credential refreshes, when the host names a home.
+    pub lock_dir: Option<PathBuf>,
 }
 
 /// Read each file's `mcp` block on its own and apply the precedence: the file
@@ -735,6 +737,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     });
     let mut resolved = Resolved {
         project_root: host.project_root().map(PathBuf::from),
+        lock_dir: host.servo_home().map(|home| home.join("locks").join("mcp")),
         ..Resolved::default()
     };
     for layer in layers {

@@ -13,13 +13,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::ServiceExt;
-use servo_agent_sdk::{ConfigScope, SecretsHandle};
+use servo_agent_sdk::ConfigScope;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{self, Client, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource};
-use crate::connection::{StartFailure, Starter, resolve};
+use crate::connection::{StartContext, StartFailure, Starter, resolve};
 use crate::error::McpError;
 use crate::stdio::StderrTail;
 
@@ -190,11 +190,14 @@ impl Fake {
 impl Starter for Fake {
     async fn start(
         &self,
-        def: &ServerDef,
-        cwd: &Path,
-        project_root: Option<&Path>,
-        secrets: &SecretsHandle,
-        stale: Arc<AtomicBool>,
+        StartContext {
+            def,
+            cwd,
+            project_root,
+            lock_dir: _,
+            secrets,
+            stale,
+        }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
         lock(&self.started_at).push(Instant::now());
@@ -277,6 +280,7 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
             .collect(),
         shadowed: Vec::new(),
         project_root: None,
+        lock_dir: None,
     }
 }
 

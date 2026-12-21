@@ -190,6 +190,7 @@ mod tests {
                 servers: [("fixture".to_owned(), fixture)].into_iter().collect(),
                 shadowed: Vec::new(),
                 project_root: Some(PathBuf::from("/project")),
+                lock_dir: None,
             },
             &SecretsHandle::new(),
             fake.clone(),

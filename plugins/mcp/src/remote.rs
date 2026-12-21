@@ -35,6 +35,8 @@ pub(crate) struct RemoteRequest<'a> {
     pub secrets: &'a SecretsHandle,
     /// The project root exposed to the server as an MCP root, when there is one.
     pub project_root: Option<&'a Path>,
+    /// Where processes coordinate credential refreshes, when the host names a home.
+    pub lock_dir: Option<&'a Path>,
     /// Set when the server reports that its tool list changed.
     pub stale: Arc<AtomicBool>,
 }
@@ -90,6 +92,7 @@ async fn load_manager(
         request.url,
         request.oauth,
         request.secrets,
+        request.lock_dir,
         http,
     )
     .await
@@ -377,6 +380,7 @@ mod tests {
             oauth: None,
             secrets,
             project_root: None,
+            lock_dir: None,
             stale: Arc::new(AtomicBool::new(false)),
         }
     }
