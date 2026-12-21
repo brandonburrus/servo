@@ -227,11 +227,15 @@ pub(crate) mod fake {
         /// An answer that did not finish: cut off, or interrupted.
         EndsEarly(String, servo_agent_sdk::ReplyEnd),
         Fails(String),
+        /// Fails this many times, then behaves like the next summarizer.
+        Failures(usize, String, Box<Summarizer>),
+        /// Never answers, to exercise the plugin's own attempt timeout.
+        Pending,
     }
 
     pub(crate) struct Fake {
-        pub info: ContextInfo,
-        pub summarizer: Summarizer,
+        pub info: Mutex<ContextInfo>,
+        pub summarizer: Mutex<Summarizer>,
         pub refuses_edit: Option<String>,
         pub specs: Mutex<Vec<ChildSpec>>,
         pub edits: Mutex<Vec<ContextEdit>>,
@@ -240,8 +244,8 @@ pub(crate) mod fake {
     impl Fake {
         pub(crate) fn new(info: ContextInfo, summarizer: Summarizer) -> Arc<Self> {
             Arc::new(Self {
-                info,
-                summarizer,
+                info: Mutex::new(info),
+                summarizer: Mutex::new(summarizer),
                 refuses_edit: None,
                 specs: Mutex::new(Vec::new()),
                 edits: Mutex::new(Vec::new()),
@@ -288,30 +292,43 @@ pub(crate) mod fake {
 
         async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
             self.specs.lock().unwrap().push(spec);
-            match &self.summarizer {
+            let behaviour = {
+                let mut summarizer = self.summarizer.lock().unwrap();
+                match &mut *summarizer {
+                    Summarizer::Failures(remaining, reason, then) if *remaining > 0 => {
+                        *remaining -= 1;
+                        Summarizer::Fails(reason.clone())
+                    }
+                    Summarizer::Failures(_, _, then) => {
+                        *summarizer = (**then).clone();
+                        summarizer.clone()
+                    }
+                    other => other.clone(),
+                }
+            };
+            let child = |info| {
+                Arc::new(Self {
+                    info: Mutex::new(info),
+                    summarizer: Mutex::new(Summarizer::Fails("a child".to_owned())),
+                    refuses_edit: None,
+                    specs: Mutex::new(Vec::new()),
+                    edits: Mutex::new(Vec::new()),
+                })
+            };
+            match behaviour {
                 Summarizer::Answers(reply) => Ok(Spawned {
                     end: servo_agent_sdk::ReplyEnd::Complete,
-                    session: Arc::new(Self {
-                        info: ContextInfo::default(),
-                        summarizer: Summarizer::Fails("a child".to_owned()),
-                        refuses_edit: None,
-                        specs: Mutex::new(Vec::new()),
-                        edits: Mutex::new(Vec::new()),
-                    }),
-                    reply: reply.clone(),
+                    session: child(ContextInfo::default()),
+                    reply,
                 }),
                 Summarizer::EndsEarly(reply, end) => Ok(Spawned {
-                    end: *end,
-                    session: Arc::new(Self {
-                        info: ContextInfo::default(),
-                        summarizer: Summarizer::Fails("a child".to_owned()),
-                        refuses_edit: None,
-                        specs: Mutex::new(Vec::new()),
-                        edits: Mutex::new(Vec::new()),
-                    }),
-                    reply: reply.clone(),
+                    end,
+                    session: child(ContextInfo::default()),
+                    reply,
                 }),
-                Summarizer::Fails(message) => Err(Error::Other(message.clone())),
+                Summarizer::Fails(message) => Err(Error::Other(message)),
+                Summarizer::Failures(..) => unreachable!("resolved above"),
+                Summarizer::Pending => std::future::pending().await,
             }
         }
 
@@ -344,7 +361,7 @@ pub(crate) mod fake {
         }
 
         async fn context(&self) -> Result<ContextInfo> {
-            let mut info = self.info.clone();
+            let mut info = self.info.lock().unwrap().clone();
             info.edits.extend(self.edits.lock().unwrap().clone());
             Ok(info)
         }

@@ -80,9 +80,12 @@ reply reached it. It needs both numbers:
   skips. Set `providers.<name>.models.<id>.context_window`, or use a model the
   [models.dev catalog](/reference/configuration/config-json/#context-window) lists.
 
-A compaction is reported as a warning in the session. If the summarizer fails or
-the hook runs out of time, the turn still runs on the context it had. Automatic
-compaction does not run inside a child session.
+A compaction is reported as a warning in the session. If the summarizer fails,
+answers with nothing, or does not finish within 90 seconds, the turn still runs on
+the context it had. The failed attempt is remembered: automatic compaction skips
+1, 2, 4, 8, then at most 15 turn starts before retrying, and retries immediately
+when the model, window, or context edits change. Automatic compaction does not
+run inside a child session.
 
 ## Settings
 

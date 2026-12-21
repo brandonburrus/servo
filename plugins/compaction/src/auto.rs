@@ -1,10 +1,22 @@
 //! Compacting on its own: remember each reply's size, and at the start of a turn
 //! compact when the last request came within the threshold of the window.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
-use servo_agent_sdk::{FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
+use servo_agent_sdk::{
+    ContextInfo, FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, ModelRef, Result,
+    SessionCtx, SessionHandle,
+};
 
 use crate::compact::{Outcome, compact};
+
+/// The automatic compaction hook asks the host for a bounded timeout, leaving time
+/// to report the failure before the hook chain's own timeout disables the hook.
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// At most this many turn starts are skipped between failed attempts.
+const MAX_BACKOFF_TURNS: u32 = 15;
 
 /// What the plugin keeps for a session.
 #[derive(Debug, Default)]
@@ -13,6 +25,51 @@ struct Reading {
     input_tokens: Option<u64>,
     /// Whether the person was already told the model's window is unknown.
     warned_unknown_window: bool,
+    /// The summarizer attempt that failed and the context it failed on.
+    failure: Option<Failure>,
+}
+
+/// A failed automatic compaction, kept until it succeeds or its inputs change.
+#[derive(Debug)]
+struct Failure {
+    /// How many consecutive attempts have failed.
+    attempts: u32,
+    /// How many turn starts to skip before trying again.
+    skip_turns: u32,
+    /// The session model when the attempts began.
+    model: Option<ModelRef>,
+    /// The model's context window when the attempts began.
+    window: Option<u64>,
+    /// The context edits and older region as they were at the last attempt.
+    mark: Option<ContextMark>,
+}
+
+/// The part of the context a compaction may replace, as a cheap change marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ContextMark {
+    edits: usize,
+    older_entries: usize,
+}
+
+fn context_mark(info: &ContextInfo) -> ContextMark {
+    let older_entries = info
+        .entries
+        .iter()
+        .rposition(|entry| entry.role == "user" && !entry.steered)
+        .unwrap_or(0);
+    ContextMark {
+        edits: info.edits.len(),
+        older_entries,
+    }
+}
+
+async fn read_context_mark(session: &dyn SessionHandle) -> Option<ContextMark> {
+    session.context().await.ok().as_ref().map(context_mark)
+}
+
+fn retry_skip(attempts: u32) -> u32 {
+    let exponent = attempts.saturating_sub(1).min(4);
+    (1u32 << exponent).min(MAX_BACKOFF_TURNS)
 }
 
 /// Remembers the input tokens each reply reports.
@@ -78,22 +135,80 @@ impl Hook for AutoCompact {
             return Ok(HookOutcome::Continue);
         };
         if u128::from(used) * 100 < u128::from(window) * u128::from(self.threshold_percent) {
+            // The context came back below the threshold, so the next crossing is
+            // a fresh attempt cycle rather than a continuation of a failure.
+            ctx.with_state(|reading: &mut Reading| reading.failure = None);
             return Ok(HookOutcome::Continue);
         }
         let Some(session) = ctx.session() else {
             return Ok(HookOutcome::Continue);
         };
-        match compact(&*session).await {
-            Ok(Outcome::Nothing) => {}
+        let model = ctx.model();
+        let mark = read_context_mark(&*session).await;
+        let retry = ctx.with_state(|reading: &mut Reading| {
+            let Some(failure) = reading.failure.as_mut() else {
+                return true;
+            };
+            let inputs_changed = failure.model != model
+                || failure.window != Some(window)
+                || failure.mark.is_some_and(|before| {
+                    mark.is_some_and(|now| {
+                        now.edits != before.edits || now.older_entries < before.older_entries
+                    })
+                });
+            if inputs_changed {
+                reading.failure = None;
+                return true;
+            }
+            if failure.skip_turns > 0 {
+                failure.skip_turns -= 1;
+                return false;
+            }
+            true
+        });
+        if !retry {
+            return Ok(HookOutcome::Continue);
+        }
+        let attempt = match tokio::time::timeout(ATTEMPT_TIMEOUT, compact(&*session)).await {
+            Ok(result) => result,
+            Err(_) => Err(format!(
+                "the summarizer did not finish within {} seconds",
+                ATTEMPT_TIMEOUT.as_secs()
+            )),
+        };
+        match attempt {
+            Ok(Outcome::Nothing) => {
+                ctx.with_state(|reading: &mut Reading| reading.failure = None);
+            }
             Ok(compacted) => {
                 // The count described the context before it was replaced; the next
                 // reply measures the new one.
-                ctx.with_state(|reading: &mut Reading| reading.input_tokens = None);
+                ctx.with_state(|reading: &mut Reading| {
+                    reading.input_tokens = None;
+                    reading.failure = None;
+                });
                 ctx.warn(&compacted.describe());
             }
-            Err(reason) => ctx.warn(&format!(
-                "automatic compaction failed and changed nothing: {reason}"
-            )),
+            Err(reason) => {
+                let skip = ctx.with_state(|reading: &mut Reading| {
+                    let attempts = reading
+                        .failure
+                        .as_ref()
+                        .map_or(1, |failure| failure.attempts.saturating_add(1));
+                    let skip = retry_skip(attempts);
+                    reading.failure = Some(Failure {
+                        attempts,
+                        skip_turns: skip,
+                        model: model.clone(),
+                        window: Some(window),
+                        mark,
+                    });
+                    skip
+                });
+                ctx.warn(&format!(
+                    "automatic compaction failed and changed nothing: {reason}; skipping {skip} turn start(s) before trying again"
+                ));
+            }
         }
         Ok(HookOutcome::Continue)
     }
@@ -105,7 +220,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use servo_agent_sdk::{
-        FinishReason, ModelReply, SessionHandle, SessionId, SessionState, TurnId, Usage,
+        ContextEdit, FinishReason, ModelReply, SessionHandle, SessionId, SessionState, TurnId,
+        Usage,
     };
 
     use super::*;
@@ -351,6 +467,142 @@ mod tests {
             }
             .point(),
             HookPoint::TurnStart
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_attempt_is_not_repeated_every_turn_and_backs_off() {
+        let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
+        replied(&rig.ctx, 7900).await;
+
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1, "first attempt");
+
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1, "one turn skipped");
+
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 2, "second attempt");
+
+        for skipped in 1..=2 {
+            turn_starts(&rig, 80).await;
+            assert_eq!(
+                rig.fake.specs.lock().unwrap().len(),
+                2,
+                "backoff skip {skipped}"
+            );
+        }
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 3, "third attempt");
+        assert!(
+            rig.warnings
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|warning| warning.contains("skipping 1 turn start"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_later_success_clears_the_failure_and_compacts() {
+        let rig = rig(
+            Some(8000),
+            Summarizer::Failures(
+                1,
+                "no route".to_owned(),
+                Box::new(Summarizer::Answers("the work so far".to_owned())),
+            ),
+        );
+        replied(&rig.ctx, 7900).await;
+
+        turn_starts(&rig, 80).await;
+        assert!(!compacted(&rig));
+        turn_starts(&rig, 80).await;
+        assert!(!compacted(&rig), "the backoff turn skips the retry");
+        turn_starts(&rig, 80).await;
+
+        assert!(compacted(&rig));
+        let reading = rig
+            .ctx
+            .with_state(|reading: &mut Reading| (reading.input_tokens, reading.failure.is_some()));
+        assert_eq!(reading, (None, false), "success clears the failure state");
+    }
+
+    #[tokio::test]
+    async fn changing_the_model_or_window_retries_without_waiting_out_backoff() {
+        let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
+        replied(&rig.ctx, 7900).await;
+        rig.state.set_model(Some(ModelRef {
+            provider: "alpha".to_owned(),
+            model: "one".to_owned(),
+        }));
+
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1);
+        rig.state.set_model(Some(ModelRef {
+            provider: "beta".to_owned(),
+            model: "two".to_owned(),
+        }));
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 2, "model changed");
+
+        rig.state.set_context_window(Some(9000));
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 3, "window changed");
+    }
+
+    #[tokio::test]
+    async fn a_context_edit_invalidates_the_failed_attempt() {
+        let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
+        replied(&rig.ctx, 7900).await;
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1);
+
+        rig.fake
+            .info
+            .lock()
+            .unwrap()
+            .edits
+            .push(ContextEdit::pin(vec!["msg_1".into()]));
+        turn_starts(&rig, 80).await;
+
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 2, "context changed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_summarizer_times_out_and_is_retried_later() {
+        let rig = rig(Some(8000), Summarizer::Pending);
+        replied(&rig.ctx, 7900).await;
+
+        turn_starts(&rig, 80).await;
+        {
+            let warnings = rig.warnings.lock().unwrap();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(
+                warnings[0].contains("did not finish within 90 seconds"),
+                "{warnings:?}"
+            );
+        }
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1);
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1, "backoff applies");
+    }
+
+    #[tokio::test]
+    async fn falling_below_the_threshold_resets_the_failure_cycle() {
+        let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
+        replied(&rig.ctx, 7900).await;
+        turn_starts(&rig, 80).await;
+        assert_eq!(rig.fake.specs.lock().unwrap().len(), 1);
+
+        replied(&rig.ctx, 1000).await;
+        turn_starts(&rig, 80).await;
+        replied(&rig.ctx, 7900).await;
+        turn_starts(&rig, 80).await;
+        assert_eq!(
+            rig.fake.specs.lock().unwrap().len(),
+            2,
+            "a fresh crossing tries immediately"
         );
     }
 
