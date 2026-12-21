@@ -4380,7 +4380,7 @@ html.has-liquid-glass .install-bar {
 
 .has-landing-entrance .landing-areas .area-card {
   animation: sheet-rise 260ms var(--ease-entrance) backwards;
-  animation-delay: calc(520ms + var(--card-index, 0) * 380ms);
+  animation-delay: calc(520ms + var(--card-index, 0) * 140ms);
 }
 
 .js .has-landing-entrance .landing-actions,
