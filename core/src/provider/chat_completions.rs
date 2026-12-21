@@ -63,6 +63,7 @@ pub struct ChatCompletions {
     api_key: String,
     extra_body: Map<String, Value>,
     headers: HeaderMap,
+    secrets: servo_agent_sdk::EndpointSecrets,
     client: reqwest::Client,
 }
 
@@ -111,13 +112,21 @@ impl ChatCompletions {
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_S))
             .build()
             .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
+        let api_key = api_key.into();
+        let secrets = servo_agent_sdk::EndpointSecrets::derive(
+            Some(&endpoint.base_url),
+            Some(&api_key),
+            endpoint.headers.values().map(String::as_str),
+            &endpoint.extra_body,
+        );
         Ok(Self {
             base_url: endpoint.base_url.trim_end_matches('/').to_owned(),
             model: model.into(),
             key_source: endpoint.key.clone(),
-            api_key: api_key.into(),
+            api_key,
             extra_body: endpoint.extra_body.clone(),
             headers,
+            secrets,
             client,
         })
     }
@@ -236,17 +245,17 @@ impl Provider for ChatCompletions {
         let response = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(cancelled()),
-            response = request.send() => response.map_err(transport)?,
+            response = request.send() => response.map_err(|error| transport(error, &self.secrets))?,
         };
         let status = response.status();
         let retry_after_ms = retry_after_ms(response.headers());
         if !status.is_success() {
-            let body = read_body(response, &cancel).await?;
+            let body = read_body(response, &cancel, &self.secrets).await?;
             // A status alone does not say which URL earned it, and a 404 is
             // almost always the URL. Name it here, where it is known.
-            let url = redact_secret_value(&self.api_key, &url);
+            let url = self.secrets.scrub(&servo_agent_sdk::redacted_url(&url));
             let raw = String::from_utf8_lossy(&body);
-            let sanitized = redact_error_text(&self.api_key, &raw);
+            let sanitized = redact_error_text(&self.secrets, &raw);
             let detail = excerpt(sanitized.as_bytes());
             let detail = detail.trim();
             return Err(Error::Status {
@@ -259,13 +268,13 @@ impl Provider for ChatCompletions {
             });
         }
         if !stream {
-            let body = read_body(response, &cancel).await?;
-            let deltas = decode_body(&body).map_err(|error| redact_decode(error, &self.api_key))?;
+            let body = read_body(response, &cancel, &self.secrets).await?;
+            let deltas = decode_body(&body).map_err(|error| redact_error(error, &self.secrets))?;
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
                 as BoxStream<'static, Result<ModelDelta>>);
         }
         Ok(Box::pin(futures::stream::unfold(
-            Events::new(response, cancel, self.api_key.clone()),
+            Events::new(response, cancel, self.secrets.clone()),
             |mut events| async move {
                 let item = events.next().await;
                 item.map(|item| (item, events))
@@ -285,13 +294,22 @@ fn streams(body: &[u8]) -> bool {
         .unwrap_or(true)
 }
 
-async fn read_body(response: reqwest::Response, cancel: &CancellationToken) -> Result<Vec<u8>> {
+async fn read_body(
+    response: reqwest::Response,
+    cancel: &CancellationToken,
+    secrets: &servo_agent_sdk::EndpointSecrets,
+) -> Result<Vec<u8>> {
     tokio::select! {
         biased;
         () = cancel.cancelled() => Err(cancelled()),
         body = response.bytes() => body
             .map(|body| body.to_vec())
-            .map_err(|error| Error::Stream(format!("reading the reply body: {error}"))),
+            .map_err(|error| {
+                Error::Stream(redact_error_text(
+                    secrets,
+                    &format!("reading the reply body: {error}"),
+                ))
+            }),
     }
 }
 
@@ -315,7 +333,7 @@ enum CallShape {
 struct Events {
     body: reqwest::Response,
     cancel: CancellationToken,
-    api_key: String,
+    secrets: servo_agent_sdk::EndpointSecrets,
     buffer: Vec<u8>,
     ready: std::collections::VecDeque<Result<ModelDelta>>,
     ending: Ending,
@@ -352,11 +370,15 @@ struct Ending {
 }
 
 impl Events {
-    fn new(response: reqwest::Response, cancel: CancellationToken, api_key: String) -> Self {
+    fn new(
+        response: reqwest::Response,
+        cancel: CancellationToken,
+        secrets: servo_agent_sdk::EndpointSecrets,
+    ) -> Self {
         Self {
             body: response,
             cancel,
-            api_key,
+            secrets,
             buffer: Vec::new(),
             ready: std::collections::VecDeque::new(),
             ending: Ending::default(),
@@ -613,7 +635,7 @@ impl Events {
     /// Hand the reader one failure, and remember that it has been told.
     fn fail(&mut self, error: Error) {
         self.failed = true;
-        let error = self.failure(redact_decode(error, &self.api_key));
+        let error = self.failure(redact_error(error, &self.secrets));
         self.ready.push_back(Err(error));
     }
 
@@ -705,15 +727,16 @@ fn canonical_finish(reason: Option<String>) -> FinishReason {
 }
 
 /// Map a transport failure onto the kind the retry wrapper understands.
-fn transport(error: reqwest::Error) -> Error {
+fn transport(error: reqwest::Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Error {
+    let text = redact_error_text(secrets, &error.to_string());
     if error.is_timeout() {
-        Error::Timeout(error.to_string())
+        Error::Timeout(text)
     } else if error.is_connect() {
-        Error::Connect(error.to_string())
+        Error::Connect(text)
     } else if error.is_body() || error.is_decode() {
-        Error::Stream(error.to_string())
+        Error::Stream(text)
     } else {
-        Error::Other(error.to_string())
+        Error::Other(text)
     }
 }
 
@@ -729,26 +752,40 @@ fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
         .map(|seconds| seconds.saturating_mul(1_000))
 }
 
-/// Remove the resolved key and credential patterns from text an endpoint sent
-/// back, before it reaches the transcript or a terminal.
-fn redact_error_text(api_key: &str, text: &str) -> String {
-    Redactions::from_values(vec![api_key.to_owned()]).sanitize(text)
+/// Remove the endpoint's credentials and shared credential patterns from text
+/// an endpoint sent back, before it reaches the transcript or a terminal.
+fn redact_error_text(secrets: &servo_agent_sdk::EndpointSecrets, text: &str) -> String {
+    let sanitized = Redactions::from_values(secrets.values().to_vec()).sanitize(text);
+    secrets.scrub(&sanitized)
 }
 
-/// Remove only the resolved key from text whose shape must be kept, such as the
-/// endpoint URL a status error names.
-fn redact_secret_value(api_key: &str, text: &str) -> String {
-    if api_key.is_empty() {
-        return text.to_owned();
-    }
-    text.replace(api_key, crate::redact::REDACTED)
-}
-
-/// Redact a decode failure's message, which may quote an endpoint's error body.
-fn redact_decode(error: Error, api_key: &str) -> Error {
+/// Redact every error string while keeping the variant, status, and pacing.
+fn redact_error(error: Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Error {
+    let clean = |text: &str| redact_error_text(secrets, text);
     match error {
-        Error::Decode(message) => Error::Decode(redact_error_text(api_key, &message)),
-        other => other,
+        Error::Connect(text) => Error::Connect(clean(&text)),
+        Error::Timeout(text) => Error::Timeout(clean(&text)),
+        Error::Status {
+            status,
+            message,
+            retry_after_ms,
+        } => Error::Status {
+            status,
+            message: clean(&message),
+            retry_after_ms,
+        },
+        Error::Stream(text) => Error::Stream(clean(&text)),
+        Error::Decode(text) => Error::Decode(clean(&text)),
+        Error::Process(text) => Error::Process(clean(&text)),
+        Error::Invalid(text) => Error::Invalid(clean(&text)),
+        Error::Reentrant(text) => Error::Reentrant(clean(&text)),
+        Error::Locked(text) => Error::Locked(clean(&text)),
+        Error::Secret { problem, hint } => Error::Secret {
+            problem: clean(&problem),
+            hint: clean(&hint),
+        },
+        Error::Other(text) => Error::Other(clean(&text)),
+        _ => error,
     }
 }
 
@@ -2717,6 +2754,138 @@ mod tests {
             shown.contains(&format!("{base_url}/chat/completions")),
             "{shown}"
         );
+        server.await.expect("the server finishes");
+    }
+
+    fn credentialed_endpoint(base_url: String) -> Endpoint {
+        Endpoint {
+            api: DEFAULT_API.to_owned(),
+            base_url,
+            key: KeySource::Env("SERVO_TEST_KEY".to_owned()),
+            extra_body: Map::from_iter([(
+                "credentials".to_owned(),
+                json!({"token": "nested-body-secret-123"}),
+            )]),
+            headers: BTreeMap::from([(
+                "x-api-key".to_owned(),
+                "configured-header-secret-123".to_owned(),
+            )]),
+        }
+    }
+
+    fn credential_echo() -> &'static str {
+        "endpoint-url-password endpoint-query-secret-123 endpoint-fragment-secret-123 \
+         sk-endpoint-api-key configured-header-secret-123 nested-body-secret-123"
+    }
+
+    fn assert_scrubbed(shown: &str) {
+        for secret in [
+            "endpoint-url-password",
+            "endpoint-query-secret-123",
+            "endpoint-fragment-secret-123",
+            "sk-endpoint-api-key",
+            "configured-header-secret-123",
+            "nested-body-secret-123",
+        ] {
+            assert!(!shown.contains(secret), "{secret} leaked: {shown}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_credentialed_endpoint_does_not_echo_credentials_in_a_status_error() {
+        let body = format!(r#"{{"error":{{"message":"{}"}}}}"#, credential_echo());
+        let response = format!(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (address, server) = serve_once(response).await;
+        let base_url = format!(
+            "http://endpoint-user:endpoint-url-password@{}/v1?api-key=endpoint-query-secret-123#endpoint-fragment-secret-123",
+            address.strip_prefix("http://").expect("http address")
+        );
+        let provider = ChatCompletions::with_key(
+            &credentialed_endpoint(base_url),
+            "test-model",
+            "sk-endpoint-api-key",
+        )
+        .expect("the client builds");
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let shown = format!("{error}");
+        assert_eq!(error.status(), Some(401));
+        assert_scrubbed(&shown);
+        assert!(shown.contains("http://[redacted]@127.0.0.1:"), "{shown}");
+        assert!(shown.contains("/v1?[redacted]"), "{shown}");
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_credentialed_endpoint_does_not_leak_through_transport_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address = listener.local_addr().expect("has an address");
+        drop(listener);
+        let base_url = format!(
+            "http://endpoint-user:endpoint-url-password@{address}/v1?api-key=endpoint-query-secret-123#endpoint-fragment-secret-123"
+        );
+        let provider = ChatCompletions::with_key(
+            &credentialed_endpoint(base_url),
+            "test-model",
+            "sk-endpoint-api-key",
+        )
+        .expect("the client builds");
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        assert!(matches!(error, Error::Connect(_)), "{error:?}");
+        assert_scrubbed(&error.to_string());
+    }
+
+    #[tokio::test]
+    async fn a_credentialed_endpoint_does_not_leak_through_decode_errors() {
+        let body = format!(r#"{{"error":{{"message":"{}"}}}}"#, credential_echo());
+        let (address, server) = serve_once(post(&body)).await;
+        let base_url = format!(
+            "http://endpoint-user:endpoint-url-password@{}/v1?api-key=endpoint-query-secret-123#endpoint-fragment-secret-123",
+            address.strip_prefix("http://").expect("http address")
+        );
+        let provider = ChatCompletions::with_key(
+            &credentialed_endpoint(base_url),
+            "test-model",
+            "sk-endpoint-api-key",
+        )
+        .expect("the client builds");
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let wire = provider.encode(&request).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        assert!(matches!(error, Error::Decode(_)), "{error:?}");
+        assert_scrubbed(&error.to_string());
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_credentialed_endpoint_does_not_leak_through_stream_errors() {
+        let event = format!(r#"{{"error":{{"message":"{}"}}}}"#, credential_echo());
+        let (address, server) = serve_once(sse(&[&event])).await;
+        let base_url = format!(
+            "http://endpoint-user:endpoint-url-password@{}/v1?api-key=endpoint-query-secret-123#endpoint-fragment-secret-123",
+            address.strip_prefix("http://").expect("http address")
+        );
+        let provider = ChatCompletions::with_key(
+            &credentialed_endpoint(base_url),
+            "test-model",
+            "sk-endpoint-api-key",
+        )
+        .expect("the client builds");
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the endpoint reported an error");
+        assert_scrubbed(&error.to_string());
         server.await.expect("the server finishes");
     }
 

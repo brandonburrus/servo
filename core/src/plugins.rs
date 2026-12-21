@@ -1253,18 +1253,16 @@ impl RedactionPass {
         if raw.is_empty() {
             return false;
         }
-        let original = raw.clone();
-        if serde_json::from_str::<serde_json::Value>(&original).is_ok() {
-            if let Some((redacted, changed)) = self.redact_json_tokens(&original)
-                && changed > 0
-                && redacted != original
-            {
-                *raw = redacted;
-                return true;
-            }
-            return false;
+        if let Some(redacted) = servo_agent_sdk::redaction::redact_tool_call_arguments(
+            self.redactor.as_ref(),
+            raw,
+            &self.known,
+        ) && redacted != *raw
+        {
+            *raw = redacted;
+            return true;
         }
-        self.text(raw)
+        false
     }
 
     /// Redact a tool call's name and JSON arguments in place.
@@ -1311,158 +1309,6 @@ impl RedactionPass {
         }
         changed
     }
-
-    fn redact_json_tokens(&self, raw: &str) -> Option<(String, usize)> {
-        let bytes = raw.as_bytes();
-        let mut output = String::with_capacity(raw.len());
-        let mut changed = 0;
-        let mut cursor = 0;
-        let mut containers: Vec<JsonContainer> = Vec::new();
-        while cursor < bytes.len() {
-            if bytes[cursor] != b'"' {
-                let next = raw[cursor..]
-                    .find('"')
-                    .map_or(bytes.len(), |offset| cursor + offset);
-                for &byte in &bytes[cursor..next] {
-                    match byte {
-                        b'{' => containers.push(JsonContainer::Object { key: None }),
-                        b'[' => containers.push(JsonContainer::Array),
-                        b'}' | b']' => {
-                            containers.pop();
-                        }
-                        b',' => {
-                            if let Some(JsonContainer::Object { key }) = containers.last_mut() {
-                                *key = None;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                output.push_str(&raw[cursor..next]);
-                cursor = next;
-                continue;
-            }
-            let start = cursor;
-            cursor += 1;
-            let mut escaped = false;
-            let mut end = None;
-            while cursor < bytes.len() {
-                match bytes[cursor] {
-                    b'\\' if !escaped => escaped = true,
-                    b'"' if !escaped => {
-                        end = Some(cursor);
-                        cursor += 1;
-                        break;
-                    }
-                    _ => escaped = false,
-                }
-                cursor += 1;
-            }
-            let Some(end) = end else {
-                output.push_str(&raw[start..]);
-                break;
-            };
-            let token = &raw[start..=end];
-            let is_key = raw[end + 1..].trim_start().starts_with(':');
-            if is_key {
-                if let Some(JsonContainer::Object { key }) = containers.last_mut() {
-                    *key = serde_json::from_str::<String>(token).ok();
-                }
-                output.push_str(token);
-                continue;
-            }
-            if let Some(redacted) = self.redact_json_string_token(token)
-                && redacted != token
-            {
-                output.push_str(&redacted);
-                changed += 1;
-                continue;
-            }
-            let current_key = match containers.last() {
-                Some(JsonContainer::Object { key: Some(key) }) => Some(key.clone()),
-                _ => None,
-            };
-            if let Some(key) = current_key
-                && let Some(redacted) = self.redact_json_string_token_with_key(&key, token)
-                && redacted != token
-            {
-                output.push_str(&redacted);
-                changed += 1;
-                continue;
-            }
-            output.push_str(token);
-        }
-        (changed > 0).then_some((output, changed))
-    }
-
-    /// Run the redactor against a one-member object so context-dependent rules
-    /// (named credentials) can match, then return only the rewritten value.
-    fn redact_json_string_token_with_key(&self, key: &str, token: &str) -> Option<String> {
-        let encoded_key = serde_json::to_string(key).ok()?;
-        let synthetic = format!("{{{encoded_key}:{token}}}");
-        let redaction = self.redactor.redact(&synthetic, &self.known);
-        if redaction.count == 0 {
-            return None;
-        }
-        let prefix = json_value_prefix(&redaction.text)?;
-        let value: serde_json::Value = serde_json::from_str(prefix).ok()?;
-        let object = value.as_object()?;
-        if object.len() != 1 {
-            return None;
-        }
-        let redacted = object.get(key)?.as_str()?;
-        serde_json::to_string(redacted).ok()
-    }
-
-    fn redact_json_string_token(&self, token: &str) -> Option<String> {
-        let redaction = self.redactor.redact(token, &self.known);
-        if redaction.count > 0 {
-            if let Some(prefix) = json_value_prefix(&redaction.text) {
-                return Some(prefix.to_owned());
-            }
-            if let Ok(encoded) =
-                serde_json::to_string(&without_notice(redaction.text, redaction.count))
-            {
-                return Some(encoded);
-            }
-        }
-        // Escapes inside a JSON string can split a pattern the redactor only
-        // matches on the decoded value; retry on that value when the token
-        // contains escapes.
-        let inner = &token[1..token.len().saturating_sub(1)];
-        if !inner.contains('\\') {
-            return None;
-        }
-        let decoded = serde_json::from_str::<String>(token).ok()?;
-        let redaction = self.redactor.redact(&decoded, &self.known);
-        if redaction.count == 0 {
-            return None;
-        }
-        serde_json::to_string(&without_notice(redaction.text, redaction.count)).ok()
-    }
-}
-
-enum JsonContainer {
-    Object { key: Option<String> },
-    Array,
-}
-
-/// Drop the trailing count notice the secrets redactor appends when placing a
-/// redaction inside a JSON string, where the notice is not part of the value.
-fn without_notice(text: String, count: usize) -> String {
-    let notice = format!("\n[redacted {count} secret(s)]");
-    match text.strip_suffix(&notice) {
-        Some(trimmed) => trimmed.to_owned(),
-        None => text,
-    }
-}
-
-/// The first complete JSON value at the start of `text`, without any suffix a
-/// redactor appended after it.
-fn json_value_prefix(text: &str) -> Option<&str> {
-    let mut values = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
-    values.next()?.ok()?;
-    Some(&text[..values.byte_offset()])
 }
 
 /// Two plugins cannot contribute one secret store.

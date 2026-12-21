@@ -45,18 +45,7 @@ impl ProviderFactory for ChatCompletionsFactory {
 }
 pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
 
-/// The shortest header, body, or URL value scrubbed from a factory's error. A
-/// shorter one is a setting such as a version number, and replacing it would
-/// garble the message. The key itself is scrubbed at any length.
-const MIN_SCRUBBED_HEADER: usize = 4;
-const MIN_SCRUBBED_VALUE: usize = 8;
-
-/// Build the provider `factory` makes for `endpoint`.
-///
-/// A factory is plugin code holding the resolved credentials, and what it says
-/// when it cannot start reaches diagnostics before any redaction boundary has
-/// learned them, whether or not a redactor is installed. The error is scrubbed
-/// of them here.
+/// Run a plugin provider factory against `endpoint` for `model`.
 ///
 /// # Errors
 ///
@@ -72,53 +61,9 @@ pub fn create_provider(
         .map_err(|error| Error::Invalid(scrub(error.to_string(), endpoint)))
 }
 
-/// `message` with every credential `endpoint` carries replaced.
-fn scrub(mut message: String, endpoint: &ProviderEndpoint) -> String {
-    let mut secrets: Vec<(String, String)> = Vec::new();
-    let mut add = |value: &str, floor: usize| {
-        if value.len() >= floor {
-            secrets.push((value.to_owned(), "[redacted]".to_owned()));
-        }
-    };
-    if let Some(key) = &endpoint.api_key {
-        add(key, 1);
-    }
-    for value in endpoint.headers.values() {
-        add(value, MIN_SCRUBBED_HEADER);
-    }
-    let mut body: Vec<&serde_json::Value> = endpoint.extra_body.values().collect();
-    while let Some(value) = body.pop() {
-        match value {
-            serde_json::Value::String(text) => add(text, MIN_SCRUBBED_VALUE),
-            serde_json::Value::Array(items) => body.extend(items),
-            serde_json::Value::Object(entries) => body.extend(entries.values()),
-            _ => {}
-        }
-    }
-    if let Some(url) = &endpoint.base_url {
-        let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-        if let Some((userinfo, _)) = authority.rsplit_once('@') {
-            add(userinfo, 1);
-            if let Some((_, password)) = userinfo.split_once(':') {
-                add(password, MIN_SCRUBBED_HEADER);
-            }
-        }
-        if let Some((_, query)) = rest.split_once(['?', '#']) {
-            add(query, MIN_SCRUBBED_VALUE);
-        }
-        // The whole URL keeps its host and path, which the person needs.
-        let shown = servo_agent_sdk::redacted_url(url);
-        if shown != *url {
-            secrets.push((url.clone(), shown));
-        }
-    }
-    // Longest first, so a value holding another is replaced whole.
-    secrets.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
-    for (secret, shown) in secrets {
-        message = message.replace(&secret, &shown);
-    }
-    message
+/// The factory error with every credential `endpoint` carries replaced.
+fn scrub(message: String, endpoint: &ProviderEndpoint) -> String {
+    servo_agent_sdk::EndpointSecrets::from_endpoint(endpoint).scrub(&message)
 }
 
 /// The endpoints a [`Config`] names, built on demand for a model named after the
@@ -285,14 +230,17 @@ fn redaction_values_for(
     env: &BTreeMap<String, String>,
     key: Option<&str>,
 ) -> Vec<String> {
-    let mut values: Vec<String> = endpoint.headers.values().cloned().collect();
+    let derived = servo_agent_sdk::EndpointSecrets::derive(
+        Some(&endpoint.base_url),
+        key,
+        endpoint.headers.values().map(String::as_str),
+        &endpoint.extra_body,
+    );
+    let mut values: Vec<String> = derived.values().to_vec();
     if let KeySource::Env(name) = &endpoint.key
         && let Some(value) = env.get(name)
     {
         values.push(value.clone());
-    }
-    if let Some(key) = key {
-        values.push(key.to_owned());
     }
     values.retain(|value| !value.is_empty());
     values.sort();
@@ -697,7 +645,10 @@ mod tests {
             .as_object()
             .expect("an object")
             .clone();
-        endpoint.base_url = Some("https://user:url-password@gateway.example/v1".to_owned());
+        endpoint.base_url = Some(
+            "https://user:url-password@gateway.example/v1?api-key=query-secret#fragment-secret"
+                .to_owned(),
+        );
 
         let said = leaked(&endpoint);
 
@@ -706,12 +657,17 @@ mod tests {
             "header-secret",
             "body-secret-token",
             "url-password",
+            "query-secret",
+            "fragment-secret",
         ] {
             assert!(!said.contains(secret), "{secret} leaked: {said}");
         }
         // What identifies the failure is still there to act on.
         assert!(said.contains("cannot start qwen3"), "{said}");
-        assert!(said.contains("gateway.example"), "{said}");
+        assert!(
+            said.contains("https://[redacted]@gateway.example/v1?[redacted]"),
+            "{said}"
+        );
         assert!(!said.contains("Bearer [redacted]"), "{said}");
     }
 

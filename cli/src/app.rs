@@ -1561,8 +1561,8 @@ mod tests {
             _: &str,
         ) -> PluginResult<Arc<dyn servo_agent_sdk::Provider>> {
             Err(SdkError::Invalid(format!(
-                "bad client options: {:?} {:?}",
-                endpoint.api_key, endpoint.headers
+                "bad client options: {:?} {:?} {:?} {:?}",
+                endpoint.base_url, endpoint.api_key, endpoint.headers, endpoint.extra_body
             )))
         }
     }
@@ -1585,14 +1585,58 @@ mod tests {
             .endpoint
             .headers
             .insert("x-token".to_owned(), "header-secret".to_owned());
+        prepared.key = SecretValue::new("sk-test-key");
+        prepared.config.endpoint.base_url =
+            "https://user:userinfo-secret@gateway.test/v1?api-key=query-secret&x=query-value-secret#fragment-secret"
+                .to_owned();
+        prepared.config.endpoint.extra_body.insert(
+            "wrapper".to_owned(),
+            serde_json::json!({"auth": {"token": "extra-body-secret"}}),
+        );
 
         let fail = prepared.provider().err().expect("the factory refuses");
 
         let said = fail.to_string();
         assert!(said.contains("the provider could not be set up"), "{said}");
         assert!(said.contains("bad client options"), "{said}");
-        assert!(!said.contains("sk-test"), "{said}");
-        assert!(!said.contains("header-secret"), "{said}");
+        for secret in [
+            "sk-test-key",
+            "header-secret",
+            "userinfo-secret",
+            "query-secret",
+            "query-value-secret",
+            "fragment-secret",
+            "extra-body-secret",
+        ] {
+            assert!(!said.contains(secret), "{secret} leaked: {said}");
+        }
+
+        let secrets = [
+            "sk-test-key",
+            "header-secret",
+            "userinfo-secret",
+            "query-secret",
+            "query-value-secret",
+            "fragment-secret",
+            "extra-body-secret",
+        ];
+        let boundary = prepared.redaction();
+        let redacted = boundary.redact_text(&secrets.join(" "));
+        for secret in secrets {
+            assert!(!redacted.contains(secret), "{secret} leaked: {redacted}");
+            assert!(
+                prepared
+                    .sensitive_values()
+                    .iter()
+                    .any(|value| value == secret),
+                "{secret} missing from telemetry/logging values"
+            );
+        }
+        assert!(
+            boundary
+                .redact_text("https://gateway.test/v1")
+                .contains("gateway.test")
+        );
     }
 
     #[derive(Debug)]

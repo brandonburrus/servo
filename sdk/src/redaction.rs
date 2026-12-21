@@ -1,0 +1,935 @@
+//! Shared pattern and exact-value redaction.
+//!
+//! One compiled pattern set backs the secrets plugin, the host boundary, and
+//! the core sanitizer so every surface recognizes the same credential shapes.
+
+use regex::Regex;
+use std::sync::OnceLock;
+
+use crate::{Redaction, Redactor, StreamRedaction};
+
+/// The fixed placeholder every match is replaced with.
+pub const MARKER: &str = "[redacted]";
+
+/// Stored values shorter than this many characters are not matched exactly, so
+/// ordinary short words are not mangled.
+pub const MIN_EXACT_LEN: usize = 8;
+
+fn strip_matching_quotes(text: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = text
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner;
+        }
+    }
+    text
+}
+
+fn is_complete_placeholder(text: &str) -> bool {
+    strip_matching_quotes(text) == MARKER
+}
+
+fn trim_matching_quotes(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let matched = &text[start..end];
+    if matched.len() >= 2 {
+        for quote in ['"', '\''] {
+            if matched.starts_with(quote) && matched.ends_with(quote) {
+                return (start + 1, end - 1);
+            }
+        }
+    }
+    (start, end)
+}
+
+fn is_credential_like_token(token: &str) -> bool {
+    if token.len() < 8 {
+        return false;
+    }
+    let has_digit = token.bytes().any(|b| b.is_ascii_digit());
+    let has_symbol = token
+        .bytes()
+        .any(|b| matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-'));
+    let has_upper = token.bytes().any(|b| b.is_ascii_uppercase());
+    let has_lower = token.bytes().any(|b| b.is_ascii_lowercase());
+    has_digit || has_symbol || (has_upper && has_lower)
+}
+
+fn is_identifier_segment(segment: &str) -> bool {
+    let mut bytes = segment.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn looks_like_property_access(value: &str) -> bool {
+    value.len() < 40 && value.contains('.') && value.split('.').all(is_identifier_segment)
+}
+
+fn is_named_credential_value(value: &str) -> bool {
+    if value.is_empty() || !value.bytes().any(|b| b.is_ascii_alphanumeric()) {
+        return false;
+    }
+    if value.starts_with('=') {
+        return false;
+    }
+    let contains_marker = value.contains(MARKER);
+    let allowed_punctuation = b"._~+/=-";
+    if value.bytes().any(|b| {
+        !(b.is_ascii_alphanumeric()
+            || allowed_punctuation.contains(&b)
+            || (contains_marker && matches!(b, b'[' | b']')))
+    }) {
+        return false;
+    }
+    if value.starts_with('/') || value.starts_with('~') || value.starts_with('.') {
+        return false;
+    }
+    if looks_like_property_access(value) {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "true"
+            | "false"
+            | "null"
+            | "none"
+            | "nil"
+            | "undefined"
+            | "string"
+            | "number"
+            | "boolean"
+            | "object"
+            | "array"
+            | "unknown"
+            | "any"
+            | "void"
+            | "default"
+            | "this"
+            | "self"
+    ) {
+        return false;
+    }
+    if value.bytes().all(|b| b.is_ascii_alphabetic()) {
+        let has_upper = value.bytes().any(|b| b.is_ascii_uppercase());
+        let has_lower = value.bytes().any(|b| b.is_ascii_lowercase());
+        if value.len() < MIN_EXACT_LEN || (has_upper && has_lower) {
+            return false;
+        }
+    } else if !contains_marker
+        && value.contains('_')
+        && !value.bytes().any(|b| b.is_ascii_digit())
+        && !value
+            .bytes()
+            .any(|b| matches!(b, b'.' | b'~' | b'+' | b'/' | b'=' | b'-'))
+    {
+        // Identifier-like values such as `request_token` without digits or other
+        // punctuation read as code, not credential literals.
+        return false;
+    }
+    true
+}
+
+struct Rule {
+    regex: Regex,
+    /// The capture group holding the secret span; the whole match when absent.
+    group: Option<usize>,
+    /// Optional validator for the captured span to reject prose or code.
+    accept: Option<fn(&str) -> bool>,
+}
+
+impl Rule {
+    fn new(pattern: &str, group: Option<usize>) -> Self {
+        Self {
+            regex: Regex::new(pattern).expect("redaction pattern is valid"),
+            group,
+            accept: None,
+        }
+    }
+
+    fn with_accept(pattern: &str, group: Option<usize>, accept: fn(&str) -> bool) -> Self {
+        Self {
+            regex: Regex::new(pattern).expect("redaction pattern is valid"),
+            group,
+            accept: Some(accept),
+        }
+    }
+
+    fn matches(&self, text: &str, ranges: &mut Vec<(usize, usize)>) {
+        self.collect(text, ranges, false);
+    }
+
+    /// The full span of every accepted match, including the context before a
+    /// captured value, so a stream boundary never splits a match or strips the
+    /// context redaction needs.
+    fn spans(&self, text: &str, spans: &mut Vec<(usize, usize)>) {
+        self.collect(text, spans, true);
+    }
+
+    fn collect(&self, text: &str, ranges: &mut Vec<(usize, usize)>, whole: bool) {
+        for captures in self.regex.captures_iter(text) {
+            let Some(complete) = captures.get(0) else {
+                continue;
+            };
+            let matched = match self.group {
+                Some(group) => captures.get(group),
+                None => Some(complete),
+            };
+            let Some(matched) = matched else { continue };
+            let matched_text = matched.as_str();
+            if is_complete_placeholder(matched_text) {
+                continue;
+            }
+            if let Some(accept) = self.accept
+                && !accept(matched_text)
+            {
+                continue;
+            }
+            if matched.start() < matched.end() {
+                let (start, end) = if whole {
+                    (complete.start(), complete.end())
+                } else {
+                    trim_matching_quotes(text, matched.start(), matched.end())
+                };
+                if start < end {
+                    ranges.push((start, end));
+                }
+            }
+        }
+    }
+}
+
+fn is_quoted_named_credential_value(value: &str) -> bool {
+    let inner = strip_matching_quotes(value);
+    if inner.is_empty() || inner == MARKER {
+        return false;
+    }
+    if inner.contains('\\') {
+        return inner.bytes().any(|byte| byte.is_ascii_alphanumeric());
+    }
+    is_named_credential_value(inner)
+}
+
+const NAMED_CREDENTIAL: &str = r#"["']?\b(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?key|token|secret|password|passwd)\b["']?"#;
+
+fn compiled_rules() -> &'static [Rule] {
+    static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        let named = NAMED_CREDENTIAL;
+        vec![
+            // PEM private-key blocks, including a truncated block that never ends.
+            Rule::new(
+                r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+                None,
+            ),
+            // Common provider and platform token prefixes.
+            Rule::new(r"\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b", None),
+            Rule::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b", None),
+            Rule::new(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b", None),
+            Rule::new(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", None),
+            Rule::new(r"\bAKIA[0-9A-Z]{16}\b", None),
+            Rule::new(r"\bAIza[0-9A-Za-z_-]{30,}\b", None),
+            Rule::new(r"\bglpat-[A-Za-z0-9_-]{16,}\b", None),
+            Rule::new(r"\bnpm_[A-Za-z0-9]{20,}\b", None),
+            Rule::new(r"\bpypi-[A-Za-z0-9_-]{20,}\b", None),
+            Rule::new(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b", None),
+            // Authorization headers and bare bearer/basic tokens.
+            Rule::new(
+                r#"(?i)\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})"#,
+                Some(1),
+            ),
+            Rule::with_accept(
+                r"(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})",
+                Some(1),
+                is_credential_like_token,
+            ),
+            // Named credentials in text, env-style assignments, JSON, and query strings.
+            Rule::with_accept(
+                &format!(r#"(?i){named}\s*[:=]\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#),
+                Some(1),
+                is_quoted_named_credential_value,
+            ),
+            Rule::with_accept(
+                &format!(r#"(?i){named}\s*=\s*([^\s"'&;,}}]+)"#),
+                Some(1),
+                is_named_credential_value,
+            ),
+            Rule::with_accept(
+                &format!(r#"(?i){named}\s*:\s*([^\s"'&;,}}]+)"#),
+                Some(1),
+                is_named_credential_value,
+            ),
+            // URL userinfo (`scheme://user:password@host`).
+            Rule::new(r"(?i)\b[a-z][a-z0-9+.-]*://([^/\s@]+)@", Some(1)),
+        ]
+    })
+}
+
+/// The redaction engine.
+pub struct PatternRedactor {
+    rules: &'static [Rule],
+    redact_urls: bool,
+}
+
+impl std::fmt::Debug for PatternRedactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PatternRedactor")
+            .field("rules", &self.rules.len())
+            .finish()
+    }
+}
+
+impl Default for PatternRedactor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PatternRedactor {
+    #[must_use]
+    /// Whether two redactors compile against the same process-wide rule table.
+    #[doc(hidden)]
+    pub fn shares_rules(&self, other: &Self) -> bool {
+        std::ptr::eq(self.rules.as_ptr(), other.rules.as_ptr())
+    }
+
+    pub fn new() -> Self {
+        Self {
+            rules: compiled_rules(),
+            redact_urls: false,
+        }
+    }
+
+    /// A redactor that also replaces whole HTTP(S) URLs for surfaces where an
+    /// endpoint URL is itself sensitive (diagnostic logs and traces).
+    pub fn with_redacted_urls() -> Self {
+        Self {
+            rules: compiled_rules(),
+            redact_urls: true,
+        }
+    }
+
+    fn exact_values<'a>(&self, known: &'a [String]) -> Vec<&'a str> {
+        let mut exact: Vec<&str> = known
+            .iter()
+            .filter(|value| {
+                value.chars().count() >= MIN_EXACT_LEN
+                    && value.as_str() != MARKER
+                    && !value.is_empty()
+            })
+            .map(String::as_str)
+            .collect();
+        exact.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        exact
+    }
+
+    fn ranges(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        for rule in self.rules {
+            rule.matches(text, &mut ranges);
+        }
+        if self.redact_urls {
+            redact_url_ranges(text, &mut ranges);
+        }
+        for value in self.exact_values(known) {
+            for (start, _) in text.match_indices(value) {
+                ranges.push((start, start + value.len()));
+            }
+        }
+        ranges.sort_unstable();
+        ranges
+    }
+
+    fn spans(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
+        let mut spans = Vec::new();
+        for rule in self.rules {
+            rule.spans(text, &mut spans);
+        }
+        if self.redact_urls {
+            redact_url_ranges(text, &mut spans);
+        }
+        for value in self.exact_values(known) {
+            for (start, _) in text.match_indices(value) {
+                spans.push((start, start + value.len()));
+            }
+        }
+        spans.sort_unstable();
+        spans
+    }
+
+    pub fn redact_without_notice(&self, text: &str, known: &[String]) -> Option<(String, usize)> {
+        let ranges = self.ranges(text, known);
+        if ranges.is_empty() {
+            return None;
+        }
+
+        let mut output = String::with_capacity(text.len() + 32);
+        let mut cursor = 0;
+        let mut count = 0;
+        for (start, end) in ranges {
+            if start < cursor {
+                cursor = cursor.max(end);
+                continue;
+            }
+            output.push_str(&text[cursor..start]);
+            output.push_str(MARKER);
+            cursor = end;
+            count += 1;
+        }
+        output.push_str(&text[cursor..]);
+        Some((output, count))
+    }
+
+    /// The longest prefix of `text` that can be emitted while the rest may
+    /// still change a match.
+    fn stream_cut(&self, text: &str, known: &[String]) -> usize {
+        let mut cut = incomplete_token_start(text);
+        if let Some(start) = unresolved_context_start(text) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = partial_known_start(text, known) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = partial_pem_start(text) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = unclosed_credential_quote_start(text) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = unclosed_url_userinfo_start(text) {
+            cut = cut.min(start);
+        }
+        let spans = self.spans(text, known);
+        loop {
+            let next = spans
+                .iter()
+                .filter(|&&(start, end)| start < cut && cut < end)
+                .map(|&(start, _)| start)
+                .min();
+            match next {
+                Some(start) if start < cut => cut = start,
+                _ => break,
+            }
+        }
+        while cut > 0 && !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        cut
+    }
+
+    pub fn redact_tool_call_arguments(
+        &self,
+        arguments_raw: &str,
+        known: &[String],
+    ) -> Option<String> {
+        redact_tool_call_arguments(self, arguments_raw, known)
+    }
+}
+
+impl Redactor for PatternRedactor {
+    fn id(&self) -> &'static str {
+        "patterns"
+    }
+
+    fn redact(&self, text: &str, known: &[String]) -> Redaction {
+        let Some((mut output, count)) = self.redact_without_notice(text, known) else {
+            return Redaction::unchanged(text);
+        };
+        output.push_str(&format!("\n[redacted {count} secret(s)]"));
+        Redaction {
+            text: output,
+            count,
+        }
+    }
+
+    fn redact_stream(&self, text: &str, known: &[String]) -> StreamRedaction {
+        let cut = self.stream_cut(text, known);
+        if cut == 0 {
+            return StreamRedaction::default();
+        }
+        let prefix = &text[..cut];
+        let text = self
+            .redact_without_notice(prefix, known)
+            .map_or_else(|| prefix.to_owned(), |(redacted, _)| redacted);
+        StreamRedaction {
+            text,
+            consumed: cut,
+        }
+    }
+}
+
+/// Where the trailing token still being written starts, if more bytes could
+/// turn part of it into a credential token.
+///
+/// Ordinary prose is emitted at once rather than held back just for being the
+/// last word of a chunk: only token prefixes and partial URL userinfo can still
+/// grow into a match.
+fn incomplete_token_start(text: &str) -> usize {
+    if text.is_empty() || text.chars().last().is_some_and(char::is_whitespace) {
+        return text.len();
+    }
+    let token_start = text
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(0, |(at, ch)| at + ch.len_utf8());
+    let token = &text[token_start..];
+    for (offset, ch) in token.char_indices() {
+        if !ch.is_ascii_alphabetic() {
+            continue;
+        }
+        if offset > 0 {
+            let previous = token[..offset].chars().next_back();
+            if previous.is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+                continue;
+            }
+        }
+        if could_be_secret_token(&token[offset..]) {
+            return token_start + offset;
+        }
+    }
+    text.len()
+}
+
+fn could_be_secret_token(suffix: &str) -> bool {
+    type AllowedChar = fn(char) -> bool;
+    const TOKEN_PATTERNS: &[(&str, AllowedChar)] = &[
+        ("sk-", is_auth_token_char),
+        ("rk-", is_auth_token_char),
+        ("pk-", is_auth_token_char),
+        ("ghp_", |ch| ch.is_ascii_alphanumeric()),
+        ("gho_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghu_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghs_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghr_", |ch| ch.is_ascii_alphanumeric()),
+        ("github_pat_", |ch| ch.is_ascii_alphanumeric() || ch == '_'),
+        ("xoxb-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxa-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxp-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxr-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxs-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("AKIA", |ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()),
+        ("AIza", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("glpat-", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("npm_", |ch| ch.is_ascii_alphanumeric()),
+        ("pypi-", is_auth_token_char),
+        ("SG.", |ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
+        }),
+    ];
+    for (literal, allowed) in TOKEN_PATTERNS {
+        if literal.starts_with(suffix) {
+            return true;
+        }
+        if let Some(rest) = suffix.strip_prefix(literal)
+            && rest.chars().all(allowed)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where a URL that has not yet terminated its userinfo starts.
+fn unclosed_url_userinfo_start(text: &str) -> Option<usize> {
+    static SCHEME: OnceLock<Regex> = OnceLock::new();
+    let scheme = SCHEME.get_or_init(|| {
+        Regex::new(r"(?i)\b[a-z][a-z0-9+.-]*://").expect("URL scheme pattern is valid")
+    });
+    for found in scheme.find_iter(text) {
+        let rest = &text[found.end()..];
+        if rest.is_empty() {
+            return Some(found.start());
+        }
+        if let Some(end) = rest.find(|ch: char| ch == '@' || ch == '/' || ch.is_whitespace()) {
+            if rest[end..].starts_with('@') {
+                continue;
+            }
+            continue;
+        }
+        return Some(found.start());
+    }
+    None
+}
+
+fn is_named_value_delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '"' | '\'' | '&' | ';' | ',' | '}')
+}
+
+fn is_auth_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '~' | '+' | '/' | '=' | '-')
+}
+
+/// Where a credential context that still needs its value starts in the tail.
+///
+fn redact_url_ranges(text: &str, ranges: &mut Vec<(usize, usize)>) {
+    static URL: OnceLock<Regex> = OnceLock::new();
+    let url = URL.get_or_init(|| {
+        Regex::new(r#"(?i)https?://[^\s)\]\}"'<>`,]+"#).expect("URL pattern is valid")
+    });
+    for found in url.find_iter(text) {
+        ranges.push((found.start(), found.end()));
+    }
+}
+
+/// A named credential can be split between its keyword, separator, and value,
+/// and an authorization header between its scheme and token. Emitting any part
+/// of that context before the value ends would drop the context the later
+/// redaction needs to recognize the value.
+fn unresolved_context_start(text: &str) -> Option<usize> {
+    let mut start: Option<usize> = None;
+    let mut hold = |at: usize| {
+        start = Some(start.map_or(at, |held: usize| held.min(at)));
+    };
+
+    static NAMED_OPEN: OnceLock<Regex> = OnceLock::new();
+    let named_open = NAMED_OPEN.get_or_init(|| {
+        Regex::new(&format!(r#"(?i)({NAMED_CREDENTIAL})\s*([:=])\s*(["']?)"#))
+            .expect("named credential opener pattern is valid")
+    });
+    for captures in named_open.captures_iter(text) {
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        let quote = captures.get(3).map_or("", |matched| matched.as_str());
+        if !quote.is_empty() {
+            continue;
+        }
+        let rest = &text[full.end()..];
+        if rest.is_empty() || !rest.chars().any(is_named_value_delimiter) {
+            hold(full.start());
+        }
+    }
+
+    static NAMED_TRAILING: OnceLock<Regex> = OnceLock::new();
+    let named_trailing = NAMED_TRAILING.get_or_init(|| {
+        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*$"#))
+            .expect("named credential trailing pattern is valid")
+    });
+    if let Some(found) = named_trailing.find(text) {
+        hold(found.start());
+    }
+
+    static AUTH_OPEN: OnceLock<Regex> = OnceLock::new();
+    let auth_open = AUTH_OPEN.get_or_init(|| {
+        Regex::new(r#"(?i)\bauthorization\b["']?\s*[:=]\s*["']?"#)
+            .expect("authorization opener pattern is valid")
+    });
+    for found in auth_open.find_iter(text) {
+        let rest = &text[found.end()..];
+        let scheme_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let scheme = rest[..scheme_end].to_ascii_lowercase();
+        if !("bearer".starts_with(&scheme) || "basic".starts_with(&scheme)) {
+            continue;
+        }
+        if scheme_end == rest.len() {
+            hold(found.start());
+            continue;
+        }
+        let after = rest[scheme_end..].trim_start_matches(char::is_whitespace);
+        if after.is_empty() {
+            hold(found.start());
+            continue;
+        }
+        let mut chars = after.chars();
+        if chars.next().is_some_and(is_auth_token_char) && chars.all(is_auth_token_char) {
+            hold(found.start());
+        }
+    }
+
+    static BEARER_WORD: OnceLock<Regex> = OnceLock::new();
+    let bearer_word = BEARER_WORD
+        .get_or_init(|| Regex::new(r"(?i)\b(?:bearer|basic)\b").expect("bearer pattern is valid"));
+    for found in bearer_word.find_iter(text) {
+        let rest = &text[found.end()..];
+        match rest.chars().next() {
+            None => hold(found.start()),
+            Some(ch) if !ch.is_whitespace() => {}
+            Some(_) => {
+                let after = rest.trim_start_matches(char::is_whitespace);
+                if after.is_empty() {
+                    hold(found.start());
+                } else {
+                    let mut chars = after.chars();
+                    if chars.next().is_some_and(is_auth_token_char) && chars.all(is_auth_token_char)
+                    {
+                        hold(found.start());
+                    }
+                }
+            }
+        }
+    }
+
+    static AUTH_TRAILING: OnceLock<Regex> = OnceLock::new();
+    let auth_trailing = AUTH_TRAILING.get_or_init(|| {
+        Regex::new(r#"(?i)\bauthorization\b["']?\s*$"#)
+            .expect("authorization trailing pattern is valid")
+    });
+    if let Some(found) = auth_trailing.find(text) {
+        hold(found.start());
+    }
+
+    start
+}
+
+/// Where a stored value that is still arriving starts in the tail of `text`.
+fn partial_known_start(text: &str, known: &[String]) -> Option<usize> {
+    let mut best = None;
+    for value in known {
+        if value.is_empty() || value.chars().count() < MIN_EXACT_LEN || value.as_str() == MARKER {
+            continue;
+        }
+        let max = value.len().min(text.len());
+        for k in (1..=max).rev() {
+            if !value.is_char_boundary(k) || !text.is_char_boundary(text.len() - k) {
+                continue;
+            }
+            if text.ends_with(&value[..k]) {
+                let start = text.len() - k;
+                best = Some(best.map_or(start, |best: usize| best.min(start)));
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// Where a PEM header that has not finished arriving starts, when everything
+/// after it could still belong to a private-key block.
+fn partial_pem_start(text: &str) -> Option<usize> {
+    static PEM_END: OnceLock<Regex> = OnceLock::new();
+    let pem_end = PEM_END.get_or_init(|| {
+        Regex::new(r"-----END [A-Z0-9 ]*PRIVATE KEY-----").expect("PEM end pattern is valid")
+    });
+    let idx = text.rfind("-----BEGIN")?;
+    let rest = &text[idx + "-----BEGIN".len()..];
+    if let Some(marker) = rest.find("PRIVATE KEY-----") {
+        let after = &rest[marker + "PRIVATE KEY-----".len()..];
+        return (!pem_end.is_match(after)).then_some(idx);
+    }
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    if rest
+        .chars()
+        .any(|ch| ch != '-' && ch != ' ' && !ch.is_ascii_uppercase() && !ch.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(idx)
+}
+
+/// Where a quoted credential value that has not closed yet starts, including
+/// the name and separator before it.
+fn unclosed_credential_quote_start(text: &str) -> Option<usize> {
+    static OPENER: OnceLock<Regex> = OnceLock::new();
+    let opener = OPENER.get_or_init(|| {
+        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*[:=]\s*(["'])"#))
+            .expect("quoted credential opener pattern is valid")
+    });
+    for captures in opener.captures_iter(text) {
+        let Some(open) = captures.get(1) else {
+            continue;
+        };
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        let quote = open.as_str().chars().next()?;
+        let mut escaped = false;
+        let mut closed = false;
+        for ch in text[open.end()..].chars() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote {
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            return Some(full.start());
+        }
+    }
+    None
+}
+
+/// Redact a tool call's JSON arguments without changing keys, key order,
+/// formatting, or non-string values when the redactor can name exactly what
+/// changed. Returns none when nothing changed or the document is malformed.
+pub fn redact_tool_call_arguments(
+    redactor: &dyn Redactor,
+    arguments_raw: &str,
+    known: &[String],
+) -> Option<String> {
+    let original = arguments_raw;
+    if serde_json::from_str::<serde_json::Value>(original).is_ok() {
+        let (redacted, changed) = redact_json_tokens(redactor, original, known)?;
+        return (changed > 0 && redacted != original).then_some(redacted);
+    }
+    let redaction = redactor.redact(original, known);
+    (redaction.count > 0).then(|| without_notice(redaction.text, redaction.count))
+}
+
+fn redact_json_tokens(
+    redactor: &dyn Redactor,
+    raw: &str,
+    known: &[String],
+) -> Option<(String, usize)> {
+    let bytes = raw.as_bytes();
+    let mut output = String::with_capacity(raw.len());
+    let mut changed = 0;
+    let mut cursor = 0;
+    let mut containers: Vec<JsonContainer> = Vec::new();
+    while cursor < bytes.len() {
+        if bytes[cursor] != b'"' {
+            let next = raw[cursor..]
+                .find('"')
+                .map_or(bytes.len(), |offset| cursor + offset);
+            for &byte in &bytes[cursor..next] {
+                match byte {
+                    b'{' => containers.push(JsonContainer::Object { key: None }),
+                    b'[' => containers.push(JsonContainer::Array),
+                    b'}' | b']' => {
+                        containers.pop();
+                    }
+                    b',' => {
+                        if let Some(JsonContainer::Object { key }) = containers.last_mut() {
+                            *key = None;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            output.push_str(&raw[cursor..next]);
+            cursor = next;
+            continue;
+        }
+        let start = cursor;
+        cursor += 1;
+        let mut escaped = false;
+        let mut end = None;
+        while cursor < bytes.len() {
+            match bytes[cursor] {
+                b'\\' if !escaped => escaped = true,
+                b'"' if !escaped => {
+                    end = Some(cursor);
+                    cursor += 1;
+                    break;
+                }
+                _ => escaped = false,
+            }
+            cursor += 1;
+        }
+        let Some(end) = end else {
+            output.push_str(&raw[start..]);
+            break;
+        };
+        let token = &raw[start..=end];
+        let is_key = raw[end + 1..].trim_start().starts_with(':');
+        if is_key {
+            if let Some(JsonContainer::Object { key }) = containers.last_mut() {
+                *key = serde_json::from_str::<String>(token).ok();
+            }
+            output.push_str(token);
+            continue;
+        }
+        if let Some(redacted) = redact_json_string_token(redactor, known, token)
+            && redacted != token
+        {
+            output.push_str(&redacted);
+            changed += 1;
+            continue;
+        }
+        let current_key = match containers.last() {
+            Some(JsonContainer::Object { key: Some(key) }) => Some(key.clone()),
+            _ => None,
+        };
+        if let Some(key) = current_key
+            && let Some(redacted) = redact_json_string_token_with_key(redactor, known, &key, token)
+            && redacted != token
+        {
+            output.push_str(&redacted);
+            changed += 1;
+            continue;
+        }
+        output.push_str(token);
+    }
+    (changed > 0).then_some((output, changed))
+}
+
+fn redact_json_string_token_with_key(
+    redactor: &dyn Redactor,
+    known: &[String],
+    key: &str,
+    token: &str,
+) -> Option<String> {
+    let encoded_key = serde_json::to_string(key).ok()?;
+    let synthetic = format!("{{{encoded_key}:{token}}}");
+    let redaction = redactor.redact(&synthetic, known);
+    if redaction.count == 0 {
+        return None;
+    }
+    let prefix = json_value_prefix(&redaction.text)?;
+    let value: serde_json::Value = serde_json::from_str(prefix).ok()?;
+    let object = value.as_object()?;
+    if object.len() != 1 {
+        return None;
+    }
+    let redacted = object.get(key)?.as_str()?;
+    serde_json::to_string(redacted).ok()
+}
+
+fn redact_json_string_token(
+    redactor: &dyn Redactor,
+    known: &[String],
+    token: &str,
+) -> Option<String> {
+    let redaction = redactor.redact(token, known);
+    if redaction.count > 0 {
+        if let Some(prefix) = json_value_prefix(&redaction.text) {
+            return Some(prefix.to_owned());
+        }
+        if let Ok(encoded) = serde_json::to_string(&without_notice(redaction.text, redaction.count))
+        {
+            return Some(encoded);
+        }
+    }
+    let inner = &token[1..token.len().saturating_sub(1)];
+    if !inner.contains('\\') {
+        return None;
+    }
+    let decoded = serde_json::from_str::<String>(token).ok()?;
+    let redaction = redactor.redact(&decoded, known);
+    if redaction.count == 0 {
+        return None;
+    }
+    serde_json::to_string(&without_notice(redaction.text, redaction.count)).ok()
+}
+
+enum JsonContainer {
+    Object { key: Option<String> },
+    Array,
+}
+
+fn without_notice(text: String, count: usize) -> String {
+    let notice = format!("\\n[redacted {count} secret(s)]");
+    match text.strip_suffix(&notice) {
+        Some(trimmed) => trimmed.to_owned(),
+        None => text,
+    }
+}
+
+fn json_value_prefix(text: &str) -> Option<&str> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
+    values.next()?.ok()?;
+    Some(&text[..values.byte_offset()])
+}

@@ -1558,6 +1558,53 @@ mod tests {
         assert!(handle.include_content());
     }
 
+    fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("x-auth".to_owned(), "endpoint-header-secret".to_owned());
+        let extra_body = serde_json::json!({
+            "wrapper": {"auth": {"token": "endpoint-body-secret"}}
+        })
+        .as_object()
+        .expect("object")
+        .clone();
+        let endpoint = servo_agent_sdk::ProviderEndpoint {
+            api: "chat_completions".to_owned(),
+            base_url: Some(
+                "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret"
+                    .to_owned(),
+            ),
+            api_key: Some("sk-endpoint-api-key".to_owned()),
+            extra_body,
+            headers,
+        };
+        servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint)
+    }
+
+    #[test]
+    fn endpoint_derived_secrets_are_redacted_from_logs() {
+        let secrets = endpoint_credentials();
+        let (dir, _clock, log, _) = setup(LogLevel::Debug, true, 1_780_000_000);
+        let handle = log.session(LogLevel::Debug, true, secrets.values().to_vec());
+        handle.observe(
+            &session(),
+            &warning(&format!("credentials: {}", secrets.values().join(" "))),
+        );
+        handle.observe(
+            &session(),
+            &tool_started(
+                "leak",
+                "curl 'https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret'",
+            ),
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("warning"), "{text}");
+        assert!(text.contains("tool.started"), "{text}");
+        assert!(text.contains("[redacted]"), "{text}");
+        for secret in secrets.values() {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+    }
+
     #[test]
     fn every_record_is_one_escaped_redacted_line() {
         let (dir, _clock, _log, handle) = setup(LogLevel::Debug, true, 1_780_000_000);
@@ -1595,7 +1642,7 @@ mod tests {
             lines[0]
         );
         assert!(
-            lines[0].contains("command=\"curl [redacted-url]\""),
+            lines[0].contains("command=\"curl [redacted]\""),
             "{}",
             lines[0]
         );

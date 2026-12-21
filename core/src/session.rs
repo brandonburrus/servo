@@ -6203,6 +6203,114 @@ mod tests {
         assert!(!all.contains("session-secret"), "{all}");
     }
 
+    #[tokio::test]
+    async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_log() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cwd = dir.path().join("project");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&cwd).expect("project");
+        let outputs = cwd.join("outputs");
+        let mut shell_settings = ShellSettings::new(&cwd);
+        shell_settings.outputs_dir = Some(outputs.clone());
+        shell_settings.inline_output_lines = 2;
+        let shell = Shell::new(Arc::new(LocalExecutor::new()), shell_settings);
+
+        let endpoint_url = "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret";
+        let endpoint = servo_agent_sdk::ProviderEndpoint {
+            api: "chat_completions".to_owned(),
+            base_url: Some(endpoint_url.to_owned()),
+            api_key: Some("sk-endpoint-api-key".to_owned()),
+            extra_body: serde_json::json!({
+                "wrapper": {"auth": {"token": "endpoint-body-secret"}}
+            })
+            .as_object()
+            .expect("object")
+            .clone(),
+            headers: [("x-auth".to_owned(), "endpoint-header-secret".to_owned())]
+                .into_iter()
+                .collect(),
+        };
+        let secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint);
+        let command = format!(
+            "for i in $(seq 1 10); do echo '{endpoint_url} sk-endpoint-api-key endpoint-header-secret endpoint-body-secret ' \"$i\"; done"
+        );
+        let keeps = Keeps::default();
+        let provider = Plays::new([running(&command), saying("done", FinishReason::STOP)]);
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            ),
+            provider,
+            shell,
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(
+            crate::plugins::RedactionBoundary::new(
+                Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+                None,
+            )
+            .with_seeds(secrets.values().iter().cloned()),
+        );
+        let log = crate::logging::LocalLog::at(&home);
+        assert!(log.initialize());
+        let log_handle = log.session(
+            crate::config::LogLevel::Debug,
+            true,
+            secrets.values().to_vec(),
+        );
+        session
+            .emitter()
+            .attach_logging(&log_handle, &servo_agent_sdk::SessionId::from("sess_1"));
+
+        session
+            .send("run", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let saved = std::fs::read_to_string(outputs.join("bash-1.txt"))
+            .expect("the spilled output was written");
+        let events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        let transcript = serde_json::to_string(&session.transcript).expect("transcript serialize");
+        let logged = std::fs::read_to_string(home.join("logs").join("servo.log"))
+            .expect("the log was written");
+        let shown_tool_output: String = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ToolOutput { data, .. } => Some(data),
+                _ => None,
+            })
+            .collect();
+        for (surface, text) in [
+            ("spill", saved.as_str()),
+            ("events", events.as_str()),
+            ("transcript", transcript.as_str()),
+            ("log", logged.as_str()),
+        ] {
+            assert!(
+                text.contains("[redacted]"),
+                "{surface} has no marker: {text}"
+            );
+            for secret in secrets.values() {
+                assert!(!text.contains(secret), "{surface} leaked {secret}: {text}");
+            }
+        }
+        assert!(
+            shown_tool_output.contains("[redacted]"),
+            "{shown_tool_output}"
+        );
+        for secret in secrets.values() {
+            assert!(
+                !shown_tool_output.contains(secret),
+                "live output leaked {secret}: {shown_tool_output}"
+            );
+        }
+    }
+
     /// A blob store that refuses every write, so the turn has a failure to report.
     #[derive(Debug)]
     struct FailingBlobs;

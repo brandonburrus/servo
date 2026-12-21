@@ -37,6 +37,7 @@ mod pricing;
 mod process;
 mod prompt;
 mod provider;
+pub mod redaction;
 mod sandbox;
 mod secrets;
 mod session;
@@ -93,7 +94,7 @@ pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, R
 pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;
 pub use protocol::*;
-pub use provider::{Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+pub use provider::{EndpointSecrets, Provider, ProviderEndpoint, ProviderFactory, redacted_url};
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
     NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,

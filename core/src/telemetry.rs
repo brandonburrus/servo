@@ -2388,17 +2388,43 @@ mod tests {
 
     #[tokio::test]
     async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
+        let endpoint_url = "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret";
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("x-auth", "endpoint-header-secret");
+        let extra_body = serde_json::json!({
+            "wrapper": {"auth": {"token": "endpoint-body-secret"}}
+        })
+        .as_object()
+        .expect("object")
+        .clone();
+        let endpoint = servo_agent_sdk::ProviderEndpoint {
+            api: "chat_completions".to_owned(),
+            base_url: Some(endpoint_url.to_owned()),
+            api_key: Some("sk-endpoint-api-key".to_owned()),
+            extra_body,
+            headers: headers
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect(),
+        };
+        let endpoint_secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint);
         let collector = Collector::default();
         let telemetry =
-            telemetry(collector.clone(), true).with_sensitive_values(["CONFIG_SECRET_VALUE"]);
+            telemetry(collector.clone(), true).with_sensitive_values(endpoint_secrets.values());
+        let secrets_text = format!(
+            "{endpoint_url} sk-endpoint-api-key endpoint-header-secret endpoint-body-secret"
+        );
         let session = telemetry.session(SessionId::from("sess-1"));
+        let message = format!(
+            "{secrets_text} Bearer BEARER_SECRET_123 https://bob:URL_PASSWORD@api.example.test/v1?token=QUERY_SECRET"
+        );
         {
             let mut trace = session.lock().unwrap();
             trace.observe(&session_created("sess-1"));
             trace.observe(&EventPayload::UserMessage {
                 msg_id: MsgId::from("msg-0"),
                 content: vec![servo_agent_sdk::ContentPart::Text {
-                    text: "USER_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1?token=QUERY_SECRET".into(),
+                    text: format!("USER_VISIBLE {message}"),
                 }],
                 steered: false,
             });
@@ -2408,8 +2434,8 @@ mod tests {
             trace.observe(&model_request("req-1"));
             trace.observe(&model_response(
                 "req-1",
-                "ASSISTANT_VISIBLE CONFIG_SECRET_VALUE Bearer BEARER_SECRET_123 sk-live-SECRET_123",
-                "REASONING_VISIBLE https://alice:URL_PASSWORD@api.example.test/v1",
+                &format!("ASSISTANT_VISIBLE {message}"),
+                &format!("REASONING_VISIBLE {message}"),
             ));
             let mut hook = trace.start_hook(HookPoint::ToolBefore, "guard");
             hook.finish(
@@ -2418,46 +2444,41 @@ mod tests {
                     KeyValue::new("hook.outcome", "deny"),
                     KeyValue::new(
                         "servo.content.hook_reason",
-                        "HOOK_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1 Bearer BEARER_SECRET_123",
+                        format!("HOOK_VISIBLE {message}"),
                     ),
                 ],
             );
             trace.observe(&tool_started(
-                "DESC_VISIBLE CONFIG_SECRET_VALUE",
-                "COMMAND_VISIBLE curl https://alice:URL_PASSWORD@api.example.test/v1",
+                &format!("DESC_VISIBLE {secrets_text}"),
+                &format!("COMMAND_VISIBLE curl {endpoint_url}"),
             ));
-            trace.observe(&tool_finished(
-                "OUTPUT_VISIBLE CONFIG_SECRET_VALUE Bearer BEARER_SECRET_123 sk-live-SECRET_123",
-                0,
-            ));
-            trace.observe(&command_invoked(
-                "ARGV_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1",
-            ));
+            trace.observe(&tool_finished(&format!("OUTPUT_VISIBLE {message}"), 0));
+            trace.observe(&command_invoked(&format!(
+                "ARGV_VISIBLE {endpoint_url} sk-endpoint-api-key endpoint-header-secret endpoint-body-secret"
+            )));
             trace.observe(&command_finished(0));
             trace.observe(&EventPayload::Warning {
                 code: "warn".into(),
-                message: "WARNING_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1"
-                    .into(),
+                message: format!("WARNING_VISIBLE {message}"),
             });
             trace.observe(&EventPayload::PluginError {
                 plugin: "guard".into(),
                 point: HookPoint::ToolBefore,
-                message: "PLUGIN_ERROR_VISIBLE Bearer BEARER_SECRET_123".into(),
+                message: format!("PLUGIN_ERROR_VISIBLE {message}"),
             });
             trace.observe(&model_request("req-2"));
             trace.observe(&EventPayload::ModelError {
                 req_id: ReqId::from("req-2"),
                 error_kind: ErrorKind::new(ErrorKind::STREAM),
                 status: None,
-                message: "ERROR_VISIBLE CONFIG_SECRET_VALUE https://bob:URL_PASSWORD@error.example.test/chat?api_key=QUERY_SECRET"
-                    .into(),
+                message: format!("ERROR_VISIBLE {message}"),
             });
             trace.observe(&EventPayload::TurnFinished {
                 turn_id: TurnId::from("turn-1"),
                 reason: TurnReason::Error,
                 stopped_by: Some(StoppedBy {
                     plugin: "guard".into(),
-                    reason: "STOP_VISIBLE CONFIG_SECRET_VALUE".into(),
+                    reason: format!("STOP_VISIBLE {message}"),
                 }),
             });
             trace.finish("failed", true);
@@ -2482,18 +2503,22 @@ mod tests {
             assert!(rendered.contains(visible), "missing safe content {visible}");
         }
         for secret in [
-            "CONFIG_SECRET_VALUE",
+            "endpoint-url-password",
+            "endpoint-query-secret",
+            "endpoint-fragment-secret",
+            "endpoint-header-secret",
+            "endpoint-body-secret",
+            "sk-endpoint-api-key",
+            "gateway.test",
             "URL_PASSWORD",
             "api.example.test",
-            "error.example.test",
             "QUERY_SECRET",
             "BEARER_SECRET_123",
-            "sk-live-SECRET_123",
         ] {
             assert!(!rendered.contains(secret), "leaked {secret}");
         }
         assert!(rendered.contains("[redacted]"));
-        assert!(rendered.contains("[redacted-url]"));
+        assert!(!rendered.contains("[redacted-url]"));
     }
 
     #[tokio::test]

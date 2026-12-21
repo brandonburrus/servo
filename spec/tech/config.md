@@ -378,7 +378,7 @@ The setting arrives with background jobs (`F33`).
   applies (the plugin declares 30 seconds, and the key overrides it), and
   `checkpoints.disabled: true` removes the hooks and `/undo`. A project layer sets
   the entry only with a trust grant, like any plugin entry.
-- **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
+- **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. The local diagnostic log, telemetry, and provider error scrubbing continue through the same SDK pattern engine seeded with configured endpoint and environment credentials; the host boundary itself remains inert without a contributed redactor.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim

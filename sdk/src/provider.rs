@@ -64,6 +64,166 @@ pub fn redacted_url(url: &str) -> String {
     format!("{scheme}{authority}{path}")
 }
 
+/// Every credential an endpoint can expose, derived once for error, log, and
+/// session redaction.
+///
+/// The derivation covers URL userinfo, query, and fragment tails, the resolved
+/// API key, header values, and string leaves in `extra_body`. Values shorter
+/// than the shared thresholds are ignored so ordinary words are not mangled.
+#[derive(Clone, Debug, Default)]
+pub struct EndpointSecrets {
+    replacements: Vec<(String, String)>,
+    values: Vec<String>,
+}
+
+impl EndpointSecrets {
+    /// Derive the secrets carried by one configured endpoint.
+    #[must_use]
+    pub fn derive<'a, I>(
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+        header_values: I,
+        extra_body: &Map<String, Value>,
+    ) -> Self
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut map = BTreeMap::<String, String>::new();
+        let mut put = |secret: &str, floor: usize, replacement: &str| {
+            if secret.is_empty() || secret == REDACTED || secret == "[redacted-url]" {
+                return;
+            }
+            if secret.chars().count() < floor {
+                return;
+            }
+            map.entry(secret.to_owned())
+                .or_insert_with(|| replacement.to_owned());
+        };
+        if let Some(url) = base_url {
+            let redacted = redacted_url(url);
+            if redacted != url {
+                put(url, 1, &redacted);
+            }
+            let (before_fragment, fragment) = url
+                .split_once('#')
+                .map_or((url, None), |(before, fragment)| (before, Some(fragment)));
+            if let Some(fragment) = fragment {
+                put(fragment, 8, REDACTED);
+            }
+            let (before_query, query) = before_fragment
+                .split_once('?')
+                .map_or((before_fragment, None), |(before, query)| {
+                    (before, Some(query))
+                });
+            if let Some(query) = query {
+                put(query, 8, REDACTED);
+                for pair in query.split('&') {
+                    if let Some((_, value)) = pair.split_once('=') {
+                        put(value, 8, REDACTED);
+                    }
+                }
+            }
+            let rest = before_query
+                .split_once("://")
+                .map_or(before_query, |(_, rest)| rest);
+            let authority = rest
+                .split_once('/')
+                .map_or(rest, |(authority, _)| authority);
+            if let Some((userinfo, _)) = authority.rsplit_once('@') {
+                put(userinfo, 1, REDACTED);
+                if let Some((_, password)) = userinfo.split_once(':') {
+                    put(password, 4, REDACTED);
+                }
+            }
+        }
+        if let Some(key) = api_key {
+            put(key, 1, REDACTED);
+        }
+        for value in header_values {
+            put(value, 4, REDACTED);
+        }
+        for value in extra_body.values() {
+            collect_json_strings(value, &mut |value| put(value, 8, REDACTED));
+        }
+        let mut replacements: Vec<(String, String)> = map.into_iter().collect();
+        replacements.sort_by(|a, b| {
+            b.0.chars()
+                .count()
+                .cmp(&a.0.chars().count())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let values = replacements
+            .iter()
+            .map(|(value, _)| value.clone())
+            .collect();
+        Self {
+            replacements,
+            values,
+        }
+    }
+
+    /// Derive the secrets carried by a provider endpoint.
+    #[must_use]
+    pub fn from_endpoint(endpoint: &ProviderEndpoint) -> Self {
+        Self::derive(
+            endpoint.base_url.as_deref(),
+            endpoint.api_key.as_deref(),
+            endpoint.headers.values().map(String::as_str),
+            &endpoint.extra_body,
+        )
+    }
+
+    /// Replace every credential occurrence in `text`.
+    #[must_use]
+    pub fn scrub(&self, text: &str) -> String {
+        if self.replacements.is_empty() || text.is_empty() {
+            return text.to_owned();
+        }
+        let pattern = self
+            .replacements
+            .iter()
+            .map(|(secret, _)| regex::escape(secret))
+            .collect::<Vec<_>>()
+            .join("|");
+        let regex = regex::Regex::new(&pattern).expect("escaped secret alternation is valid");
+        regex
+            .replace_all(text, |caps: &regex::Captures<'_>| {
+                let matched = &caps[0];
+                self.replacements
+                    .iter()
+                    .find(|(secret, _)| secret == matched)
+                    .map_or_else(
+                        || matched.to_owned(),
+                        |(_, replacement)| replacement.clone(),
+                    )
+            })
+            .into_owned()
+    }
+
+    /// The raw credential values, longest first, for session and log redaction.
+    #[must_use]
+    pub fn values(&self) -> &[String] {
+        &self.values
+    }
+}
+
+fn collect_json_strings(value: &Value, visit: &mut impl FnMut(&str)) {
+    match value {
+        Value::String(text) => visit(text),
+        Value::Array(items) => {
+            for item in items {
+                collect_json_strings(item, visit);
+            }
+        }
+        Value::Object(object) => {
+            for item in object.values() {
+                collect_json_strings(item, visit);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The key, the base URL, header values, and body values can all carry
 /// credentials, so a plugin that logs an endpoint shows only what names them.
 impl fmt::Debug for ProviderEndpoint {
@@ -183,6 +343,106 @@ mod tests {
         let printed = format!("{:?}", ProviderEndpoint::new("chat_completions"));
         assert!(printed.contains("api_key: None"), "{printed}");
         assert!(!printed.contains("[redacted]"), "{printed}");
+    }
+
+    #[test]
+    fn endpoint_secrets_scrub_every_derived_credential_and_preserve_longer_matches() {
+        let extra_body = serde_json::json!({
+            "auth": {"tokens": ["body-secret-token", "nested-short"]},
+            "count": 7
+        })
+        .as_object()
+        .expect("an object")
+        .clone();
+        let secrets = EndpointSecrets::derive(
+            Some(
+                "https://user:p4ssword@gateway.test/v1?api-key=query-secret&mode=fast#frag-secret",
+            ),
+            Some("sk-key-value"),
+            ["header-secret", "k-9", "one"],
+            &extra_body,
+        );
+        let text = "GET https://user:p4ssword@gateway.test/v1?api-key=query-secret&mode=fast#frag-secret \
+                    key=sk-key-value header=header-secret body=body-secret-token nested=nested-short short=k-9 \
+                    password=p4ssword query=query-secret frag=frag-secret";
+        let scrubbed = secrets.scrub(text);
+        for secret in [
+            "p4ssword",
+            "query-secret",
+            "frag-secret",
+            "sk-key-value",
+            "header-secret",
+            "body-secret-token",
+            "nested-short",
+        ] {
+            assert!(!scrubbed.contains(secret), "{secret} leaked: {scrubbed}");
+        }
+        assert!(
+            scrubbed.contains("https://[redacted]@gateway.test/v1?[redacted]"),
+            "{scrubbed}"
+        );
+        assert!(
+            scrubbed.contains("short=k-9"),
+            "short headers stay readable: {scrubbed}"
+        );
+        assert!(scrubbed.contains("header=[redacted]"), "{scrubbed}");
+        assert!(scrubbed.contains("nested=[redacted]"), "{scrubbed}");
+        assert_eq!(
+            secrets.values().len(),
+            secrets
+                .values()
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
+        let lengths: Vec<usize> = secrets
+            .values()
+            .iter()
+            .map(|value| value.chars().count())
+            .collect();
+        assert!(
+            lengths.windows(2).all(|pair| pair[0] >= pair[1]),
+            "{lengths:?}"
+        );
+        for value in secrets.values() {
+            assert_ne!(value, "[redacted]");
+            assert!(!value.is_empty());
+        }
+    }
+
+    #[test]
+    fn endpoint_secrets_ignore_short_values_and_keep_the_full_credential_url() {
+        let secrets = EndpointSecrets::derive(
+            Some("https://user:secret@host.test/v1"),
+            None,
+            ["abc"],
+            &serde_json::json!({"short": "1234567", "long": "long-enough"})
+                .as_object()
+                .expect("an object")
+                .clone(),
+        );
+        assert!(secrets.values().iter().any(|value| value == "long-enough"));
+        assert!(
+            secrets
+                .values()
+                .iter()
+                .any(|value| value == "https://user:secret@host.test/v1")
+        );
+        assert!(!secrets.values().iter().any(|value| value == "1234567"));
+        assert!(!secrets.values().iter().any(|value| value == "abc"));
+        assert_eq!(
+            secrets.scrub("abc 1234567 [redacted]"),
+            "abc 1234567 [redacted]"
+        );
+        assert_eq!(secrets.scrub("long-enough"), "[redacted]");
+        let plain = EndpointSecrets::derive(
+            Some("https://host.test/v1"),
+            None,
+            std::iter::empty::<&str>(),
+            &Map::new(),
+        );
+        assert!(plain.values().is_empty());
+        assert_eq!(plain.scrub("https://host.test/v1"), "https://host.test/v1");
     }
 
     #[test]

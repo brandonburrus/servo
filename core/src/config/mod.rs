@@ -38,8 +38,8 @@ use std::sync::OnceLock;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceCatalog, PriceTable,
-    Pricing, ReasoningEffort, SubmitWhileRunning, TranscriptVerbosity, redacted_url,
+    CacheRates, CommandLevel, EndpointSecrets, HostPort, NetworkMode, NetworkPolicy, PriceCatalog,
+    PriceTable, Pricing, ReasoningEffort, SubmitWhileRunning, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -974,11 +974,29 @@ impl Config {
         for value in self.endpoint.headers.values() {
             push(&mut values, value);
         }
+        let endpoint_secrets = EndpointSecrets::derive(
+            Some(&self.endpoint.base_url),
+            None,
+            self.endpoint.headers.values().map(String::as_str),
+            &self.endpoint.extra_body,
+        );
+        for value in endpoint_secrets.values() {
+            push(&mut values, value);
+        }
         for provider in self.providers.values() {
             if let Some(base_url) = &provider.base_url {
                 push(&mut values, base_url);
             }
             for value in provider.headers.values() {
+                push(&mut values, value);
+            }
+            let secrets = EndpointSecrets::derive(
+                provider.base_url.as_deref(),
+                None,
+                provider.headers.values().map(String::as_str),
+                &provider.extra_body,
+            );
+            for value in secrets.values() {
                 push(&mut values, value);
             }
         }
@@ -989,6 +1007,15 @@ impl Config {
         }
         if let Some(otlp) = &self.telemetry.otlp {
             push(&mut values, &otlp.endpoint);
+            let secrets = EndpointSecrets::derive(
+                Some(&otlp.endpoint),
+                None,
+                std::iter::empty::<&str>(),
+                &serde_json::Map::new(),
+            );
+            for value in secrets.values() {
+                push(&mut values, value);
+            }
         }
         values.sort();
         values.dedup();
@@ -1024,8 +1051,37 @@ impl Config {
         for value in self.endpoint.headers.values() {
             push(&mut values, value);
         }
+        let endpoint_secrets = EndpointSecrets::derive(
+            Some(&self.endpoint.base_url),
+            None,
+            self.endpoint.headers.values().map(String::as_str),
+            &self.endpoint.extra_body,
+        );
+        for value in endpoint_secrets.values() {
+            push(&mut values, value);
+        }
         for provider in self.providers.values() {
             for value in provider.headers.values() {
+                push(&mut values, value);
+            }
+            let secrets = EndpointSecrets::derive(
+                provider.base_url.as_deref(),
+                None,
+                provider.headers.values().map(String::as_str),
+                &provider.extra_body,
+            );
+            for value in secrets.values() {
+                push(&mut values, value);
+            }
+        }
+        if let Some(otlp) = &self.telemetry.otlp {
+            let secrets = EndpointSecrets::derive(
+                Some(&otlp.endpoint),
+                None,
+                std::iter::empty::<&str>(),
+                &serde_json::Map::new(),
+            );
+            for value in secrets.values() {
                 push(&mut values, value);
             }
         }
@@ -2002,6 +2058,15 @@ fn prompt_setup(
     };
     for provider in settings.providers.values() {
         for value in provider.headers.values() {
+            push(&mut sensitive_values, value);
+        }
+        let secrets = EndpointSecrets::derive(
+            provider.base_url.as_deref(),
+            None,
+            provider.headers.values().map(String::as_str),
+            &provider.extra_body,
+        );
+        for value in secrets.values() {
             push(&mut sensitive_values, value);
         }
         if let Some(name) = &provider.api_key_env
@@ -4163,6 +4228,87 @@ mod tests {
             assert!(
                 !credentials.iter().any(|value| value == endpoint),
                 "endpoint {endpoint} is diagnostic context, not a credential: {credentials:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_stay_diagnostic()
+     {
+        let full_url = "https://user:gateway-url-password@gateway.example/v1?api-key=gateway-query-secret#gateway-fragment-secret";
+        let otlp_url = "http://collector.example/v1/traces?token=otlp-query-secret";
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "gateway/model"},
+                "providers": {
+                    "gateway": {
+                        "base_url": full_url,
+                        "headers": {"x-session": "gateway-header-secret"},
+                        "extra_body": {"nested": {"tokens": ["gateway-body-secret"]}}
+                    },
+                    "plain": {"base_url": "https://plain.example/v1"}
+                },
+                "telemetry": {"otlp": {"endpoint": otlp_url}}
+            })
+            .to_string(),
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let config = load(&sources, None).expect("loads");
+        let sensitive = config.sensitive_values_from_env(&sources.env);
+        for expected in [
+            full_url,
+            "user:gateway-url-password",
+            "gateway-url-password",
+            "gateway-query-secret",
+            "gateway-fragment-secret",
+            "gateway-header-secret",
+            "gateway-body-secret",
+            otlp_url,
+            "otlp-query-secret",
+            "https://plain.example/v1",
+        ] {
+            assert!(
+                sensitive.iter().any(|value| value == expected),
+                "sensitive values lack {expected}: {sensitive:?}"
+            );
+        }
+        let credentials = config.credential_values_from_env(&sources.env);
+        for expected in [
+            full_url,
+            "user:gateway-url-password",
+            "gateway-url-password",
+            "gateway-query-secret",
+            "gateway-fragment-secret",
+            "gateway-header-secret",
+            "gateway-body-secret",
+            otlp_url,
+            "otlp-query-secret",
+        ] {
+            assert!(
+                credentials.iter().any(|value| value == expected),
+                "credential values lack {expected}: {credentials:?}"
+            );
+        }
+        assert!(
+            !credentials
+                .iter()
+                .any(|value| value == "https://plain.example/v1")
+        );
+        let setup = load_prompt_config(&sources).expect("prompt setup loads");
+        for expected in [
+            full_url,
+            "gateway-url-password",
+            "gateway-query-secret",
+            "gateway-fragment-secret",
+            "gateway-header-secret",
+            "gateway-body-secret",
+        ] {
+            assert!(
+                setup.sensitive_values.iter().any(|value| value == expected),
+                "prompt setup lacks {expected}: {:?}",
+                setup.sensitive_values
             );
         }
     }
