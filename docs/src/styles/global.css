@@ -241,6 +241,11 @@ a:hover {
     background: transparent;
   }
 
+  /* Keep inner scrollbars clear of the rounded corners that clip them. */
+  :not(html)::-webkit-scrollbar-track {
+    margin: 14px;
+  }
+
   ::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
     border-radius: 999px;
