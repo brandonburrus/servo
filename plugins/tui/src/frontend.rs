@@ -23,9 +23,8 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
-    Placed, PromptAdornment, Result, ResumeOpts, SecretsHandle, SessionHandle, SessionManager,
-    SlashCommand,
-    StartupQuestion, StreamItem, TurnOutcome,
+    Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand,
+    StartupQuestion, StatusContribution, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -60,8 +59,8 @@ pub(crate) struct Interactive {
     /// The commands the build registered, set once before the surface runs.
     commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
     adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
-    /// The build's secret store, observed by the surface to show a blocked keychain read.
-    secrets: SecretsHandle,
+    /// The build's live statuses, set once before the surface runs.
+    statuses: OnceLock<Vec<Arc<dyn StatusContribution>>>,
 }
 
 impl fmt::Debug for Interactive {
@@ -69,7 +68,7 @@ impl fmt::Debug for Interactive {
         f.debug_struct("Interactive")
             .field("commands", &self.commands.get().map(Vec::len))
             .field("adornments", &self.adornments.get().map(Vec::len))
-            .field("secrets", &self.secrets)
+            .field("statuses", &self.statuses.get().map(Vec::len))
             .finish()
     }
 }
@@ -90,6 +89,10 @@ impl Frontend for Interactive {
         let _ = self.adornments.set(adornments);
     }
 
+    fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        let _ = self.statuses.set(statuses);
+    }
+
     async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
         // Read before anything is drawn: the startup question is answered with these
         // keys too. What is wrong with the file is said once the surface is up.
@@ -97,6 +100,7 @@ impl Frontend for Interactive {
         let keymap = Arc::new(keymap);
         let mut refreshed = None;
         let mut refreshed_adornments = None;
+        let mut refreshed_statuses = None;
         let mut startup_warnings = Vec::new();
         let mut kept_terminal = None;
         if let Some(question) = manager.startup_question() {
@@ -120,12 +124,15 @@ impl Frontend for Interactive {
             }
             refreshed = answer.commands;
             refreshed_adornments = answer.prompt_adornments;
+            refreshed_statuses = answer.statuses;
         }
         let commands =
             refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
         let prompt_adornments = refreshed_adornments
             .or_else(|| self.adornments.get().cloned())
             .unwrap_or_default();
+        let statuses =
+            refreshed_statuses.unwrap_or_else(|| self.statuses.get().cloned().unwrap_or_default());
         let here = here()?;
         let Opened {
             session: opened,
@@ -146,6 +153,7 @@ impl Frontend for Interactive {
                 Handoff {
                     commands,
                     prompt_adornments,
+                    statuses,
                     terminal: kept_terminal,
                     keymap,
                 },
@@ -247,19 +255,12 @@ struct KeptTerminal {
 struct Handoff {
     commands: Vec<Arc<dyn SlashCommand>>,
     prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
     terminal: Option<KeptTerminal>,
     keymap: Arc<Keymap>,
 }
 
 impl Interactive {
-    /// The terminal frontend, observing `secrets` for a blocked keychain read.
-    pub(crate) fn new(secrets: SecretsHandle) -> Self {
-        Self {
-            secrets,
-            ..Self::default()
-        }
-    }
-
     /// Ask the manager's startup question in the prompt slot, before a session
     /// is opened. `true` takes the first choice; Esc and Ctrl-C decline.
     async fn startup(
@@ -276,8 +277,8 @@ impl Interactive {
         app.keymap = Arc::clone(keymap);
         app.set_theme(start.theme.clone());
         app.asking(question);
-        let shared = Shared::new(app, screen, terminal, None, Vec::new(), Vec::new(), manager)
-            .with_secrets(self.secrets.clone());
+        let shared = Shared::new(app, screen, terminal, None, Vec::new(), Vec::new(), manager);
+        shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         let accept = shared.startup().await?;
         let (screen, terminal, keys) = shared.into_terminal();
         Ok((
@@ -359,8 +360,8 @@ impl Interactive {
             handoff.commands,
             handoff.prompt_adornments,
             Arc::clone(&manager),
-        )
-        .with_secrets(self.secrets.clone());
+        );
+        shared.set_statuses(handoff.statuses);
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
@@ -1237,6 +1238,9 @@ async fn switch(
     }
     if let Some(adornments) = manager.prompt_adornments(&next) {
         shared.replace_prompt_adornments(adornments);
+    }
+    if let Some(statuses) = manager.statuses(&next) {
+        shared.replace_statuses(statuses);
     }
     let old = std::mem::replace(session, next);
     shared.replace(app);
@@ -3161,37 +3165,21 @@ mod tests {
 
         struct Blocked(Arc<std::sync::atomic::AtomicBool>);
 
-        #[async_trait]
-        impl servo_agent_sdk::SecretStore for Blocked {
-            fn id(&self) -> &str {
+        impl servo_agent_sdk::StatusContribution for Blocked {
+            fn id(&self) -> &'static str {
                 "blocked"
             }
 
-            fn get(&self, _: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
-                Ok(None)
-            }
-
-            fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
-                Ok(())
-            }
-
-            fn remove(&self, _: &str) -> Result<bool> {
-                Ok(false)
-            }
-
-            fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
-                Ok(Vec::new())
-            }
-
-            fn waiting_for_user(&self) -> bool {
-                self.0.load(std::sync::atomic::Ordering::SeqCst)
+            fn status(&self) -> Option<String> {
+                self.0
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then(|| "Waiting for OS Keychain...".to_owned())
             }
         }
 
         let waiting = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let secrets = SecretsHandle::new();
-        secrets.provide(Some(Arc::new(Blocked(Arc::clone(&waiting)))));
-        let shared = surface(&Arc::new(Where::default()), None).with_secrets(secrets);
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.set_statuses(vec![Arc::new(Blocked(Arc::clone(&waiting)))]);
         let started = Arc::new(tokio::sync::Notify::new());
         let (release, held) = tokio::sync::oneshot::channel();
         shared.replace_slash_commands(vec![Arc::new(Holding {
@@ -3205,7 +3193,7 @@ mod tests {
             started.notified().await;
             tokio::time::sleep(Duration::from_millis(190)).await;
             let ticks = shared.app().ticks;
-            let blocked = shared.app().keychain_waiting;
+            let blocked = shared.app().plugin_status.is_some();
             waiting.store(false, std::sync::atomic::Ordering::SeqCst);
             release.send(()).expect("the command is waiting");
             (ticks, blocked)
@@ -3214,7 +3202,7 @@ mod tests {
         assert!(finished.is_none(), "it asked for no session switch");
         assert!(blocked, "the keychain wait was sampled onto the frame");
         assert!(
-            !shared.app().keychain_waiting,
+            shared.app().plugin_status.is_none(),
             "the frame drops the wait once the store answers"
         );
         assert!(

@@ -21,7 +21,7 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
-    SecretsHandle, SessionHandle, SessionManager, SlashCommand, StreamItem,
+    SessionHandle, SessionManager, SlashCommand, StatusContribution, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -46,10 +46,27 @@ pub(crate) fn tty() -> io::Result<Tty> {
     Terminal::new(CrosstermBackend::new(Box::new(io::stdout())))
 }
 
+/// One short line for a plugin status, without control characters.
+fn single_line(label: &str) -> Option<String> {
+    let line = label.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let clean: String = line
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+/// The first status a plugin has to show, in the order the host supplied.
+fn first_status(statuses: &[Arc<dyn StatusContribution>]) -> Option<String> {
+    statuses
+        .iter()
+        .find_map(|contribution| contribution.status().as_deref().and_then(single_line))
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     app: Mutex<App>,
-    secrets: SecretsHandle,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
     /// Opened on the first read rather than with the surface: opening it takes
@@ -57,6 +74,7 @@ pub(crate) struct Shared {
     keys: tokio::sync::Mutex<Option<EventStream>>,
     commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
+    statuses: Mutex<Vec<Arc<dyn StatusContribution>>>,
     /// The keys the surface was started with, handed to every app that replaces the
     /// first so a switch is a different session, not a different keyboard.
     /// The command level the surface was started on, kept so a replacement app
@@ -89,12 +107,12 @@ impl Shared {
         let app = adopted(app, &commands, level);
         Self {
             app: Mutex::new(app),
-            secrets: SecretsHandle::default(),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(keys),
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
+            statuses: Mutex::new(Vec::new()),
             level,
             manager,
             switched: Mutex::new(None),
@@ -203,10 +221,21 @@ impl Shared {
         )
     }
 
-    /// Observe the build's secret store for a blocked keychain read.
-    pub(crate) fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
-        self.secrets = secrets;
-        self
+    /// Observe the build's plugin statuses, already in display order.
+    pub(crate) fn set_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        *self
+            .statuses
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = statuses;
+    }
+
+    /// The first status a plugin reports, as a single clean line.
+    fn current_status(&self) -> Option<String> {
+        let statuses = self
+            .statuses
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        first_status(&statuses)
     }
 
     /// Show what the app now holds, taking the terminal back first if it was given
@@ -221,9 +250,9 @@ impl Shared {
     /// The alternate screen that comes back is blank, so the frame is drawn in full
     /// rather than over what is not there.
     pub(crate) fn draw(&self) -> Result<()> {
-        let keychain_waiting = self.secrets.waiting_for_user();
+        let plugin_status = self.current_status();
         let mut app = self.app();
-        app.keychain_waiting = keychain_waiting;
+        app.plugin_status = plugin_status;
         let mut screen = self
             .screen
             .lock()
@@ -753,6 +782,10 @@ impl FrontendServices for Shared {
         listed(&commands)
     }
 
+    fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        self.set_statuses(statuses);
+    }
+
     fn replace_slash_commands(&self, mut commands: Vec<Arc<dyn SlashCommand>>) {
         // The surface's own builtins stay routable even if a host rebuilt a plugin
         // list that did not include them. A command already running keeps its own
@@ -1021,6 +1054,37 @@ mod tests {
     use super::*;
     use crate::history::History;
     use crate::keymap::Key;
+
+    struct Status(Option<&'static str>);
+
+    impl StatusContribution for Status {
+        fn id(&self) -> &'static str {
+            "test"
+        }
+
+        fn status(&self) -> Option<String> {
+            self.0.map(str::to_owned)
+        }
+    }
+
+    #[test]
+    fn the_first_status_with_a_label_wins_and_reads_as_one_clean_line() {
+        let statuses: Vec<Arc<dyn StatusContribution>> = vec![
+            Arc::new(Status(None)),
+            Arc::new(Status(Some(" \n  Waiting for OS Keychain...\nmore\n"))),
+            Arc::new(Status(Some("Later"))),
+        ];
+        assert_eq!(
+            first_status(&statuses).as_deref(),
+            Some("Waiting for OS Keychain...")
+        );
+        assert_eq!(first_status(&[]), None);
+        assert_eq!(first_status(&[Arc::new(Status(Some(" \n\t ")))]), None);
+        assert_eq!(
+            first_status(&[Arc::new(Status(Some("Wait\u{7}ing")))]).as_deref(),
+            Some("Waiting")
+        );
+    }
 
     #[test]
     fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {

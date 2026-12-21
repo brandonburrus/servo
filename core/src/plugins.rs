@@ -239,6 +239,7 @@ impl PluginSet {
         check_redactors(&contributions)?;
         check_providers(&contributions)?;
         check_context_policies(&contributions)?;
+        check_statuses(&contributions)?;
         check_external_commands(&contributions, program, runnable)?;
         // Every plugin has registered, so the handle can name the store the build
         // actually has. A plugin kept a clone to read stored values later.
@@ -1455,6 +1456,39 @@ fn json_value_prefix(text: &str) -> Option<&str> {
     Some(&text[..values.byte_offset()])
 }
 
+/// A live status has a stable id inside its plugin, and no plugin repeats one.
+fn check_statuses(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for registered in contributions.statuses() {
+        let id = registered.status().id();
+        if !CommandSpec::is_valid_spelling(id) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs a status identified as `{id}`, which is not a \
+                     shape a status id can take",
+                    registered.plugin()
+                ),
+                "a status id is lower case letters, digits, and hyphens, between 1 and 32 \
+                 characters, and starts with a letter",
+            ));
+        }
+        if seen
+            .iter()
+            .any(|(plugin, seen)| *plugin == registered.plugin() && *seen == id)
+        {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs the `{id}` status twice",
+                    registered.plugin()
+                ),
+                "give each status a unique id inside the plugin",
+            ));
+        }
+        seen.push((registered.plugin(), id));
+    }
+    Ok(())
+}
+
 /// Two plugins cannot contribute one secret store.
 fn check_secret_stores(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     let mut seen: Option<&str> = None;
@@ -1841,7 +1875,7 @@ mod tests {
     use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
         Invocation, PromptContribution, Redaction, Redactor, SecretEntry, SecretStore, SecretValue,
-        SessionHandle, SessionManager, SlashCommand,
+        SessionHandle, SessionManager, SlashCommand, StatusContribution,
     };
 
     use super::*;
@@ -1859,6 +1893,7 @@ mod tests {
         /// Slash commands that give way to another plugin's spelling.
         yielding: Vec<&'static str>,
         warnings: Vec<&'static str>,
+        statuses: Vec<&'static str>,
         store: bool,
         redactor: bool,
         provider: Option<&'static str>,
@@ -1877,6 +1912,7 @@ mod tests {
                 slash: Vec::new(),
                 yielding: Vec::new(),
                 warnings: Vec::new(),
+                statuses: Vec::new(),
                 store: false,
                 redactor: false,
                 provider: None,
@@ -1927,6 +1963,11 @@ mod tests {
 
         fn with_warning(mut self, message: &'static str) -> Self {
             self.warnings.push(message);
+            self
+        }
+
+        fn with_status(mut self, id: &'static str) -> Self {
+            self.statuses.push(id);
             self
         }
 
@@ -1994,6 +2035,9 @@ mod tests {
             for message in &self.warnings {
                 registry.warning(*message);
             }
+            for id in &self.statuses {
+                registry.status(Arc::new(TestStatus(id)));
+            }
             if self.store {
                 registry.secret_store(Arc::new(TestStore));
             }
@@ -2010,6 +2054,18 @@ mod tests {
                 registry.context_policy(Arc::new(TestPolicy(id)));
             }
             Ok(())
+        }
+    }
+
+    struct TestStatus(&'static str);
+
+    impl StatusContribution for TestStatus {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+
+        fn status(&self) -> Option<String> {
+            None
         }
     }
 
@@ -2662,6 +2718,63 @@ mod tests {
             "the `jobs` plugin installs a command named `Job_List`, which is not a shape `PATH` \
              can hold"
         );
+    }
+
+    #[test]
+    fn a_status_id_follows_the_command_shape_and_fails_the_load() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_status("Wait_Now"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs a status identified as `Wait_Now`, which is not a shape a \
+             status id can take"
+        );
+        assert!(
+            error.hint().contains("a status id is lower case letters"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn one_plugin_cannot_install_the_same_status_twice() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs")
+                .with_status("waiting")
+                .with_status("waiting"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs the `waiting` status twice"
+        );
+        assert!(
+            error.hint().contains("unique id inside the plugin"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_plugins_may_each_report_a_status_with_the_same_id() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs")
+                .with_priority(5)
+                .with_status("waiting"),
+            TestPlugin::new("shell")
+                .with_priority(-5)
+                .with_status("waiting"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap();
+        let statuses = set.contributions().statuses();
+        assert_eq!(statuses.len(), 2);
+        assert_eq!(statuses[0].plugin(), "jobs");
+        assert_eq!(statuses[0].priority(), 5);
+        assert_eq!(statuses[1].plugin(), "shell");
+        assert_eq!(statuses[1].priority(), -5);
     }
 
     #[test]

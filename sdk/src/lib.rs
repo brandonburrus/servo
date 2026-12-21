@@ -40,6 +40,7 @@ mod provider;
 mod sandbox;
 mod secrets;
 mod session;
+mod status;
 
 pub mod palette;
 pub mod protocol;
@@ -50,7 +51,8 @@ pub use tokio_util::sync::CancellationToken;
 pub use admin::{
     ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
     PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
-    PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+    PluginStatusListing, PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry,
+    ThemeList,
 };
 pub use background::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
@@ -85,7 +87,7 @@ pub use plugin::{
     PluginWarning, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
     RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
-    Registry, SettingsLayer,
+    RegisteredStatus, Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]
@@ -105,3 +107,4 @@ pub use session::{
     ModelRole, PLUGIN_STATE_DIR, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned,
     StreamItem, TurnOutcome,
 };
+pub use status::StatusContribution;

@@ -26,7 +26,8 @@ use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
+    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle,
+    SlashCommand, StatusContribution,
 };
 
 use crate::app;
@@ -588,6 +589,7 @@ pub(crate) struct Installed {
     pub(crate) context_policy: String,
     pub(crate) slash_commands: Vec<Arc<dyn SlashCommand>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
 }
 
 impl Installed {
@@ -598,6 +600,7 @@ impl Installed {
             context_policy: prepared.plugins.context_policy().id().to_owned(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
+            statuses: crate::plugins::statuses(&prepared.plugins),
         }
     }
 
@@ -1177,6 +1180,7 @@ impl SessionRefresher for CliRefresher {
             dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
+            statuses: crate::plugins::statuses(&prepared.plugins),
             approval: Some(approval),
             warnings,
             on_commit: Some(on_commit),

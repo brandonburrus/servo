@@ -12,7 +12,9 @@ mod store;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{HookPoint, Manifest, Plugin, PluginConfig, Registry, Result, SecretStore};
+use servo_agent_sdk::{
+    HookPoint, Manifest, Plugin, PluginConfig, Registry, Result, SecretStore, StatusContribution,
+};
 
 use backend::OsBackend;
 use redact::{PatternRedactor, RedactionHook};
@@ -83,6 +85,20 @@ struct Secrets {
     index_path: Option<std::path::PathBuf>,
 }
 
+/// Announces that a keychain read is blocked on the person unlocking it.
+struct KeychainStatus;
+
+impl StatusContribution for KeychainStatus {
+    fn id(&self) -> &'static str {
+        "keychain"
+    }
+
+    fn status(&self) -> Option<String> {
+        (store::process_waiting().load(std::sync::atomic::Ordering::Acquire) > 0)
+            .then(|| "Waiting for OS Keychain...".to_owned())
+    }
+}
+
 impl Plugin for Secrets {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -104,6 +120,7 @@ impl Plugin for Secrets {
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         registry.secret_store(secret_store);
         registry.redactor(Arc::new(PatternRedactor::new()));
+        registry.status(Arc::new(KeychainStatus));
 
         for point in [
             HookPoint::SessionStart,
@@ -156,6 +173,8 @@ mod tests {
         assert_eq!(contributions.secret_stores().len(), 1);
         assert_eq!(contributions.redactors().len(), 1);
         assert_eq!(contributions.hooks().len(), 4);
+        assert_eq!(contributions.statuses().len(), 1);
+        assert_eq!(contributions.statuses()[0].status().id(), "keychain");
         let points: Vec<HookPoint> = contributions
             .hooks()
             .iter()
@@ -200,6 +219,26 @@ mod tests {
         assert!(listed[0].updated_at.is_some());
     }
 
+    #[test]
+    fn the_keychain_status_reports_only_while_a_read_waits_for_the_user() {
+        let status = KeychainStatus;
+        let waiting = store::process_waiting();
+        assert_eq!(status.id(), "keychain");
+        assert_eq!(status.status(), None, "an idle keychain says nothing");
+
+        waiting.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        assert_eq!(
+            status.status().as_deref(),
+            Some("Waiting for OS Keychain...")
+        );
+        waiting.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        assert_eq!(
+            status.status(),
+            None,
+            "the wait clears when the keychain answers"
+        );
+    }
+
     fn register_with_store(registry: &mut Registry, store: Arc<KeychainStore>) -> Result<()> {
         register_with_store_config(registry, store, PluginConfig::default())
     }
@@ -212,6 +251,7 @@ mod tests {
         config.expect_no_settings()?;
         registry.secret_store(Arc::clone(&store) as Arc<dyn SecretStore>);
         registry.redactor(Arc::new(PatternRedactor::new()));
+        registry.status(Arc::new(KeychainStatus));
         for point in [
             HookPoint::SessionStart,
             HookPoint::UserMessage,

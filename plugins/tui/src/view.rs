@@ -88,8 +88,8 @@ pub(crate) struct View<'a> {
     /// The last reply's counts, until the title row can report context and cost.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: &'a Status,
-    /// Whether a keychain read is blocked on the person unlocking the OS keychain.
-    pub(crate) keychain_waiting: bool,
+    /// The live status a plugin reports, shown above the prompt.
+    pub(crate) plugin_status: Option<&'a str>,
     /// The first row of the transcript to show, once it is scrolled up.
     /// While following, it is also the highest row the view has reached, so a
     /// streaming block that grows and then folds does not move the rows above it
@@ -196,7 +196,7 @@ impl<'a> From<&'a App> for View<'a> {
             branch: app.branch.as_deref(),
             usage: app.usage,
             status: &app.status,
-            keychain_waiting: app.keychain_waiting,
+            plugin_status: app.plugin_status.as_deref(),
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
@@ -229,7 +229,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .question
                 .as_ref()
                 .filter(|_| app.approval.is_none() && app.startup.is_none()),
-            hide_timers: app.keychain_waiting
+            hide_timers: app.plugin_status.is_some()
                 || (app.question.is_some() && app.approval.is_none() && app.startup.is_none()),
             shown: app.approval.as_ref().map(|approval| &approval.shown),
             ticks: app.ticks,
@@ -1339,12 +1339,12 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// adornments sit before it, and the clock gives way first when the row runs out
 /// of room.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let keychain = view.keychain_waiting;
-    let waiting = !keychain && view.question.is_some();
+    let plugin = view.plugin_status;
+    let waiting = plugin.is_none() && view.question.is_some();
     let activity = view.status.activity();
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
-    if !keychain
+    if plugin.is_none()
         && !waiting
         && activity.is_none()
         && above_left.is_empty()
@@ -1355,15 +1355,15 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let palette = view.palette;
     let mut left = Vec::new();
-    if keychain || waiting || activity.is_some() {
-        let word = if keychain {
-            "Waiting for OS Keychain...".to_owned()
+    if plugin.is_some() || waiting || activity.is_some() {
+        let word = if let Some(label) = plugin {
+            label.to_owned()
         } else if waiting {
             "Waiting for user input...".to_owned()
         } else {
             activity.unwrap_or_default()
         };
-        let tone = if keychain || waiting {
+        let tone = if plugin.is_some() || waiting {
             Role::Dim
         } else {
             match view.status {
@@ -4366,7 +4366,7 @@ mod tests {
                 cache_write_tokens: None,
             }),
             status,
-            keychain_waiting: false,
+            plugin_status: None,
             scroll: 0,
             window: 0,
             follow: true,
@@ -9165,9 +9165,9 @@ mod tests {
         );
         app.input.insert("run the tests");
         app.status = Status::Stopping;
-        app.keychain_waiting = true;
+        app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
         let view = View::from(&app);
-        assert!(view.keychain_waiting);
+        assert_eq!(view.plugin_status, Some("Waiting for OS Keychain..."));
         assert!(
             view.hide_timers,
             "the view withholds clocks while the keychain waits"
@@ -10527,7 +10527,7 @@ mod tests {
         let status = Status::Idle;
         let q = owner_question("Which target", None, &["Staging"], false);
         let mut screen = view(&blocks, &status);
-        screen.keychain_waiting = true;
+        screen.plugin_status = Some("Waiting for OS Keychain...");
         screen.hide_timers = true;
         let frame = probe_at(&screen, 80, 24);
         let prompt = (0..24)
@@ -10556,7 +10556,7 @@ mod tests {
             "the owner question does not replace the keychain wait"
         );
 
-        screen.keychain_waiting = false;
+        screen.plugin_status = None;
         let frame = probe_at(&screen, 80, 24);
         assert!(
             (0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
@@ -10583,7 +10583,7 @@ mod tests {
         let status = Status::Working;
         let mut screen = view(&blocks, &status);
         screen.turn_ms = Some(65_000);
-        screen.keychain_waiting = true;
+        screen.plugin_status = Some("Waiting for OS Keychain...");
         screen.hide_timers = true;
         let hidden = drawn_at(&screen, 100, 30);
         assert!(hidden.contains("Waiting for OS Keychain..."), "{hidden}");
@@ -10592,7 +10592,7 @@ mod tests {
         assert!(!hidden.contains("2.0s"), "{hidden}");
         assert!(hidden.contains("Thought"), "{hidden}");
 
-        screen.keychain_waiting = false;
+        screen.plugin_status = None;
         screen.hide_timers = false;
         let restored = drawn_at(&screen, 100, 30);
         assert!(restored.contains("1m 05s"), "{restored}");

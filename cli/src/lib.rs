@@ -355,6 +355,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    chosen.frontend.install_statuses(chosen.statuses);
     let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,
