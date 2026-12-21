@@ -12,5 +12,10 @@ license = "FSL-1.1-MIT"
 [dependencies]
 servo-agent-sdk.workspace = true
 
+[package.metadata.cargo-machete]
+# The placeholder keeps its SDK dependency so it participates in the plugin
+# dependency rule and the publish set before F33 implements the plugin.
+ignored = ["servo-agent-sdk"]
+
 [lints]
 workspace = true

@@ -21,13 +21,12 @@ import argparse
 import fcntl
 import os
 import pty
+import re
 import select
 import shutil
-import re
 import statistics
 import struct
 import subprocess
-import sys
 import tempfile
 import termios
 import time
@@ -45,7 +44,7 @@ def fields(line):
 
 def lines(path):
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        with open(path, encoding="utf-8", errors="replace") as handle:
             return handle.read().splitlines()
     except FileNotFoundError:
         return []
@@ -91,7 +90,8 @@ def run(binary, trace):
         # waits for the frame whose `since_input_us` says it drew the key, not for
         # any new frame, and says so when none arrives instead of reporting nothing.
         after = box.wait_until(
-            lambda line: "since_input_us=" in line, len(first), time.monotonic() + 5)
+            lambda line: "since_input_us=" in line, len(first), time.monotonic() + 5
+        )
         if not after:
             raise SystemExit(f"no frame followed a key in 5s from {binary}")
         landed = fields(after).get("at_unix_us")
@@ -154,7 +154,7 @@ class Box:
                 _, ready, _ = select.select([], [self.fd], [], 0.01)
                 if ready:
                     written = time.time()
-                    keys = keys[os.write(self.fd, keys):]
+                    keys = keys[os.write(self.fd, keys) :]
             except OSError:
                 return written
             self.pump(0.01)
@@ -181,8 +181,9 @@ class Box:
     def resident(self):
         """The child's resident set in kibibytes while it sits at an idle prompt."""
         try:
-            out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.pid)],
-                                 capture_output=True, text=True).stdout.strip()
+            out = subprocess.run(
+                ["ps", "-o", "rss=", "-p", str(self.pid)], capture_output=True, text=True
+            ).stdout.strip()
         except OSError:
             return None
         return int(out) if out else None
@@ -232,7 +233,8 @@ def main():
     if binary is None:
         raise SystemExit(
             f"{args.binary} is not a program: build it with `task build:release`, "
-            "or point --binary at the one to measure")
+            "or point --binary at the one to measure"
+        )
 
     cold, keys, rss = [], [], []
     for _ in range(args.runs):
@@ -248,14 +250,20 @@ def main():
         if resident is not None:
             rss.append(resident / 1024)
 
-    print(f"cold start to first frame: {statistics.median(cold):.0f}ms median, "
-          f"{max(cold):.0f}ms worst, {args.runs} runs (target 150ms p95)")
+    print(
+        f"cold start to first frame: {statistics.median(cold):.0f}ms median, "
+        f"{max(cold):.0f}ms worst, {args.runs} runs (target 150ms p95)"
+    )
     if keys:
-        print(f"keypress to render:        {statistics.median(keys):.1f}ms median, "
-              f"{max(keys):.1f}ms worst (target 16ms)")
+        print(
+            f"keypress to render:        {statistics.median(keys):.1f}ms median, "
+            f"{max(keys):.1f}ms worst (target 16ms)"
+        )
     if rss:
-        print(f"idle resident set:         {statistics.median(rss):.0f}MB median, "
-              f"{max(rss):.0f}MB worst (target 50MB)")
+        print(
+            f"idle resident set:         {statistics.median(rss):.0f}MB median, "
+            f"{max(rss):.0f}MB worst (target 50MB)"
+        )
 
 
 if __name__ == "__main__":

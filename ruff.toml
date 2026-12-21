@@ -1,0 +1,10 @@
+extend-exclude = ["scripts/okf"]
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["B", "E", "F", "I", "UP"]
+
+[lint.per-file-ignores]
+# Vendored OKF scripts are kept byte-for-byte identical to upstream.
+"scripts/okf/*" = ["ALL"]
