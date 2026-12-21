@@ -96,9 +96,10 @@ impl Plugin for Secrets {
         config.expect_no_settings()?;
 
         let backend = self.backend.clone();
-        let store = Arc::new(KeychainStore::lazy(
+        let store = Arc::new(KeychainStore::lazy_with_waiting(
             move || backend.open(),
             self.index_path.clone(),
+            store::process_waiting(),
         ));
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         registry.secret_store(secret_store);

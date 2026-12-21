@@ -136,9 +136,10 @@ pub(crate) struct StoreInner {
     /// keychain; successful `get` and `set` populate the entry and a successful
     /// `remove` evicts it.
     resolved: Mutex<BTreeMap<String, String>>,
-    /// In-flight backend operations. Nonzero means the store is blocked waiting
-    /// for the user, such as for an OS keychain unlock prompt.
-    waiting: AtomicUsize,
+    /// In-flight backend operations, shared across stores in the process.
+    /// Nonzero means an operation is blocked waiting for the user, such as for
+    /// an OS keychain unlock prompt.
+    waiting: Arc<AtomicUsize>,
 }
 
 pub(crate) struct KeychainStore {
@@ -168,14 +169,23 @@ impl KeychainStore {
                 }),
                 index_path: Some(index_path),
                 resolved: Mutex::new(BTreeMap::new()),
-                waiting: AtomicUsize::new(0),
+                waiting: Arc::new(AtomicUsize::new(0)),
             }),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn lazy(
         factory: impl Fn() -> Result<Arc<dyn SecretBackend>> + Send + Sync + 'static,
         index_path: Option<PathBuf>,
+    ) -> Self {
+        Self::lazy_with_waiting(factory, index_path, Arc::new(AtomicUsize::new(0)))
+    }
+
+    pub(crate) fn lazy_with_waiting(
+        factory: impl Fn() -> Result<Arc<dyn SecretBackend>> + Send + Sync + 'static,
+        index_path: Option<PathBuf>,
+        waiting: Arc<AtomicUsize>,
     ) -> Self {
         Self {
             inner: Arc::new(StoreInner {
@@ -183,10 +193,19 @@ impl KeychainStore {
                 backend_factory: Arc::new(factory),
                 index_path,
                 resolved: Mutex::new(BTreeMap::new()),
-                waiting: AtomicUsize::new(0),
+                waiting,
             }),
         }
     }
+}
+
+/// The wait tracker shared by every keychain store the plugins load. Sessions
+/// can load their own plugin set, while a frontend polls the store from the
+/// set it started with, so per-store state would hide the block from the UI.
+static PROCESS_WAITING: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+
+pub(crate) fn process_waiting() -> Arc<AtomicUsize> {
+    Arc::clone(PROCESS_WAITING.get_or_init(|| Arc::new(AtomicUsize::new(0))))
 }
 
 impl std::ops::Deref for KeychainStore {
@@ -1233,6 +1252,44 @@ mod tests {
             !lazy.waiting_for_user(),
             "a panic releases the wait through the guard"
         );
+    }
+
+    #[test]
+    fn a_wait_in_one_store_is_visible_from_another_with_the_same_tracker() {
+        let dir = tempdir().unwrap();
+        let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let backend: Arc<dyn SecretBackend> = Arc::new(BlockingBackend {
+            inner: MemoryBackend::new(),
+            entered: entered_tx,
+            release: std::sync::Mutex::new(release_rx),
+        });
+        let supplied = Arc::clone(&backend);
+        let blocked = KeychainStore::lazy_with_waiting(
+            move || Ok(Arc::clone(&supplied)),
+            Some(dir.path().join("secrets-index.json")),
+            Arc::clone(&waiting),
+        );
+        let ui = KeychainStore::lazy_with_waiting(
+            || {
+                Err(Error::Invalid(
+                    "the UI store never opens a backend".to_owned(),
+                ))
+            },
+            Some(dir.path().join("ui-index.json")),
+            waiting,
+        );
+        assert!(!ui.waiting_for_user());
+        let reading = std::thread::spawn(move || blocked.get("provider/openai"));
+        entered_rx.recv().unwrap();
+        assert!(
+            ui.waiting_for_user(),
+            "a session store's read is announced on the frontend's store"
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(reading.join().unwrap().unwrap(), None);
+        assert!(!ui.waiting_for_user());
     }
 
     #[test]
