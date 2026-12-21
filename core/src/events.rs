@@ -1639,7 +1639,7 @@ mod tests {
 
         fn sync(&self) -> io::Result<()> {
             *self.0.lock().expect("no test poisons the lock") += 1;
-            Err(io::Error::new(io::ErrorKind::Other, "flush failed"))
+            Err(io::Error::other("flush failed"))
         }
     }
 
