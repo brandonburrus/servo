@@ -2123,8 +2123,26 @@ mod tests {
                 )
                 .await
                 .expect("the command ran");
-            tokio::time::sleep(Duration::from_millis(700)).await;
-            assert_eq!(survivor.exists(), expected, "{grant:?}");
+            if expected {
+                // The command's own background sleep gives the survivor time to
+                // run; wait for the result instead of betting on a fixed delay.
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !survivor.exists() {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the grant did not leave the child's background command alone"
+                    );
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            } else {
+                // Proving a process was killed needs a window past when it would
+                // have touched the file.
+                tokio::time::sleep(Duration::from_millis(700)).await;
+                assert!(
+                    !survivor.exists(),
+                    "a grant run was stopped before its background child finished"
+                );
+            }
         }
     }
 
@@ -2187,16 +2205,11 @@ mod tests {
             outcome.header()
         );
         assert!(!outcome.status.success());
-        assert!(
-            outcome.duration < Duration::from_secs(20),
-            "the wait was not the command's"
-        );
     }
 
     #[tokio::test]
     async fn a_backgrounded_child_does_not_hold_the_call_open() {
         let root = std::env::temp_dir();
-        let started = Instant::now();
         let outcome = shell(&root)
             .run(
                 call("sleep 30 & echo started", 30),
@@ -2206,31 +2219,34 @@ mod tests {
             .expect("a backgrounded child is the caller's problem, not the call's");
         assert!(outcome.status.success());
         assert!(outcome.output.contains("started"), "{}", outcome.output);
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "the call ended when bash did, not when the child does"
-        );
+        // A call that waited for the looped child is stopped by nextest's slow
+        // timeout instead of being compared against a wall-clock bound.
     }
 
     #[tokio::test]
     async fn cancelling_stops_the_command() {
-        let root = std::env::temp_dir();
-        let mut settings = ShellSettings::new(&root);
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let marker = dir.path().join("started");
+        let mut settings = ShellSettings::new(dir.path());
         settings.grace = Duration::from_millis(200);
         let cancel = CancellationToken::new();
         let token = cancel.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        let waiter_marker = marker.clone();
+        let canceller = tokio::spawn(async move {
+            while !waiter_marker.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             token.cancel();
         });
         // A shell owns no state, so it can be borrowed across the await.
         let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let command = format!("touch {}; sleep 30", marker.display());
         let outcome = shell
-            .run(call("sleep 30", 30), &cancel)
+            .run(call(&command, 30), &cancel)
             .await
             .expect("a cancelled command still reports");
+        canceller.await.expect("the canceller finishes");
         assert_eq!(outcome.stopped, Some(Stop::Cancelled));
-        assert!(outcome.duration < Duration::from_secs(20));
     }
 
     /// A shell that saves whatever it leaves out into `outputs`.

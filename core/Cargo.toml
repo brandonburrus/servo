@@ -54,6 +54,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 criterion.workspace = true
 insta.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

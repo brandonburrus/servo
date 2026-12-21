@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(trip.attempts.get(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn cancelling_while_waiting_returns_no_outcome() {
         let trip = Trip::new(vec![status(503); 5]);
         let cancel = CancellationToken::new();

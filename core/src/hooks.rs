@@ -689,7 +689,7 @@ mod tests {
     /// session has stopped answering would hold the turn open until its timeout.
     /// A cancelled turn is observed while the hook is still running, and a hook cut
     /// short that way is not a plugin that faulted.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancelled_turn_stops_waiting_for_a_hook() {
         let slow = Probe::new(
             HookPoint::ToolBefore,
