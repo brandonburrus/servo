@@ -1167,7 +1167,7 @@ body.has-no-chrome {
 
 .landing-title {
   margin: 0;
-  font-size: clamp(5.6rem, 14vw, 9.5rem);
+  font-size: clamp(6.4rem, 32vw, 9.5rem);
   font-weight: 680;
   line-height: 0.9;
   letter-spacing: -0.06em;
