@@ -976,8 +976,9 @@ impl SessionStore {
     /// Take the exclusive lock, or say who has it.
     ///
     /// The pid is written after the lock is held, so a process that reads the
-    /// file is reading the current holder's and not a crashed process's.
-    fn lock(&self, id: &SessionId, dir: &Path) -> Result<Flock<File>, StoreError> {
+    /// file is reading the current holder's and not a crashed process's, and
+    /// [`SessionLock`] clears it before releasing the lock.
+    fn lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let path = dir.join(LOCK_FILE);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -991,7 +992,7 @@ impl SessionStore {
                 let _ = lock.set_len(0);
                 let _ = write!(lock, "{}", std::process::id());
                 let _ = lock.flush();
-                Ok(lock)
+                Ok(SessionLock(lock))
             }
             Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
                 Err(StoreError::SessionLocked {
@@ -1001,6 +1002,21 @@ impl SessionStore {
             }
             Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
         }
+    }
+}
+
+/// The session's exclusive lock, with the holder's pid in its file.
+///
+/// The pid is cleared before the lock is released, so a file that is not held
+/// names no process. The file itself stays, because removing a lock file races
+/// a contender that has already opened it; the lock state is what says whether
+/// a session is open.
+#[derive(Debug)]
+struct SessionLock(Flock<File>);
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        let _ = self.0.set_len(0);
     }
 }
 
@@ -1017,7 +1033,7 @@ pub struct LockedDir {
     id: SessionId,
     dir: PathBuf,
     /// Dropped last: the lock is released after everything else is gone.
-    _lock: Flock<File>,
+    _lock: SessionLock,
     sync: SyncMode,
 }
 
@@ -1096,7 +1112,7 @@ pub struct OpenSession {
     /// Takes the directory with the handle when the session never started.
     _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
-    _lock: Flock<File>,
+    _lock: SessionLock,
     /// The open append descriptor, shared by every log append this session makes.
     log_file: Mutex<Option<File>>,
     /// Sync strength used for log and index writes.
@@ -1481,7 +1497,7 @@ fn first_text(content: &[ContentPart]) -> Option<String> {
 fn scan(
     id: &SessionId,
     dir: PathBuf,
-    lock: Flock<File>,
+    lock: SessionLock,
     sync: SyncMode,
 ) -> Result<OpenSession, StoreError> {
     let read = read_log(&dir)?;
@@ -1822,6 +1838,26 @@ fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
         gate_schema_line(&path, text, index + 1)?;
         match serde_json::from_slice::<Event>(text) {
             Ok(event) => {
+                let expected = events.len() as u64 + 1;
+                match event.seq {
+                    Some(seq) if seq == expected => {}
+                    Some(seq) => {
+                        return Err(StoreError::Corrupt {
+                            path,
+                            reason: format!(
+                                "line {}: seq {seq} follows {}, expected {expected}",
+                                index + 1,
+                                expected - 1
+                            ),
+                        });
+                    }
+                    None => {
+                        return Err(StoreError::Corrupt {
+                            path,
+                            reason: format!("line {}: committed record has no seq", index + 1),
+                        });
+                    }
+                }
                 events.push(event);
                 if keep_lines {
                     lines.push(text.to_vec());
@@ -2935,6 +2971,34 @@ mod tests {
     }
 
     #[test]
+    fn releasing_a_session_clears_the_pid_from_its_lock() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        let dir = store.dir(&id).expect("dir");
+        let lock = dir.join(LOCK_FILE);
+        assert_eq!(
+            fs::read_to_string(&lock).expect("pid while held").trim(),
+            std::process::id().to_string()
+        );
+
+        drop(open);
+        drop(events);
+        assert_eq!(fs::read_to_string(&lock).expect("cleared lock"), "");
+        assert_eq!(store.holder(&id).expect("probe"), None);
+
+        // A pid left behind by a crash is replaced while the next holder owns
+        // the lock and cleared again when that holder lets it go.
+        fs::write(&lock, "999999").expect("stale pid");
+        let reopened = Arc::new(store.open(&id).expect("open"));
+        assert_eq!(store.holder(&id).expect("probe"), Some(std::process::id()));
+        drop(reopened);
+        assert_eq!(fs::read_to_string(&lock).expect("cleared lock"), "");
+    }
+
+    #[test]
     fn the_holder_of_a_session_that_does_not_exist_is_an_error() {
         let (_home, store) = store();
         match store.holder(&SessionId::from("nope")) {
@@ -3280,6 +3344,54 @@ mod tests {
         let reopened = store.open(&id).expect("open");
         assert_eq!(reopened.events().len(), 1);
         assert_eq!(reopened.dropped_bytes(), trimmed as u64);
+    }
+
+    #[test]
+    fn duplicate_or_missing_sequence_numbers_are_corrupt() {
+        let (_home, store) = store();
+        for (label, events, expected) in [
+            (
+                "duplicate",
+                vec![
+                    created(&SessionId::from("dup"), "/work"),
+                    user(2, "one"),
+                    user(2, "two"),
+                ],
+                "line 3: seq 2 follows 2, expected 3",
+            ),
+            (
+                "gap",
+                vec![
+                    created(&SessionId::from("gap"), "/work"),
+                    user(3, "skipped"),
+                ],
+                "line 2: seq 3 follows 1, expected 2",
+            ),
+        ] {
+            let id = SessionId::from(label);
+            let dir = store.dir(&id).expect("a session path");
+            fs::create_dir_all(&dir).expect("session dir");
+            append(&dir, &jsonl(&events));
+            match store.open(&id) {
+                Err(StoreError::Corrupt { reason, .. }) => assert_eq!(reason, expected, "{label}"),
+                other => panic!("expected Corrupt for {label}, got {other:?}"),
+            }
+        }
+
+        let id = SessionId::from("missing");
+        let dir = store.dir(&id).expect("a session path");
+        fs::create_dir_all(&dir).expect("session dir");
+        let mut missing = serde_json::to_value(created(&id, "/work")).expect("event");
+        missing.as_object_mut().expect("object").remove("seq");
+        let mut log = serde_json::to_vec(&missing).expect("encode");
+        log.push(b'\n');
+        append(&dir, &log);
+        match store.open(&id) {
+            Err(StoreError::Corrupt { reason, .. }) => {
+                assert_eq!(reason, "line 1: committed record has no seq");
+            }
+            other => panic!("expected Corrupt for missing seq, got {other:?}"),
+        }
     }
 
     #[test]

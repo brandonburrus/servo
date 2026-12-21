@@ -67,8 +67,9 @@ lists and dates the session, and opening it reports the read failure.
 ## Locks and readers
 
 A session has one writer. Resume and creation take an exclusive `flock` on
-`lock` before reading or repairing anything. A second writer learns the holder's
-PID from `SessionLocked` and leaves the directory alone.
+`lock` before reading or repairing anything. While held, the lock file carries
+the holder's PID, and releasing it clears the PID. A second writer learns the
+holder's PID from `SessionLocked` and leaves the directory alone.
 
 Readers are separate from writers. `servo session ls` reads caches without a
 lock. `servo session inspect` reads committed events and blobs without a lock
