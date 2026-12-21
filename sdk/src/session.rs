@@ -19,79 +19,16 @@ use std::time::Instant;
 
 use crate::context::ContextInfo;
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, QuestionId, QuestionReply,
-    SessionId, SessionSnapshot, StoppedBy, TurnId, TurnReason,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, DEFAULT_MAX_DEPTH,
+    Event, ModelRole, QuestionId, QuestionReply, SessionId, SessionSnapshot, StoppedBy, TurnId,
+    TurnReason,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
 use crate::Result;
 
-/// How deep children may go by default: a session, its child, and that child's
-/// child. The bound exists so a plugin that spawns on every turn cannot fork the
-/// process into a tree.
-pub const DEFAULT_MAX_DEPTH: u8 = 2;
-
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
-
-/// Which of the session's commands a child may see.
-///
-/// The filter applies to both the index line in the prompt and the `PATH` shim, so
-/// a child cannot run a command it was not told about. A name the session does not
-/// host is ignored rather than an error: a filter is a wish, and the session it is
-/// handed to is the one that knows what it hosts.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum CommandFilter {
-    /// Every command the session hosts.
-    #[default]
-    All,
-    /// Only the named ones.
-    Only(Vec<String>),
-    /// Every one but the named.
-    Except(Vec<String>),
-}
-
-impl CommandFilter {
-    /// Whether a command by this name is visible to the child.
-    #[must_use]
-    pub fn allows(&self, name: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Only(only) => only.iter().any(|allowed| allowed == name),
-            Self::Except(except) => !except.iter().any(|denied| denied == name),
-        }
-    }
-}
-
-/// Which of the configured model roles a child asks, when its spec names no model.
-///
-/// A role is the config's own: `model.summarizer` is the model for summarizing,
-/// and falls back to the default role when the config does not set one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ModelRole {
-    /// The model the spawning session asks.
-    #[default]
-    Default,
-    /// The `model.summarizer` role.
-    Summarizer,
-}
-
-impl ModelRole {
-    /// The name the config and the log spell the role with.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Summarizer => "summarizer",
-        }
-    }
-}
 
 /// What a plugin asks for when it starts a session of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]

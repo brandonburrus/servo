@@ -13,22 +13,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use async_trait::async_trait;
-use futures::stream::{self, BoxStream, StreamExt};
-use servo_agent_sdk::{
+use crate::{
     BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, QuestionId,
     QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps, SessionRef,
     SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
 };
-use servo_agent_sdk::{
+use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
     Result, ResumeOpts, ResumeTarget, SessionHandle, SessionSurfaces, Sessions, Spawned,
     StreamItem, TurnOutcome,
 };
+use async_trait::async_trait;
+use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::{Notify, broadcast};
 
 /// Names the next [`FakeSession`], so two opened in one test are two sessions.
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Folds committed events into the snapshot [`FakeSession::snapshot`] returns.
+///
+/// The SDK does not own log folding, so the host or test harness supplies it;
+/// the real implementation is `servo_agent_core::fold`.
+pub type Fold = fn(Vec<Event>) -> SessionSnapshot;
 
 /// One turn a [`FakeSession`] was started with.
 #[derive(Clone, Debug)]
@@ -80,6 +86,7 @@ pub struct FakeSession {
     depth: u8,
     /// The directory a manager opened it in, which its metadata reports.
     cwd: PathBuf,
+    fold: Fold,
     script: Mutex<VecDeque<FakeTurn>>,
     sent: Mutex<Vec<String>>,
     events: Arc<Mutex<Vec<Event>>>,
@@ -118,12 +125,12 @@ pub struct FakeSession {
 impl FakeSession {
     /// A session with no script: every turn it is sent fails the test that sent it.
     #[must_use]
-    pub fn new() -> Self {
-        Self::with_script([])
+    pub fn new(fold: Fold) -> Self {
+        Self::with_script(fold, [])
     }
 
     /// A session that answers the turns in `script`, in order.
-    pub fn with_script(script: impl IntoIterator<Item = FakeTurn>) -> Self {
+    pub fn with_script(fold: Fold, script: impl IntoIterator<Item = FakeTurn>) -> Self {
         let (live, _) = broadcast::channel(64);
         Self {
             id: SessionId::from(format!(
@@ -132,6 +139,7 @@ impl FakeSession {
             )),
             depth: 0,
             cwd: PathBuf::from("/fake"),
+            fold,
             script: Mutex::new(script.into_iter().collect()),
             sent: Mutex::new(Vec::new()),
             events: Arc::new(Mutex::new(Vec::new())),
@@ -312,7 +320,7 @@ impl FakeSession {
             seq,
             "2026-01-01T00:00:00.000Z",
             EventPayload::SessionCreated {
-                schema_version: servo_agent_core::SCHEMA_VERSION,
+                schema_version: crate::protocol::EVENT_SCHEMA_VERSION,
                 session_id: self.id.clone(),
                 parent_id: None,
                 depth: self.depth,
@@ -546,12 +554,6 @@ impl FakeSession {
     }
 }
 
-impl Default for FakeSession {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[async_trait]
 impl SessionRef for FakeSession {
     fn id(&self) -> SessionId {
@@ -776,7 +778,7 @@ impl SessionDriver for FakeSession {
         // A session nothing has happened to yet still has a log with the event
         // that says what it is.
         self.open_log(&mut events);
-        Ok(servo_agent_core::fold(events.clone()))
+        Ok((self.fold)(events.clone()))
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
@@ -856,8 +858,9 @@ impl SessionDriver for FakeSession {
 }
 
 /// A manager that opens [`FakeSession`]s and remembers what it opened.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FakeManager {
+    fold: Fold,
     sessions: Mutex<Vec<Arc<FakeSession>>>,
     /// Scripts waiting for the sessions this manager will open, in order.
     scripts: Mutex<VecDeque<Vec<FakeTurn>>>,
@@ -872,10 +875,19 @@ pub struct FakeManager {
 }
 
 impl FakeManager {
-    /// A manager that offers no models.
+    /// A manager that offers no models, opening sessions that fold their logs
+    /// with `fold`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(fold: Fold) -> Self {
+        Self {
+            fold,
+            sessions: Mutex::new(Vec::new()),
+            scripts: Mutex::new(VecDeque::new()),
+            models: Vec::new(),
+            warnings: Vec::new(),
+            fails_to_wait: Mutex::new(None),
+            fails_to_close: Mutex::new(None),
+        }
     }
 
     /// The same manager, offering `models` as `provider/model`.
@@ -962,7 +974,7 @@ impl Sessions for FakeManager {
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
             .unwrap_or_default();
-        let mut session = FakeSession::with_script(script);
+        let mut session = FakeSession::with_script(self.fold, script);
         if let Some(cwd) = opts.cwd {
             session = session.in_dir(cwd);
         }
@@ -1003,7 +1015,6 @@ impl Sessions for FakeManager {
                 }
                 first
             }
-            _ => None,
         };
         let Some(session) = session else {
             return Err(Error::Invalid("no session to resume".to_owned()));
@@ -1073,7 +1084,7 @@ impl Sessions for FakeManager {
         found.settle();
         Ok(())
     }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+    async fn fork(&self, _opts: crate::ForkOpts) -> Result<crate::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
@@ -1085,7 +1096,6 @@ fn sequence(item: &StreamItem) -> Option<u64> {
     match item {
         StreamItem::Event { event, .. } => event.seq,
         StreamItem::Lagged { .. } => None,
-        _ => None,
     }
 }
 

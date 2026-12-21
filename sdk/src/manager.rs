@@ -17,9 +17,9 @@ use crate::admin::{
 use crate::frontend::{
     CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
 };
-use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
+use crate::theme::Theme;
 use crate::{EndReason, Result};
 use async_trait::async_trait;
 

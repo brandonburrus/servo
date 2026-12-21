@@ -38,7 +38,7 @@ httpdate.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-sdk = { workspace = true, features = ["host", "palette", "pricing", "process"] }
 subtle.workspace = true
 tokio = { workspace = true, features = [
     "process",

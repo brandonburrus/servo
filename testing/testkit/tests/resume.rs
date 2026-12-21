@@ -480,7 +480,7 @@ async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
     );
     let started = servo_agent_core::start(
         session,
-        Arc::new(FakeSession::new()),
+        Arc::new(FakeSession::new(servo_agent_core::fold)),
         Children::new(),
         fanout,
     );

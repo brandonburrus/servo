@@ -22,7 +22,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::session::{PLUGIN_STATE_DIR, SessionHandle};
+use crate::paths::PLUGIN_STATE_DIR;
+use crate::session::SessionHandle;
 
 /// The provider and model a session is asking, as the config names them.
 ///

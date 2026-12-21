@@ -45,7 +45,7 @@ servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
 servo-agent-plugin-skills.workspace = true
 servo-agent-plugin-worktree.workspace = true
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-sdk = { workspace = true, features = ["host", "palette", "pricing"] }
 servo-agent-tui = { workspace = true, optional = true }
 crossterm = { workspace = true, optional = true }
 async-trait.workspace = true

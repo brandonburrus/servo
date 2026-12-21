@@ -11,7 +11,7 @@ license = "FSL-1.1-MIT"
 
 [dependencies]
 async-trait.workspace = true
-servo-agent-sdk.workspace = true
+servo-agent-sdk = { workspace = true, features = ["process"] }
 tokio = { workspace = true, features = ["io-util", "time"] }
 
 [dev-dependencies]

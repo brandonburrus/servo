@@ -103,7 +103,7 @@ impl Driven {
                 "1970-01-01T00:00:00.000Z".to_owned()
             }),
         );
-        let hosted = Arc::new(FakeSession::new());
+        let hosted = Arc::new(FakeSession::new(servo_agent_core::fold));
         let started = servo_agent_core::start(session, hosted.clone(), Children::new(), fanout);
         assert_eq!(
             started.session.id(),

@@ -21,7 +21,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Accepted, amended by 0018 | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Accepted, amended by 0027, 0036 | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Accepted, amended by 0027 | 2026-12-09 |
-| 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Accepted, amended by 0013, 0039 | 2026-12-13 |
+| 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Accepted, amended by 0013, 0039, 0044 | 2026-12-13 |
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Accepted, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0040 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
 | 0013 | [Publish the secrets plugin](0013-publish-the-secrets-plugin.md) | Accepted, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0039 | 2026-12-16 |
@@ -55,3 +55,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0041 | [Hooks stage changes on a scratch copy, and gating points fail closed](0041-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0043 | 2026-12-21 |
 | 0042 | [Triage of the unverified review leads](0042-unverified-review-leads-triage.md) | Accepted | 2026-12-21 |
 | 0043 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0043-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0041 | 2026-12-21 |
+| 0044 | [Feature-gated SDK crate](0044-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |

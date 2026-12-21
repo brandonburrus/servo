@@ -69,7 +69,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | Path | Crate | Role |
 |---|---|---|
 | `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
-| `sdk/` | `servo-agent-sdk` | Wire types (`servo_agent_sdk::protocol`) and the plugin contract, plus the palette (MIT) |
+| `sdk/` | `servo-agent-sdk` | Feature-gated wire types (`servo_agent_sdk::protocol`), plugin contract, host surface, palette, and `testing` fakes (MIT) |
 | `cli/` | `servo-agent` | The `servo` binary; `tui` and `otlp` are default-on features |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |

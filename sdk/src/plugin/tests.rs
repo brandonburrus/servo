@@ -1,7 +1,9 @@
 use super::*;
+use crate::SlashCommand;
 use crate::protocol::PromptEnv;
 use crate::secrets::SecretsSlot;
-use crate::{PriceTable, Pricing, SlashCommand};
+#[cfg(feature = "pricing")]
+use crate::{PriceTable, Pricing};
 use serde::Deserialize;
 
 struct Fixed {
@@ -355,6 +357,7 @@ fn the_empty_set_is_the_default() {
     assert!(Contributions::default().prompts().is_empty());
 }
 
+#[cfg(feature = "pricing")]
 #[test]
 fn a_host_context_names_nothing_until_it_is_told() {
     let host = HostContext::new();
@@ -369,6 +372,7 @@ fn a_host_context_names_nothing_until_it_is_told() {
     );
 }
 
+#[cfg(feature = "pricing")]
 #[test]
 fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
     let price = Pricing::per_mtok(3.0, 15.0).unwrap();
@@ -383,6 +387,7 @@ fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
     assert_ne!(host, HostContext::new(), "the table is part of what it is");
 }
 
+#[cfg(feature = "pricing")]
 #[test]
 fn the_price_table_travels_with_the_plugin_settings() {
     let price = Pricing::per_mtok(0.0, 0.0).unwrap();

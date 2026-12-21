@@ -14,8 +14,8 @@ use futures::future::BoxFuture;
 
 use crate::Result;
 use crate::manager::{ConfigAdmin, PluginAdmin, ResumeTarget, SessionManager, WorktreeAdmin};
-use crate::palette::{Role, Theme};
 use crate::session::SessionHandle;
+use crate::theme::{Role, Theme};
 
 /// What a frontend is asked to start on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

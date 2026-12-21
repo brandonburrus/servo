@@ -1,8 +1,89 @@
 use super::*;
 
+fn test_fold(events: Vec<Event>) -> SessionSnapshot {
+    use crate::{SessionInfo, TurnRecord};
+    let mut snapshot = SessionSnapshot::default();
+    for event in events {
+        match event.payload {
+            EventPayload::SessionCreated {
+                session_id,
+                cwd,
+                model,
+                provider,
+                api,
+                executor,
+                servo_version,
+                system_prompt_sha256,
+                reasoning_effort,
+                ..
+            } => {
+                snapshot.session = Some(SessionInfo::new(
+                    session_id,
+                    cwd,
+                    model,
+                    provider,
+                    api,
+                    executor,
+                    servo_version,
+                    system_prompt_sha256,
+                    reasoning_effort,
+                ));
+            }
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } => {
+                if let Some(session) = snapshot.session.as_mut() {
+                    session.provider = provider;
+                    session.model = model;
+                    session.api = api;
+                }
+            }
+            EventPayload::UserMessage {
+                msg_id, content, ..
+            } => {
+                snapshot.messages.push(crate::Message::User { content });
+                snapshot.ids.push(Some(msg_id));
+            }
+            EventPayload::DeveloperMessage { content, .. } => {
+                snapshot
+                    .messages
+                    .push(crate::Message::Developer { content });
+                snapshot.ids.push(None);
+            }
+            EventPayload::ModelResponse {
+                text,
+                tool_calls,
+                reasoning,
+                ..
+            } => {
+                snapshot.messages.push(crate::Message::Assistant {
+                    content: text,
+                    tool_calls,
+                    reasoning,
+                });
+                snapshot.ids.push(None);
+            }
+            EventPayload::TurnStarted { turn_id } => {
+                snapshot.turns.push(TurnRecord::new(turn_id, None));
+            }
+            EventPayload::TurnFinished {
+                turn_id, reason, ..
+            } => {
+                if let Some(turn) = snapshot.turns.iter_mut().find(|t| t.turn_id == turn_id) {
+                    turn.reason = Some(reason);
+                }
+            }
+            _ => {}
+        }
+    }
+    snapshot
+}
+
 #[tokio::test]
 async fn a_scripted_turn_answers_with_its_id() {
-    let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+    let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
     let sent = session.send("hi").await.unwrap();
     let outcome = session.finish_turn();
     assert_eq!(outcome.turn_id, sent);
@@ -15,16 +96,16 @@ async fn a_scripted_turn_answers_with_its_id() {
 /// default sends the input as a turn and says it was queued.
 #[tokio::test]
 async fn a_handle_that_cannot_steer_queues_the_input_and_says_so() {
-    let session = FakeSession::with_script([FakeTurn::new("use v2", "ok")]);
+    let session = FakeSession::with_script(test_fold, [FakeTurn::new("use v2", "ok")]);
     let delivery = session.steer("use v2").await.unwrap();
     let outcome = session.finish_turn();
-    assert_eq!(delivery, servo_agent_sdk::Delivery::Queued(outcome.turn_id));
+    assert_eq!(delivery, crate::Delivery::Queued(outcome.turn_id));
     assert_eq!(session.sent(), ["use v2"]);
 }
 
 #[tokio::test]
 async fn a_turn_starts_when_it_is_sent_and_ends_when_it_is_finished() {
-    let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+    let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
     session.send("hi").await.unwrap();
     session.finish_turn();
     let events: Vec<Event> = FakeSession::lock(&session.events).clone();
@@ -49,13 +130,13 @@ async fn a_turn_starts_when_it_is_sent_and_ends_when_it_is_finished() {
         &events[4].payload,
         EventPayload::TurnFinished { .. }
     ));
-    let folded = servo_agent_core::fold(events);
+    let folded = test_fold(events);
     assert_eq!(folded.messages.len(), 2);
 }
 
 #[tokio::test]
 async fn a_subscriber_sees_what_was_committed_before_it_subscribed() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     session.commit(EventPayload::TurnStarted {
         turn_id: TurnId::from("turn-9"),
     });
@@ -68,7 +149,7 @@ async fn a_subscriber_sees_what_was_committed_before_it_subscribed() {
 
 #[tokio::test]
 async fn subscribing_without_a_sequence_starts_at_the_live_stream() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     session.commit(EventPayload::TurnStarted {
         turn_id: TurnId::from("turn-9"),
     });
@@ -91,7 +172,7 @@ async fn subscribing_without_a_sequence_starts_at_the_live_stream() {
 
 #[tokio::test]
 async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
-    let session = Arc::new(FakeSession::new());
+    let session = Arc::new(FakeSession::new(test_fold));
     let opening = {
         let session = Arc::clone(&session);
         tokio::spawn(async move { session.subscribe(Some(0)).await })
@@ -108,7 +189,6 @@ async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
         match stream.next().await.expect("still subscribed") {
             StreamItem::Event { event, .. } => seqs.extend(event.seq),
             StreamItem::Lagged { .. } => {}
-            _ => {}
         }
     }
     assert_eq!(seqs, [1, 2]);
@@ -116,7 +196,7 @@ async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
 
 #[tokio::test]
 async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(Some(0)).await.unwrap();
     for turn in 0..100 {
         session.commit(EventPayload::TurnStarted {
@@ -128,7 +208,6 @@ async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
         match stream.next().await.expect("still subscribed") {
             StreamItem::Event { event, .. } => seqs.extend(event.seq),
             StreamItem::Lagged { dropped } => assert!(dropped > 0, "a lag reports a gap"),
-            _ => {}
         }
     }
     assert_eq!(seqs, (1..=100).collect::<Vec<u64>>(), "every seq, in order");
@@ -136,7 +215,7 @@ async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
 
 #[tokio::test]
 async fn a_subscriber_can_resume_after_the_last_sequence_number_it_saw() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     for turn in ["turn-1", "turn-2"] {
         session.commit(EventPayload::TurnStarted {
             turn_id: TurnId::from(turn),
@@ -151,14 +230,14 @@ async fn a_subscriber_can_resume_after_the_last_sequence_number_it_saw() {
 
 #[tokio::test]
 async fn a_turn_the_script_does_not_answer_fails_the_send() {
-    let empty = FakeSession::new();
+    let empty = FakeSession::new(test_fold);
     let error = empty.ask("hi").await.unwrap_err();
     assert!(
         error.to_string().contains("nothing left in its script"),
         "{error}"
     );
 
-    let planned = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+    let planned = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
     let error = planned.ask("bye").await.unwrap_err();
     assert!(error.to_string().contains("its script answers"), "{error}");
     assert!(planned.sent().is_empty(), "a refused send is not a turn");
@@ -167,10 +246,13 @@ async fn a_turn_the_script_does_not_answer_fails_the_send() {
 
 #[tokio::test]
 async fn two_sends_are_answered_in_the_order_they_were_made() {
-    let session = FakeSession::with_script([
-        FakeTurn::new("one", "first"),
-        FakeTurn::new("two", "second"),
-    ]);
+    let session = FakeSession::with_script(
+        test_fold,
+        [
+            FakeTurn::new("one", "first"),
+            FakeTurn::new("two", "second"),
+        ],
+    );
     let first = session.send("one").await.unwrap();
     let second = session.send("two").await.unwrap();
     let ended = session.finish_turn();
@@ -185,7 +267,7 @@ async fn two_sends_are_answered_in_the_order_they_were_made() {
 
 #[tokio::test]
 async fn a_snapshot_folds_the_events_the_session_committed() {
-    let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+    let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
     session.send("hi").await.unwrap();
     session.finish_turn();
     let snapshot = session.snapshot().await.unwrap();
@@ -195,7 +277,7 @@ async fn a_snapshot_folds_the_events_the_session_committed() {
 
 #[tokio::test]
 async fn interrupting_a_busy_session_ends_its_turn() {
-    let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+    let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
     session.send("hi").await.unwrap();
     session.interrupt().await.unwrap();
     assert_eq!(session.interrupts(), 1);
@@ -208,7 +290,7 @@ async fn interrupting_a_busy_session_ends_its_turn() {
 
 #[tokio::test]
 async fn a_manager_remembers_what_it_opened() {
-    let manager = FakeManager::new().warning("no history file");
+    let manager = FakeManager::new(test_fold).warning("no history file");
     let opened = manager
         .create(CreateOpts::none().with_model("fake/fast"))
         .await
@@ -227,10 +309,13 @@ async fn a_manager_remembers_what_it_opened() {
 
 #[tokio::test]
 async fn an_ask_answers_its_own_turn_and_leaves_the_one_before_it_open() {
-    let session = FakeSession::with_script([
-        FakeTurn::new("one", "first"),
-        FakeTurn::new("two", "second"),
-    ]);
+    let session = FakeSession::with_script(
+        test_fold,
+        [
+            FakeTurn::new("one", "first"),
+            FakeTurn::new("two", "second"),
+        ],
+    );
     session.send("one").await.unwrap();
     // The answer belongs to the turn this send started, not to the head of a
     // queue that another frontend's turn is still sitting at.
@@ -242,10 +327,13 @@ async fn an_ask_answers_its_own_turn_and_leaves_the_one_before_it_open() {
 
 #[tokio::test]
 async fn a_waiter_woken_by_one_turn_reads_the_outcome_that_turn_recorded() {
-    let session = Arc::new(FakeSession::with_script([
-        FakeTurn::new("one", "first"),
-        FakeTurn::new("two", "second"),
-    ]));
+    let session = Arc::new(FakeSession::with_script(
+        test_fold,
+        [
+            FakeTurn::new("one", "first"),
+            FakeTurn::new("two", "second"),
+        ],
+    ));
     session.send("one").await.unwrap();
     session.send("two").await.unwrap();
     let waiting = {
@@ -266,7 +354,7 @@ async fn a_waiter_woken_by_one_turn_reads_the_outcome_that_turn_recorded() {
 
 #[tokio::test]
 async fn a_switch_is_committed_for_a_frontend_that_reads_the_stream() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let info = session.set_model("fake/fast").await.unwrap();
     assert_eq!(info.model, "fast");
     let events: Vec<Event> = FakeSession::lock(&session.events).clone();
@@ -287,7 +375,7 @@ async fn a_switch_is_committed_for_a_frontend_that_reads_the_stream() {
 /// session would have a surface drawing one model and sending to another.
 #[test]
 fn a_switch_beside_another_leaves_the_log_on_the_live_model() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let specs = ["fake/fast", "fake/slow", "fake/wide", "fake/narrow"];
     for _ in 0..256 {
         let start = std::sync::Barrier::new(specs.len());
@@ -320,7 +408,7 @@ fn a_switch_beside_another_leaves_the_log_on_the_live_model() {
 
 #[test]
 fn an_ask_whose_turn_another_caller_ended_is_still_answered() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     for _ in 0..128 {
         // One turn each, so a turn an interrupt takes first is one no asker
         // is left waiting on.
@@ -351,7 +439,7 @@ fn an_ask_whose_turn_another_caller_ended_is_still_answered() {
 
 #[tokio::test]
 async fn a_live_only_subscriber_that_lags_is_not_given_the_history() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     for turn in 0..3 {
         session.commit(EventPayload::TurnStarted {
             turn_id: TurnId::from(format!("turn-{turn}")),
@@ -375,7 +463,7 @@ async fn a_live_only_subscriber_that_lags_is_not_given_the_history() {
 
 #[tokio::test]
 async fn a_session_nothing_has_happened_to_still_has_a_log() {
-    let session = FakeSession::new()
+    let session = FakeSession::new(test_fold)
         .at_depth(1)
         .in_dir("/work")
         .on_model("fake/fast");
@@ -390,7 +478,9 @@ async fn a_session_nothing_has_happened_to_still_has_a_log() {
 async fn a_model_set_before_the_directory_does_not_open_the_log_early() {
     // The builder's order must not decide what the log says: a session asked
     // for a model first still opens on the directory it was given after.
-    let session = FakeSession::new().on_model("fake/fast").in_dir("/work");
+    let session = FakeSession::new(test_fold)
+        .on_model("fake/fast")
+        .in_dir("/work");
     let snapshot = session.snapshot().await.unwrap();
     let opened = snapshot.session.expect("the log says what the session is");
     assert_eq!(opened.cwd, "/work");
@@ -400,7 +490,7 @@ async fn a_model_set_before_the_directory_does_not_open_the_log_early() {
 
 #[tokio::test]
 async fn a_switch_reaches_a_snapshot_through_the_opened_session() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     session.set_model("fake/fast").await.unwrap();
     let snapshot = session.snapshot().await.unwrap();
     assert_eq!(
@@ -417,6 +507,7 @@ fn a_finish_cannot_publish_a_reply_before_the_prompt_it_answers() {
     use std::sync::atomic::AtomicBool;
 
     let session = Arc::new(FakeSession::with_script(
+        test_fold,
         (0..200).map(|n| FakeTurn::new(format!("in-{n}"), format!("out-{n}"))),
     ));
     let barrier = Arc::new(Barrier::new(2));
@@ -487,7 +578,7 @@ fn a_finish_cannot_publish_a_reply_before_the_prompt_it_answers() {
 
 #[tokio::test]
 async fn interrupting_an_idle_session_is_not_an_error() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     session.interrupt().await.unwrap();
     assert_eq!(session.interrupts(), 1);
     assert!(!session.is_busy());
@@ -496,12 +587,12 @@ async fn interrupting_an_idle_session_is_not_an_error() {
 #[test]
 #[should_panic(expected = "finished a turn it was never sent")]
 fn finishing_a_turn_nobody_sent_panics() {
-    FakeSession::new().finish_turn();
+    FakeSession::new(test_fold).finish_turn();
 }
 
 #[tokio::test]
 async fn a_lag_over_committed_events_alone_is_not_reported_as_a_loss() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
         session.commit(EventPayload::TurnStarted {
@@ -521,14 +612,13 @@ async fn a_lag_over_committed_events_alone_is_not_reported_as_a_loss() {
                     break;
                 }
             }
-            _ => {}
         }
     }
 }
 
 #[tokio::test]
 async fn a_lag_says_how_much_live_output_is_gone() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..60 {
         session.transient(EventPayload::TurnStarted {
@@ -558,7 +648,6 @@ async fn a_lag_says_how_much_live_output_is_gone() {
                     read += 1;
                 }
             }
-            _ => {}
         }
     }
     assert!(
@@ -570,7 +659,7 @@ async fn a_lag_says_how_much_live_output_is_gone() {
 
 #[tokio::test]
 async fn a_lag_does_not_count_the_output_the_reader_can_still_read() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
         session.transient(EventPayload::TurnStarted {
@@ -604,7 +693,7 @@ async fn a_lag_does_not_count_the_output_the_reader_can_still_read() {
 
 #[tokio::test]
 async fn two_readers_that_lag_are_each_told_what_their_own_gap_dropped() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let mut first = session.subscribe(None).await.unwrap();
     let mut second = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
@@ -638,7 +727,7 @@ async fn two_readers_that_lag_are_each_told_what_their_own_gap_dropped() {
 
 #[tokio::test]
 async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
         session.transient(EventPayload::TurnStarted {
@@ -661,7 +750,6 @@ async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
                 _ => {}
             },
             StreamItem::Lagged { .. } => {}
-            _ => {}
         }
     }
     assert!(
@@ -677,7 +765,7 @@ async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
 
 #[tokio::test]
 async fn asking_for_the_model_in_use_commits_nothing() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     session.set_model("fake/fast").await.unwrap();
     let before = FakeSession::lock(&session.events).len();
     let info = session.set_model("fake/fast").await.unwrap();
@@ -691,7 +779,7 @@ async fn asking_for_the_model_in_use_commits_nothing() {
 
 #[tokio::test]
 async fn a_listing_reports_the_model_and_the_state_the_session_is_in() {
-    let manager = FakeManager::new().scripting([[FakeTurn::new("hi", "hello")]]);
+    let manager = FakeManager::new(test_fold).scripting([[FakeTurn::new("hi", "hello")]]);
     manager
         .create(CreateOpts::none().with_cwd("/one"))
         .await
@@ -709,7 +797,7 @@ async fn a_listing_reports_the_model_and_the_state_the_session_is_in() {
 
 #[tokio::test]
 async fn a_subscriber_that_joined_before_the_log_opened_is_still_told_what_session_it_is() {
-    let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+    let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
     // Nothing has happened to it, so the log the session event opens with does
     // not exist yet and no replay can carry it.
     let mut stream = session.subscribe(Some(0)).await.unwrap();
@@ -727,7 +815,10 @@ async fn a_subscriber_that_joined_before_the_log_opened_is_still_told_what_sessi
 fn a_send_holds_the_close_until_the_turn_it_admits_is_published() {
     use std::sync::atomic::AtomicBool;
 
-    let session = Arc::new(FakeSession::with_script([FakeTurn::new("hi", "hello")]));
+    let session = Arc::new(FakeSession::with_script(
+        test_fold,
+        [FakeTurn::new("hi", "hello")],
+    ));
     // Holding the queue parks the send where a close can be lost: it has read
     // the reason and has not published the turn yet.
     let open = FakeSession::lock(&session.open);
@@ -774,7 +865,7 @@ fn a_send_holds_the_close_until_the_turn_it_admits_is_published() {
 
 #[tokio::test]
 async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
-    let manager = FakeManager::new().scripting([[FakeTurn::new("hi", "hello")]]);
+    let manager = FakeManager::new(test_fold).scripting([[FakeTurn::new("hi", "hello")]]);
     let opened = manager
         .create(CreateOpts::none().with_cwd("/one"))
         .await
@@ -803,7 +894,7 @@ async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
 
 #[tokio::test]
 async fn a_manager_opens_the_sessions_it_was_scripted_with() {
-    let manager = FakeManager::new().scripting([[FakeTurn::new("hi", "hello")]]);
+    let manager = FakeManager::new(test_fold).scripting([[FakeTurn::new("hi", "hello")]]);
     let opened = manager.create(CreateOpts::none()).await.unwrap();
     let answer = opened.session.ask("hi").await.unwrap();
     assert_eq!(answer, "hello");
@@ -811,7 +902,7 @@ async fn a_manager_opens_the_sessions_it_was_scripted_with() {
 
 #[tokio::test]
 async fn a_manager_lists_and_resumes_the_sessions_of_one_directory() {
-    let manager = FakeManager::new();
+    let manager = FakeManager::new(test_fold);
     let first = manager
         .create(CreateOpts::none().with_cwd("/one"))
         .await
@@ -842,7 +933,7 @@ async fn a_manager_lists_and_resumes_the_sessions_of_one_directory() {
 
 #[tokio::test]
 async fn a_prefix_that_names_two_sessions_resumes_neither() {
-    let manager = FakeManager::new();
+    let manager = FakeManager::new(test_fold);
     let first = manager.create(CreateOpts::none()).await.unwrap();
     manager.create(CreateOpts::none()).await.unwrap();
     let resumed = manager
@@ -861,14 +952,14 @@ async fn a_prefix_that_names_two_sessions_resumes_neither() {
 
 #[tokio::test]
 async fn a_session_that_was_already_opened_takes_a_script_later() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     session.extend([FakeTurn::new("hi", "hello")]);
     assert_eq!(session.ask("hi").await.unwrap(), "hello");
 }
 
 #[tokio::test]
 async fn a_fake_session_refuses_questions_until_it_is_given_outcomes() {
-    let session = FakeSession::new();
+    let session = FakeSession::new(test_fold);
     let question = QuestionId::from("q_1");
     let error = session
         .resolve_question(&question, QuestionReply::Declined)
@@ -886,7 +977,7 @@ async fn a_question_capable_fake_session_hands_out_scripted_outcomes_in_order() 
     let first = QuestionId::from("q_1");
     let second = QuestionId::from("q_2");
     let third = QuestionId::from("q_3");
-    let session = FakeSession::new().answering_questions([
+    let session = FakeSession::new(test_fold).answering_questions([
         Ok(()),
         Ok(()),
         Err(Error::Other("the surface closed".to_owned())),
