@@ -93,7 +93,7 @@ Geist sets headings, body, and controls. Geist Mono sets code, commands, literal
 
 | Role | Face | Size | Weight | Notes |
 |---|---|---|---|---|
-| Landing title | Geist | `clamp(6.4rem, 32vw, 9.5rem)` | 680 | line-height 0.9, tracking `-0.06em` with a `0.0475em` gap between `r` and `v` |
+| Landing title | Geist | `clamp(5.9rem, 26vw, 8.5rem)` | 680 | line-height 0.9, tracking `-0.06em` with a `0.0475em` gap between `r` and `v` |
 | Article title | Geist | `clamp(2rem, 1.6rem + 1.5vw, 2.75rem)` | 650 | line-height 1.1, tracking `-0.03em` |
 | Section heading | Geist | `clamp(1.5rem, 1.2rem + 1vw, 2rem)` | 620 | line-height 1.2 |
 | Body | Geist | `1rem` | 400 | line-height 1.65, measure `69ch` |
