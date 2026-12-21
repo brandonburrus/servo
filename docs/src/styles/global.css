@@ -229,6 +229,47 @@ a:hover {
   outline-offset: 2px;
 }
 
+/* ---------- Scrollbars ---------- */
+
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--rule-strong) 88%, var(--prose));
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--accent) 62%, var(--rule-strong));
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:active {
+    background: var(--accent);
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
+  }
+}
+
 img,
 svg {
   display: block;
@@ -1267,7 +1308,6 @@ html.menu-open body {
   padding: 10px 10px 14px;
   border-radius: 18px;
   min-width: 0;
-  scrollbar-width: thin;
   background: color-mix(in srgb, var(--surface-strong) 72%, transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.35);
   backdrop-filter: blur(20px) saturate(1.35);
@@ -1475,7 +1515,6 @@ html.menu-open body {
   padding: 4px 0 4px 12px;
   border-left: 1px solid var(--rule);
   min-width: 0;
-  scrollbar-width: thin;
 }
 
 .docs-toc p {
@@ -1905,7 +1944,6 @@ html.menu-open body {
 
 .expressive-code pre {
   tab-size: 2;
-  scrollbar-width: thin;
 }
 
 .prose .expressive-code pre > code {
@@ -1959,7 +1997,6 @@ html.menu-open body {
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--rule) 80%, transparent);
   background: color-mix(in srgb, var(--surface) 55%, transparent);
-  scrollbar-width: thin;
 }
 
 .prose table {
@@ -3336,7 +3373,6 @@ details[open] > summary .ft-icon--open {
   max-height: 216px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .version-options li[hidden] {
@@ -3567,7 +3603,6 @@ details[open] > summary .ft-icon--open {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  scrollbar-width: thin;
 }
 
 .search-status {
