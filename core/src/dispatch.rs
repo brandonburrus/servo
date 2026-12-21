@@ -817,6 +817,10 @@ impl Drop for Dispatcher {
 /// be given up on, though, which is what running invocations elsewhere buys.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
+/// How long a cancelled invocation gets to stop its work and record its own
+/// completion before the host aborts its future.
+const COMMAND_CANCEL_GRACE: Duration = Duration::from_secs(3);
+
 /// Where the commands run.
 ///
 /// The session's own runtime is the one supervising its close: this deadline and
@@ -861,11 +865,16 @@ struct RunningState {
     /// Set once by a shutdown, under the same lock an invocation admits itself
     /// with: nothing can join a map that has already been stopped and left empty.
     closing: bool,
-    /// The invocation each in-flight command is running as, so a shutdown can
-    /// stop it. The handle is absent between being admitted and being spawned,
-    /// and the entry is there for the whole of that gap: a shutdown waiting for
-    /// the map to empty waits for it too.
-    commands: BTreeMap<u64, Option<tokio::task::AbortHandle>>,
+    /// The invocations in flight, so a shutdown can cancel them. The task
+    /// handle is absent between being admitted and being spawned, and the entry
+    /// is there for the whole of that gap: a shutdown waiting for the map to
+    /// empty waits for it too.
+    commands: BTreeMap<u64, RunningCommand>,
+}
+
+struct RunningCommand {
+    cancel: CancellationToken,
+    task: Option<tokio::task::AbortHandle>,
 }
 
 impl Running {
@@ -890,11 +899,19 @@ impl Running {
         if state.closing {
             return None;
         }
-        state.commands.insert(id, None);
+        let cancel = CancellationToken::new();
+        state.commands.insert(
+            id,
+            RunningCommand {
+                cancel: cancel.clone(),
+                task: None,
+            },
+        );
         drop(state);
         Some(Tracked {
             running: Arc::clone(self),
             id,
+            cancel,
         })
     }
 
@@ -907,12 +924,7 @@ impl Running {
     fn hand(&self, id: u64, task: tokio::task::AbortHandle) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(slot) = state.commands.get_mut(&id) {
-            *slot = Some(task.clone());
-        }
-        let closing = state.closing;
-        drop(state);
-        if closing {
-            task.abort();
+            slot.task = Some(task);
         }
     }
 
@@ -923,10 +935,14 @@ impl Running {
     fn stop(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.closing = true;
-        let stops: Vec<_> = state.commands.values().flatten().cloned().collect();
+        let cancels: Vec<_> = state
+            .commands
+            .values()
+            .map(|command| command.cancel.clone())
+            .collect();
         drop(state);
-        for stop in stops {
-            stop.abort();
+        for cancel in cancels {
+            cancel.cancel();
         }
     }
 
@@ -1046,6 +1062,7 @@ impl Connections {
 struct Tracked {
     running: Arc<Running>,
     id: u64,
+    cancel: CancellationToken,
 }
 
 impl Drop for Tracked {
@@ -1482,13 +1499,29 @@ impl Server {
             let wants_help = wants_help(&params.argv);
             let invocation =
                 match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env) {
-                    Ok(invocation) => invocation,
+                    Ok(invocation) => invocation.with_cancel(tracked.cancel.clone()),
                     Err(error) => {
                         self.finish(&invocation_id, 1, started, tracked);
                         reply(frames, refuse(id, Refusal::Failed, error));
                         return Ok(());
                     }
                 };
+            if call.as_ref().is_some_and(CancellationToken::is_cancelled) {
+                self.finish(&invocation_id, 1, started, tracked);
+                reply(
+                    frames,
+                    refuse(id, Refusal::Failed, "the call was interrupted"),
+                );
+                return Ok(());
+            }
+            if tracked.cancel.is_cancelled() {
+                self.finish(&invocation_id, 1, started, tracked);
+                reply(
+                    frames,
+                    refuse(id, Refusal::Failed, "the invocation was cancelled"),
+                );
+                return Ok(());
+            }
             let io = CommandIo::new(
                 Channel {
                     frames: frames.clone(),
@@ -1542,26 +1575,54 @@ impl Server {
                     None => std::future::pending().await,
                 }
             };
-            let joined = tokio::select! {
-                joined = &mut ran => Some(joined),
-                () = hung_up => None,
-                () = interrupted => {
-                    // Said before the command is stopped, while the shim may
-                    // still be there to read it: one that ignored SIGINT prints
-                    // this instead of a connection closed without an answer.
-                    reply(frames, refuse(id, Refusal::Failed, "the call was interrupted"));
-                    None
-                }
+            enum Stopped {
+                HungUp,
+                CallInterrupted,
+                Shutdown,
+            }
+            enum End {
+                Joined(Result<Result<Option<i32>, servo_agent_sdk::Error>, tokio::task::JoinError>),
+                Stopped(Stopped),
+            }
+            let end = tokio::select! {
+                biased;
+                () = interrupted => End::Stopped(Stopped::CallInterrupted),
+                () = tracked.cancel.cancelled() => End::Stopped(Stopped::Shutdown),
+                joined = &mut ran => End::Joined(joined),
+                () = hung_up => End::Stopped(Stopped::HungUp),
             };
-            let Some(joined) = joined else {
-                // Nothing will read the answer, or the call that wanted it was
-                // interrupted, so the command is stopped rather than left running
-                // for a session that is not watching. Its record still closes:
-                // `command.invoked` was written.
-                ran.abort();
-                let _ = ran.await;
-                self.finish(&invocation_id, 1, started, tracked);
-                return Ok(());
+            let joined = match end {
+                End::Joined(joined) => joined,
+                End::Stopped(why) => {
+                    tracked.cancel.cancel();
+                    // The command gets a bounded chance to stop its children
+                    // and return after it sees `invocation.cancel`. A future
+                    // that ignores cancellation is aborted after that.
+                    if tokio::time::timeout(COMMAND_CANCEL_GRACE, &mut ran)
+                        .await
+                        .is_err()
+                    {
+                        ran.abort();
+                        let _ = ran.await;
+                    }
+                    self.finish(&invocation_id, 1, started, tracked);
+                    match why {
+                        Stopped::HungUp => {}
+                        Stopped::CallInterrupted => {
+                            reply(
+                                frames,
+                                refuse(id, Refusal::Failed, "the call was interrupted"),
+                            );
+                        }
+                        Stopped::Shutdown => {
+                            reply(
+                                frames,
+                                refuse(id, Refusal::Failed, "the invocation was cancelled"),
+                            );
+                        }
+                    }
+                    return Ok(());
+                }
             };
             match joined {
                 Ok(Ok(Some(code))) => code,
@@ -2922,13 +2983,13 @@ pub(crate) mod tests {
         started.notified().await;
         assert!(!stopped.load(Ordering::SeqCst), "the command is running");
         drop(stream);
-        for _ in 0..100 {
-            if stopped.load(Ordering::SeqCst) {
-                return;
+        tokio::time::timeout(COMMAND_CANCEL_GRACE + Duration::from_secs(1), async {
+            while !stopped.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the command was left running after its shim went away");
+        })
+        .await
+        .expect("the command was left running after its shim went away");
     }
 
     /// The commands a test's events say finished, by exit code.
@@ -3174,6 +3235,116 @@ pub(crate) mod tests {
         assert_eq!(finished_codes(&fanout), vec![1]);
     }
 
+    /// A command that honours its cancellation token gets to stop its own work
+    /// before the host gives up on it, and its exit is still recorded as failed.
+    struct Cooperates {
+        started: Arc<Notify>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    #[async_trait::async_trait]
+    impl Command for Cooperates {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("cooperates", "stops when told", "cooperates")
+        }
+
+        async fn invoke(&self, invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            self.started.notify_one();
+            invocation.cancel.cancelled().await;
+            self.stopped.store(true, Ordering::SeqCst);
+            Ok(7)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_signals_the_command_before_aborting_it() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Cooperates {
+            started: Arc::clone(&started),
+            stopped: Arc::clone(&stopped),
+        })]);
+        let cancel = CancellationToken::new();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "cooperates", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+        let began = Instant::now();
+        cancel.cancel();
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the command is stopped")
+            .expect("the shim task did not panic");
+        assert!(stopped.load(Ordering::SeqCst), "the command saw its token");
+        assert!(
+            began.elapsed() < COMMAND_CANCEL_GRACE,
+            "the command stopped cooperatively without waiting out the grace"
+        );
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["error"]["message"], "the call was interrupted");
+        assert_eq!(
+            finished_codes(&fanout),
+            vec![1],
+            "the interrupted command records failure even if it returned its own code"
+        );
+    }
+
+    #[tokio::test]
+    async fn closing_signals_running_commands_before_aborting_them() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000F")),
+                None,
+                &registered(vec![Arc::new(Cooperates {
+                    started: Arc::clone(&started),
+                    stopped: Arc::clone(&stopped),
+                })]),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "cooperates", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+        let began = Instant::now();
+        tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown())
+            .await
+            .expect("a close does not wait for a cooperative command")
+            .expect("the cooperative command recorded its completion");
+        assert!(stopped.load(Ordering::SeqCst), "the command saw its token");
+        assert!(began.elapsed() < SHUTDOWN_GRACE);
+        assert_eq!(finished_codes(&fanout), vec![1]);
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the connection is answered")
+            .expect("the shim task did not panic");
+        assert!(
+            frames
+                .iter()
+                .any(|frame| frame["error"]["message"] == "the invocation was cancelled"),
+            "{frames:?}"
+        );
+    }
+
     /// A call interrupted before its command reached the dispatcher leaves the
     /// command nothing to run for: it is stopped as it starts, not left until the
     /// next interrupt that will never come.
@@ -3203,6 +3374,12 @@ pub(crate) mod tests {
         );
         assert_eq!(frames[0]["error"]["message"], "the call was interrupted");
         assert_eq!(finished_codes(&fanout), vec![1]);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), started.notified())
+                .await
+                .is_err(),
+            "the already interrupted command was never started"
+        );
     }
 
     /// Anything the shim could get wrong comes back as one refusal naming its id,

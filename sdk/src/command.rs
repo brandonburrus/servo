@@ -8,6 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::AsyncWrite;
 
+use crate::CancellationToken;
 use crate::Result;
 use crate::session::SessionHandle;
 
@@ -134,6 +135,11 @@ pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
 
     /// Run the command. The return value is the process exit code.
+    ///
+    /// The host cancels [`invocation.cancel`](Invocation::cancel) when the call
+    /// is interrupted, its connection hangs up, or the session closes. A command
+    /// that runs children should stop them when it observes cancellation; the
+    /// host gives it a bounded grace period before aborting the future.
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
 
     /// Answer a lone `--help` or `-h` from something only known now, such as the
@@ -167,10 +173,15 @@ pub struct Invocation {
     pub stdin: Option<Vec<u8>>,
     /// The session this command is running inside, when a session hosts it.
     pub session: Option<Arc<dyn SessionHandle>>,
+    /// Cancelled when the call, connection, or session that is running this
+    /// command goes away. A command with child processes stops them itself (or
+    /// through its executor) when it observes this.
+    pub cancel: CancellationToken,
 }
 
 impl Invocation {
-    /// A call with no environment, no stdin, and no session.
+    /// A call with no environment, no stdin, no session, and a fresh
+    /// cancellation token.
     #[must_use]
     pub fn new(argv: Vec<String>, cwd: PathBuf) -> Self {
         Self {
@@ -179,6 +190,7 @@ impl Invocation {
             env: BTreeMap::new(),
             stdin: None,
             session: None,
+            cancel: CancellationToken::new(),
         }
     }
 
@@ -203,6 +215,13 @@ impl Invocation {
         self.session = Some(session);
         self
     }
+
+    /// The token that is cancelled when this invocation should stop.
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
+        self.cancel = cancel;
+        self
+    }
 }
 
 impl fmt::Debug for Invocation {
@@ -213,11 +232,13 @@ impl fmt::Debug for Invocation {
             .field("env", &self.env)
             .field("stdin", &self.stdin)
             .field("session", &self.session.as_deref())
+            .field("cancelled", &self.cancel.is_cancelled())
             .finish()
     }
 }
 
-/// The handle is context, so two calls that differ only in it are the same call.
+/// The session handle and cancellation token are context, so two calls that
+/// differ only in them are the same call.
 impl PartialEq for Invocation {
     fn eq(&self, other: &Self) -> bool {
         self.argv == other.argv
@@ -405,6 +426,27 @@ mod tests {
         ] {
             assert!(!CommandSpec::is_valid_name(invalid), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn an_invocation_starts_uncancelled_and_can_be_cancelled_by_its_host() {
+        let invocation = Invocation::new(vec!["hi".to_owned()], PathBuf::from("/tmp"));
+        assert!(!invocation.cancel.is_cancelled());
+
+        let cancel = CancellationToken::new();
+        let invocation = invocation.with_cancel(cancel.clone());
+        cancel.cancel();
+        assert!(invocation.cancel.is_cancelled());
+        assert!(format!("{invocation:?}").contains("cancelled: true"));
+    }
+
+    #[test]
+    fn cancellation_is_context_and_not_part_of_invocation_equality() {
+        let one = Invocation::new(vec!["hi".to_owned()], PathBuf::from("/tmp"));
+        let token = CancellationToken::new();
+        let two = one.clone().with_cancel(token.clone());
+        token.cancel();
+        assert_eq!(one, two);
     }
 
     #[test]
