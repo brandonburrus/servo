@@ -31,7 +31,7 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 
 | Flag | Meaning |
 |---|---|
-| `--json` | Write every event to stdout as one JSON line per event. |
+| `--json` | Write every event to stdout as one JSON line per event. The first event names the stream's `schema_version`: `session.created` for a new or forked run, `session.resumed` for a resumed run. |
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
@@ -133,7 +133,9 @@ child then lists as `interrupted` in `servo session ls`.
 
 Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
-plain answer stream stays empty. `model.error` and `command.reaped` also print a
+plain answer stream stays empty. The first event is `session.created` for a new
+or forked run and `session.resumed` for a resumed run, and both carry the
+stream's `schema_version` (currently `1`). `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 

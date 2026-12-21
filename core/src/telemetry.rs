@@ -2135,6 +2135,7 @@ mod tests {
             let mut trace = trace.lock().unwrap();
             trace.observe(&with_effort(
                 EventPayload::SessionResumed {
+                    schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                     recovered_events: 2,
                     dropped_bytes: 0,
                     servo_version: "1.2.3".into(),
@@ -2790,6 +2791,7 @@ mod tests {
                 binary: false,
             });
             trace.observe(&EventPayload::SessionResumed {
+                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 2,
                 dropped_bytes: 0,
                 servo_version: "1.2.3".into(),

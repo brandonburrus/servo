@@ -783,6 +783,7 @@ impl Session {
             })
             .and_then(|causes| cache_reset_note(&causes));
         emitter.commit(EventPayload::SessionResumed {
+            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
             servo_version: settings.servo_version.clone(),
@@ -4500,6 +4501,7 @@ mod tests {
         let session_id = SessionId::from("sess_1");
         session.emitter().attach_telemetry(&telemetry, &session_id);
         session.emitter().commit(EventPayload::SessionResumed {
+            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 2,
             dropped_bytes: 0,
             servo_version: "0.0.0".into(),

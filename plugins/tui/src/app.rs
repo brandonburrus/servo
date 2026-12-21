@@ -4472,6 +4472,7 @@ mod tests {
 
     fn session_resumed(model: Option<&str>) -> EventPayload {
         EventPayload::SessionResumed {
+            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 3,
             dropped_bytes: 0,
             servo_version: "0.1.0".to_owned(),

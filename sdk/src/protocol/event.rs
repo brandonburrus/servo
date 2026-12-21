@@ -285,6 +285,10 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
 
+fn schema_version() -> u32 {
+    EVENT_SCHEMA_VERSION
+}
+
 /// Declares the event vocabulary once and derives the known-payload codec beside
 /// it. `EventPayload` keeps an `Unknown` arm so a record a newer build wrote
 /// survives a read and a fork; the private enum is what serde decodes known
@@ -475,6 +479,11 @@ event_payload! {
     /// log cannot be trusted for after a crash: what was recovered, and the
     /// prompt and model this run is using.
     SessionResumed("session.resumed") {
+        /// The event-log schema version that wrote this record. A resumed run's
+        /// `--json` stream starts here, so it is the stream's schema version too.
+        /// A record written before this field existed reads as schema 1.
+        @serde(default = "schema_version")
+        schema_version: u32,
         /// Committed events the log held when it was opened, including the ones
         /// recovery synthesized.
         recovered_events: u64,
@@ -1166,6 +1175,7 @@ mod tests {
     #[test]
     fn a_resume_event_round_trips() {
         let payload = EventPayload::SessionResumed {
+            schema_version: EVENT_SCHEMA_VERSION,
             recovered_events: 12,
             dropped_bytes: 0,
             servo_version: "0.1.0".to_owned(),
@@ -1177,10 +1187,20 @@ mod tests {
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["type"], "session.resumed");
+        assert_eq!(json["schema_version"], EVENT_SCHEMA_VERSION);
         assert!(json.get("model").is_none());
         assert!(json.get("provider").is_none());
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+
+        // A record written before `session.resumed` carried the version reads
+        // as the only schema this build knows.
+        let mut legacy = serde_json::to_value(&payload).unwrap();
+        legacy.as_object_mut().unwrap().remove("schema_version");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(legacy).unwrap(),
             payload
         );
     }
@@ -1213,6 +1233,7 @@ mod tests {
     #[test]
     fn resume_records_an_effort_override_and_model_request_records_effort() {
         let resume = EventPayload::SessionResumed {
+            schema_version: EVENT_SCHEMA_VERSION,
             recovered_events: 0,
             dropped_bytes: 0,
             servo_version: "0.1.0".to_owned(),
@@ -1271,6 +1292,7 @@ mod tests {
     #[test]
     fn a_resume_event_keeps_the_model_override() {
         let payload = EventPayload::SessionResumed {
+            schema_version: EVENT_SCHEMA_VERSION,
             recovered_events: 3,
             dropped_bytes: 17,
             servo_version: "0.1.0".to_owned(),

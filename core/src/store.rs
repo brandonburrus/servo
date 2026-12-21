@@ -3159,6 +3159,7 @@ mod tests {
                 2,
                 "2026-12-09T10:00:02.000Z",
                 EventPayload::SessionResumed {
+                    schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                     recovered_events: 1,
                     dropped_bytes: torn.len() as u64,
                     servo_version: "0.0.0".to_owned(),
@@ -4337,6 +4338,7 @@ mod tests {
                 2,
                 "2026-12-09T10:00:01.000Z",
                 EventPayload::SessionResumed {
+                    schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                     recovered_events: 1,
                     dropped_bytes: 0,
                     servo_version: "0.1.0".to_owned(),
@@ -5561,6 +5563,7 @@ mod tests {
             2,
             1,
             EventPayload::SessionResumed {
+                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,
                 servo_version: "1.2.3".to_owned(),

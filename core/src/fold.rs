@@ -1160,6 +1160,7 @@ mod tests {
             committed(
                 2,
                 EventPayload::SessionResumed {
+                    schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                     recovered_events: 1,
                     dropped_bytes: 9,
                     servo_version: "9.9.9".to_owned(),
@@ -1188,6 +1189,7 @@ mod tests {
     #[test]
     fn reasoning_effort_folds_from_creation_resume_and_changes() {
         let resume = |effort: Option<&str>| EventPayload::SessionResumed {
+            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 1,
             dropped_bytes: 0,
             servo_version: "0.0.0".to_owned(),
@@ -1256,6 +1258,7 @@ mod tests {
             committed(
                 2,
                 EventPayload::SessionResumed {
+                    schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                     recovered_events: 1,
                     dropped_bytes: 0,
                     servo_version: "0.0.0".to_owned(),
