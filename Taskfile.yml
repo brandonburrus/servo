@@ -14,9 +14,11 @@ vars:
   # toolchain. Drop the pin once rust-toolchain.toml moves.
   CARGO_DENY: cargo-deny@^0.21
   # Keep these in step with the pins in .github/workflows/ci.yml.
+  CARGO_INSTA: cargo-insta@1.49.0
   CARGO_LLVM_COV: cargo-llvm-cov@0.9.4
   CARGO_MACHETE: cargo-machete@0.9.2
   CARGO_NEXTEST: cargo-nextest@0.9.152
+  CARGO_ZIGBUILD: cargo-zigbuild@0.25.1
   PYYAML: PyYAML==6.0.5
   RUFF: ruff==0.17.6
 
@@ -39,9 +41,9 @@ tasks:
         silent: true
       - cmd: command -v cargo-machete >/dev/null || cargo install --locked {{.CARGO_MACHETE}}
         silent: true
-      - cmd: command -v cargo-insta >/dev/null || cargo install --locked cargo-insta
+      - cmd: command -v cargo-insta >/dev/null || cargo install --locked {{.CARGO_INSTA}}
         silent: true
-      - cmd: command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
+      - cmd: command -v cargo-zigbuild >/dev/null || cargo install --locked {{.CARGO_ZIGBUILD}}
         silent: true
       - cmd: 'command -v zig >/dev/null || echo "note: zig is not installed; run brew install zig before task build:musl"'
         silent: true
@@ -78,7 +80,7 @@ tasks:
   build:release:
     desc: Build the workspace in release
     cmds:
-      - cargo build --workspace --release --locked
+      - cargo build --workspace --profile dist --locked
 
   build:musl:
     desc: Cross-compile the servo binary for static Linux (needs zig)
@@ -92,7 +94,7 @@ tasks:
           shadows rustup on PATH, put ~/.cargo/bin first and retry.
     cmds:
       - for: { var: MUSL_TARGETS }
-        cmd: cargo zigbuild --release --locked -p servo-agent --target {{.ITEM}}
+        cmd: cargo zigbuild --profile dist --locked -p servo-agent --target {{.ITEM}}
 
   test:
     desc: Run all tests
@@ -255,10 +257,16 @@ tasks:
       - npm run build
 
   docs:check:
-    desc: Check docs types, tests, build, and local links
+    desc: Check docs types, tests, build, and local links for every edition
     dir: docs
     cmds:
       - npm run check
+
+  docs:check-current:
+    desc: Check docs types, tests, build, and local links for the current edition
+    dir: docs
+    cmds:
+      - npm run check:current
 
   docs:archive:
     desc: 'Freeze the docs at tag v<version> as an archive (task docs:archive -- <version>)'

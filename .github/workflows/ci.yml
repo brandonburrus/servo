@@ -272,7 +272,7 @@ jobs:
           version: "0.14.0"
       - name: Install cargo-zigbuild and zig
         run: |
-          cargo install --locked cargo-zigbuild
+          cargo install --locked cargo-zigbuild@0.25.1
           uv tool install ziglang==0.17.1
           echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
       - name: Check invariants
@@ -280,8 +280,31 @@ jobs:
       - name: Build the Linux musl binary
         run: task build:musl
 
+  # A release PR must prove every published crate packages before it merges;
+  # a packaging failure found after uploads cannot be undone. The job only runs
+  # on release/v* pull requests.
+  package:
+    name: Release preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/v')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Package every published crate
+        run: scripts/publish-crates.sh --preflight
+
   # Builds and verifies the public docs site. It is fast and needs no Rust
-  # toolchain, so it runs beside the code gates rather than behind them.
+  # toolchain, so it runs beside the code gates rather than behind them. PRs
+  # build only the current docs; the selected archives are verified by the
+  # scheduled full check and before deployment.
   docs:
     name: Docs
     runs-on: ubuntu-latest
@@ -299,6 +322,6 @@ jobs:
       - name: Install docs dependencies
         working-directory: docs
         run: npm ci
-      - name: Check docs site
+      - name: Check current docs site
         working-directory: docs
-        run: npm run check
+        run: npm run check:current

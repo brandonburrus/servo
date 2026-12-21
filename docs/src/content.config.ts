@@ -20,7 +20,10 @@ const latest = defineCollection({
   schema: docSchema,
 });
 
+const archivesEnabled = process.env.SERVO_DOCS_ARCHIVES !== '0';
+
 function hasArchivedDocs(): boolean {
+  if (!archivesEnabled) return false;
   const dir = new URL('../content/versions/', import.meta.url);
   if (!existsSync(dir)) return false;
   const walk = (url: URL): boolean =>

@@ -11,7 +11,9 @@
     "check": "astro check && node --test scripts/*.test.mjs && npm run build && node scripts/verify-site.mjs",
     "test": "node --test scripts/*.test.mjs",
     "archive": "node scripts/archive.mjs",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "build:current": "SERVO_DOCS_ARCHIVES=0 astro build && pagefind --site dist",
+    "check:current": "astro check && node --test scripts/*.test.mjs && npm run build:current && SERVO_DOCS_ARCHIVES=0 node scripts/verify-site.mjs"
   },
   "keywords": [],
   "author": "Brandon Burrus",

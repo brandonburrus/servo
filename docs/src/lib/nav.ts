@@ -1,5 +1,6 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
+import { archivesEnabled } from './build-mode';
 import {
   archivedReleases,
   CHANGELOG_AREA,
@@ -35,6 +36,7 @@ export async function latestEntries(): Promise<CollectionEntry<'latest'>[]> {
 }
 
 export async function versionEntries(version: string): Promise<CollectionEntry<'versioned'>[]> {
+  if (!archivesEnabled) return [];
   if (!archivedReleases(manifest).some((release) => release.version === version)) return [];
   const entries = await getCollection('versioned');
   return entries.filter((entry) => parseVersionedEntryId(entry.id).version === version);
@@ -97,7 +99,7 @@ export async function slugsByVersion(): Promise<Map<string, Set<string>>> {
   const map = new Map<string, Set<string>>();
   const latest = await getCollection('latest');
   map.set(manifest.current, new Set(latest.map((entry) => docKeyOf(entry))));
-  if (archivedReleases(manifest).length > 0) {
+  if (archivesEnabled && archivedReleases(manifest).length > 0) {
     const versioned = await getCollection('versioned');
     for (const entry of versioned) {
       const { version, slug } = parseVersionedEntryId(entry.id);
@@ -129,7 +131,7 @@ export function versionOptions(
     return compareVersions(b.version, a.version);
   });
   return releases
-    .filter((release) => release.version === manifest.current || release.archived)
+    .filter((release) => release.version === manifest.current || (archivesEnabled && release.archived))
     .map((release) => ({
       version: release.version,
       label: release.version === manifest.current ? `${release.version} (latest)` : release.version,
@@ -185,6 +187,7 @@ export function baseFor(_manifest: Manifest, version: string): string {
 }
 
 export function validateVersionedContent(entries: CollectionEntry<'versioned'>[]): void {
+  if (!archivesEnabled) return;
   const { releases, current } = manifest;
   const archived = new Set(releases.filter((release) => release.archived).map((release) => release.version));
   const published = new Set([...archived].filter((version) => version !== current));
