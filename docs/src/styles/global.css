@@ -1185,7 +1185,7 @@ body.has-no-chrome {
   line-height: 1.45;
   letter-spacing: -0.018em;
   text-wrap: balance;
-  color: var(--dim);
+  color: color-mix(in srgb, var(--prose) 50%, var(--dim));
 }
 
 [data-theme='dark'] .landing-tagline {
