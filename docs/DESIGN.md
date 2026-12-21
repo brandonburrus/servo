@@ -20,7 +20,7 @@ The hue palette stays. The dark accent sits one step deeper so it reads as teal 
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--page` | `#d7dee9` | `#141a23` | Ground behind everything |
+| `--page` | `#d7dee9` | `#141a23` | Ground behind everything; dark docs and standalone pages use `#0f141c` so the reading sheet separates from the backdrop |
 | `--surface` | `#edf1f6` | `#1a202a` | Quiet panel surface |
 | `--surface-strong` | `#f3f6fa` | `#1e2530` | Reading pane and glass base |
 | `--band` | `#e5e9f0` | `#1c222c` | Code wells and inset bands |

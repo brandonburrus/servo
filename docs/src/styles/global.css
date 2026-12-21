@@ -374,6 +374,10 @@ svg {
   opacity: 0.09;
 }
 
+html[data-theme='dark']:has(.docs-shell, .standalone) {
+  --page: #0f141c;
+}
+
 @keyframes ambient-drift {
   0%,
   100% {
