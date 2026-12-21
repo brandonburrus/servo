@@ -56,6 +56,7 @@ interface PanelParams {
   pixelHeight: number;
   viewport: [number, number];
   center: [number, number];
+  localOffset: [number, number];
   size: [number, number];
   radius: number;
   dpr: number;
@@ -116,8 +117,8 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 16,
       radius: 0,
       highlight: 0.07,
-      shadowAlpha: 0.32,
-      shadowSpread: 14,
+      shadowAlpha: 0.16,
+      shadowSpread: 12,
       shadowOffsetY: 2,
     },
   },
@@ -146,21 +147,21 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 16,
       radius: 0,
       highlight: 0.07,
-      shadowAlpha: 0.28,
-      shadowSpread: 14,
+      shadowAlpha: 0.14,
+      shadowSpread: 12,
       shadowOffsetY: 2,
     },
   },
   cards: {
     light: {
-      tint: 0.5,
-      hoverTint: 0.64,
+      tint: 0.36,
+      hoverTint: 0.48,
       brightness: -0.01,
-      saturation: 1.04,
-      blurMix: 0.86,
-      refraction: 12,
+      saturation: 1.06,
+      blurMix: 0.42,
+      refraction: 13,
       chroma: 1,
-      lens: 16,
+      lens: 20,
       radius: 18,
       highlight: 0.42,
       shadowAlpha: 0.14,
@@ -169,19 +170,19 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       accentRing: true,
     },
     dark: {
-      tint: 0.5,
-      hoverTint: 0.64,
+      tint: 0.34,
+      hoverTint: 0.46,
       brightness: 0.015,
-      saturation: 1.04,
-      blurMix: 0.86,
-      refraction: 12,
+      saturation: 1.06,
+      blurMix: 0.42,
+      refraction: 13,
       chroma: 1,
-      lens: 16,
+      lens: 20,
       radius: 18,
-      highlight: 0.07,
-      shadowAlpha: 0.36,
-      shadowSpread: 18,
-      shadowOffsetY: 6,
+      highlight: 0.11,
+      shadowAlpha: 0.14,
+      shadowSpread: 16,
+      shadowOffsetY: 4,
       accentRing: true,
     },
   },
@@ -210,9 +211,9 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 18,
       radius: 22,
       highlight: 0.08,
-      shadowAlpha: 0.48,
-      shadowSpread: 22,
-      shadowOffsetY: 10,
+      shadowAlpha: 0.24,
+      shadowSpread: 20,
+      shadowOffsetY: 8,
     },
   },
 };
@@ -262,6 +263,7 @@ uniform sampler2D u_bg;
 uniform sampler2D u_blur;
 uniform vec2 u_viewport;
 uniform vec2 u_center;
+uniform vec2 u_localOffset;
 uniform vec2 u_size;
 uniform float u_radius;
 uniform float u_dpr;
@@ -294,7 +296,7 @@ vec4 samplePanel(vec2 cssPoint) {
 }
 
 void main() {
-  vec2 p = v_px - u_outCss * 0.5;
+  vec2 p = v_px - u_outCss * 0.5 - u_localOffset;
   vec2 halfSize = u_size * 0.5;
   float r = min(u_radius, min(halfSize.x, halfSize.y));
   float sdf = sdRoundBox(p, halfSize, r);
@@ -308,7 +310,7 @@ void main() {
   float lens = 1.0 - smoothstep(0.0, u_lens, d);
   float lens2 = lens * lens;
 
-  vec2 baseCss = (u_center - u_viewport * 0.5) + p;
+  vec2 baseCss = u_center + p;
   vec3 color = samplePanel(baseCss + n * lens2 * u_refraction).rgb;
 
   if (u_chroma > 0.01) {
@@ -502,6 +504,7 @@ class GlassRenderer {
       'u_blur',
       'u_viewport',
       'u_center',
+      'u_localOffset',
       'u_size',
       'u_radius',
       'u_dpr',
@@ -626,6 +629,7 @@ class GlassRenderer {
     gl.uniform2f(u.u_outCss, pw / params.dpr, ph / params.dpr);
     gl.uniform2f(u.u_viewport, params.viewport[0], params.viewport[1]);
     gl.uniform2f(u.u_center, params.center[0], params.center[1]);
+    gl.uniform2f(u.u_localOffset, params.localOffset[0], params.localOffset[1]);
     gl.uniform2f(u.u_size, params.size[0], params.size[1]);
     gl.uniform1f(u.u_radius, params.radius);
     gl.uniform1f(u.u_dpr, params.dpr);
@@ -848,7 +852,7 @@ async function waitForEntrance(signal: AbortSignal): Promise<void> {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   if (typeof document.getAnimations !== 'function') return;
   const nodes = document.querySelectorAll<HTMLElement>(
-    '.landing-tagline, .landing-actions, .landing-areas .area-card, .landing-version',
+    '.landing-tagline, .landing-actions, .landing-areas .area-card',
   );
   if (!nodes.length) return;
   const animations = Array.from(nodes).flatMap((node) =>
@@ -860,7 +864,7 @@ async function waitForEntrance(signal: AbortSignal): Promise<void> {
   if (!animations.length) return;
   await waitForPromise(
     Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))),
-    3200,
+    3400,
     signal,
   );
 }
@@ -1047,8 +1051,10 @@ async function boot(): Promise<void> {
     const style = getComputedStyle(element);
     const borderLeft = parseFloat(style.borderLeftWidth) || 0;
     const borderTop = parseFloat(style.borderTopWidth) || 0;
+    const padTop = SHADOW_PAD;
+    const padBottom = entry.spec.kind === 'footer' ? 0 : SHADOW_PAD;
     const canvasCssWidth = width + SHADOW_PAD * 2;
-    const canvasCssHeight = height + SHADOW_PAD * 2;
+    const canvasCssHeight = height + padTop + padBottom;
     const dpr = painter.dpr;
     const pixelWidth = Math.max(1, Math.round(canvasCssWidth * dpr));
     const pixelHeight = Math.max(1, Math.round(canvasCssHeight * dpr));
@@ -1058,7 +1064,7 @@ async function boot(): Promise<void> {
       canvas.height = pixelHeight;
     }
     canvas.style.left = `${-SHADOW_PAD - borderLeft}px`;
-    canvas.style.top = `${-SHADOW_PAD - borderTop}px`;
+    canvas.style.top = `${-padTop - borderTop}px`;
     canvas.style.width = `${canvasCssWidth}px`;
     canvas.style.height = `${canvasCssHeight}px`;
     const hovered = target.hovered;
@@ -1068,6 +1074,7 @@ async function boot(): Promise<void> {
       pixelHeight,
       viewport: [painter.width, painter.height],
       center: [rect.left + rect.width / 2, rect.top + rect.height / 2],
+      localOffset: [0, (padTop - padBottom) / 2],
       size: [width, height],
       radius: look.radius,
       dpr,
@@ -1166,6 +1173,7 @@ async function boot(): Promise<void> {
         scrollFrame = requestAnimationFrame(() => {
           scrollFrame = 0;
           if (disposed) return;
+          markKind('header');
           markKind('cards');
           markKind('footer');
         });
