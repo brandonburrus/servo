@@ -99,7 +99,7 @@ const SURFACES: SurfaceSpec[] = [
 const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> = {
   header: {
     light: {
-      tint: 0.62,
+      tint: 0.56,
       brightness: -0.01,
       saturation: 1.04,
       blurMix: 0.86,
@@ -131,7 +131,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
   },
   footer: {
     light: {
-      tint: 0.62,
+      tint: 0.56,
       brightness: -0.01,
       saturation: 1.04,
       blurMix: 0.86,
@@ -163,8 +163,8 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
   },
   cards: {
     light: {
-      tint: 0.36,
-      hoverTint: 0.48,
+      tint: 0.3,
+      hoverTint: 0.42,
       brightness: -0.01,
       saturation: 1.06,
       blurMix: 0.42,
@@ -199,7 +199,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
   },
   install: {
     light: {
-      tint: 0.42,
+      tint: 0.36,
       brightness: -0.01,
       saturation: 1.06,
       blurMix: 0.45,
@@ -231,7 +231,7 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
   },
   search: {
     light: {
-      tint: 0.82,
+      tint: 0.78,
       brightness: -0.01,
       saturation: 1.02,
       blurMix: 0.9,
