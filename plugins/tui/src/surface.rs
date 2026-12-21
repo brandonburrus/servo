@@ -21,7 +21,7 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
-    SessionHandle, SessionManager, SlashCommand, StreamItem,
+    SecretsHandle, SessionHandle, SessionManager, SlashCommand, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -49,6 +49,7 @@ pub(crate) fn tty() -> io::Result<Tty> {
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     app: Mutex<App>,
+    secrets: SecretsHandle,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
     /// Opened on the first read rather than with the surface: opening it takes
@@ -88,6 +89,7 @@ impl Shared {
         let app = adopted(app, &commands, level);
         Self {
             app: Mutex::new(app),
+            secrets: SecretsHandle::default(),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(keys),
@@ -201,6 +203,12 @@ impl Shared {
         )
     }
 
+    /// Observe the build's secret store for a blocked keychain read.
+    pub(crate) fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
     /// Show what the app now holds, taking the terminal back first if it was given
     /// away.
     ///
@@ -213,7 +221,9 @@ impl Shared {
     /// The alternate screen that comes back is blank, so the frame is drawn in full
     /// rather than over what is not there.
     pub(crate) fn draw(&self) -> Result<()> {
+        let keychain_waiting = self.secrets.waiting_for_user();
         let mut app = self.app();
+        app.keychain_waiting = keychain_waiting;
         let mut screen = self
             .screen
             .lock()

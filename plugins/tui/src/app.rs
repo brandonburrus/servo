@@ -949,6 +949,11 @@ pub(crate) struct App {
     /// What the last reply said it cost, which the title row shows.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
+    /// Whether a keychain read is blocked on the person unlocking the OS keychain.
+    ///
+    /// Sampled from the secret store on every draw rather than held by the loop:
+    /// the wait can begin and end inside a command the loop is awaiting.
+    pub(crate) keychain_waiting: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1172,6 +1177,7 @@ impl App {
             palette: Palette::default(),
             usage: None,
             status: Status::Idle,
+            keychain_waiting: false,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1388,6 +1394,9 @@ impl App {
         self.clock();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if !self.status.busy() {
+            if self.keychain_waiting {
+                self.ticks = self.ticks.wrapping_add(1);
+            }
             return;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -9804,6 +9813,26 @@ last line\n",
         app.force_stop = true;
         app.set_background_jobs(0);
         assert!(!app.force_stop);
+    }
+
+    #[test]
+    fn an_idle_spinner_turns_while_the_keychain_waits_only() {
+        let mut app = app();
+        let before = app.ticks;
+        app.spin();
+        assert_eq!(app.ticks, before, "an idle surface is still");
+
+        app.keychain_waiting = true;
+        app.spin();
+        assert_eq!(
+            app.ticks,
+            before.wrapping_add(1),
+            "the keychain wait turns the mark without a busy turn"
+        );
+
+        app.keychain_waiting = false;
+        app.spin();
+        assert_eq!(app.ticks, before.wrapping_add(1), "it settles when done");
     }
 
     /// What a frame drew of the answer reaches the box, so the keys scroll through

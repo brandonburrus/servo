@@ -17,7 +17,7 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use async_trait::async_trait;
@@ -136,6 +136,9 @@ pub(crate) struct StoreInner {
     /// keychain; successful `get` and `set` populate the entry and a successful
     /// `remove` evicts it.
     resolved: Mutex<BTreeMap<String, String>>,
+    /// In-flight backend operations. Nonzero means the store is blocked waiting
+    /// for the user, such as for an OS keychain unlock prompt.
+    waiting: AtomicUsize,
 }
 
 pub(crate) struct KeychainStore {
@@ -165,6 +168,7 @@ impl KeychainStore {
                 }),
                 index_path: Some(index_path),
                 resolved: Mutex::new(BTreeMap::new()),
+                waiting: AtomicUsize::new(0),
             }),
         }
     }
@@ -179,6 +183,7 @@ impl KeychainStore {
                 backend_factory: Arc::new(factory),
                 index_path,
                 resolved: Mutex::new(BTreeMap::new()),
+                waiting: AtomicUsize::new(0),
             }),
         }
     }
@@ -192,7 +197,28 @@ impl std::ops::Deref for KeychainStore {
     }
 }
 
+/// Marks one backend operation as waiting for the user until dropped, including
+/// on an error, cancellation, or panic.
+struct WaitingForUser<'a>(&'a AtomicUsize);
+
+impl<'a> WaitingForUser<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::AcqRel);
+        Self(waiting)
+    }
+}
+
+impl Drop for WaitingForUser<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl StoreInner {
+    fn begin_wait(&self) -> WaitingForUser<'_> {
+        WaitingForUser::new(&self.waiting)
+    }
+
     fn remember_value(&self, logical: &str, value: &str) {
         self.resolved
             .lock()
@@ -345,7 +371,10 @@ impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
         self.with_index_lock(|| {
-            let value = self.backend()?.get(&account).map_err(map_keyring_error)?;
+            let value = {
+                let _waiting = self.begin_wait();
+                self.backend()?.get(&account).map_err(map_keyring_error)?
+            };
             match value {
                 Some(value) => {
                     self.remember_value(logical, &value);
@@ -445,15 +474,23 @@ impl SecretStore for KeychainStore {
         validate_value(value)?;
         self.with_index_lock(|| {
             let mut index = self.read_index()?;
-            let backend = self.backend()?;
             let account = account_for(&logical);
-            let previous = backend.get(&account).map_err(map_keyring_error)?;
-            backend
-                .set(&account, value.expose_secret())
-                .map_err(map_keyring_error)?;
+            let (backend, previous) = {
+                let _waiting = self.begin_wait();
+                let backend = self.backend()?;
+                let previous = backend.get(&account).map_err(map_keyring_error)?;
+                backend
+                    .set(&account, value.expose_secret())
+                    .map_err(map_keyring_error)?;
+                (backend, previous)
+            };
             index.insert(logical.clone(), Some(now_rfc3339()));
             if let Err(error) = self.write_index(&index) {
-                if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
+                let rollback = {
+                    let _waiting = self.begin_wait();
+                    restore_value(backend.as_ref(), &account, previous)
+                };
+                if let Err(rollback) = rollback {
                     return Err(rollback_error(error, rollback));
                 }
                 return Err(error);
@@ -467,27 +504,35 @@ impl SecretStore for KeychainStore {
         let logical = normalize_name(name)?;
         self.with_index_lock(|| {
             let mut index = self.read_index()?;
-            let backend = self.backend()?;
             let account = account_for(&logical);
             let indexed = index.contains_key(&logical);
             let mut undecodable = false;
-            let previous = if indexed {
-                match backend.get(&account) {
-                    Ok(value) => value,
-                    Err(KeyringError::BadEncoding(_) | KeyringError::BadDataFormat(..)) => {
-                        undecodable = true;
-                        None
+            let (backend, previous) = {
+                let _waiting = self.begin_wait();
+                let backend = self.backend()?;
+                let previous = if indexed {
+                    match backend.get(&account) {
+                        Ok(value) => value,
+                        Err(KeyringError::BadEncoding(_) | KeyringError::BadDataFormat(..)) => {
+                            undecodable = true;
+                            None
+                        }
+                        Err(error) => return Err(map_keyring_error(error)),
                     }
-                    Err(error) => return Err(map_keyring_error(error)),
-                }
-            } else {
-                None
+                } else {
+                    None
+                };
+                (backend, previous)
             };
             if undecodable {
                 let mut next = index.clone();
                 next.remove(&logical);
                 self.write_index(&next)?;
-                let existed = match backend.remove(&account) {
+                let existed = {
+                    let _waiting = self.begin_wait();
+                    backend.remove(&account)
+                };
+                let existed = match existed {
                     Ok(existed) => existed,
                     Err(error) => {
                         let error = map_keyring_error(error);
@@ -500,11 +545,18 @@ impl SecretStore for KeychainStore {
                 self.forget_value(&logical);
                 return Ok(existed);
             }
-            let existed = backend.remove(&account).map_err(map_keyring_error)?;
+            let existed = {
+                let _waiting = self.begin_wait();
+                backend.remove(&account).map_err(map_keyring_error)
+            }?;
             if index.remove(&logical).is_some()
                 && let Err(error) = self.write_index(&index)
             {
-                if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
+                let rollback = {
+                    let _waiting = self.begin_wait();
+                    restore_value(backend.as_ref(), &account, previous)
+                };
+                if let Err(rollback) = rollback {
                     return Err(rollback_error(error, rollback));
                 }
                 return Err(error);
@@ -527,6 +579,10 @@ impl SecretStore for KeychainStore {
     /// Values this process has actually resolved, for exact-match redaction.
     fn known_values(&self) -> Vec<String> {
         self.inner.resolved_values()
+    }
+
+    fn waiting_for_user(&self) -> bool {
+        self.inner.waiting.load(Ordering::Acquire) > 0
     }
 }
 
@@ -1072,6 +1128,130 @@ mod tests {
                 .contains("locked or access was not allowed"),
             "{error}"
         );
+    }
+
+    /// A backend that says when it has entered an operation and waits until the
+    /// test lets it return.
+    struct BlockingBackend {
+        inner: MemoryBackend,
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl std::fmt::Debug for BlockingBackend {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("BlockingBackend")
+        }
+    }
+
+    impl SecretBackend for BlockingBackend {
+        fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            self.entered.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            self.inner.get(account)
+        }
+
+        fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+            self.inner.set(account, value)
+        }
+
+        fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+            self.inner.remove(account)
+        }
+    }
+
+    #[test]
+    fn a_blocked_backend_read_is_visible_until_it_returns() {
+        let dir = tempdir().unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let backend = Arc::new(BlockingBackend {
+            inner: MemoryBackend::new(),
+            entered: entered_tx,
+            release: std::sync::Mutex::new(release_rx),
+        });
+        let store = KeychainStore::new(backend, dir.path().join("secrets-index.json"));
+        assert!(!store.waiting_for_user());
+        let reading = {
+            let reader = KeychainStore {
+                inner: Arc::clone(&store.inner),
+            };
+            std::thread::spawn(move || reader.get("provider/openai"))
+        };
+        entered_rx.recv().unwrap();
+        assert!(store.waiting_for_user(), "the blocked read is announced");
+        assert!(
+            store.known_values().is_empty(),
+            "resolved values are read from memory, not the backend"
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(reading.join().unwrap().unwrap(), None);
+        assert!(
+            !store.waiting_for_user(),
+            "the wait clears when the read returns"
+        );
+        assert_eq!(names(&store), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_failed_or_panicking_backend_operation_clears_the_wait() {
+        struct Failing;
+        impl std::fmt::Debug for Failing {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("Failing")
+            }
+        }
+        impl SecretBackend for Failing {
+            fn get(&self, _: &str) -> keyring_core::Result<Option<String>> {
+                Err(keyring_core::Error::NoStorageAccess(Box::new(
+                    std::io::Error::other("the keychain is locked"),
+                )))
+            }
+
+            fn set(&self, _: &str, _: &str) -> keyring_core::Result<()> {
+                panic!("the test only reads")
+            }
+
+            fn remove(&self, _: &str) -> keyring_core::Result<bool> {
+                panic!("the test only reads")
+            }
+        }
+        let dir = tempdir().unwrap();
+        let store = KeychainStore::new(Arc::new(Failing), dir.path().join("secrets-index.json"));
+        assert!(store.get("provider/openai").is_err());
+        assert!(!store.waiting_for_user(), "an error releases the wait");
+
+        let lazy = KeychainStore::lazy(
+            || -> Result<Arc<dyn SecretBackend>> { panic!("the factory fell over") },
+            Some(dir.path().join("secrets-index.json")),
+        );
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = lazy.get("provider/openai");
+        }));
+        assert!(failed.is_err(), "the panic propagated");
+        assert!(
+            !lazy.waiting_for_user(),
+            "a panic releases the wait through the guard"
+        );
+    }
+
+    #[test]
+    fn overlapping_backend_waits_clear_only_when_the_last_finishes() {
+        let dir = tempdir().unwrap();
+        let store = KeychainStore::new(
+            Arc::new(MemoryBackend::new()),
+            dir.path().join("secrets-index.json"),
+        );
+        assert!(!store.waiting_for_user());
+        {
+            let first = store.inner.begin_wait();
+            let second = store.inner.begin_wait();
+            assert!(store.waiting_for_user());
+            drop(first);
+            assert!(store.waiting_for_user(), "one operation is still waiting");
+            drop(second);
+        }
+        assert!(!store.waiting_for_user(), "the last one released it");
     }
 
     #[test]

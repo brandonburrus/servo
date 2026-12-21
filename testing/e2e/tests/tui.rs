@@ -972,6 +972,7 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
     // Ctrl+B moves the cursor now: the X lands between the two letters.
     surface.type_at("ab\u{2}X\r");
     surface.wait_for("moved");
+    finished(&mut surface);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
         last_message(&mock.requests()[0]),
@@ -2246,7 +2247,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     surface.wait_for("High");
     surface.type_at("say hello\r");
     surface.wait_for("first reply");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     drop(surface);
@@ -2257,7 +2258,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     resumed.wait_for("High");
     resumed.type_at("again\r");
     resumed.wait_for("second reply");
-    resumed.wait_for(SETTLED);
+    finished(&mut resumed);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(mock.received(), 2, "slash commands are not turns");
     resumed.type_at("\u{3}");

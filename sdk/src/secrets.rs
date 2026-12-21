@@ -72,6 +72,13 @@ impl SecretsHandle {
     pub fn provide(&self, store: Option<Arc<dyn SecretStore>>) {
         let _ = self.cell.set(store);
     }
+
+    /// Whether the store behind the handle is currently blocked waiting for the
+    /// user, as described by [`SecretStore::waiting_for_user`].
+    #[must_use]
+    pub fn waiting_for_user(&self) -> bool {
+        self.store().is_some_and(|store| store.waiting_for_user())
+    }
 }
 
 impl fmt::Debug for SecretsHandle {
@@ -182,6 +189,16 @@ pub trait SecretStore: Send + Sync + 'static {
     /// without loading anything.
     async fn prepared_known_values(&self) -> Vec<String> {
         self.known_values()
+    }
+
+    /// Whether an operation against a backing store is currently blocked asking
+    /// the user to unlock it or approve access, such as an OS keychain prompt.
+    ///
+    /// A surface polls this to show why progress is waiting. It reads in-process
+    /// state only: it must never contact the backend or prompt. The default
+    /// reports no wait.
+    fn waiting_for_user(&self) -> bool {
+        false
     }
 }
 
@@ -404,6 +421,63 @@ mod tests {
         let printed = format!("{handle:?}");
         assert_eq!(printed, "SecretsHandle { store: Some(\"keychain\") }");
         assert!(!printed.contains("value-that-must-not-print"), "{printed}");
+    }
+
+    #[test]
+    fn an_empty_or_default_store_is_not_waiting_for_the_user() {
+        assert!(!SecretsHandle::new().waiting_for_user());
+        let handle = SecretsHandle::new();
+        handle.provide(store("memory"));
+        assert!(!handle.waiting_for_user(), "the trait default is false");
+    }
+
+    /// The wait is in-process state a surface may poll on every frame; observing
+    /// it must not read a backend or prompt for a value.
+    #[test]
+    fn a_handle_delegates_the_wait_to_the_store_it_was_filled_with() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Waiting(Arc<AtomicBool>);
+
+        impl SecretStore for Waiting {
+            fn id(&self) -> &str {
+                "waiting"
+            }
+
+            fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+                panic!("observing a wait must not read a value");
+            }
+
+            fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+                panic!("observing a wait must not write a value");
+            }
+
+            fn remove(&self, _: &str) -> Result<bool> {
+                panic!("observing a wait must not remove a value");
+            }
+
+            fn list(&self) -> Result<Vec<SecretEntry>> {
+                panic!("observing a wait must not list entries");
+            }
+
+            fn waiting_for_user(&self) -> bool {
+                self.0.load(Ordering::SeqCst)
+            }
+        }
+
+        let blocked = Arc::new(AtomicBool::new(false));
+        let handle = SecretsHandle::new();
+        let kept = handle.clone();
+        handle.provide(Some(Arc::new(Waiting(Arc::clone(&blocked)))));
+
+        assert!(!kept.waiting_for_user());
+        blocked.store(true, Ordering::SeqCst);
+        assert!(
+            kept.waiting_for_user(),
+            "every clone sees the shared wait state"
+        );
+        blocked.store(false, Ordering::SeqCst);
+        assert!(!kept.waiting_for_user());
     }
 
     #[test]

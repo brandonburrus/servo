@@ -263,7 +263,9 @@ fn inspect_prompt(json: bool) -> ExitCode {
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
-    tokio::runtime::Builder::new_current_thread()
+    // The terminal surface draws and polls while commands run. A blocking
+    // keychain read on the session must not hold the thread that drives it.
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|error| {
