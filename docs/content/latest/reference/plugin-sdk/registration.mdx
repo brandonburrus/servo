@@ -146,6 +146,15 @@ somewhere other than where the process started. `project_trusted()` is the trust
 store's answer for the project root and its current content digest; register
 content from the project's own files only when it is true.
 
+The host also attaches per-entry approvals for the trusted project's current
+content: `approvals()` returns `ProjectApproval { root, plugin, entry,
+definition_sha256 }` values, and `approves(plugin, entry, definition_sha256)` checks
+exact plugin id, entry name, and digest. A different project root, an untrusted
+project, or a malformed trust store clears them. A plugin that starts host programs
+(such as `mcp`) compares a digest of its complete effective definition and refuses to
+load or start the entry unless `approves(...)` is true; a digest change therefore
+invalidates the approval.
+
 `HostContext::pricing()` returns the `PriceTable` the user's config and the cached
 models.dev catalog state, empty when neither states a price. Prices are user-only, so a
 project cannot add to it. `PriceTable::get(provider, model)` returns the model's

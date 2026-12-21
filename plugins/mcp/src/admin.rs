@@ -26,6 +26,8 @@ pub enum RowStatus {
     },
     /// The server wants a login that has not happened.
     NeedsLogin,
+    /// The project defines it, but its exact definition is not approved.
+    NeedsApproval,
     /// It could not be started or reached.
     Failed(String),
     /// A nearer file defines the same name, and this definition is not used.
@@ -36,12 +38,13 @@ pub enum RowStatus {
 }
 
 impl RowStatus {
-    /// The word `--json` uses: `ready`, `needs_login`, `failed`, or `shadowed`.
+    /// The word `--json` uses: `ready`, `needs_login`, `needs_approval`, `failed`, or `shadowed`.
     #[must_use]
     pub fn word(&self) -> &'static str {
         match self {
             Self::Ready { .. } => "ready",
             Self::NeedsLogin => "needs_login",
+            Self::NeedsApproval => "needs_approval",
             Self::Failed(_) => "failed",
             Self::Shadowed { .. } => "shadowed",
         }
@@ -105,6 +108,7 @@ pub(crate) async fn rows(connections: &Connections, resolved: &Resolved, cwd: &P
                 status: match status {
                     Status::Ready { tools } => RowStatus::Ready { tools },
                     Status::NeedsLogin => RowStatus::NeedsLogin,
+                    Status::NeedsApproval => RowStatus::NeedsApproval,
                     Status::Failed(problem) => RowStatus::Failed(problem),
                 },
             }
@@ -297,6 +301,9 @@ pub async fn login(
         .servers
         .get(name)
         .ok_or_else(|| unknown_server(resolved, name))?;
+    if !entry.approved {
+        return Err(McpError::needs_approval(name));
+    }
     let (url, oauth) = match &entry.def.transport {
         Transport::Http { url, oauth, .. } | Transport::Sse { url, oauth, .. } => {
             (url, oauth.as_ref())
@@ -550,6 +557,20 @@ mod tests {
         assert_eq!(rows[2].status, RowStatus::NeedsLogin);
     }
 
+    #[tokio::test]
+    async fn an_unapproved_project_server_is_listed_without_being_started() {
+        let mut resolved = github_in(&[(ConfigScope::Project, PROJECT_FILE)]);
+        resolved.servers.get_mut("github").expect("github").approved = false;
+        let fake = Arc::new(Fake::serving());
+
+        let rows = probe(&resolved, &fake).await;
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, RowStatus::NeedsApproval);
+        assert_eq!(rows[0].status.word(), "needs_approval");
+        assert_eq!(fake.attempts(), 0);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_server_that_does_not_answer_is_failed_after_the_probe_limit_and_probes_run_together()
     {
@@ -593,6 +614,7 @@ mod tests {
     fn each_status_has_its_json_word() {
         assert_eq!(RowStatus::Ready { tools: 3 }.word(), "ready");
         assert_eq!(RowStatus::NeedsLogin.word(), "needs_login");
+        assert_eq!(RowStatus::NeedsApproval.word(), "needs_approval");
         assert_eq!(RowStatus::Failed("x".to_owned()).word(), "failed");
         assert_eq!(
             RowStatus::Shadowed {
@@ -807,6 +829,27 @@ mod tests {
             error.hint(),
             "it is defined in the user config; use `--scope user`"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unapproved_project_server_cannot_be_probed_for_tools_or_logged_in() {
+        let mut resolved = github_in(&[(ConfigScope::Project, PROJECT_FILE)]);
+        resolved.servers.get_mut("github").expect("github").approved = false;
+        let fake = Arc::new(Fake::serving());
+
+        let error = tools(&resolved, "github", &SecretsHandle::new(), cwd())
+            .await
+            .expect_err("tools refused");
+        assert_eq!(error.kind(), Kind::NeedsApproval);
+        assert!(error.hint().contains("servo mcp approve github"));
+
+        let error = login(&resolved, "github", &SecretsHandle::new(), &|_| {
+            panic!("an unapproved server must not open a login")
+        })
+        .await
+        .expect_err("login refused");
+        assert_eq!(error.kind(), Kind::NeedsApproval);
+        assert_eq!(fake.attempts(), 0);
     }
 
     #[tokio::test]

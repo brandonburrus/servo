@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig};
+use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, Sha256Hex};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::error::McpError;
@@ -144,6 +145,19 @@ impl ServerDef {
                 self.name
             )
         })
+    }
+
+    /// A SHA-256 digest of the exact effective definition.
+    ///
+    /// Project approvals compare this value, so any change to the server's identity,
+    /// transport, environment, headers, paths, or description invalidates approval.
+    #[must_use]
+    pub fn definition_sha256(&self) -> Sha256Hex {
+        const DOMAIN: &str = "servo-mcp-server-definition-v1\0";
+        let canonical = serde_json::to_string(&self.to_json()).expect("the definition serializes");
+        let digest = Sha256::digest([DOMAIN.as_bytes(), canonical.as_bytes()].concat());
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        Sha256Hex::new(hex)
     }
 
     /// The entry as config writes it, for `servo mcp add`.
@@ -528,6 +542,13 @@ fn secret_reference(
             "secret names are letters, digits, and `. _ / -`, up to 200 characters",
         ));
     }
+    if name.starts_with("mcp/") {
+        return Err(at.error(
+            key,
+            format!("names the reserved secret `{name}`"),
+            "the `mcp/` prefix is reserved for MCP logins; store the value under another name",
+        ));
+    }
     Ok(name.clone())
 }
 
@@ -659,6 +680,9 @@ pub struct Entry {
     pub file: PathBuf,
     /// The neutral directory user-scope stdio servers run in.
     pub default_cwd: Option<PathBuf>,
+    /// Whether this entry may connect: user entries always are, and project entries
+    /// only when their exact definition was approved for the trusted project.
+    pub approved: bool,
 }
 
 /// A definition that lost to a nearer file's definition of the same name.
@@ -749,6 +773,8 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         for (name, entry) in servers {
             let mut def = parse_server(name, entry, &file)?;
             anchor_paths(&mut def, &layer.file);
+            let approved = layer.scope == ConfigScope::User
+                || host.approves("mcp", name, &def.definition_sha256());
             let entry = Entry {
                 def,
                 scope: layer.scope,
@@ -756,6 +782,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                 default_cwd: (layer.scope == ConfigScope::User)
                     .then(|| default_cwd.clone())
                     .flatten(),
+                approved,
             };
             if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
                 resolved.shadowed.push(Shadowed {
@@ -1458,6 +1485,120 @@ mod tests {
             "{:?}",
             resolved.servers["parent"]
         );
+    }
+
+    #[test]
+    fn secret_references_cannot_use_the_mcp_login_namespace() {
+        for entry in [
+            json!({ "command": "x", "env": { "K": { "secret": "mcp/github" } } }),
+            json!({ "type": "http", "url": "https://h.example", "headers": { "X": { "secret": "mcp/github" } } }),
+            json!({ "type": "http", "url": "https://h.example", "oauth": { "client_id": "c", "client_secret": { "secret": "mcp/github" } } }),
+        ] {
+            let message = problem(parse(entry));
+            assert!(
+                message.contains("reserved secret `mcp/github`"),
+                "{message}"
+            );
+        }
+        assert!(
+            parse(json!({ "command": "x", "env": { "K": { "secret": "mcp_github" } } })).is_ok(),
+            "only the `mcp/` prefix is reserved, not names merely starting `mcp`"
+        );
+        assert!(
+            is_valid_secret_name("mcp/github"),
+            "the store itself still names MCP logins under the prefix"
+        );
+    }
+
+    #[test]
+    fn the_definition_digest_is_deterministic_and_covers_every_effective_field() {
+        let base = parse(json!({
+            "command": "/usr/bin/server",
+            "args": ["a"],
+            "env": { "K": { "secret": "token" } },
+            "cwd": "/work",
+            "description": "d"
+        }))
+        .expect("parses");
+        let again = parse(json!({
+            "description": "d",
+            "cwd": "/work",
+            "env": { "K": { "secret": "token" } },
+            "args": ["a"],
+            "command": "/usr/bin/server"
+        }))
+        .expect("parses");
+        assert_eq!(base.definition_sha256(), again.definition_sha256());
+        assert_eq!(base.definition_sha256().as_str().len(), 64);
+
+        let variants = [
+            json!({ "command": "/usr/bin/other", "args": ["a"], "env": { "K": { "secret": "token" } }, "cwd": "/work", "description": "d" }),
+            json!({ "command": "/usr/bin/server", "args": ["b"], "env": { "K": { "secret": "token" } }, "cwd": "/work", "description": "d" }),
+            json!({ "command": "/usr/bin/server", "args": ["a"], "env": { "K": { "secret": "other" } }, "cwd": "/work", "description": "d" }),
+            json!({ "command": "/usr/bin/server", "args": ["a"], "env": { "K": { "secret": "token" } }, "cwd": "/elsewhere", "description": "d" }),
+            json!({ "command": "/usr/bin/server", "args": ["a"], "env": { "K": { "secret": "token" } }, "cwd": "/work", "description": "other" }),
+        ];
+        for variant in variants {
+            let changed = parse(variant).expect("parses");
+            assert_ne!(base.definition_sha256(), changed.definition_sha256());
+        }
+
+        let mut anchored = parse(json!({ "command": "./server", "cwd": "work" })).expect("parses");
+        let before = anchored.definition_sha256();
+        anchor_paths(&mut anchored, Path::new("/repo/.servo.json"));
+        assert_ne!(before, anchored.definition_sha256());
+    }
+
+    #[test]
+    fn project_servers_resolve_unapproved_until_the_exact_definition_is_approved() {
+        let layers = vec![
+            layer(
+                ConfigScope::User,
+                "/home/me/.servo/config.json",
+                json!({ "servers": { "global": { "command": "g" } } }),
+            ),
+            layer(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({ "servers": { "local": { "command": "l" } } }),
+            ),
+        ];
+        let resolve_with = |host: servo_agent_sdk::HostContext| {
+            resolve(
+                &PluginConfig::new(Map::new())
+                    .with_layers(layers.clone())
+                    .with_host(host),
+            )
+            .expect("resolves")
+        };
+        let untrusted = resolve_with(servo_agent_sdk::HostContext::new());
+        assert!(untrusted.servers["global"].approved);
+        assert!(!untrusted.servers["local"].approved);
+        let digest = untrusted.servers["local"].def.definition_sha256();
+
+        let trusted = servo_agent_sdk::HostContext::new().with_project("/repo", true);
+        let unapproved = resolve_with(trusted.clone());
+        assert!(!unapproved.servers["local"].approved);
+
+        let approved = resolve_with(trusted.clone().with_approval(
+            servo_agent_sdk::ProjectApproval::new("mcp", "local", digest.clone()),
+        ));
+        assert!(approved.servers["local"].approved);
+
+        let wrong_digest = resolve_with(trusted.clone().with_approval(
+            servo_agent_sdk::ProjectApproval::new("mcp", "local", Sha256Hex::new("0".repeat(64))),
+        ));
+        assert!(!wrong_digest.servers["local"].approved);
+
+        let wrong_plugin = resolve_with(trusted.clone().with_approval(
+            servo_agent_sdk::ProjectApproval::new("skills", "local", digest.clone()),
+        ));
+        assert!(!wrong_plugin.servers["local"].approved);
+
+        let wrong_name = resolve_with(trusted.with_approval(
+            servo_agent_sdk::ProjectApproval::new("mcp", "other", digest),
+        ));
+        assert!(!wrong_name.servers["local"].approved);
     }
 
     #[test]

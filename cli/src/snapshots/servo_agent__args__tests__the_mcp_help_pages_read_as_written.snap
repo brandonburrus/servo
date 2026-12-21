@@ -32,6 +32,7 @@ Sub-commands:
   add <name> [options]     Add a server to the config
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
+  approve <name>           Approve one project server's exact definition
 
 === mcp, as an agent sees it ===
 Usage: servo mcp <cmd>
@@ -120,3 +121,11 @@ Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
 URL, open it in the browser, and wait up to five minutes for the callback. The
 credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
 server.
+
+=== mcp approve ===
+Usage: servo mcp approve <name>
+
+Approve one MCP server defined in the trusted project's config. Approval covers
+that exact anchored definition; any change to the server's definition invalidates
+it. A project server does not start, connect, or log in until it is approved.
+User-scoped servers are always approved and need no approval.

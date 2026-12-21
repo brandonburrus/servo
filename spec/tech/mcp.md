@@ -71,7 +71,9 @@ connects. Secret values never live in config, and a resolved value is redacted
 from model-visible text like any other secret the process has read. A reference
 to a missing secret fails that server's connection with a hint naming
 `servo secret set <name>`; with the `secrets` plugin disabled, every reference
-fails the same way. `oauth.client_secret` accepts only a reference.
+fails the same way. `oauth.client_secret` accepts only a reference. A reference
+name starting `mcp/` is refused: that prefix is reserved for the plugin's stored
+OAuth logins.
 
 **Names.** A server name matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and is at most
 28 characters, so `mcp-<name>` is a valid command name of at most 32.
@@ -97,7 +99,15 @@ A server is defined in **user** config or in **project** config:
   trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)) exactly as
   every other plugin entry does: headless surfaces and the CLI refuse with the
   `servo trust grant` hint, and the TUI asks. A project the person declines
-  contributes no servers.
+  contributes no servers. A trusted project's server must also be approved by
+  its exact effective definition: an unapproved server is not loaded or
+  started, and registering the plugin leaves it out entirely. `servo mcp
+  approve <name>` records an approval for the exact SHA-256 of the anchored
+  definition (all effective fields, including transport, command, args, env,
+  cwd, url, insecure, headers, OAuth settings, and description) in the trust
+  store. Any change to the definition changes that digest and invalidates the
+  approval; a trust grant is required for the current content before approving.
+  User-scope servers are always approved.
 
 When the same name is defined in more than one file, the **nearest** definition
 wins whole: a project file nearer the working directory beats a farther one, and
@@ -292,15 +302,18 @@ servo mcp add <name> --type http|sse --url URL [--insecure]
               [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
 servo mcp rm <name> [--scope user|project]
 servo mcp login <name>
+servo mcp approve <name>
 ```
 
 - **`ls`** (default; alias `list`) connects to every effective server in parallel
   with a 10-second limit and prints `NAME`, `TYPE`, `SCOPE`, `STATUS`, `TOOLS`,
   and `SOURCE`. Status is `ready`, `failed: <reason>`, `needs login`, or
-  `shadowed by <file>`. A project that is not trusted contributes no rows, and a
-  line on stderr names it with the `servo trust grant` hint. `--json` prints an array of
+  `shadowed by <file>`, `needs approval`. A project that is not trusted
+  contributes no rows, and a line on stderr names it with the `servo trust grant`
+  hint. An unapproved project server is a `needs approval` row and is not probed
+  or started. `--json` prints an array of
   `{name, type, scope, source, status, error?, tools?, shadowed_by?}` with
-  `status` one of `ready`, `failed`, `needs_login`, `shadowed`.
+  `status` one of `ready`, `failed`, `needs_login`, `needs_approval`, `shadowed`.
 - **`tools <name>`** lists the server's tools as `mcp-<name>` does; `--json`
   prints `[{name, title?, description?, input_schema}]`.
 - **`add`** writes `mcp.servers.<name>` with a JSONC-preserving edit. `--type`
@@ -318,22 +331,31 @@ servo mcp login <name>
   it. A name the scope does not define is refused, naming where it is defined.
 - **`login`** runs the OAuth flow for an `http` or `sse` server; it is refused for
   a stdio server.
+- **`approve <name>`** records an exact-definition approval for one project
+  server in the trust store. It refuses an untrusted project (with the
+  `servo trust grant` hint), an unknown name, and a user-scope server (always
+  approved), naming the problem. Success says the server starts with the next
+  session or after `/reload`.
 - Errors use the standard `error:`/`hint:` pair. A usage, validation, or config
   error exits 2. A server that fails during `ls` is reported in its row, not as an
   exit status; `tools <name>` and `login <name>` have no row, so a server failure
   there exits 1.
 
-`/mcp [ls|tools <name>|add …|rm <name>|login <name>]` takes the same arguments.
+`/mcp [ls|tools <name>|add …|rm <name>|login <name>]` takes the same arguments;
+there is no `/mcp approve` form because approval is a person's terminal action.
+An unapproved project server appears in `/mcp ls` as `needs approval`, is not
+started, and `tools`/`login` on it fail with a hint naming the terminal-only
+`servo mcp approve <name>` command.
 `/mcp ls` reports the session's live connections and starts any that have not
 started, so a server that will not start is reported where it is listed. `add`
 and `rm` say the change applies after `/reload`, and a name added or removed
 since the session started cannot be changed again until then, because `/mcp` reads
 the definitions the session registered with.
 
-**Agent access.** Under `SERVO_BASH`, `servo mcp add`, `rm`, and `login` (and
-their help) are refused with exit 2 and omitted from help: adding a server is
-host code execution outside the sandbox, and login is interactive. `servo mcp ls`
-and `tools` stay available.
+**Agent access.** Under `SERVO_BASH`, `servo mcp add`, `rm`, `login`, and
+`approve` (and their help) are refused with exit 2 and omitted from help: adding
+or approving a server is host code execution outside the sandbox, and login is
+interactive. `servo mcp ls` and `tools` stay available.
 
 ## Containment
 
@@ -347,10 +369,11 @@ person starts from a shell does. The boundary is configuration:
   Servo home directory rather than an opened project; `cwd`, relative commands,
   and anchors resolve against the defining config file, not the caller's
   directory. A user can still opt a server into a project directory explicitly.
-- Project config needs a trust grant, and granting trust to a project that
-  defines MCP servers grants their programs host execution. The MCP `roots`
-  response tells a server the project root but gives it no additional filesystem
-  access.
+- Project config needs a trust grant plus an exact-definition approval for each
+  server before its program starts; an approval covers only the approved
+  definition and any effective change invalidates it. Secret references cannot
+  name the reserved `mcp/` login namespace. The MCP `roots` response tells a
+  server the project root but gives it no additional filesystem access.
 - Remote URLs are `https` unless the person sets `insecure: true` (or
   `--insecure`), which allows cleartext `http` even on loopback.
 - The `macos` executor write-protects every `.servo.json` under the working

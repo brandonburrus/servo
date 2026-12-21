@@ -90,6 +90,7 @@ pub(crate) const VERBS: &[Verb] = &[
     verb(HelpTopic::Mcp, "add", &[], HelpTopic::McpAdd),
     verb(HelpTopic::Mcp, "rm", REMOVE, HelpTopic::McpRm),
     verb(HelpTopic::Mcp, "login", &[], HelpTopic::McpLogin),
+    verb(HelpTopic::Mcp, "approve", &[], HelpTopic::McpApprove),
     verb(HelpTopic::Skill, "ls", LIST, HelpTopic::SkillLs),
     verb(HelpTopic::Skill, "load", &[], HelpTopic::SkillLoad),
     verb(HelpTopic::Config, "get", &[], HelpTopic::ConfigGet),

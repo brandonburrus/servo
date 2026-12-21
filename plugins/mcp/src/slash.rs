@@ -273,11 +273,14 @@ impl From<Fail> for Error {
     /// command; here the same fix is the `/mcp` form of it.
     fn from(fail: Fail) -> Self {
         match fail {
-            Fail::Mcp(error) => Self::Invalid(format!(
-                "{} ({})",
-                error.problem(),
-                error.hint().replace("`servo mcp ", "`/mcp ")
-            )),
+            Fail::Mcp(error) => {
+                let hint = if error.hint().contains("`servo mcp approve") {
+                    error.hint().to_owned()
+                } else {
+                    error.hint().replace("`servo mcp ", "`/mcp ")
+                };
+                Self::Invalid(format!("{} ({})", error.problem(), hint))
+            }
             Fail::Host(error) => error,
         }
     }
@@ -696,6 +699,7 @@ pub fn status_text(status: &RowStatus) -> String {
     match status {
         RowStatus::Ready { .. } => "ready".to_owned(),
         RowStatus::NeedsLogin => "needs login".to_owned(),
+        RowStatus::NeedsApproval => "needs approval".to_owned(),
         RowStatus::Failed(reason) => {
             let flat = reason.split_whitespace().collect::<Vec<_>>().join(" ");
             format!("failed: {}", fit(&flat))
@@ -1191,6 +1195,7 @@ mod tests {
     fn each_status_is_worded_the_way_the_listing_prints_it() {
         assert_eq!(status_text(&RowStatus::Ready { tools: 3 }), "ready");
         assert_eq!(status_text(&RowStatus::NeedsLogin), "needs login");
+        assert_eq!(status_text(&RowStatus::NeedsApproval), "needs approval");
         assert_eq!(
             status_text(&RowStatus::Failed("it did not answer in time".into())),
             "failed: it did not answer in time"
@@ -1543,6 +1548,53 @@ mod tests {
             "{}",
             said.printed()
         );
+    }
+
+    fn unapproved_project(names: &[&str]) -> Resolved {
+        let mut resolved = testing::resolved(names);
+        for entry in resolved.servers.values_mut() {
+            entry.scope = ConfigScope::Project;
+            entry.approved = false;
+        }
+        resolved
+    }
+
+    #[tokio::test]
+    async fn an_unapproved_project_server_is_listed_as_needing_approval() {
+        let slash = command(
+            unapproved_project(&["local"]),
+            Fake::serving(),
+            SecretsHandle::new(),
+        );
+        let said = Said::new();
+
+        typed(&slash, &said, "ls").await.expect("lists");
+
+        assert!(
+            said.printed().contains("| needs approval |"),
+            "{}",
+            said.printed()
+        );
+    }
+
+    #[tokio::test]
+    async fn tools_and_login_on_an_unapproved_project_server_keep_the_terminal_approval_hint() {
+        let slash = command(
+            unapproved_project(&["local"]),
+            Fake::serving(),
+            SecretsHandle::new(),
+        );
+        let said = Said::new();
+        for args in ["tools local", "login local"] {
+            let message = refusal(typed(&slash, &said, args).await);
+            assert!(
+                message.contains("`servo mcp approve local`"),
+                "{args}: {message}"
+            );
+            assert!(message.contains("start a new session"), "{args}: {message}");
+            assert!(!message.contains("/mcp approve"), "{args}: {message}");
+        }
+        assert!(said.printed().is_empty());
     }
 
     #[tokio::test]

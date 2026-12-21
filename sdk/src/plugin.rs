@@ -14,6 +14,7 @@ use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::pricing::PriceTable;
 use crate::prompt::PromptContribution;
+use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
@@ -37,6 +38,53 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 
+/// Permission for one project-scoped plugin entry, bound to its exact definition.
+///
+/// Project trust admits the project's config files; a project-scoped contribution
+/// with side effects or credentials needs an explicit per-entry approval on top.
+/// The host supplies only approvals recorded for the current project content, and
+/// a changed definition digest does not match until it is approved again.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectApproval {
+    plugin: String,
+    entry: String,
+    definition_sha256: Sha256Hex,
+}
+
+impl ProjectApproval {
+    /// Build an approval for the plugin entry's exact definition digest.
+    #[must_use]
+    pub fn new(
+        plugin: impl Into<String>,
+        entry: impl Into<String>,
+        definition_sha256: Sha256Hex,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            entry: entry.into(),
+            definition_sha256,
+        }
+    }
+
+    /// The plugin whose project-scoped entry is approved.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The entry name inside that plugin's settings.
+    #[must_use]
+    pub fn entry(&self) -> &str {
+        &self.entry
+    }
+
+    /// The digest of the exact entry definition that was approved.
+    #[must_use]
+    pub fn definition_sha256(&self) -> &Sha256Hex {
+        &self.definition_sha256
+    }
+}
+
 /// Where a plugin set is being built: the session's workspace and the homes the
 /// host resolved, handed to every plugin as it registers.
 ///
@@ -53,6 +101,7 @@ pub struct HostContext {
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
     pricing: PriceTable,
+    approvals: Vec<ProjectApproval>,
 }
 
 impl HostContext {
@@ -79,8 +128,26 @@ impl HostContext {
     /// too.
     #[must_use]
     pub fn with_project(mut self, root: impl Into<PathBuf>, trusted: bool) -> Self {
-        self.project_root = Some(root.into());
+        let root = root.into();
+        if !trusted || self.project_root.as_deref() != Some(root.as_path()) {
+            self.approvals.clear();
+        }
+        self.project_root = Some(root);
         self.project_trusted = trusted;
+        self
+    }
+
+    /// Add one approval for a project-scoped plugin entry.
+    #[must_use]
+    pub fn with_approval(mut self, approval: ProjectApproval) -> Self {
+        self.approvals.push(approval);
+        self
+    }
+
+    /// Replace the approvals with those recorded for the current project content.
+    #[must_use]
+    pub fn with_approvals(mut self, approvals: impl IntoIterator<Item = ProjectApproval>) -> Self {
+        self.approvals = approvals.into_iter().collect();
         self
     }
 
@@ -139,6 +206,25 @@ impl HostContext {
     #[must_use]
     pub fn pricing(&self) -> &PriceTable {
         &self.pricing
+    }
+
+    /// Approvals recorded for the current project content.
+    #[must_use]
+    pub fn approvals(&self) -> &[ProjectApproval] {
+        &self.approvals
+    }
+
+    /// Whether the current project's exact definition for this plugin entry is
+    /// approved. Untrusted projects never are, whatever approvals were supplied.
+    #[must_use]
+    pub fn approves(&self, plugin: &str, entry: &str, definition_sha256: &Sha256Hex) -> bool {
+        self.project_trusted
+            && self.project_root.is_some()
+            && self.approvals.iter().any(|approval| {
+                approval.plugin == plugin
+                    && approval.entry == entry
+                    && &approval.definition_sha256 == definition_sha256
+            })
     }
 }
 
@@ -1428,6 +1514,39 @@ mod tests {
         assert!(host.project_trusted());
         assert_eq!(host.home(), Some(Path::new("/home/u")));
         assert_eq!(host.servo_home(), Some(Path::new("/home/u/.servo")));
+    }
+
+    #[test]
+    fn host_context_approvals_match_plugin_entry_and_exact_digest_only_when_trusted() {
+        let hash = Sha256Hex::new("a".repeat(64));
+        let other = Sha256Hex::new("b".repeat(64));
+        let approval = ProjectApproval::new("mcp", "github", hash.clone());
+        assert_eq!(approval.plugin(), "mcp");
+        assert_eq!(approval.entry(), "github");
+        assert_eq!(approval.definition_sha256(), &hash);
+
+        let host = HostContext::new()
+            .with_project("/repo", true)
+            .with_approval(approval.clone());
+        assert_eq!(host.approvals(), &[approval.clone()]);
+        assert!(host.approves("mcp", "github", &hash));
+        assert!(!host.approves("mcp", "github", &other));
+        assert!(!host.approves("mcp", "other", &hash));
+        assert!(!host.approves("skills", "github", &hash));
+
+        let untrusted = HostContext::new()
+            .with_project("/repo", true)
+            .with_approvals([approval.clone()])
+            .with_project("/repo", false);
+        assert!(untrusted.approvals().is_empty());
+        assert!(!untrusted.approves("mcp", "github", &hash));
+
+        let moved = HostContext::new()
+            .with_project("/one", true)
+            .with_approval(approval)
+            .with_project("/two", true);
+        assert!(moved.approvals().is_empty());
+        assert!(!moved.approves("mcp", "github", &hash));
     }
 
     #[test]

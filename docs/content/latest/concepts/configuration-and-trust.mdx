@@ -91,12 +91,16 @@ and asks again; the root path itself is not hashed. Trust is stored in
 `$SERVO_HOME/trust.json`, never in project config:
 
 ```json
-{"version": 2, "trusted": [{"root": "/canonical/path/to/project", "content_sha256": "<64 lowercase hex>"}]}
+{"version": 2, "trusted": [{"root": "/canonical/path/to/project", "content_sha256": "<64 lowercase hex>"}], "approvals": [{"root": "/canonical/path/to/project", "plugin": "mcp", "entry": "github", "definition_sha256": "<64 lowercase hex>"}]}
 ```
 
-The file is written atomically with owner-only permissions. A missing store
-trusts nothing. A version 1 store grants nothing until each project is granted
-again; a corrupt store or unknown version is reported when trust is consulted. Manage trust with [`servo trust`](/reference/commands/trust/):
+The optional `approvals` list records exact-definition approvals for plugin entries such
+as project MCP servers; it is omitted when empty, sorted by `(root, plugin, entry)`, and
+an approval is valid only while its root is trusted for its current content. Granting
+trust retains a root's approvals; revoking removes them. The file is written atomically
+with owner-only permissions. A missing store trusts nothing. A version 1 store grants
+nothing until each project is granted again; a corrupt store, unknown version, invalid
+approval entry, or approval for an unapproved root is reported when trust is consulted. Manage trust with [`servo trust`](/reference/commands/trust/):
 
 ```sh
 servo trust status
@@ -118,13 +122,14 @@ project's config skipped and a visible notice naming its keys. A child session
 inherits its parent surface's policy. Trusting a project never unlocks the
 security-owned keys listed above.
 
-Project trust also gates MCP servers. A project's `mcp.servers` entries are
-plugin entries, so they load only after the grant, and a project that defines
-servers contributes none until then. Granting trust to such a project lets its
-server programs run on your machine, with your rights and outside the sandbox, so
-read a project's `.servo.json` before you trust it. `servo mcp add --scope project`
-writes a trusted project's file and is refused in an untrusted one. See
-[MCP servers](/docs/concepts/mcp/).
+Project trust also gates MCP servers. A project's `mcp.servers` entries are plugin
+entries, so they load only after the grant, and a project that defines servers
+contributes none until then. Trust alone still does not start a server: each needs its
+own approval (`servo mcp approve <name>`) for the exact effective definition, and a
+changed definition invalidates the approval. Approving starts that program on your
+machine, with your rights and outside the sandbox, so read the definition before you
+trust or approve it. `servo mcp add --scope project` writes a trusted project's file and
+is refused in an untrusted one. See [MCP servers](/docs/concepts/mcp/).
 
 `servo trust` is hidden from agent help and refused inside bash tool calls
 (`SERVO_BASH`); only a person can grant or revoke trust.

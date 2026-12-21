@@ -45,7 +45,7 @@ definition:
   </TuiOutput>
 </TuiMock>
 
-The columns and the `ready`, `needs login`, `failed: <reason>`, and
+The columns and the `ready`, `needs login`, `needs approval`, `failed: <reason>`, and
 `shadowed by <file>` statuses are those of [`servo mcp ls`](/reference/commands/mcp/),
 and a long reason is cut to fit its cell. Unlike the command, `/mcp ls` reports the
 session's own connections and starts any that have not started, so a server that
@@ -118,8 +118,12 @@ server has no login and is refused.
 
 A failure is reported as one message with its hint in parentheses, and the hint
 names the `/mcp` form of the fix where the command line would name a `servo mcp`
-one. `/mcp` is a slash command a person types, not a command the model runs, so
-the `SERVO_BASH` refusals of `servo mcp add`, `rm`, and `login` do not apply to it.
+one. An unapproved project server is the exception: `/mcp` lists it as `needs approval`,
+and `tools` or `login` on it names the terminal-only `servo mcp approve <name>`
+command, because there is no `/mcp approve`. `/mcp` is a slash command a person types,
+not a command the model runs, so
+the `SERVO_BASH` refusals of `servo mcp add`, `rm`, `login`, and `approve` do not apply
+to it.
 
 ## See also
 

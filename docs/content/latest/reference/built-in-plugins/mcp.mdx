@@ -77,6 +77,8 @@ A value in `env` or `headers` is either a plain string or a secret reference,
 reference is resolved from the secret store each time the server connects, so no
 secret value lives in config. A secret name is 1 to 200 characters from letters,
 digits, `.`, `_`, `/`, and `-`, and it cannot start or end with `/` or contain `//`.
+A config reference cannot start with `mcp/`: that prefix is reserved for stored OAuth
+logins (`mcp/<server>`), and a reference naming it is refused.
 
 A reference to a secret that is not stored fails that server's connection with an
 error naming the secret and the `servo secret set <name>` command that stores it.
@@ -117,12 +119,20 @@ file's block on its own. Every losing definition is reported as
 ### Project trust
 
 Project `mcp` entries are plugin entries, so a project needs a
-[trust grant](/docs/concepts/configuration-and-trust/#project-trust) before its
-servers load. `servo run` refuses an untrusted project that defines servers, with
-an error naming the root and the `servo trust grant` hint. The terminal interface
-asks before it opens a session, and if you decline, Servo exits or starts without
-the project's config, as `trust.deny_behavior` says. `servo mcp ls` leaves an
+[trust grant](/docs/concepts/configuration-and-trust/#project-trust) for its current
+content before its servers load. `servo run` refuses an untrusted project that defines
+servers, with an error naming the root and the `servo trust grant` hint. The terminal
+interface asks before it opens a session, and if you decline, Servo exits or starts
+without the project's config, as `trust.deny_behavior` says. `servo mcp ls` leaves an
 untrusted project's servers out and names the project on stderr.
+
+Even in a trusted project, each server runs only after `servo mcp approve <name>`
+approves its exact effective definition (SHA-256 over every anchored field). An
+unapproved server registers no command, is not started or logged in, and is listed as
+`needs approval` (`needs_approval` in JSON); `tools` and `login` give the terminal-only
+approval hint. Changing any effective field invalidates the approval. User-scope
+servers are always approved, and approving refuses an untrusted project, an unknown
+name, and a user-scope server.
 
 `mcp.disabled` and `mcp.hook_timeout_s` are user-only, so a project file that sets
 either is refused naming the file and key.
@@ -133,7 +143,8 @@ either is refused naming the file and key.
 effect after `/reload` or in the next session. The session then has no `mcp-*`
 commands, no lifecycle hooks, and no `/mcp`, and no server starts. `servo mcp`
 keeps working, because it reads and edits configuration without opening a
-session, and it still starts a server briefly to list its tools.
+session, and `tools` still starts a server briefly to list its tools (only an
+approved project server or a user-scope server).
 
 ## The `mcp-<server>` command
 
@@ -214,7 +225,8 @@ hint: run `servo mcp login linear` in a terminal, or `/mcp login linear`
 ```
 
 The model cannot log in: login is interactive, `servo mcp login` is refused under
-`SERVO_BASH`, and `/mcp` is a slash command for a person. See
+`SERVO_BASH`, and `/mcp` is a slash command for a person. An unapproved project server
+fails with its own `servo mcp approve <name>` hint instead. See
 [`servo mcp`](/reference/commands/mcp/).
 
 ## Connections
@@ -319,19 +331,21 @@ MCP servers run on the host, outside the session's executor and its sandbox:
   report hosted commands as running outside containment.
 
 The boundary is the configuration that names a server. User config is yours.
-Project config needs a trust grant, and granting trust to a project that defines
-servers lets those programs run on your machine. Under a bash tool call
-(`SERVO_BASH`), `servo mcp add`, `rm`, and `login` are refused, because adding a
-server is running code outside the sandbox.
+Project config needs a trust grant for its current content and an exact-definition
+approval per server before that program runs on your machine. Under a bash tool call
+(`SERVO_BASH`), `servo mcp add`, `rm`, `login`, and `approve` are refused, because adding
+or approving a server can run code outside the sandbox and login is interactive. Config
+secret references cannot use the reserved `mcp/` login namespace.
 
 On macOS, the `macos` executor also write-protects every `.servo.json` under the
 working directory and from the project root down to it, so a sandboxed command
 cannot ordinarily plant a server in a trusted project and have it run unsandboxed
 after the next reload. The protection has a known limit: Seatbelt checks the path
 being created, so a command that builds a directory tree outside the workspace and
-renames it in can place a `.servo.json` inside it. The existing `.git`
-protections share the limit. Treat the write protection as defense in depth, not
-as the boundary.
+renames it in can place a `.servo.json` inside it. The existing `.git` protections
+share the limit. A renamed-in definition still needs a person's exact-definition
+approval before it runs. Treat the write protection as defense in depth, not as the
+boundary.
 
 ## Known limits
 

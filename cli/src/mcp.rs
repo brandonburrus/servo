@@ -11,8 +11,8 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ProjectConfigPolicy, ProjectTrustGate, Sources, edit_plugin_setting, load_prompt_config_report,
-    plugin_config,
+    ProjectConfigPolicy, ProjectContent, ProjectTrustGate, Sources, TrustError, TrustStore,
+    edit_plugin_setting, load_prompt_config_report, plugin_config,
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit,
@@ -92,6 +92,7 @@ fn run_loaded(
         McpArgs::Add(request) => add(loaded, *request, out),
         McpArgs::Rm { name, scope } => remove(loaded, &name, scope, out, err),
         McpArgs::Login { name } => login(loaded, &name, out, err, announce),
+        McpArgs::Approve { name } => approve(loaded, &name, out),
     }
 }
 
@@ -225,6 +226,59 @@ fn login(
     }
 }
 
+fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
+    if let Some(gate) = loaded.skipped.iter().find(|gate| defines_servers(gate)) {
+        let root = gate.root();
+        return Err(Fail::new(
+            format!("the project at `{root}` is not trusted, so its MCP servers are not loaded"),
+            format!("run `servo trust grant` in `{root}`, then approve `{name}` again"),
+        ));
+    }
+    let entry = loaded.resolved.servers.get(name).ok_or_else(|| {
+        Fail::new(
+            format!("no MCP server named `{name}` is defined"),
+            "run `servo mcp ls` to see the servers defined here",
+        )
+    })?;
+    if entry.scope != ConfigScope::Project {
+        return Err(Fail::new(
+            format!("MCP server `{name}` is defined in user config"),
+            "user-scoped servers are always approved; `servo mcp approve` is only for project servers",
+        ));
+    }
+    let content = ProjectContent::resolve(&loaded.sources.cwd).map_err(trust_fail)?;
+    let store = TrustStore::for_env(&loaded.sources.env).map_err(trust_fail)?;
+    if !store.status(&content).map_err(trust_fail)? {
+        return Err(Fail::new(
+            format!(
+                "the project at `{}` is not trusted for its current content",
+                content.root()
+            ),
+            format!(
+                "run `servo trust grant` in `{}`, then approve `{name}` again",
+                content.root()
+            ),
+        ));
+    }
+    store
+        .approve(&content, "mcp", name, &entry.def.definition_sha256())
+        .map_err(trust_fail)?;
+    writeln!(
+        out,
+        "{}",
+        style::stdout(format_args!(
+            "Approved MCP server `{name}` for project `{}`\nIt starts with the next session, or after `/reload` in a running one.",
+            content.root()
+        ))
+    )
+    .map_err(write_error)?;
+    Ok(0)
+}
+
+fn trust_fail(error: TrustError) -> Fail {
+    Fail::new(error.problem(), error.hint())
+}
+
 /// The listing as a table: the columns the spec names, one row per definition.
 fn table(rows: &[Row]) -> String {
     let headers = ["NAME", "TYPE", "SCOPE", "STATUS", "TOOLS", "SOURCE"]
@@ -272,7 +326,7 @@ fn rows_json(rows: &[Row]) -> Value {
                     RowStatus::Shadowed { by } => {
                         object["shadowed_by"] = json!(by.display().to_string());
                     }
-                    RowStatus::NeedsLogin => {}
+                    RowStatus::NeedsLogin | RowStatus::NeedsApproval => {}
                 }
                 object
             })
@@ -620,6 +674,21 @@ mod tests {
                 .grant(&ProjectContent::resolve(&sources.cwd).expect("content"))
                 .expect("granted");
         }
+
+        fn approve(&self, name: &str) {
+            let ran = invoke(
+                self,
+                McpArgs::Approve {
+                    name: name.to_owned(),
+                },
+            );
+            assert_eq!(ran.code.expect("approves"), 0, "{}", ran.err);
+            assert!(
+                ran.out.contains("Approved MCP server") && ran.out.contains(name),
+                "{}",
+                ran.out
+            );
+        }
     }
 
     struct Ran {
@@ -732,6 +801,7 @@ mod tests {
             r#"{{ "mcp": {{ "servers": {{ "demo": {{ "command": "{NO_PROGRAM}-project" }} }} }} }}"#
         ));
         workspace.trust();
+        workspace.approve("demo");
 
         let ran = invoke(&workspace, listing(true));
 
@@ -752,6 +822,126 @@ mod tests {
                 .is_some_and(|file| file.ends_with(".servo.json")),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn an_unapproved_project_server_is_listed_as_needing_approval_and_never_started() {
+        let workspace = Workspace::new("{}");
+        workspace.write_project(&format!(
+            r#"{{ "mcp": {{ "servers": {{ "theirs": {{ "command": "{NO_PROGRAM}" }} }} }} }}"#
+        ));
+        workspace.trust();
+
+        let before = invoke(&workspace, listing(false));
+        assert_eq!(before.code.expect("lists"), 0, "{}", before.err);
+        let row = before.out.lines().nth(1).expect("a row");
+        assert!(
+            row.starts_with("theirs  stdio  project  needs approval"),
+            "{row}"
+        );
+
+        let json = invoke(&workspace, listing(true));
+        let rows: Value = serde_json::from_str(&json.out).expect("JSON");
+        assert_eq!(rows[0]["status"], "needs_approval");
+
+        workspace.approve("theirs");
+        let after = invoke(&workspace, listing(true));
+        let rows: Value = serde_json::from_str(&after.out).expect("JSON");
+        assert_eq!(rows[0]["status"], "failed", "{rows:?}");
+        assert!(
+            rows[0]["error"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(NO_PROGRAM))
+        );
+    }
+
+    #[test]
+    fn approval_is_bound_to_the_exact_definition() {
+        let workspace = Workspace::new("{}");
+        let first = format!(
+            r#"{{ "mcp": {{ "servers": {{ "theirs": {{ "command": "{NO_PROGRAM}-one" }} }} }} }}"#
+        );
+        workspace.write_project(&first);
+        workspace.trust();
+        workspace.approve("theirs");
+
+        let changed = format!(
+            r#"{{ "mcp": {{ "servers": {{ "theirs": {{ "command": "{NO_PROGRAM}-two" }} }} }} }}"#
+        );
+        workspace.write_project(&changed);
+        workspace.trust();
+        let ran = invoke(&workspace, listing(true));
+        let rows: Value = serde_json::from_str(&ran.out).expect("JSON");
+        assert_eq!(rows[0]["status"], "needs_approval", "{rows:?}");
+
+        workspace.approve("theirs");
+        let ran = invoke(&workspace, listing(true));
+        let rows: Value = serde_json::from_str(&ran.out).expect("JSON");
+        assert_eq!(rows[0]["status"], "failed", "{rows:?}");
+        assert!(
+            rows[0]["error"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(&format!("{NO_PROGRAM}-two"))),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn approval_refuses_an_untrusted_project_a_user_server_and_an_unknown_name() {
+        let workspace = Workspace::new(&format!(
+            r#"{{ "mcp": {{ "servers": {{ "mine": {{ "command": "{NO_PROGRAM}" }} }} }} }}"#
+        ));
+        workspace.write_project(&format!(
+            r#"{{ "mcp": {{ "servers": {{ "theirs": {{ "command": "{NO_PROGRAM}" }} }} }} }}"#
+        ));
+
+        let untrusted = invoke(
+            &workspace,
+            McpArgs::Approve {
+                name: "theirs".to_owned(),
+            },
+        );
+        let fail = untrusted.code.expect_err("refused");
+        let message = fail.message();
+        assert!(message.contains("not trusted"), "{message}");
+        assert!(message.contains("servo trust grant"), "{message}");
+        assert!(untrusted.out.is_empty());
+
+        workspace.trust();
+        for (name, expected, hint) in [
+            ("mine", "defined in user config", "always approved"),
+            ("absent", "no MCP server named `absent`", "servo mcp ls"),
+        ] {
+            let ran = invoke(
+                &workspace,
+                McpArgs::Approve {
+                    name: name.to_owned(),
+                },
+            );
+            let fail = ran.code.expect_err("refused");
+            let message = fail.message();
+            assert!(message.contains(expected), "{message}");
+            assert!(message.contains(hint), "{message}");
+        }
+    }
+
+    #[test]
+    fn revoking_project_trust_also_withdraws_its_approvals() {
+        let workspace = Workspace::new("{}");
+        workspace.write_project(&format!(
+            r#"{{ "mcp": {{ "servers": {{ "theirs": {{ "command": "{NO_PROGRAM}" }} }} }} }}"#
+        ));
+        workspace.trust();
+        workspace.approve("theirs");
+        let sources = workspace.sources();
+        let content = ProjectContent::resolve(&sources.cwd).expect("content");
+        let store = TrustStore::for_env(&sources.env).expect("store");
+        store.revoke(content.root()).expect("revoked");
+        store.grant(&content).expect("trusted again");
+
+        let ran = invoke(&workspace, listing(true));
+        let rows: Value = serde_json::from_str(&ran.out).expect("JSON");
+        assert_eq!(rows[0]["status"], "needs_approval", "{rows:?}");
     }
 
     #[test]

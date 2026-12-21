@@ -29,6 +29,11 @@ pub const TRUST_VERSION: u64 = 2;
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
 
+/// Approval identities are small, printable names; these bounds keep a malformed
+/// store from carrying unbounded labels.
+const MAX_APPROVAL_FIELD_LEN: usize = 200;
+const MAX_PLUGIN_ID_LEN: usize = 64;
+
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A trust store failure with a user-facing problem and hint.
@@ -122,6 +127,42 @@ impl ProjectRoot {
 impl fmt::Display for ProjectRoot {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0.to_string_lossy())
+    }
+}
+
+/// Permission for one project-scoped plugin entry, bound to its exact definition.
+///
+/// Trust in the project only admits its config files; a project-scoped capability
+/// that can reach the network, run a program, or spend credentials needs its own
+/// approval after the person has seen the definition. Approvals live in the same
+/// trust store as project grants and are ignored while the project is untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectApproval {
+    root: ProjectRoot,
+    plugin: String,
+    entry: String,
+    definition_sha256: Sha256Hex,
+}
+
+impl ProjectApproval {
+    /// The project root this approval belongs to.
+    pub fn root(&self) -> &ProjectRoot {
+        &self.root
+    }
+
+    /// The plugin whose project-scoped entry is approved.
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The entry name inside that plugin's settings.
+    pub fn entry(&self) -> &str {
+        &self.entry
+    }
+
+    /// The digest of the exact entry definition that was approved.
+    pub fn definition_sha256(&self) -> &Sha256Hex {
+        &self.definition_sha256
     }
 }
 
@@ -262,6 +303,12 @@ fn collect_project_files(
     Ok(())
 }
 
+#[derive(Clone, Debug, Default)]
+struct StoreState {
+    grants: BTreeMap<PathBuf, String>,
+    approvals: BTreeMap<(PathBuf, String, String), String>,
+}
+
 /// The on-disk trust store. Reads are lock-free because writes replace the file
 /// atomically; mutations take an exclusive lock and rewrite it atomically.
 #[derive(Clone, Debug)]
@@ -304,36 +351,126 @@ impl TrustStore {
     /// closed. A version 1 store is read without error but grants no trust.
     pub fn status(&self, content: &ProjectContent) -> Result<bool, TrustError> {
         Ok(self
-            .read_grants()?
+            .read_state()?
+            .grants
             .get(content.root.as_path())
             .is_some_and(|digest| digest == content.digest.as_str()))
     }
 
     pub fn roots(&self) -> Result<Vec<ProjectRoot>, TrustError> {
-        Ok(self.read_grants()?.into_keys().map(ProjectRoot).collect())
+        Ok(self
+            .read_state()?
+            .grants
+            .into_keys()
+            .map(ProjectRoot)
+            .collect())
     }
 
-    /// Record trust for this root and content digest. Returns whether the store
-    /// changed.
+    /// Record trust for this root and content digest. Existing server approvals
+    /// stay in place: each is bound to its own definition digest, so an unchanged
+    /// definition remains approved while a changed one stops matching. Returns
+    /// whether the store changed.
     pub fn grant(&self, content: &ProjectContent) -> Result<bool, TrustError> {
-        self.mutate(|grants| {
+        self.mutate(|state| {
             let digest = content.digest.as_str().to_owned();
-            grants.insert(content.root.0.clone(), digest)
-                != Some(content.digest.as_str().to_owned())
+            Ok(state.grants.insert(content.root.0.clone(), digest)
+                != Some(content.digest.as_str().to_owned()))
         })
     }
 
-    /// Remove trust for `root`, whatever content it was granted for. Returns
-    /// whether the store changed.
+    /// Remove trust for `root`, whatever content it was granted for, and every
+    /// approval scoped to that root. Returns whether the store changed.
     pub fn revoke(&self, root: &ProjectRoot) -> Result<bool, TrustError> {
-        self.mutate(|grants| grants.remove(&root.0).is_some())
+        self.mutate(|state| {
+            let removed_grant = state.grants.remove(&root.0).is_some();
+            let before = state.approvals.len();
+            state
+                .approvals
+                .retain(|(stored, _, _), _| stored != &root.0);
+            Ok(removed_grant || state.approvals.len() != before)
+        })
     }
 
-    fn read_grants(&self) -> Result<BTreeMap<PathBuf, String>, TrustError> {
+    /// Approve one project-scoped entry by exact definition digest.
+    ///
+    /// The project must be trusted for its current content. Approving the same
+    /// digest again is idempotent; a changed digest replaces the old approval
+    /// only when the person approves the new definition.
+    pub fn approve(
+        &self,
+        content: &ProjectContent,
+        plugin: &str,
+        entry: &str,
+        definition_sha256: &Sha256Hex,
+    ) -> Result<bool, TrustError> {
+        validate_plugin(plugin)?;
+        validate_entry(entry)?;
+        validate_sha256(definition_sha256.as_str(), "the approved definition hash")?;
+        let root = content.root.clone();
+        self.mutate(|state| {
+            if state.grants.get(root.as_path()).map(String::as_str) != Some(content.digest.as_str())
+            {
+                return Err(TrustError::new(
+                    format!(
+                        "the project `{}` is not trusted for its current content",
+                        root
+                    ),
+                    format!("run `servo trust grant` in `{root}`, then approve the entry again"),
+                ));
+            }
+            let key = (root.0.clone(), plugin.to_owned(), entry.to_owned());
+            let digest = definition_sha256.as_str().to_owned();
+            Ok(state.approvals.insert(key, digest) != Some(definition_sha256.as_str().to_owned()))
+        })
+    }
+
+    /// Remove a single entry approval for `root`. Returns whether the store
+    /// changed.
+    pub fn unapprove(
+        &self,
+        root: &ProjectRoot,
+        plugin: &str,
+        entry: &str,
+    ) -> Result<bool, TrustError> {
+        validate_plugin(plugin)?;
+        validate_entry(entry)?;
+        self.mutate(|state| {
+            Ok(state
+                .approvals
+                .remove(&(root.0.clone(), plugin.to_owned(), entry.to_owned()))
+                .is_some())
+        })
+    }
+
+    /// Approved project-scoped entries for this project's current content.
+    ///
+    /// Returns an empty list when this exact content is not trusted, so a changed
+    /// `.servo.json` cannot carry an old approval into new project behavior.
+    pub fn approvals(&self, content: &ProjectContent) -> Result<Vec<ProjectApproval>, TrustError> {
+        let state = self.read_state()?;
+        if state.grants.get(content.root.as_path()).map(String::as_str)
+            != Some(content.digest.as_str())
+        {
+            return Ok(Vec::new());
+        }
+        Ok(state
+            .approvals
+            .into_iter()
+            .filter(|((root, _, _), _)| root == content.root.as_path())
+            .map(|((_, plugin, entry), definition)| ProjectApproval {
+                root: content.root.clone(),
+                plugin,
+                entry,
+                definition_sha256: Sha256Hex::new(definition),
+            })
+            .collect())
+    }
+
+    fn read_state(&self) -> Result<StoreState, TrustError> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(BTreeMap::new());
+                return Ok(StoreState::default());
             }
             Err(error) => {
                 return Err(TrustError::new(
@@ -350,7 +487,7 @@ impl TrustStore {
 
     fn mutate(
         &self,
-        change: impl FnOnce(&mut BTreeMap<PathBuf, String>) -> bool,
+        change: impl FnOnce(&mut StoreState) -> Result<bool, TrustError>,
     ) -> Result<bool, TrustError> {
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
         create_private_dir(parent).map_err(|error| {
@@ -387,18 +524,18 @@ impl TrustStore {
             )
         })?;
 
-        let mut grants = self.read_grants()?;
-        if !change(&mut grants) {
+        let mut state = self.read_state()?;
+        if !change(&mut state)? {
             return Ok(false);
         }
-        self.write_grants(&grants)?;
+        self.write_state(&state)?;
         Ok(true)
     }
 
-    fn write_grants(&self, grants: &BTreeMap<PathBuf, String>) -> Result<(), TrustError> {
+    fn write_state(&self, state: &StoreState) -> Result<(), TrustError> {
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
         let mut serialized = Vec::new();
-        for (root, digest) in grants {
+        for (root, digest) in &state.grants {
             let root = root.to_str().ok_or_else(|| {
                 TrustError::new(
                     "could not serialize the trust store",
@@ -413,6 +550,27 @@ impl TrustStore {
         let mut object = Map::new();
         object.insert("version".to_owned(), Value::from(TRUST_VERSION));
         object.insert("trusted".to_owned(), Value::Array(serialized));
+        if !state.approvals.is_empty() {
+            let mut approvals = Vec::new();
+            for ((root, plugin, entry), definition) in &state.approvals {
+                let root = root.to_str().ok_or_else(|| {
+                    TrustError::new(
+                        "could not serialize the trust store",
+                        "remove non-UTF-8 paths from the trust store",
+                    )
+                })?;
+                let mut approval = Map::new();
+                approval.insert("root".to_owned(), Value::String(root.to_owned()));
+                approval.insert("plugin".to_owned(), Value::String(plugin.clone()));
+                approval.insert("entry".to_owned(), Value::String(entry.clone()));
+                approval.insert(
+                    "definition_sha256".to_owned(),
+                    Value::String(definition.clone()),
+                );
+                approvals.push(Value::Object(approval));
+            }
+            object.insert("approvals".to_owned(), Value::Array(approvals));
+        }
         let mut text = serde_json::to_string_pretty(&Value::Object(object)).map_err(|error| {
             TrustError::new(
                 format!("could not serialize the trust store: {error}"),
@@ -450,7 +608,7 @@ impl TrustStore {
     }
 }
 
-fn parse_store(text: &str, path: &Path) -> Result<BTreeMap<PathBuf, String>, TrustError> {
+fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
     let invalid = |detail: String| {
         TrustError::new(
             format!("the trust store `{}` is invalid: {detail}", path.display()),
@@ -486,7 +644,7 @@ fn parse_store(text: &str, path: &Path) -> Result<BTreeMap<PathBuf, String>, Tru
         }
         // Root-only grants from version 1 are not upgraded to content-bound
         // trust: the project must be granted again under the content digest.
-        return Ok(BTreeMap::new());
+        return Ok(StoreState::default());
     }
     if version != TRUST_VERSION {
         return Err(TrustError::new(
@@ -499,7 +657,7 @@ fn parse_store(text: &str, path: &Path) -> Result<BTreeMap<PathBuf, String>, Tru
     }
     if let Some(key) = object
         .keys()
-        .find(|key| !matches!(key.as_str(), "version" | "trusted"))
+        .find(|key| !matches!(key.as_str(), "version" | "trusted" | "approvals"))
     {
         return Err(invalid(format!("unknown field `{key}`")));
     }
@@ -545,7 +703,106 @@ fn parse_store(text: &str, path: &Path) -> Result<BTreeMap<PathBuf, String>, Tru
         }
         grants.insert(root.0, digest.to_owned());
     }
-    Ok(grants)
+    let mut approvals = BTreeMap::new();
+    if let Some(value) = object.get("approvals") {
+        let entries = value
+            .as_array()
+            .ok_or_else(|| invalid("`approvals` is not an array".to_owned()))?;
+        for entry in entries {
+            let entry = entry
+                .as_object()
+                .ok_or_else(|| invalid("an approval is not an object".to_owned()))?;
+            if let Some(key) = entry.keys().find(|key| {
+                !matches!(
+                    key.as_str(),
+                    "root" | "plugin" | "entry" | "definition_sha256"
+                )
+            }) {
+                return Err(invalid(format!("unknown field `{key}` in an approval")));
+            }
+            let root = entry.get("root").and_then(Value::as_str).ok_or_else(|| {
+                invalid("an approval's `root` is missing or not a string".to_owned())
+            })?;
+            let root = ProjectRoot::from_stored(root)
+                .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
+            if !grants.contains_key(root.as_path()) {
+                return Err(invalid(format!(
+                    "an approval names `{root}`, which is not a trusted project root"
+                )));
+            }
+            let plugin = entry.get("plugin").and_then(Value::as_str).ok_or_else(|| {
+                invalid("an approval's `plugin` is missing or not a string".to_owned())
+            })?;
+            validate_plugin(plugin)
+                .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
+            let entry_name = entry.get("entry").and_then(Value::as_str).ok_or_else(|| {
+                invalid("an approval's `entry` is missing or not a string".to_owned())
+            })?;
+            validate_entry(entry_name)
+                .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
+            let definition = entry
+                .get("definition_sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    invalid(
+                        "an approval's `definition_sha256` is missing or not a string".to_owned(),
+                    )
+                })?;
+            validate_sha256(definition, "the approved definition hash")
+                .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
+            let key = (root.0.clone(), plugin.to_owned(), entry_name.to_owned());
+            if approvals.contains_key(&key) {
+                return Err(invalid(format!(
+                    "the project entry `{plugin}/{entry_name}` at `{root}` is approved more than once"
+                )));
+            }
+            approvals.insert(key, definition.to_owned());
+        }
+    }
+    Ok(StoreState { grants, approvals })
+}
+
+fn validate_plugin(plugin: &str) -> Result<(), TrustError> {
+    if plugin.is_empty()
+        || plugin.len() > MAX_PLUGIN_ID_LEN
+        || !plugin
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(TrustError::new(
+            format!("the plugin id `{plugin}` is not valid for an approval"),
+            "use the plugin's short id, such as `mcp`",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_entry(entry: &str) -> Result<(), TrustError> {
+    if entry.is_empty()
+        || entry.len() > MAX_APPROVAL_FIELD_LEN
+        || entry.trim() != entry
+        || entry.chars().any(char::is_control)
+    {
+        return Err(TrustError::new(
+            format!("the entry name `{entry}` is not valid for an approval"),
+            "use the name of one project-scoped entry",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_sha256(hash: &str, what: &str) -> Result<(), TrustError> {
+    if hash.len() != 64
+        || !hash
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f'))
+    {
+        return Err(TrustError::new(
+            format!("{what} `{hash}` is not 64 lowercase hex digits"),
+            "compute the hash from the exact definition",
+        ));
+    }
+    Ok(())
 }
 
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
@@ -870,6 +1127,137 @@ mod tests {
         for case in cases {
             fs::write(store.path(), &case).expect("write");
             assert!(store.status(&content(project.path())).is_err(), "{case}");
+        }
+    }
+
+    #[test]
+    fn approvals_require_trust_bound_content_and_clean_up_on_revoke() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let content = content(project.path());
+        let root = content.root().clone();
+        let store = store(dir.path());
+        let definition = Sha256Hex::new("a".repeat(64));
+
+        let error = store
+            .approve(&content, "mcp", "github", &definition)
+            .expect_err("untrusted project refuses approval");
+        assert!(error.hint().contains("servo trust grant"), "{error}");
+        assert!(store.approvals(&content).expect("list").is_empty());
+
+        store.grant(&content).expect("grant");
+        assert!(
+            store
+                .approve(&content, "mcp", "github", &definition)
+                .expect("approve")
+        );
+        assert!(
+            !store
+                .approve(&content, "mcp", "github", &definition)
+                .expect("idempotent")
+        );
+        store
+            .approve(&content, "mcp", "docs", &definition)
+            .expect("approve second");
+        let approvals = store.approvals(&content).expect("list");
+        assert_eq!(approvals.len(), 2);
+        assert_eq!(approvals[0].root(), &root);
+        assert_eq!(approvals[0].plugin(), "mcp");
+        assert_eq!(approvals[0].entry(), "docs");
+        assert_eq!(approvals[0].definition_sha256(), &definition);
+        assert_eq!(approvals[1].entry(), "github");
+
+        let text = fs::read_to_string(store.path()).expect("store");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(value["version"], 2);
+        assert_eq!(value["approvals"].as_array().expect("approvals").len(), 2);
+
+        assert!(store.unapprove(&root, "mcp", "docs").expect("unapprove"));
+        assert!(!store.unapprove(&root, "mcp", "docs").expect("idempotent"));
+        assert_eq!(store.approvals(&content).expect("list").len(), 1);
+
+        assert!(store.revoke(&root).expect("revoke"));
+        assert!(store.approvals(&content).expect("list").is_empty());
+        let text = fs::read_to_string(store.path()).expect("store");
+        assert!(!text.contains("approvals"), "{text}");
+    }
+
+    #[test]
+    fn an_approval_survives_regrant_only_for_its_exact_definition() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let store = store(dir.path());
+        let first = content(project.path());
+        let unchanged = Sha256Hex::new("a".repeat(64));
+        store.grant(&first).expect("grant");
+        store
+            .approve(&first, "mcp", "github", &unchanged)
+            .expect("approve");
+
+        fs::write(project.path().join(".servo.json"), "{}").expect("change project config");
+        let second = content(project.path());
+        assert_ne!(first.digest(), second.digest());
+        assert!(!store.status(&second).expect("status"));
+        assert!(store.approvals(&second).expect("list").is_empty());
+        assert!(store.approve(&second, "mcp", "github", &unchanged).is_err());
+
+        store.grant(&second).expect("regrant");
+        assert_eq!(
+            store.approvals(&second).expect("list")[0].definition_sha256(),
+            &unchanged
+        );
+    }
+
+    #[test]
+    fn malformed_approvals_fail_closed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let store = store(dir.path());
+        fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        let root = project.path().display().to_string();
+        let digest = "0".repeat(64);
+        let hash = "a".repeat(64);
+        let valid_root = format!(r#"{{"root":"{root}","content_sha256":"{digest}"}}"#);
+        let approval = |fields: &str| {
+            format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":[{fields}]}}"#)
+        };
+        let cases = [
+            approval(&format!(
+                r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{hash}","extra":1}}"#
+            )),
+            approval(&format!(
+                r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{}"}}"#,
+                "A".repeat(64)
+            )),
+            approval(&format!(
+                r#"{{"root":"relative","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
+            )),
+            approval(&format!(
+                r#"{{"root":"/other/root","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
+            )),
+            approval(&format!(
+                r#"{{"root":"{root}","plugin":"","entry":"s","definition_sha256":"{hash}"}}"#
+            )),
+            approval(&format!(
+                r#"{{"root":"{root}","plugin":"mcp","entry":" ","definition_sha256":"{hash}"}}"#
+            )),
+            approval(&format!(
+                r#"{{"root":"{root}","plugin":"mcp","entry":"bad\nname","definition_sha256":"{hash}"}}"#
+            )),
+            format!(
+                r#"{{"version":2,"trusted":[{valid_root}],"approvals":[{},{}]}}"#,
+                format!(
+                    r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{hash}"}}"#
+                ),
+                format!(
+                    r#"{{"root":"{root}","plugin":"mcp","entry":"s","definition_sha256":"{digest}"}}"#
+                )
+            ),
+            format!(r#"{{"version":2,"trusted":[{valid_root}],"approvals":{{}}}}"#),
+        ];
+        for case in cases {
+            fs::write(store.path(), &case).expect("write");
+            assert!(store.approvals(&content(project.path())).is_err(), "{case}");
         }
     }
 

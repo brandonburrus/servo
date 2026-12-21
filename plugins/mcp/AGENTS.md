@@ -9,9 +9,15 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - `config.rs` parses and validates the `mcp` block per file and applies precedence
   (nearest file wins whole, losers reported as shadowed). It reads
   `PluginConfig::layers()`, never the merged settings, because core merges objects key
-  by key and would build a server neither file wrote.
-- `plugin.rs` registers one `McpCommand` per effective server plus the `SessionStart`
-  and `SessionEnd` hooks. `register` must stay passive (no connections): the host also
+  by key and would build a server neither file wrote. `ServerDef::definition_sha256()`
+  hashes `servo-mcp-server-definition-v1\0` plus the compact JSON of the anchored
+  `to_json()`, so every effective field invalidates a project approval when changed;
+  path anchoring must stay before the digest. User-scope entries are always approved;
+  project entries need `host.approves("mcp", name, &digest)` for trusted current
+  content, and config secret references cannot start with the reserved `mcp/` prefix.
+- `plugin.rs` registers one `McpCommand` per effective approved server plus the
+  `SessionStart` and `SessionEnd` hooks; an unapproved project server registers no
+  command and starts nothing. `register` must stay passive (no connections): the host also
   calls it for listings and throws the registry away.
 - `connection.rs` owns one connection per server: started on first use, tool list
   cached until the server says it changed, reconnect with bounded retries on start,
@@ -23,6 +29,10 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
   generated from the tool's input schema, and result printing with exit codes.
 - `admin.rs` and `slash.rs` back `servo mcp` (in `cli/src/mcp.rs`) and `/mcp`.
+  Unapproved servers are `needs approval` (`needs_approval` in JSON), are not probed
+  or started, and `tools`/`login` fail with the terminal-only `servo mcp approve`
+  hint. There is no `/mcp approve`; approval is a person's terminal action, also
+  refused under `SERVO_BASH` alongside `add`, `rm`, and `login`.
 
 ## Constraints and gotchas
 

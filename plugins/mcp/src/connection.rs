@@ -212,6 +212,8 @@ pub(crate) enum Status {
     Ready { tools: usize },
     /// The server wants a login.
     NeedsLogin,
+    /// The project definition has not been approved.
+    NeedsApproval,
     /// It could not be reached or started.
     Failed(String),
 }
@@ -285,6 +287,9 @@ impl Server {
     }
 
     async fn connect(&self, cwd: &Path) -> Result<Live, McpError> {
+        if !self.entry.approved {
+            return Err(McpError::needs_approval(self.name()));
+        }
         let cwd = stdio_cwd(&self.entry, cwd)?;
         let mut attempt = 0;
         loop {
@@ -407,6 +412,9 @@ impl Server {
 
     /// Connect if needed and report how the server stands.
     pub(crate) async fn status(&self, cwd: &Path) -> Status {
+        if !self.entry.approved {
+            return Status::NeedsApproval;
+        }
         match self.tools(cwd).await {
             Ok(tools) => Status::Ready { tools: tools.len() },
             Err(error) if error.kind() == crate::error::Kind::NeedsLogin => Status::NeedsLogin,
@@ -516,7 +524,11 @@ impl Connections {
 
     /// Start every server in the background, so the first command finds it up.
     pub(crate) fn warm(&self, cwd: &Path) {
-        for server in self.servers.values() {
+        for server in self
+            .servers
+            .values()
+            .filter(|server| server.entry().approved)
+        {
             let server = Arc::clone(server);
             let cwd = cwd.to_path_buf();
             tokio::spawn(async move {
@@ -755,6 +767,34 @@ mod tests {
         let server = server(&fake);
 
         assert_eq!(server.status(cwd()).await, Status::NeedsLogin);
+    }
+
+    #[tokio::test]
+    async fn an_unapproved_project_server_never_starts_and_reports_how_to_approve_it() {
+        let fake = Arc::new(Fake::serving());
+        let mut entry = entry("fixture", ConfigScope::Project, "/repo/.servo.json");
+        entry.approved = false;
+        let server = Server::new(entry, SecretsHandle::new(), fake.clone());
+        let unapproved = McpError::needs_approval("fixture");
+
+        for result in [
+            server.tools(cwd()).await.map(|_| ()),
+            server
+                .call(cwd(), "echo", arguments(json!({})))
+                .await
+                .map(|_| ()),
+        ] {
+            let error = result.expect_err("refused");
+            assert_eq!(error.kind(), Kind::NeedsApproval);
+            assert_eq!(error.problem(), unapproved.problem());
+            assert!(error.hint().contains("servo mcp approve fixture"));
+        }
+        assert_eq!(server.status(cwd()).await, Status::NeedsApproval);
+        assert_eq!(
+            fake.attempts(),
+            0,
+            "an unapproved definition is never started"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1367,6 +1407,26 @@ mod tests {
 
         eventually("both servers were tried", || async { fake.attempts() == 2 }).await;
         eventually("the healthy server is up", || async { fake.open() == 1 }).await;
+    }
+
+    #[tokio::test]
+    async fn warming_skips_unapproved_project_servers() {
+        let fake = Arc::new(Fake::serving());
+        let mut resolved = resolved(&["alpha", "beta"]);
+        resolved.servers.get_mut("alpha").expect("alpha").approved = false;
+        let connections = Connections::new(resolved, &SecretsHandle::new(), fake.clone());
+
+        connections.warm(cwd());
+
+        eventually("the approved server was started", || async {
+            fake.open() == 1
+        })
+        .await;
+        assert_eq!(fake.attempts(), 1, "only the approved server was attempted");
+        let statuses: Vec<Status> =
+            futures::future::join_all(connections.servers().map(|server| server.status(cwd())))
+                .await;
+        assert!(statuses.contains(&Status::NeedsApproval));
     }
 
     #[tokio::test]

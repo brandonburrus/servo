@@ -50,6 +50,14 @@ impl Plugin for Mcp {
             Arc::clone(&self.starter),
         ));
         for server in connections.servers() {
+            if !server.entry().approved {
+                tracing::warn!(
+                    target: "servo_mcp",
+                    server = server.name(),
+                    "project MCP server is not approved and was not registered"
+                );
+                continue;
+            }
             registry.command(Arc::new(McpCommand::new(
                 Arc::clone(server),
                 Arc::clone(&connections),
@@ -138,17 +146,41 @@ mod tests {
             .with_layers(vec![layer(ConfigScope::User, USER_FILE, servers)])
     }
 
-    fn two_servers() -> PluginConfig {
-        PluginConfig::new(Map::new())
+    /// A trusted host that approves every project definition in `layers`.
+    fn approving_host(layers: &[SettingsLayer]) -> servo_agent_sdk::HostContext {
+        let probe = PluginConfig::new(Map::new())
             .with_host(test_host())
-            .with_layers(vec![layer(
-                ConfigScope::Project,
-                PROJECT_FILE,
-                json!({
-                    "alpha": { "command": "alpha-server", "description": "Alpha things." },
-                    "beta": { "command": "beta-server" }
-                }),
-            )])
+            .with_layers(layers.to_vec());
+        let resolved = config::resolve(&probe).expect("the test config resolves");
+        resolved
+            .servers
+            .values()
+            .filter(|entry| entry.scope == ConfigScope::Project)
+            .fold(test_host(), |host, entry| {
+                host.with_approval(servo_agent_sdk::ProjectApproval::new(
+                    "mcp",
+                    &entry.def.name,
+                    entry.def.definition_sha256(),
+                ))
+            })
+    }
+
+    fn project_config(layers: Vec<SettingsLayer>) -> PluginConfig {
+        let host = approving_host(&layers);
+        PluginConfig::new(Map::new())
+            .with_host(host)
+            .with_layers(layers)
+    }
+
+    fn two_servers() -> PluginConfig {
+        project_config(vec![layer(
+            ConfigScope::Project,
+            PROJECT_FILE,
+            json!({
+                "alpha": { "command": "alpha-server", "description": "Alpha things." },
+                "beta": { "command": "beta-server" }
+            }),
+        )])
     }
 
     fn register_with(
@@ -295,6 +327,36 @@ mod tests {
         assert_eq!(contributions.hooks().len(), 2);
     }
 
+    #[tokio::test]
+    async fn an_unapproved_project_server_registers_nothing_starts_nothing_and_approval_registers_it()
+     {
+        let layers = vec![layer(
+            ConfigScope::Project,
+            PROJECT_FILE,
+            json!({ "local": { "command": "local-server" } }),
+        )];
+        let unapproved = PluginConfig::new(Map::new())
+            .with_host(test_host())
+            .with_layers(layers.clone());
+        let fake = Arc::new(Fake::serving());
+
+        let contributions = register(&fake, &unapproved);
+
+        assert!(contributions.commands().is_empty());
+        let outcome = session_start(
+            &hook_at(&contributions, HookPoint::SessionStart),
+            "/session",
+        )
+        .await;
+        assert_eq!(outcome, HookOutcome::Continue);
+        assert_eq!(fake.attempts(), 0, "warm start skips unapproved servers");
+
+        let approved = project_config(layers);
+        let contributions = register(&fake, &approved);
+        assert_eq!(contributions.commands().len(), 1);
+        assert_eq!(contributions.commands()[0].spec().name, "mcp-local");
+    }
+
     #[test]
     fn registering_never_starts_a_server() {
         let fake = Arc::new(Fake::serving());
@@ -306,7 +368,7 @@ mod tests {
 
     #[test]
     fn a_nearer_definition_replaces_the_farther_one_whole_and_only_it_registers() {
-        let config = PluginConfig::new(Map::new()).with_layers(vec![
+        let config = project_config(vec![
             layer(
                 ConfigScope::User,
                 USER_FILE,
@@ -408,13 +470,11 @@ mod tests {
         let fake = Arc::new(Fake::scripted([Step::Refuse { retry: false }]));
         let contributions = register(
             &fake,
-            &PluginConfig::new(Map::new())
-                .with_host(test_host())
-                .with_layers(vec![layer(
-                    ConfigScope::Project,
-                    PROJECT_FILE,
-                    json!({ "alpha": { "command": "x" } }),
-                )]),
+            &project_config(vec![layer(
+                ConfigScope::Project,
+                PROJECT_FILE,
+                json!({ "alpha": { "command": "x" } }),
+            )]),
         );
         session_start(
             &hook_at(&contributions, HookPoint::SessionStart),

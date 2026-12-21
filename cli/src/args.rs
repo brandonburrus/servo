@@ -135,9 +135,12 @@ impl Access {
                 Some(plugin_toggle_denied())
             }
             Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
-            Command::Mcp(McpArgs::Add(_) | McpArgs::Rm { .. } | McpArgs::Login { .. }) => {
-                Some(mcp_admin_denied())
-            }
+            Command::Mcp(
+                McpArgs::Add(_)
+                | McpArgs::Rm { .. }
+                | McpArgs::Login { .. }
+                | McpArgs::Approve { .. },
+            ) => Some(mcp_admin_denied()),
             Command::Help(topic) if topic.is_mcp_admin() => Some(mcp_admin_denied()),
             Command::Config(_) => Some(config_denied()),
             Command::Help(topic) if topic.is_config() => Some(config_denied()),
@@ -175,12 +178,12 @@ fn plugin_toggle_denied() -> Fail {
     )
 }
 
-/// The refusal for changing which MCP servers run, or logging in to one: a server
-/// is a program that runs on the host outside the sandbox, so an agent that could add
-/// one could run anything, and a login is interactive.
+/// The refusal for changing which MCP servers run, approving one, or logging in:
+/// a server is a program that runs on the host outside the sandbox, so an agent
+/// that could add or approve one could run anything, and a login is interactive.
 fn mcp_admin_denied() -> Fail {
     Fail::new(
-        "`servo mcp add`, `rm`, and `login` are not available from a bash tool call",
+        "`servo mcp add`, `rm`, `login`, and `approve` are not available from a bash tool call",
         "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
     )
 }
@@ -250,6 +253,9 @@ pub(crate) enum McpArgs {
         scope: ConfigScope,
     },
     Login {
+        name: String,
+    },
+    Approve {
         name: String,
     },
 }
@@ -330,6 +336,7 @@ pub(crate) enum HelpTopic {
     McpAdd,
     McpRm,
     McpLogin,
+    McpApprove,
     Skill,
     SkillLs,
     SkillLoad,
@@ -370,7 +377,10 @@ impl HelpTopic {
     /// Whether this page documents a command that changes which MCP servers run, or
     /// logs in to one, which an agent must not invoke or read about.
     fn is_mcp_admin(self) -> bool {
-        matches!(self, Self::McpAdd | Self::McpRm | Self::McpLogin)
+        matches!(
+            self,
+            Self::McpAdd | Self::McpRm | Self::McpLogin | Self::McpApprove
+        )
     }
 
     /// Whether this page documents reading or writing config, which an agent
@@ -1024,9 +1034,10 @@ fn mcp_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 Some("add") => mcp_add_args(parser),
                 Some("rm") => mcp_rm_args(parser),
                 Some("login") => mcp_login_args(parser),
+                Some("approve") => mcp_approve_args(parser),
                 _ => Err(Fail::new(
                     format!("`mcp {sub}` is not a sub-command"),
-                    "the sub-commands are `ls`, `tools`, `add`, `rm`, and `login`",
+                    "the sub-commands are `ls`, `tools`, `add`, `rm`, `login`, and `approve`",
                 )),
             }
         }
@@ -1099,6 +1110,20 @@ fn mcp_login_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     }
     Ok(Command::Mcp(McpArgs::Login {
         name: mcp_needs_name(name, "login")?,
+    }))
+}
+
+fn mcp_approve_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpApprove)),
+            Value(value) => mcp_name(&mut name, value, "approve")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Approve {
+        name: mcp_needs_name(name, "approve")?,
     }))
 }
 
@@ -1757,6 +1782,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::McpAdd => MCP_ADD_HELP,
         HelpTopic::McpRm => MCP_RM_HELP,
         HelpTopic::McpLogin => MCP_LOGIN_HELP,
+        HelpTopic::McpApprove => MCP_APPROVE_HELP,
         HelpTopic::Skill => SKILL_HELP,
         HelpTopic::SkillLs => SKILL_LS_HELP,
         HelpTopic::SkillLoad => SKILL_LOAD_HELP,
@@ -1790,7 +1816,10 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
             HelpTopic::Run => without_options(text, &["--worktree", "--no-worktree"]),
-            HelpTopic::Mcp => without_lines(text, &["add <name>", "rm <name>", "login <name>"]),
+            HelpTopic::Mcp => without_lines(
+                text,
+                &["add <name>", "rm <name>", "login <name>", "approve <name>"],
+            ),
             _ => text.to_owned(),
         },
     }
@@ -2241,6 +2270,7 @@ Sub-commands:
   add <name> [options]     Add a server to the config
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
+  approve <name>           Approve one project server's exact definition
 ";
 
 const MCP_LS_HELP: &str = "\
@@ -2325,6 +2355,15 @@ Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
 URL, open it in the browser, and wait up to five minutes for the callback. The
 credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
 server.
+";
+
+const MCP_APPROVE_HELP: &str = "\
+Usage: servo mcp approve <name>
+
+Approve one MCP server defined in the trusted project's config. Approval covers
+that exact anchored definition; any change to the server's definition invalidates
+it. A project server does not start, connect, or log in until it is approved.
+User-scoped servers are always approved and need no approval.
 ";
 
 const CONFIG_HELP: &str = "\
@@ -4342,6 +4381,12 @@ mod tests {
                 name: "linear".to_owned()
             })
         );
+        assert_eq!(
+            parse_args(&["mcp", "approve", "linear"]).unwrap(),
+            Command::Mcp(McpArgs::Approve {
+                name: "linear".to_owned()
+            })
+        );
     }
 
     #[test]
@@ -4501,6 +4546,8 @@ mod tests {
             ),
             (&["mcp", "login"][..], "`mcp login` needs a server name"),
             (&["mcp", "login", "a", "b"][..], "one server name"),
+            (&["mcp", "approve"][..], "`mcp approve` needs a server name"),
+            (&["mcp", "approve", "a", "b"][..], "one server name"),
             (&["mcp", "add"][..], "`mcp add` needs a server name"),
             (
                 &["mcp", "add", "--", "prog"][..],
@@ -4557,6 +4604,9 @@ mod tests {
             (&["help", "mcp", "rm"][..], HelpTopic::McpRm),
             (&["help", "mcp", "delete"][..], HelpTopic::McpRm),
             (&["help", "mcp", "login"][..], HelpTopic::McpLogin),
+            (&["mcp", "approve", "--help"][..], HelpTopic::McpApprove),
+            (&["mcp", "approve", "x", "-h"][..], HelpTopic::McpApprove),
+            (&["help", "mcp", "approve"][..], HelpTopic::McpApprove),
         ] {
             assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
         }
@@ -4579,6 +4629,7 @@ mod tests {
             (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
             (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
             (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+            (HelpTopic::McpApprove, "Usage: servo mcp approve <name>"),
         ] {
             let text = help(topic, Access::Human);
             assert!(text.starts_with(usage), "{topic:?}: {text}");
@@ -4637,19 +4688,22 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_bash_call_cannot_add_remove_or_log_in_to_a_server_or_read_about_doing_so() {
+    fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_doing_so() {
         for argv in [
             &["mcp", "add", "x", "--", "y"][..],
             &["mcp", "add", "x", "--url", "https://example.com/mcp"][..],
             &["mcp", "rm", "x"][..],
             &["mcp", "remove", "x", "--scope", "project"][..],
             &["mcp", "login", "x"][..],
+            &["mcp", "approve", "x"][..],
             &["mcp", "add", "--help"][..],
             &["mcp", "rm", "--help"][..],
             &["mcp", "login", "--help"][..],
+            &["mcp", "approve", "--help"][..],
             &["help", "mcp", "add"][..],
             &["help", "mcp", "rm"][..],
             &["help", "mcp", "login"][..],
+            &["help", "mcp", "approve"][..],
         ] {
             let command = parse_args(argv).expect("a parsed command");
             let fail = Access::AgentBash
@@ -4673,7 +4727,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_bash_call_does_not_see_how_to_add_remove_or_log_in_in_help() {
+    fn an_agent_bash_call_does_not_see_how_to_change_approve_or_log_in_in_help() {
         let root = help(HelpTopic::Root, Access::AgentBash);
         assert!(root.contains("mcp <cmd>"), "{root}");
         assert!(!root.contains("add, or remove MCP"), "{root}");
@@ -4682,13 +4736,13 @@ mod tests {
         let mcp = help(HelpTopic::Mcp, Access::AgentBash);
         assert!(mcp.contains("ls [options]"), "{mcp}");
         assert!(mcp.contains("tools <name>"), "{mcp}");
-        for hidden in ["add <name>", "rm <name>", "login <name>"] {
+        for hidden in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
             assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
         }
         assert!(mcp.ends_with('\n'), "{mcp:?}");
 
         let human = help(HelpTopic::Mcp, Access::Human);
-        for shown in ["add <name>", "rm <name>", "login <name>"] {
+        for shown in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
             assert!(human.contains(shown), "{shown} missing: {human}");
         }
         assert!(
@@ -4717,6 +4771,7 @@ mod tests {
             ("mcp add", HelpTopic::McpAdd, Access::Human),
             ("mcp rm", HelpTopic::McpRm, Access::Human),
             ("mcp login", HelpTopic::McpLogin, Access::Human),
+            ("mcp approve", HelpTopic::McpApprove, Access::Human),
         ] {
             pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
         }

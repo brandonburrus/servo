@@ -90,7 +90,7 @@ flowchart LR
   - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
   - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a per-session token.
   - Compiled-in plugins are fully trusted.
-  - MCP servers the `mcp` plugin starts run on the host, outside the executor and its sandbox. User config and a trusted project's config are the boundary, and project trust is what lets a project define one ([ADR-0025](adr/0025-mcp-client.md), [MCP client](tech/mcp.md#containment)).
+  - MCP servers the `mcp` plugin starts run on the host, outside the executor and its sandbox. User config is the user's own; a project's server runs only when the project is trusted for its current content and that server's exact effective definition is approved in the trust store. Secret references starting `mcp/` are reserved for logins, and `SERVO_BASH` refuses `servo mcp add|rm|login|approve` ([ADR-0025](adr/0025-mcp-client.md), [MCP client](tech/mcp.md#containment)).
 
 ### Workspace and crates
 

@@ -13,14 +13,14 @@ use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
-    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot,
-    ProjectTrust, Prompt, Shell, ShellSettings, Sources, TrustStore, load_prompt_config,
-    load_tui_config, load_with, render, render_with, resolve_key, today,
+    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectContent, Prompt,
+    Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
+    render, render_with, resolve_key, today,
 };
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
-    SecretValue, SessionId, TextRedactor,
+    AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, ProjectApproval,
+    PromptEnv, SecretStore, SecretValue, SessionId, TextRedactor,
 };
 use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
@@ -182,11 +182,29 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     {
         host = host.with_servo_home(servo_home);
     }
-    if let Ok(root) = ProjectRoot::resolve(&sources.cwd) {
-        let trusted = TrustStore::for_env(&sources.env)
-            .and_then(|store| ProjectTrust::resolve(&sources.cwd, &store))
-            .is_ok_and(|trust| trust.is_trusted());
-        host = host.with_project(root.as_path(), trusted);
+    if let Ok(content) = ProjectContent::resolve(&sources.cwd) {
+        let approvals = TrustStore::for_env(&sources.env).and_then(|store| {
+            if !store.status(&content)? {
+                return Ok(None);
+            }
+            Ok(Some(store.approvals(&content)?))
+        });
+        match approvals {
+            Ok(Some(approvals)) => {
+                host = host
+                    .with_project(content.root().as_path(), true)
+                    .with_approvals(approvals.into_iter().map(|approval| {
+                        ProjectApproval::new(
+                            approval.plugin(),
+                            approval.entry(),
+                            approval.definition_sha256().clone(),
+                        )
+                    }));
+            }
+            Ok(None) | Err(_) => {
+                host = host.with_project(content.root().as_path(), false);
+            }
+        }
     }
     host
 }
@@ -1110,12 +1128,67 @@ mod tests {
             .expect("a grant");
 
         assert!(host_context(&sources).project_trusted());
+        assert!(
+            host_context(&sources).approvals().is_empty(),
+            "trust alone approves no project-scoped entry"
+        );
         let elsewhere =
             Sources::new(dir.path()).with_env("SERVO_HOME", servo_home.to_str().unwrap());
         assert!(
             !host_context(&elsewhere).project_trusted(),
             "trust is for the root it was given, not its parent"
         );
+    }
+
+    #[test]
+    fn approved_project_entries_are_carried_into_the_host_context() {
+        let dir = tree(&[("repo/.git/HEAD", "")]);
+        let servo_home = dir.path().join("servo");
+        let sources = Sources::new(dir.path().join("repo"))
+            .with_env("SERVO_HOME", servo_home.to_str().expect("utf-8"));
+        let content = ProjectContent::resolve(&sources.cwd).expect("content");
+        let store = TrustStore::for_env(&sources.env).expect("a store");
+        store.grant(&content).expect("a grant");
+        let hash = servo_agent_sdk::Sha256Hex::new("a".repeat(64));
+        store
+            .approve(&content, "mcp", "github", &hash)
+            .expect("an approval");
+
+        let host = host_context(&sources);
+        assert!(host.project_trusted());
+        assert_eq!(host.approvals().len(), 1);
+        assert_eq!(host.approvals()[0].plugin(), "mcp");
+        assert_eq!(host.approvals()[0].entry(), "github");
+        assert!(host.approves("mcp", "github", &hash));
+        assert!(!host.approves(
+            "mcp",
+            "github",
+            &servo_agent_sdk::Sha256Hex::new("b".repeat(64))
+        ));
+        assert!(
+            !host.approves("mcp", "other", &hash),
+            "approvals are scoped to the exact entry"
+        );
+    }
+
+    #[test]
+    fn malformed_approvals_leave_the_project_untrusted() {
+        let dir = tree(&[("repo/.git/HEAD", "")]);
+        let servo_home = dir.path().join("servo");
+        let sources = Sources::new(dir.path().join("repo"))
+            .with_env("SERVO_HOME", servo_home.to_str().expect("utf-8"));
+        let content = ProjectContent::resolve(&sources.cwd).expect("content");
+        let store = TrustStore::for_env(&sources.env).expect("a store");
+        store.grant(&content).expect("a grant");
+        std::fs::write(
+            store.path(),
+            r#"{"version":2,"trusted":[],"approvals":[{"plugin":"mcp"}]}"#,
+        )
+        .expect("malformed store");
+
+        let host = host_context(&sources);
+        assert!(!host.project_trusted());
+        assert!(host.approvals().is_empty());
     }
 
     #[test]

@@ -123,5 +123,6 @@ pub use telemetry::{
 };
 pub use title::NameRefusal;
 pub use trust::{
-    ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore,
+    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION,
+    TrustError, TrustStore,
 };

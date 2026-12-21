@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, tools};
 use servo_agent_sdk::{
     Command, ConfigScope, Contributions, EndReason, HookEvent, HookOutcome, HookPoint, HostContext,
-    Invocation, PluginConfig, Registry, SecretsHandle, SessionId, SessionInfo, SessionState,
-    SettingsLayer, Sha256Hex,
+    Invocation, PluginConfig, ProjectApproval, Registry, SecretsHandle, SessionId, SessionInfo,
+    SessionState, SettingsLayer, Sha256Hex,
 };
 
 #[path = "fixture/capture.rs"]
@@ -70,9 +70,32 @@ fn layer(scope: ConfigScope, file: &str, servers: Value) -> SettingsLayer {
 }
 
 fn config(layers: Vec<SettingsLayer>) -> PluginConfig {
+    let host = || {
+        HostContext::new()
+            .with_project("/repo", true)
+            .with_servo_home(std::env::temp_dir())
+    };
+    let probe = PluginConfig::new(Map::new())
+        .with_layers(layers.clone())
+        .with_host(host());
+    let host = resolve(&probe)
+        .map(|resolved| {
+            resolved
+                .servers
+                .values()
+                .filter(|entry| entry.scope == ConfigScope::Project)
+                .fold(host(), |host, entry| {
+                    host.with_approval(ProjectApproval::new(
+                        "mcp",
+                        &entry.def.name,
+                        entry.def.definition_sha256(),
+                    ))
+                })
+        })
+        .unwrap_or_else(|_| host());
     PluginConfig::new(Map::new())
         .with_layers(layers)
-        .with_host(HostContext::new().with_servo_home(std::env::temp_dir()))
+        .with_host(host)
 }
 
 fn user_config(servers: Value) -> PluginConfig {

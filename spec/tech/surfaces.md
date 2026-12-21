@@ -107,12 +107,12 @@ When `SERVO_BASH` is set, the process was started by a command the agent's bash 
 spawned. Commands that would cause the agent trouble or expose sensitive information
 are hidden from help and refused immediately, before configuration or a surface is
 read: bare `servo`, `servo session resume`, every `servo secret`, `servo trust`,
-and `servo config` command, `servo plugin enable|disable`, and `servo mcp add|rm|login`
+and `servo config` command, `servo plugin enable|disable`, and `servo mcp add|rm|login|approve`
 (each including its help pages) exit 2 with an `error:`/`hint:` pair, and so does any
 `-c` override, so a command cannot rerun `servo` with its own sandbox or endpoint. The
 root help omits the `secret`, `trust`, and `config` rows and the `-c` option and
 offers `plugin` and `mcp` for listing only, `servo plugin --help` omits `enable` and
-`disable`, and `servo mcp --help` omits `add`, `rm`, and `login`. `servo plugin ls`,
+`disable`, and `servo mcp --help` omits `add`, `rm`, `login`, and `approve`. `servo plugin ls`,
 `servo mcp ls`, and `servo mcp tools` stay available. `servo run --approve always` is refused the same way, so a command cannot widen its own run's sandbox; `--approve never` is accepted. `servo run --worktree` is refused and left out of the agent's `run` help too, and `worktree.auto` is ignored under the marker: a checkout outside the workspace is host-side work the sandbox refuses ([ADR-0028](../adr/0028-worktree-plugin.md)). The
 marker is an implicit guardrail, not a security boundary: a command can unset the
 variable, and keeping an agent out of something it must not reach is the executor's

@@ -259,6 +259,7 @@ pub(crate) fn entry_with_env(
         scope,
         file: PathBuf::from(file),
         default_cwd: (scope == ConfigScope::User).then(|| PathBuf::from("/home/me/.servo")),
+        approved: true,
     }
 }
 

@@ -47,11 +47,19 @@ changing a config or project skill changes it.
 `$SERVO_HOME/trust.json` is schema version 2:
 
 ```json
-{"version":2,"trusted":[{"root":"/canonical/path","content_sha256":"<64 lowercase hex>"}]}
+{"version":2,"trusted":[{"root":"/canonical/path","content_sha256":"<64 lowercase hex>"}],"approvals":[{"root":"/canonical/path","plugin":"mcp","entry":"server","definition_sha256":"<64 lowercase hex>"}]}
 ```
 
-Entries are unique by root and sorted by root. Unknown fields, malformed
-digests, relative roots, and other versions are refused. A version 1 store is
+The optional `approvals` list is omitted when empty; each entry is unique by
+`(root, plugin, entry)` and sorted, its root must have a grant in `trusted`, its
+plugin and entry names must be valid, and its digest must be 64 lowercase hex.
+Entries are unique by root and sorted by root. Unknown fields (including in an
+approval), malformed digests, relative roots, invalid approval names, unapproved
+roots, and other versions are refused. Approvals are per-plugin-entry
+commitments to an exact effective definition; granting trust retains them and
+revoking trust removes the root's approvals, while an approval is valid only
+while the root is trusted for its current content. Any definition change changes
+its digest. A version 1 store is
 read without error but grants nothing until the user grants each project again;
 it is not silently upgraded. Writes remain atomic under an exclusive lock,
 owner-only (`0600`), with the parent directory synced.
@@ -59,7 +67,9 @@ owner-only (`0600`), with the parent directory synced.
 Every trust decision re-resolves the current content. An untrusted prompt
 re-resolves at answer time and refuses a grant if content changed while the
 question was open. `servo trust grant` records the current digest and `revoke`
-removes the root. `servo trust status --json` keeps its `{"root","trusted"}`
+removes the root and its approvals; changing the content makes existing approvals
+unusable until the project is trusted again for the new content, and even then a
+changed plugin definition needs fresh approval. `servo trust status --json` keeps its `{"root","trusted"}`
 shape.
 
 When Servo creates a worktree it copies the source's grant only if the source

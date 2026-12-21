@@ -81,21 +81,38 @@ A server runs because a person put it in config:
 
 - User config is the user's own.
 - Project `mcp` entries are plugin entries, so they need the project trust grant
-  of [ADR-0017](0017-project-trust-store.md). Granting trust to a project that
-  defines servers grants those programs host execution.
+  of [ADR-0017](0017-project-trust-store.md) for their current content. Trust
+  makes the definitions loadable; each server also needs an approval for its
+  exact effective definition before it is loaded, probed, or started. Approval
+  is stored in the trust store (schema version 2's optional `approvals`, keyed by
+  root, plugin, and entry) with the SHA-256 of
+  `servo-mcp-server-definition-v1\0` followed by the compact JSON of the
+  path-anchored definition, covering every effective field (name, transport,
+  command, args, env, cwd, url, insecure, headers, OAuth settings, and
+  description). Any definition change changes the digest and invalidates the
+  approval; granting trust retains approvals, revoking trust removes the root's
+  approvals, and an approval is consulted only while the root is trusted for its
+  current content. User-scope servers are always approved. Unapproved project
+  servers are not registered as commands, not started or logged in, and appear
+  as `needs approval`; `servo mcp approve <name>` records an approval, refusing
+  an untrusted project, an unknown name, or a user-scope server.
 - Secrets reach a server only through `{ "secret": "<name>" }` references in
   `env`, `headers`, and `oauth.client_secret`, resolved from the secret store at
-  connect time. OAuth credentials are stored as the secret `mcp/<server>`.
-- The agent is kept from adding one: `servo mcp add`, `rm`, and `login` are refused
-  under `SERVO_BASH`, and, amending [ADR-0015](0015-macos-containment-policy-and-egress.md),
+  connect time; a reference name starting `mcp/` is refused because that prefix
+  is reserved for OAuth credentials, which are stored as the secret
+  `mcp/<server>`.
+- The agent is kept from adding or approving one: `servo mcp add`, `rm`, `login`,
+  and `approve` are refused under `SERVO_BASH`, and, amending
+  [ADR-0015](0015-macos-containment-policy-and-egress.md),
   the `macos` executor write-protects every `.servo.json` under the working
   directory and from the project root down to it. Without that, a sandboxed command
   in a trusted project could write a server definition and have it run unsandboxed
   after `/reload`. The protection is defense in depth, not the boundary: Seatbelt
   checks the path being created, so a command can build a tree outside the workspace
-  and rename it in (the existing `.git` protections share this limit). Closing it
-  would need a per-server approval stored beside the trust grant, which this decision
-  does not add; see Revisit When.
+  and rename it in (the existing `.git` protections share this limit). The
+  per-server exact-definition approval keeps a renamed-in definition from running
+  without the person approving it, so this limit no longer decides whether a
+  planted server executes.
 
 ### Remote URLs need TLS unless the person opts in
 
@@ -170,9 +187,6 @@ still targets user config only, and an untrusted project is never written.
 
 ## Revisit When
 
-- A sandboxed command is shown to plant a `.servo.json` through the rename-in limit
-  in practice, or a person wants Claude Code's model of approving each project
-  server by its exact definition: add the approval to the trust store.
 - The executor contract gains a separate stderr stream and a network policy
   that suits API clients, making a contained server practical.
 - rmcp drops the `initialize` fallback, or the ecosystem stops serving

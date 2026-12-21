@@ -36,18 +36,20 @@ A server runs because a person put it in config. A stdio server is a program on
 your machine that Servo starts with your user's rights, your environment, and no
 sandbox. A remote server is reached from your host directly, not through the
 sandbox's egress broker. Servers in your user config are your own choice. A
-server in a project's `.servo.json` needs a [project trust grant](/docs/concepts/configuration-and-trust/#project-trust),
-and granting trust to a project that defines servers lets those programs run on
-your machine. Read a project's `.servo.json` before you trust it.
+server in a project's `.servo.json` needs a [project trust grant](/docs/concepts/configuration-and-trust/#project-trust)
+for the project's current content and an approval for that exact server definition
+(`servo mcp approve <name>`). Trust alone does not start it; any change to the definition
+invalidates the approval, and starting a project server runs its program on your machine
+outside the sandbox. Read a project's `.servo.json` before you trust or approve it.
 
-The model cannot add a server. `servo mcp add`, `rm`, and `login` are refused
-inside bash tool calls, and on macOS the sandbox write-protects `.servo.json` so a
-confined command cannot plant a server that would start unconfined after the next
-reload. That protection is defense in depth and has a known gap: a command can
-build a directory tree outside the workspace and rename it into place. The
-boundary is the configuration and the trust grant, not the write protection. See
-the [MCP plugin reference](/reference/built-in-plugins/mcp/#containment) for the
-full list.
+The model cannot add or approve a server. `servo mcp add`, `rm`, `login`, and `approve`
+are refused inside bash tool calls, and on macOS the sandbox write-protects `.servo.json`
+so a confined command cannot plant a server that would run unconfined after the next
+reload. That protection is defense in depth and has a known gap: a command can build a
+directory tree outside the workspace and rename it into place. Even then a changed
+definition needs a person's approval before it starts. The boundary is the configuration,
+the trust grant, and the per-server approval, not the write protection. See the [MCP
+plugin reference](/reference/built-in-plugins/mcp/#containment) for the full list.
 
 ## Add a stdio server and a remote server
 

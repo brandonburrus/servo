@@ -19,6 +19,7 @@ rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 servo-agent-sdk.workspace = true
+sha2.workspace = true
 sse-stream.workspace = true
 tokio = { workspace = true, features = ["rt", "process", "net", "time", "sync", "io-util", "macros"] }
 tokio-util.workspace = true
@@ -33,9 +34,6 @@ axum.workspace = true
 # The server half runs a real MCP server in-process on loopback, so the HTTP transports
 # are tested against the SDK's own server rather than a hand-written imitation of it.
 rmcp = { workspace = true, features = ["server", "transport-streamable-http-server", "macros"] }
-# The fake authorization server in the OAuth tests checks the PKCE S256 challenge
-# against the verifier it receives, so it needs the hash the real server uses.
-sha2.workspace = true
 tempfile.workspace = true
 # `test-util` lets a test run the reconnect schedule and the probe limits on a paused
 # clock, so seconds of backoff are asserted exactly instead of waited out.

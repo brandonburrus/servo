@@ -22,6 +22,8 @@ pub enum Kind {
     Connect,
     /// The server wants a login that has not happened.
     NeedsLogin,
+    /// The project defines the server, but its exact definition is not approved.
+    NeedsApproval,
     /// A secret the entry names is not stored.
     MissingSecret,
     /// A request failed after the server was reached.
@@ -60,6 +62,16 @@ impl McpError {
             Kind::NeedsLogin,
             format!("mcp server `{server}` needs authorization"),
             format!("run `servo mcp login {server}` in a terminal, or `/mcp login {server}`"),
+        )
+    }
+
+    pub(crate) fn needs_approval(server: &str) -> Self {
+        Self::new(
+            Kind::NeedsApproval,
+            format!(
+                "mcp server `{server}` is defined by the project but its current definition is not approved"
+            ),
+            format!("run `servo mcp approve {server}` in a terminal, then start a new session"),
         )
     }
 
