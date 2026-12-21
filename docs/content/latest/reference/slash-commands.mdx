@@ -10,27 +10,28 @@ Lines you type that start with `/` are handled by the terminal interface and are
 
 | Command | Action |
 |---|---|
-| `/help [command]` | List commands, or explain one by name or alias |
 | `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
 | `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
 | `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
-| `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
-| `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
-| `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
-| `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
-| `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
+| `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
 | `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
-| `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
+| `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
+| `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
-| `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
+| `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
+| `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/theme [name]` | Switch the colour theme and save it, or pick one from a list that previews each theme |
-| `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
+| `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
+| `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
+| `/changelog` | Show the release notes embedded in this build for the running version |
+| `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
+| `/help [command]` | List commands, or explain one by name or alias |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
 ## `/help` and `/quit`
@@ -57,20 +58,21 @@ is off or on there.
 - [`/rename`](/reference/slash-commands/rename/)
 - [`/copy`](/reference/slash-commands/copy/)
 - [`/model`](/reference/slash-commands/model/)
-- [`/sandbox`](/reference/slash-commands/sandbox/)
 - [`/effort`](/reference/slash-commands/effort/)
-- [`/keybinds`](/reference/slash-commands/keybinds/)
-- [`/reload`](/reference/slash-commands/reload/)
-- [`/compact`](/reference/slash-commands/compact/)
-- [`/btw`](/reference/slash-commands/btw/)
+- [`/mcp`](/reference/slash-commands/mcp/)
 - [`/worktree`](/reference/slash-commands/worktree/)
 - [`/branch`](/reference/slash-commands/branch/)
 - [`/undo`](/reference/slash-commands/undo/)
-- [`/permissions`](/reference/slash-commands/permissions/)
+- [`/btw`](/reference/slash-commands/btw/)
+- [`/compact`](/reference/slash-commands/compact/)
 - [`/plugin`](/reference/slash-commands/plugin/)
-- [`/config`](/reference/slash-commands/config/)
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
 - [`/theme`](/reference/slash-commands/theme/)
-- [`/mcp`](/reference/slash-commands/mcp/)
+- [`/keybinds`](/reference/slash-commands/keybinds/)
+- [`/config`](/reference/slash-commands/config/)
+- [`/changelog`](/reference/slash-commands/changelog/)
+- [`/reload`](/reference/slash-commands/reload/)
 
 ## Skills
 
@@ -82,6 +84,6 @@ Plugins can register slash commands of their own. They appear in `/help`, comple
 
 ## Related
 
-- [Keybinds](/reference/keybinds/)
 - [Interactive Sessions](/docs/interactive-sessions/)
 - [servo session](/reference/commands/session/)
+- [Keybinds](/reference/keybinds/)

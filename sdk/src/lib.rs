@@ -75,10 +75,10 @@ pub use manager::{
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
-    ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig, PluginWarning,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand,
-    RegisteredFrontend, RegisteredPrompt, RegisteredProvider, RegisteredRedactor,
-    RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
+    BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
+    PluginWarning, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredProvider,
+    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]

@@ -6,8 +6,10 @@
 mod app;
 mod args;
 mod assemble;
+mod changelog;
 mod child;
 mod config;
+mod doctor;
 mod headless;
 mod hint;
 mod inspect;
@@ -148,6 +150,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Doctor(mode) => match doctor::run(mode) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

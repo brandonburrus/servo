@@ -71,26 +71,26 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 |---|---|
 | [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions` provider factory, `none` executor factory, `identity` context policy, prompt blocks |
 | [Headless](/reference/built-in-plugins/headless/) | The non-interactive frontend a build has when it links no terminal frontend |
-| [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
-| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
-| [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
-| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
+| [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
-| [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
 | [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
 | [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.max_history` setting |
+| [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
+| [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
+| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
+| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 
 ## Related
 
-- [Secrets concept](/docs/concepts/secrets/)
 - [Skills concept](/docs/concepts/skills/)
 - [MCP servers concept](/docs/concepts/mcp/)
-- [Budgets concept](/docs/concepts/budgets/)
-- [Plugins concept](/docs/concepts/plugins/)
 - [Checkpoints concept](/docs/concepts/checkpoints/)
+- [Budgeting concept](/docs/concepts/budgets/)
+- [Plugins concept](/docs/concepts/plugins/)
+- [Secrets concept](/docs/concepts/secrets/)
 - [Plugin SDK](/reference/plugin-sdk/)
 - [Configuration](/reference/configuration/)

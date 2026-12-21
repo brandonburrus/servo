@@ -53,6 +53,51 @@ pub struct HostContext {
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
     pricing: PriceTable,
+    build_info: Option<BuildInfo>,
+}
+
+/// What a plugin may know about the host build without reading process globals.
+///
+/// The version line is the exact line the CLI prints for itself. The embedded
+/// changelog is `None` when this build has no snapshot for its version.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildInfo {
+    version_line: Option<String>,
+    changelog: Option<String>,
+}
+
+impl BuildInfo {
+    /// An empty build description.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the exact version line, such as `0.9.0 (aarch64-apple-darwin)`.
+    #[must_use]
+    pub fn with_version_line(mut self, line: impl Into<String>) -> Self {
+        self.version_line = Some(line.into());
+        self
+    }
+
+    /// Set the embedded changelog snapshot for this build.
+    #[must_use]
+    pub fn with_changelog(mut self, changelog: impl Into<String>) -> Self {
+        self.changelog = Some(changelog.into());
+        self
+    }
+
+    /// The exact version line, when the host provided one.
+    #[must_use]
+    pub fn version_line(&self) -> Option<&str> {
+        self.version_line.as_deref()
+    }
+
+    /// The embedded changelog, when this build shipped one.
+    #[must_use]
+    pub fn changelog(&self) -> Option<&str> {
+        self.changelog.as_deref()
+    }
 }
 
 impl HostContext {
@@ -105,6 +150,13 @@ impl HostContext {
         self
     }
 
+    /// The host build description.
+    #[must_use]
+    pub fn with_build_info(mut self, build_info: BuildInfo) -> Self {
+        self.build_info = Some(build_info);
+        self
+    }
+
     /// The directory the session runs in.
     #[must_use]
     pub fn cwd(&self) -> Option<&Path> {
@@ -139,6 +191,12 @@ impl HostContext {
     #[must_use]
     pub fn pricing(&self) -> &PriceTable {
         &self.pricing
+    }
+
+    /// The host build description, when a host provided one.
+    #[must_use]
+    pub fn build_info(&self) -> Option<&BuildInfo> {
+        self.build_info.as_ref()
     }
 }
 
