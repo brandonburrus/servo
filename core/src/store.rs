@@ -631,6 +631,7 @@ impl SessionStore {
         };
         let mut copied = Vec::with_capacity(kept.len());
         let mut named = false;
+        let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
         for event in kept {
             let mut event = event.clone();
             match &mut event.payload {
@@ -658,9 +659,34 @@ impl SessionStore {
                         *path = dir.join(OUTPUTS_DIR).join(name).display().to_string();
                     }
                 }
+                EventPayload::QuestionRequested { question_id, .. } => {
+                    pending_questions.push(question_id.clone());
+                }
+                EventPayload::QuestionResolved { question_id, .. } => {
+                    pending_questions.retain(|open| open != question_id);
+                }
                 _ => {}
             }
             copied.push(event);
+        }
+        // A fork is a session of its own: a question still pending in the source
+        // cannot be answered in the child, so close it as cancelled there.
+        let mut seq = from.seq;
+        let ts = copied
+            .iter()
+            .rev()
+            .find_map(|event| event.ts.clone())
+            .unwrap_or_default();
+        for question_id in pending_questions {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                EventPayload::QuestionResolved {
+                    question_id,
+                    outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+                },
+            ));
         }
         publish_fork(&dir, &rebuild_meta(&id, &copied), &copied)?;
         // The session is only listed once its directory entry is durable too.
@@ -5038,6 +5064,59 @@ mod tests {
             fs::read(dir.path().join(EVENTS_FILE)).expect("the log"),
             jsonl(&events)
         );
+    }
+
+    #[test]
+    fn a_fork_cancels_only_the_questions_its_source_left_pending() {
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        let open = EventPayload::QuestionRequested {
+            question_id: servo_agent_sdk::QuestionId::from("q_1"),
+            call_id: CallId::from("call_1"),
+            question: "which branch?".to_owned(),
+            title: None,
+            choices: Vec::new(),
+            multiple: false,
+        };
+        let settled = EventPayload::QuestionResolved {
+            question_id: servo_agent_sdk::QuestionId::from("q_2"),
+            outcome: servo_agent_sdk::QuestionOutcome::Declined,
+        };
+        let asked = EventPayload::QuestionRequested {
+            question_id: servo_agent_sdk::QuestionId::from("q_2"),
+            call_id: CallId::from("call_1"),
+            question: "which port?".to_owned(),
+            title: None,
+            choices: Vec::new(),
+            multiple: false,
+        };
+        let extra = [
+            Event::committed(11, "2026-12-18T10:00:11.000Z", open),
+            Event::committed(12, "2026-12-18T10:00:12.000Z", asked),
+            Event::committed(13, "2026-12-18T10:00:13.000Z", settled),
+        ];
+        append(&dir, &jsonl(&extra));
+
+        let forked = store.fork(&source, None).expect("a fork");
+        let events = store.committed(&forked.id).expect("the fork's log");
+        let (last, earlier) = events.split_last().expect("records");
+        assert!(matches!(
+            &earlier.last().expect("a copied record").payload,
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome: servo_agent_sdk::QuestionOutcome::Declined,
+            } if question_id.as_str() == "q_2"
+        ));
+        assert!(matches!(
+            &last.payload,
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+            } if question_id.as_str() == "q_1"
+        ));
+        assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+        let source_events = store.committed(&source).expect("the source's log");
+        assert_eq!(source_events.len(), 13, "the source stays as it was");
     }
 
     #[test]

@@ -666,7 +666,7 @@ inferred from the words, and the two never trade places.
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
 | `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped. True, and not news. |
-| `?` | question | `ACCENT` | The surface is asking, and will not go on without an answer. |
+| `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `!` | warning | `WARN` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
@@ -798,6 +798,66 @@ inferred from the words, and the two never trade places.
   answer comes from, and dropping it stops the work. A session switch, a replacing
   box and leaving the surface drop it too.
 
+### Owner question box
+
+When a hosting command asks the owner a question through `ask-user`, the box takes
+the prompt field's place in the same rounded frame and dim border as the field.
+Its title is `Question` unless the model supplied one with `-t`; the sanitized
+title sits in the accent tone on the top edge when the width fits it, otherwise the
+top edge is a plain border. It is a distinct surface from the approval box: it
+never carries the `?` mark, the disclaimer, the approval choices, the send arrow,
+or a tone that reads as consent. While the box is visible, the activity line
+directly above it shows a spinner and dim `Waiting for user input...` in place of
+the turn's ordinary status.
+
+- **The question shares the box with its answer or choices.** The question is
+  drawn in the prose tone after terminal instructions are stripped and is wrapped
+  to the inner width; later lines are cut with `…` when the box cannot show them
+  all. It keeps at least one row, and the answer or choice list gets at least half
+  the body rows when space allows, so the thing being answered is never hidden
+  behind the question. A blank row separates question and answer when the box has
+  at least three rows and both have content.
+- **A free-form question is a multiline editor.** It is the prompt's editor: a
+  caret, held text, and its editing keys, wrapped in the same inner width. When
+  empty it shows `Type an answer.` in the dim tone, or `Type a non-blank answer.`
+  in the alert tone after a refused blank submit. The box shows as many draft rows
+  as fit and scrolls around the caret.
+- **A choice question lists one-line choices and optional context.** A single-select
+  question marks the current row with `› ` in the accent tone and submits it on
+  `Enter`. A multi-select question draws a pointer and checkbox (`› [x] ` or
+  `› [ ] `), toggles the current row with `Space`, keeps the pointer and checked
+  rows in the accent tone, and submits every checked choice in offered order on
+  `Enter`. `j`/`k` and the arrow keys move the choice. Choices are clamped to their
+  row and scroll around the pointer. A multi-select submit with nothing checked
+  stays in the box with the alert `Select at least one choice.` when there is room.
+- **A choice question offers an optional context field.** Below the choices and
+  alert, separated by a blank row, when the body can hold them, that row, and a
+  context row, it shows no label and a dim placeholder
+  `Tab to add additional context.` while unfocused and empty; it yields before
+  any choice or alert on a small box. `Tab`/`Shift+Tab` toggles
+  focus between the choices and context. Focused context places the caret, shows
+  `Type additional context.` while empty, and accepts the prompt's editing keys,
+  paste, wrapping, scrolling, and `Shift+Enter` newline. Editing keys do nothing
+  while the choices are focused. `Enter` submits from either focus, carrying any
+  non-blank context with the chosen choices.
+- **The status row carries the keys.** Free-form teaches `Enter Submit`,
+  `Shift+Enter Newline`, and `Esc Decline`; single-select choices teach
+  `j+k Move`, `Tab Context`, `Enter Choose`, and `Esc Decline`; multi-select
+  choices teach `j+k Move`, `Space Toggle`, `Tab Context`, `Enter Submit`, and
+  `Esc Decline`; focused context teaches `Shift+Enter Newline`, `Tab Choices`,
+  `Enter Submit`, and `Esc Decline`. The key caps come from the live keymap and
+  an action with no key is left out. The prompt's movable alternate submit still
+  submits. `Esc` declines, a refused blank answer stays in the box, and `Ctrl+C`
+  interrupts the turn and cancels the question.
+- **The timers step aside.** While the question box is visible, every duration
+  timer is hidden — the turn's readout clock, live thoughts, running commands, the
+  folded-group `Thought for`, and settled tool summaries — and they return when
+  the box closes; the cached frame is invalidated when that visibility changes.
+- **It never looks like approval.** An approval or startup box takes precedence
+  and hides the question without discarding its draft, chosen rows, or context,
+  restoring it when the higher box closes. Replaying a resumed log never opens the box for a
+  question that was already resolved or cancelled.
+
 ### Keybinds screen
 
 - **One rounded box over the whole band between the title row and the status row**,
@@ -811,12 +871,12 @@ inferred from the words, and the two never trade places.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 43` (the rows matching, of all of them) is held against
+  something is typed, `N of 47` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
-  teaches: field, transcript, completion list, picker, approval), never the order
-  the code branches. Four cells, left to right: the keys, the context, the label,
+  teaches: field, transcript, completion list, picker, approval, aside box,
+  question box), never the order the code branches. Four cells, left to right: the keys, the context, the label,
   and `Fixed` against the right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: `PROSE`
   on the defaults, `ACCENT` when they differ from them, and `no key` in `FAINT`
@@ -839,7 +899,7 @@ inferred from the words, and the two never trade places.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 43), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 47), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
@@ -1007,25 +1067,29 @@ inferred from the words, and the two never trade places.
   summary, because the failure is the news.
 - **The current action stays normal.** While a turn is in flight, a group at the
   tail of the turn keeps its newest active member rendered as it always is; when
-  the next action arrives, the previous one rolls into the summary row. A closed
-  or idle turn, and every group from a prior turn, folds whole. A settled
-  trailing pure-thinking member also folds into the summary immediately rather
-  than waiting for the next action. When prose answers a group after a closed
-  thought, that thought folds into the preceding group's summary and the prose
-  does not repeat its `Thought for` row unless the group is expanded. The summary row
-  sits at the group's head in the thought heading's `DIM` italic style behind
-  `◌`, with no clock, naming only the parts there are: `Thought for <total>`, `ran
-  <N> commands`, and `loaded <N> skills`, each singular at one. Two parts join with
-  `and` (`Thought for 1.5s and ran 2 commands`) and three run on as a list
-  (`Thought for 10.0s, ran 4 commands, loaded 2 skills`); the first word is a
-  capital when thinking is not the first part. Total is the sum of recorded
-  thought windows at or above the thought floor, commands counts settled
-  successes that did not load a skill, and skills counts the ones loaded, by
-  slash command or by the model's `skill load`; when no part is drawable no row is
-  drawn. Grouping never crosses
-  a visible block, so the transcript keeps its ordering.
-- **Expanding a group:** `Ctrl+O` opens one group at a time to its summary row
-  followed by every member in normal layout; the members are not individually
+  the next action arrives, the previous one rolls into the Transcript Rollup. A
+  closed or idle turn, and every group from a prior turn, folds whole. A settled
+  trailing pure-thinking member also folds into the Transcript Rollup immediately
+  rather than waiting for the next action. When prose answers a group after a
+  closed thought, that thought folds into the preceding group's Transcript Rollup
+  and the prose does not repeat its `Thought for` row unless the group is
+  expanded.
+- **Transcript Rollup:** a folded group draws its summary row as the Transcript
+  Rollup at the group's head in the thought heading's `DIM` italic style behind
+  `◌`, with no clock, naming only the Transcript Rollup components there are:
+  `Thought for <total>`, `ran <N> commands`, `asked <N> questions`, and `loaded
+  <N> skills`, each component singular at one. Two components join with `and`
+  (`Thought for 1.5s and ran 2 commands`) and more run on as a list (`Thought for
+  10.0s, ran 4 commands, asked 2 questions, loaded 2 skills`); the first word is a
+  capital when thinking is not the first component. The thought component's total
+  is the sum of recorded thought windows at or above the thought floor, commands
+  counts settled successes that did not load a skill or ask a question, questions
+  counts the `question.requested` events attached to those successes, and skills
+  counts the ones loaded, by slash command or by the model's `skill load`; when no
+  component is drawable no row is drawn. Grouping never crosses a visible block,
+  so the transcript keeps its ordering.
+- **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
+  Rollup followed by every member in normal layout; the members are not individually
   expandable while open, and `Esc` closes the group. A lone running command is
   not a folded group and does not open. Expanding a group restores its member
   commands at `tui.bash_verbosity`, not their full output; full mode keeps
@@ -1063,6 +1127,10 @@ inferred from the words, and the two never trade places.
   is the row that should say how long it has been happening, and a number in the
   corner of the surface is a number nobody reads. Both sides end in a column, so
   the word and its clock are one reading rather than two facts in two places.
+  While an owner question box is visible and no approval or startup box covers it,
+  the clock and the other duration timers are suppressed — live thoughts, running
+  commands, and folded summaries keep their words without a time — and return when
+  the box closes.
   **The spinner is the point.** A word is a label that happens to be there; a
   word that is also turning is a surface at work, and it is the only thing that
   tells a person watching a turn which has produced nothing yet that nothing is
@@ -1086,7 +1154,7 @@ inferred from the words, and the two never trade places.
   number said twice in two corners. The effort segment is omitted when no
   effort is in force so the row does not spend cells saying none, and the name
   is clipped only when the row cannot hold it either.
-- **The right side is `control_hints`, and it is chosen by focus.** Up to three
+- **The right side is `control_hints`, and it is chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   left group by the group gap. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it

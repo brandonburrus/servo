@@ -232,6 +232,15 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot resolve approval {approval_id}"
         )))
     }
+    async fn resolve_question(
+        &self,
+        question_id: &QuestionId,
+        reply: QuestionReply,
+    ) -> Result<()> {
+        Err(Error::Invalid(format!(
+            "this session handle cannot resolve question {question_id}"
+        )))
+    }
     async fn reload(&self) -> Result<ReloadReport>;
     async fn context(&self) -> Result<ContextInfo> {
         Err(Error::Invalid(
@@ -301,8 +310,12 @@ and custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
-`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, `approvals`, and
+`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, `approvals`,
+`questions` (the `QuestionRecord`s, in log order), and
 `edits` (the `context.edit` records, in log order), plus `last_assistant_text()`.
+A question record carries its `question_id`, `call_id`, redacted question text,
+optional title, choices, multi-select flag, and optional outcome; it never
+carries the answer.
 
 `context` reports what the session's context holds: `entries` (each message an
 edit can name, with its id, `user` or `assistant` role, and size in bytes),
@@ -360,6 +373,26 @@ with `resolve_approval` while the turn waits. An answer to a request that is not
 pending is refused, as is `AllowOnce` when no narrow grant was offered. The handle
 a hosted command receives keeps the defaults, so a command cannot approve its own
 rerun.
+
+`resolve_question` answers the separate owner question plane, not an approval: a
+frontend that draws a question box answers the `question.requested` event with a
+`QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) while the hosted
+command waits. A free-form question accepts only `Answered(String)` with a
+non-blank answer; a choice question accepts only `AnsweredChoices { choices,
+context }`, with exactly one offered choice for single-select or one or more
+distinct offered choices for multi-select, plus optional non-blank context.
+Unknown, already-resolved, wrong-surface question IDs, and invalid answers are
+refused. Only the handle a frontend drives on an
+owner-capable surface implements it; the handle a hosted command or child
+receives keeps the default refusal, and a non-owner surface such as headless has
+no questions at all. A question reply never resolves an approval and an approval
+decision never resolves a question. The question's own events
+(`question.requested`, `question.resolved`) record the redacted question,
+optional title, choices, multi-select flag, and outcome, never the answer or
+context, and fold to no transcript message: the answer and context reach the
+model only as the hosting
+command's ordinary output. A question that is interrupted, or left pending by a
+resume or copied into a fork, resolves `cancelled`.
 
 `ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
 request will carry, from the stored override or the model's configured default)

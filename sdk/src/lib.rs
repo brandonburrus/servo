@@ -51,7 +51,7 @@ pub use admin::{
     PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
-pub use command::{Command, CommandIo, CommandSpec, Invocation};
+pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 pub use context::{
     ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
     IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,

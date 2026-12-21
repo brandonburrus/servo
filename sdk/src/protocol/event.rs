@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::protocol::{
     ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, ForkedFrom,
-    HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
+    HookPoint, QuestionId, QuestionOutcome, ReasoningEffort, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -644,6 +644,25 @@ pub enum EventPayload {
         approval_id: ApprovalId,
         decision: ApprovalDecision,
         by: ApprovalBy,
+    },
+    /// The model asked the owner a question during a bash call.
+    #[serde(rename = "question.requested")]
+    QuestionRequested {
+        question_id: QuestionId,
+        call_id: CallId,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
+        #[serde(default)]
+        multiple: bool,
+    },
+    /// The pending question was answered, declined, or cancelled.
+    #[serde(rename = "question.resolved")]
+    QuestionResolved {
+        question_id: QuestionId,
+        outcome: QuestionOutcome,
     },
     #[serde(rename = "warning")]
     Warning { code: String, message: String },

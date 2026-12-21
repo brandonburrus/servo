@@ -20,7 +20,11 @@ The `SessionHandle` trait is the only way to drive a session. The TUI, the headl
 
 The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
 frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
-`resolve_approval`).
+`resolve_approval`, `resolve_question`). `resolve_question` drives the separate question
+plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
+`QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
+and every other handle refuses by default, just as for approvals. The snapshot carries
+the redacted question records and outcomes, never an answer.
 The signatures and the rules behind them are in
 [tech/plugin-system.md](plugin-system.md#session-api). A durable fork a plugin drives
 (`S246`), and a method that requests an approval (`S248`), are planned, not
@@ -162,12 +166,13 @@ How later features map onto the API (validation of "zero loop changes"):
 3. Read `meta.json`, and scan `events.jsonl`. The index is read here and not before, because step 2 does not need it; a directory whose index is missing or names another session is rebuilt from the log, and one whose log holds no `session.created` is not a session at all, so the resume fails here with nothing left to reconcile. An incomplete final record (no trailing newline) is torn: truncate the file to the last good offset and record the dropped byte count. A complete record that fails to parse is corruption, not a torn tail: the open fails and the log is left untouched rather than truncated. The truncation offset, the length of the torn tail, and the new running total are written to `dropped` in the session directory (temp file plus rename) before the `set_len`, not after it, because the truncation destroys the only evidence of how long the tail was: a crash between the two would otherwise leave a log that lost bytes and a sidecar that never said how many. The recorded offset and length are what make a retried scan idempotent — a record naming the tail this scan found has already counted it, so it is not counted again, and a record holding a single bare number predates the offset and counts for no tail. Once the truncation succeeds the offset and length are cleared and only the total is kept, because the bytes they named are gone: the identity is written for the truncation it describes, never left behind as a claim about a tail a later scan might find. The sidecar survives so the loss outlives this process: an open that truncates nothing still reports what the sidecar holds, and the sidecar is removed only after the `session.resumed` record that carries the count is appended and synced. Because this runs after step 2, a log this process cannot read costs the resume its history, not the command the killed process left running.
 4. Fold the events.
 5. If the last turn has no `turn.finished`:
+   - append `question.resolved{outcome: "cancelled"}` for each unanswered `question.requested`, ahead of the results; the waiting call's result says no answer was given, and no answer is synthesized
    - append `approval.resolved{decision: "deny", by: "policy"}` for each unanswered `approval.requested`, ahead of the results; the result of the call that was waiting says the request was never answered, so the command was not rerun
    - append `tool.finished{interrupted}` for each started-but-unfinished call
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
 
-   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. An approval the command was waiting on is denied first, with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0030](../adr/0030-person-run-shell-commands.md)).
+   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. A question the command was waiting on is closed `cancelled` first, an approval it was waiting on is denied first with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0030](../adr/0030-person-run-shell-commands.md), [ADR-0035](../adr/0035-owner-questions.md)). A resume also closes any `question.requested` an earlier turn or a log with no turn left open as `cancelled`, so no resumed session resurrects a question nobody can answer.
 
    Step 2 answers the one question this repair cannot: what became of the command. When it stopped a group, left one alone, or found one already gone, the result of the call the log says was running — the last `tool.started` with no `tool.finished` after it, and the first unanswered occurrence of that id when a reply announced it more than once — says so in its `output_inline` instead of claiming nothing happened. When no verdict is available at all, the same result says its outcome is unknown and that the command should be checked rather than run again, because the record is deleted as the last thing a finished call does and a `kill -9` before that deletion leaves a started call nobody can settle. A verdict always wins over that note. A call that never started keeps an empty result, and the note survives the renderer: an interrupted result keeps whatever output it had, so `interrupted by user` no longer drops the sentence explaining it. When more than one record survives, the records cannot be told apart by turn, so the weakest verdict is used and a stopped group is never claimed beside an unverified one ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). A record step 2 could not settle produces no verdict at all and is likewise unattributable, so it is ranked before every verdict: it leaves the outcome unknown while it might still be running.
 
@@ -221,6 +226,10 @@ a resume resolves one.
   nothing, its background jobs are its source's, a plugin's state describes the session it was
   made in (a fork starts with no restore points of the `checkpoints` plugin, for one), and a
   resume rebuilds `bin/`.
+  Question history is copied as records, and a question the copied prefix left
+  pending gets a `question.resolved{outcome: "cancelled"}` in the fork's log after the
+  copied records, so a fork never reopens a question its source was still waiting on;
+  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)).
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the

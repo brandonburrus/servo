@@ -1,95 +1,18 @@
 //! Asking to run a command again after the sandbox refused it.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
-
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    Denial, ESCALATION_KIND, Error, Escalation, EventPayload, Grant, NetworkGrant, Result,
+    ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, CallId, Capabilities, Denial,
+    ESCALATION_KIND, Escalation, EventPayload, Grant, NetworkGrant,
 };
-use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
-use crate::shell::{Outcome, OutputTap, ShellCall, ShellError};
+use crate::shell::{CallClock, Outcome, OutputTap, ShellCall, ShellError};
 
 /// The refusals named in a result, at most.
 const NAMED_DENIALS: usize = 5;
 
-struct Pending {
-    /// Whether a narrow grant was offered, without which `allow_once` means
-    /// nothing.
-    offered: bool,
-    answer: oneshot::Sender<ApprovalDecision>,
-}
-
-/// The requests a session is waiting on, shared with the handle that answers
-/// them.
-pub(crate) struct Approvals {
-    report: Mutex<ApprovalReport>,
-    pending: Mutex<HashMap<ApprovalId, Pending>>,
-}
-
-/// A session nobody configured asks no one and refuses.
-impl Default for Approvals {
-    fn default() -> Self {
-        Self::new(ApprovalReport {
-            asks: false,
-            headless: ApprovalPolicy::Never,
-        })
-    }
-}
-
-impl Approvals {
-    pub(crate) fn new(report: ApprovalReport) -> Self {
-        Self {
-            report: Mutex::new(report),
-            pending: Mutex::default(),
-        }
-    }
-
-    /// Who answers.
-    pub(crate) fn report(&self) -> ApprovalReport {
-        *self.report.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Change who answers, for the requests that come after.
-    pub(crate) fn set_report(&self, report: ApprovalReport) {
-        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
-    }
-
-    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<ApprovalId, Pending>> {
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn wait_for(&self, id: ApprovalId, offered: bool) -> oneshot::Receiver<ApprovalDecision> {
-        let (answer, receiver) = oneshot::channel();
-        self.pending().insert(id, Pending { offered, answer });
-        receiver
-    }
-
-    fn forget(&self, id: &ApprovalId) {
-        self.pending().remove(id);
-    }
-
-    /// Answer the request named `id`, and only that one.
-    pub(crate) fn resolve(&self, id: &ApprovalId, decision: ApprovalDecision) -> Result<()> {
-        let mut pending = self.pending();
-        let Some(offered) = pending.get(id).map(|request| request.offered) else {
-            return Err(Error::Invalid(format!("no approval {id} is pending")));
-        };
-        if decision == ApprovalDecision::AllowOnce && !offered {
-            return Err(Error::Invalid(format!(
-                "approval {id} offers no narrow grant"
-            )));
-        }
-        if let Some(request) = pending.remove(id) {
-            // The waiting turn may have just been cancelled.
-            let _ = request.answer.send(decision);
-        }
-        Ok(())
-    }
-}
+pub(crate) use super::owner::OwnerRequests as Approvals;
 
 /// What became of a refused command.
 pub(super) struct Escalated {
@@ -103,11 +26,11 @@ impl Session {
     /// and run it again if so.
     pub(super) async fn escalate(
         &self,
-        call_id: &CallId,
         call: ShellCall<'_>,
         outcome: Outcome,
         cancel: &CancellationToken,
         live: &dyn OutputTap,
+        clock: Option<&CallClock>,
     ) -> Escalated {
         let offer = self.shell.grant_for(&outcome.denials);
         let approval_id = ApprovalId::new(self.mint("apr"));
@@ -120,7 +43,7 @@ impl Session {
         });
         self.emitter.commit(EventPayload::ApprovalRequested {
             approval_id: approval_id.clone(),
-            call_id: call_id.clone(),
+            call_id: CallId::from(call.call_id),
             kind: ESCALATION_KIND.to_owned(),
             detail: self.redacted(Escalation {
                 exit_code: outcome.status.code,
@@ -150,7 +73,7 @@ impl Session {
                 (decision, ApprovalBy::Policy)
             }
         };
-        self.approvals.forget(&approval_id);
+        self.approvals.forget_approval(&approval_id);
         self.emitter.commit(EventPayload::ApprovalResolved {
             approval_id,
             decision,
@@ -186,7 +109,10 @@ impl Session {
             ..call
         };
         Escalated {
-            outcome: self.shell.run_with(call, cancel, Some(live)).await,
+            outcome: self
+                .shell
+                .run_with_clock(call, cancel, Some(live), clock)
+                .await,
             note,
         }
     }
@@ -622,14 +548,18 @@ mod tests {
         let (reason, ()) = tokio::join!(run(&mut session), async {
             let id = keeps.requested().await;
             assert!(
-                approvals.resolve(&id, ApprovalDecision::AllowOnce).is_err(),
+                approvals
+                    .resolve_approval(&id, ApprovalDecision::AllowOnce)
+                    .is_err(),
                 "no narrow grant is on offer"
             );
             approvals
-                .resolve(&id, ApprovalDecision::AllowUnsandboxed)
+                .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
                 .expect("pending");
             assert!(
-                approvals.resolve(&id, ApprovalDecision::Deny).is_err(),
+                approvals
+                    .resolve_approval(&id, ApprovalDecision::Deny)
+                    .is_err(),
                 "answered once"
             );
         });
@@ -651,7 +581,7 @@ mod tests {
         tokio::join!(run(&mut session), async {
             let id = keeps.requested().await;
             approvals
-                .resolve(&id, ApprovalDecision::Deny)
+                .resolve_approval(&id, ApprovalDecision::Deny)
                 .expect("pending");
         });
 
@@ -709,7 +639,11 @@ mod tests {
             keeps.resolutions(),
             vec![(ApprovalDecision::Deny, ApprovalBy::User)]
         );
-        assert!(approvals.resolve(&id, ApprovalDecision::AllowOnce).is_err());
+        assert!(
+            approvals
+                .resolve_approval(&id, ApprovalDecision::AllowOnce)
+                .is_err()
+        );
     }
 
     struct Hides;
@@ -784,7 +718,7 @@ mod tests {
         tokio::join!(run_for_a_person(&mut session, GUARDED), async {
             let id = keeps.requested().await;
             approvals
-                .resolve(&id, ApprovalDecision::AllowOnce)
+                .resolve_approval(&id, ApprovalDecision::AllowOnce)
                 .expect("pending");
         });
 
@@ -828,7 +762,7 @@ mod tests {
         tokio::join!(run_for_a_person(&mut session, GUARDED), async {
             let id = keeps.requested().await;
             approvals
-                .resolve(&id, ApprovalDecision::Deny)
+                .resolve_approval(&id, ApprovalDecision::Deny)
                 .expect("pending");
         });
 
@@ -872,7 +806,7 @@ mod tests {
         tokio::join!(run_for_a_person(&mut session, GUARDED), async {
             let id = keeps.requested().await;
             approvals
-                .resolve(&id, ApprovalDecision::AllowUnsandboxed)
+                .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
                 .expect("pending");
         });
 
@@ -903,7 +837,8 @@ mod tests {
     fn an_answer_naming_no_pending_request_is_refused() {
         let approvals = Approvals::default();
 
-        let refused = approvals.resolve(&ApprovalId::from("apr_9"), ApprovalDecision::Deny);
+        let refused =
+            approvals.resolve_approval(&ApprovalId::from("apr_9"), ApprovalDecision::Deny);
 
         assert!(refused.is_err());
     }

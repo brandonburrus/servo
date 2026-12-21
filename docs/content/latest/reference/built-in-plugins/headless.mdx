@@ -18,6 +18,7 @@ it works whether or not a terminal frontend is linked.
   build without a terminal frontend is scriptable the same way. A turn the budget
   stopped exits `4` and says why on stderr first.
 - Reads the same configuration layers as the terminal surface.
+- Has no owner, so it never asks a question. The core `ask-user` command and any command requiring an owner are absent from its prompt, `PATH` shims, and dispatcher catalog, and a direct invocation is refused. `--approve` never answers a question.
 
 ## Configuration
 
