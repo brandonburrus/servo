@@ -2618,9 +2618,10 @@ impl Session {
                 let mut stream = provider.send(wire, cancel).await?;
                 let mut stream_error = None;
                 let mut redacted_stream = StreamedReply::default();
+                let mut tool_slots = ToolCallSlots::default();
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
                     let delta = match delta {
-                        Ok(delta) => delta,
+                        Ok(delta) => tool_slots.admit(delta),
                         Err(error) => {
                             stream_error = Some(error);
                             break;
@@ -4132,6 +4133,89 @@ struct PartialCall {
     call_id: Option<CallId>,
     name: Option<String>,
     arguments: String,
+}
+
+/// Assigns each streamed call an index no other call holds.
+///
+/// The wire index identifies a call only among an endpoint's own stream. An
+/// endpoint that sends every parallel call whole with index 0 or no index
+/// would merge them, so a non-empty id that differs from the call holding the
+/// index opens a new slot; fragments without an id keep writing the latest
+/// call for their index.
+#[derive(Default)]
+struct ToolCallSlots {
+    entries: Vec<StreamedCallSlot>,
+    used: BTreeSet<u32>,
+}
+
+struct StreamedCallSlot {
+    source: u32,
+    id: Option<CallId>,
+    index: u32,
+}
+
+impl ToolCallSlots {
+    fn admit(&mut self, delta: ModelDelta) -> ModelDelta {
+        let ModelDelta::ToolCall {
+            index: source,
+            id,
+            name,
+            arguments,
+        } = delta
+        else {
+            return delta;
+        };
+        let id = id.filter(|id| !id.as_str().is_empty());
+        let found = match &id {
+            Some(wanted) => self
+                .entries
+                .iter()
+                .position(|slot| slot.id.as_ref() == Some(wanted))
+                .or_else(|| {
+                    self.entries
+                        .iter()
+                        .rposition(|slot| slot.source == source && slot.id.is_none())
+                }),
+            None => self.entries.iter().rposition(|slot| slot.source == source),
+        };
+        let index = match found {
+            Some(at) => {
+                let slot = &mut self.entries[at];
+                if slot.id.is_none() {
+                    slot.id.clone_from(&id);
+                }
+                slot.source = source;
+                slot.index
+            }
+            None => {
+                let index = if self.used.insert(source) {
+                    source
+                } else {
+                    let mut candidate = self
+                        .used
+                        .iter()
+                        .next_back()
+                        .map_or(0, |max| max.saturating_add(1));
+                    while !self.used.insert(candidate) {
+                        candidate = candidate.saturating_add(1);
+                    }
+                    candidate
+                };
+                self.entries.push(StreamedCallSlot {
+                    source,
+                    id: id.clone(),
+                    index,
+                });
+                index
+            }
+        };
+        ModelDelta::ToolCall {
+            index,
+            id,
+            name,
+            arguments,
+        }
+    }
 }
 
 impl Reply {
@@ -8365,6 +8449,91 @@ mod tests {
         assert_eq!(
             stopped_by.as_ref().map(|who| who.reason.as_str()),
             Some("out of budget")
+        );
+    }
+
+    /// Endpoints that give every parallel call the same stream index, or omit
+    /// it, still send each call's distinct id: each becomes its own call rather
+    /// than merging into the first call's slot.
+    #[tokio::test]
+    async fn parallel_calls_with_one_index_and_distinct_ids_stay_separate() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_a")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some("first ".to_owned()),
+                }),
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_b")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some("second ".to_owned()),
+                }),
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_a")),
+                    name: None,
+                    arguments: Some("arguments".to_owned()),
+                }),
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_b")),
+                    name: None,
+                    arguments: Some("arguments".to_owned()),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("run both", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse { tool_calls, .. } = &replies[0] else {
+            panic!("one reply: {replies:?}");
+        };
+        assert_eq!(tool_calls.len(), 2, "{tool_calls:?}");
+        assert_eq!(tool_calls[0].call_id.as_str(), "call_a");
+        assert_eq!(tool_calls[0].arguments_raw, "first arguments");
+        assert_eq!(tool_calls[1].call_id.as_str(), "call_b");
+        assert_eq!(tool_calls[1].arguments_raw, "second arguments");
+        let results: Vec<_> = committed_of(&keeps, on_result)
+            .into_iter()
+            .filter_map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ToolFinished { call_id, .. } => {
+                    Some(call_id.as_str().to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results, ["call_a", "call_b"]);
+        let indices: Vec<_> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                } => Some((delta.index, delta.id.map(|id| id.as_str().to_owned()))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            indices,
+            [
+                (0, Some("call_a".to_owned())),
+                (1, Some("call_b".to_owned())),
+                (0, Some("call_a".to_owned())),
+                (1, Some("call_b".to_owned()))
+            ],
+            "the live stream names the separate calls too"
         );
     }
 

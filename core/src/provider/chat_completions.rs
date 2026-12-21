@@ -2150,6 +2150,35 @@ mod tests {
         server.await.expect("the server finishes");
     }
 
+    /// A gateway may send each parallel call whole with no index. Both arrive
+    /// under position 0, so their distinct ids are what tells the calls apart.
+    #[tokio::test]
+    async fn parallel_calls_without_indices_keep_their_ids() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"call_a","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"call_b","function":{"name":"bash","arguments":"{\"command\":\"pwd\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        let calls: Vec<_> = deltas
+            .iter()
+            .filter(|delta| matches!(delta, ModelDelta::ToolCall { .. }))
+            .collect();
+        assert_eq!(calls.len(), 2, "{deltas:?}");
+        assert!(matches!(
+            calls[0],
+            ModelDelta::ToolCall { index: 0, id: Some(id), .. } if id.as_str() == "call_a"
+        ));
+        assert!(matches!(
+            calls[1],
+            ModelDelta::ToolCall { index: 0, id: Some(id), .. } if id.as_str() == "call_b"
+        ));
+        server.await.expect("the server finishes");
+    }
+
     #[tokio::test]
     async fn a_streamed_function_call_arrives_in_pieces_and_ends_as_a_tool_call() {
         let (base_url, server) = serve_once(sse(&[
