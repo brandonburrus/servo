@@ -700,6 +700,8 @@ pub(crate) enum Action {
     Resolve(ApprovalId, ApprovalDecision),
     /// Answer or decline the owner question on screen.
     ResolveQuestion(QuestionId, QuestionReply),
+    /// Stop every background job the session has running.
+    ForceStop,
 }
 
 /// The refusals an approval box names, at most.
@@ -1103,6 +1105,10 @@ pub(crate) struct App {
     /// function of numbers the surface already has: a snapshot of the screen is
     /// reproducible, and a test sets this to a value instead of waiting for one.
     pub(crate) turn_ms: Option<u64>,
+    /// How many background jobs the session has running, as last read from it.
+    pub(crate) background_jobs: usize,
+    /// Whether the pop-up asking to force-stop them is open.
+    pub(crate) force_stop: bool,
 }
 
 impl App {
@@ -1174,6 +1180,17 @@ impl App {
             turn_since: None,
             thinking: None,
             turn_ms: None,
+            background_jobs: 0,
+            force_stop: false,
+        }
+    }
+
+    /// Record how many background jobs the session has running, closing the
+    /// force-stop pop-up when there is nothing left to stop.
+    pub(crate) fn set_background_jobs(&mut self, count: usize) {
+        self.background_jobs = count;
+        if count == 0 {
+            self.force_stop = false;
         }
     }
 
@@ -1319,10 +1336,14 @@ impl App {
             open.tick();
         }
         self.clock();
-        if !self.status.busy() {
+        let idle_with_jobs = !self.status.busy() && self.background_jobs > 0;
+        if !self.status.busy() && !idle_with_jobs {
             return;
         }
         self.ticks = self.ticks.wrapping_add(1);
+        if !self.status.busy() {
+            return;
+        }
         let now = Instant::now();
         // The thought the model is having, counted while it has it. This is the
         // number the row reads once the thinking stops, so the tick is the
@@ -2736,7 +2757,7 @@ impl App {
                 question.answer.paste(text);
                 question.blank = false;
             }
-        } else if self.aside.is_none() {
+        } else if self.aside.is_none() && !self.force_stop {
             self.input.paste(text);
         }
     }
@@ -3123,6 +3144,14 @@ impl App {
         }
         if self.question.is_some() {
             return self.question_key(&keymap, &key);
+        }
+        if self.force_stop {
+            let action = keymap.force_stop(&key);
+            self.force_stop = false;
+            return match action {
+                Some(KeyAction::ForceStopConfirm) => Action::ForceStop,
+                _ => Action::None,
+            };
         }
         if let Some(open) = &mut self.aside {
             if open.key(&keymap, &key) {
@@ -3559,6 +3588,7 @@ impl App {
             KeyAction::Edit => return self.edit(),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
+            KeyAction::Cancel if self.background_jobs > 0 => self.force_stop = true,
             KeyAction::Cancel => self.collapse(),
             KeyAction::ToggleOutput => self.toggle_output(),
             // Scrolling, in the three steps a reader reaches for: a page for the
@@ -3606,7 +3636,9 @@ impl App {
             | KeyAction::AsideBottom
             | KeyAction::QuestionSubmit
             | KeyAction::QuestionNewline
-            | KeyAction::QuestionDecline => {}
+            | KeyAction::QuestionDecline
+            | KeyAction::ForceStopConfirm
+            | KeyAction::ForceStopCancel => {}
         }
         Action::None
     }
@@ -9323,6 +9355,88 @@ last line\n",
         app.landed(Ok("because".to_owned()));
         app.spin();
         assert_eq!(app.aside.as_ref().expect("a box").frame(), pending);
+    }
+
+    /// An idle session with background jobs still running opens a force-stop
+    /// pop-up on Esc: Enter asks for the stop and every other key leaves the jobs
+    /// running. A busy session still stops its turn instead, and an idle one with
+    /// no jobs has nothing to ask about.
+    #[test]
+    fn escape_with_running_jobs_asks_before_force_stopping_them() {
+        let mut app = app();
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(!app.force_stop, "no jobs, no question");
+
+        app.set_background_jobs(2);
+        app.input.insert("draft");
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(app.force_stop, "Esc asks while the session is idle");
+        assert_eq!(app.input.text(), "draft", "the draft is not thrown away");
+
+        app.paste("more");
+        assert_eq!(app.input.text(), "draft", "a paste waits for the answer");
+        for code in [
+            KeyCode::Char('x'),
+            KeyCode::Backspace,
+            KeyCode::Tab,
+            KeyCode::Esc,
+            KeyCode::Char('c'),
+        ] {
+            app.force_stop = true;
+            let event = if code == KeyCode::Char('c') {
+                KeyEvent::new(code, KeyModifiers::CONTROL)
+            } else {
+                KeyEvent::new(code, KeyModifiers::NONE)
+            };
+            assert_eq!(app.key(event), Action::None, "{code:?}");
+            assert!(!app.force_stop, "{code:?} closes the question");
+            assert_eq!(app.input.text(), "draft", "{code:?} is not typed");
+        }
+
+        app.force_stop = true;
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ForceStop,
+            "Enter is the way to stop them"
+        );
+        assert!(!app.force_stop, "the question closes on its answer");
+
+        app.force_stop = true;
+        app.status = Status::Thinking;
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(!app.force_stop);
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::Interrupt);
+    }
+
+    /// The spinner keeps turning beside the job count while an idle session has
+    /// background jobs running, and rests once nothing is left.
+    #[test]
+    fn background_jobs_keep_the_spinner_turning_while_the_session_is_idle() {
+        let mut app = app();
+        let resting = app.ticks;
+        app.spin();
+        assert_eq!(app.ticks, resting, "an idle surface with no jobs rests");
+
+        app.set_background_jobs(1);
+        app.spin();
+        assert_eq!(app.ticks, resting + 1, "a job keeps the spinner moving");
+        app.spin();
+        assert_eq!(app.ticks, resting + 2);
+
+        app.set_background_jobs(0);
+        app.spin();
+        assert_eq!(app.ticks, resting + 2, "settling stops the spinner");
+    }
+
+    /// When the last job settles while the question is up there is nothing left
+    /// to stop, so the pop-up closes with the count.
+    #[test]
+    fn the_force_stop_popup_closes_when_the_last_job_settles() {
+        let mut app = app();
+        app.set_background_jobs(1);
+        app.force_stop = true;
+        app.set_background_jobs(0);
+        assert!(!app.force_stop);
     }
 
     /// What a frame drew of the answer reaches the box, so the keys scroll through

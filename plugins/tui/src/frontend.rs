@@ -299,6 +299,11 @@ impl Interactive {
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         app.effort = session.reasoning().effort;
+        app.set_background_jobs(
+            session
+                .background()
+                .map_or(0, |background| background.active_ids().len()),
+        );
         // A task the command line named is the session's first turn, sent the way a
         // typed prompt is, so the surface opens on a turn already running rather than
         // on an empty transcript nobody asked it to wait for. It is sent before the
@@ -579,6 +584,19 @@ impl Interactive {
                                 }
                                 dirty = true;
                             }
+                            Action::ForceStop => {
+                                let background = session.background();
+                                if let Some(background) = background
+                                    && let Err(error) = background.stop_all().await
+                                {
+                                    shared.app().report(
+                                        format!("could not force-stop background jobs: {error}"),
+                                        None,
+                                    );
+                                }
+                                refresh_background(&shared, &**session);
+                                dirty = true;
+                            }
                         },
                         Some(Input::Paste(text)) => {
                             shared.app().paste(&text);
@@ -622,6 +640,7 @@ impl Interactive {
                         }
                     }
                     _ = tick.tick() => {
+                        refresh_background(&shared, &**session);
                         shared.app().spin();
                         dirty = true;
                     }
@@ -1112,6 +1131,14 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("it gave no reason")
 }
 
+/// Read how many background jobs the session has running and show it.
+fn refresh_background(shared: &Shared, session: &dyn SessionHandle) {
+    let count = session
+        .background()
+        .map_or(0, |background| background.active_ids().len());
+    shared.app().set_background_jobs(count);
+}
+
 /// Put `next` up in place of the session the surface was showing, and give back
 /// the stream that continues where its log already got to.
 async fn switch(
@@ -1146,6 +1173,10 @@ async fn switch(
     apply_presentation(&mut app, manager, cwd.as_deref());
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
+    app.set_background_jobs(
+        next.background()
+            .map_or(0, |background| background.active_ids().len()),
+    );
     app.blocks.extend(said);
     // Installed before the app goes up, which takes its completion list from
     // whatever is installed.

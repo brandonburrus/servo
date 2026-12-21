@@ -1,9 +1,7 @@
 //! The `job` command and the argument parser `/jobs` shares with it.
 
-use std::time::Duration;
-
 use async_trait::async_trait;
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, Result};
+use servo_agent_sdk::{BackgroundWake, Command, CommandIo, CommandSpec, Invocation, Result};
 use tokio::io::AsyncWriteExt;
 
 use crate::manager::{self, Host, LogSelection};
@@ -11,13 +9,13 @@ use crate::render::{render_rows, status_label};
 use crate::settings::Settings;
 
 const SUMMARY: &str = "Use when work should continue in the background or a previous background \
-     job's status, output, or cleanup is needed; start, list, read logs, wait for, or kill \
+     job's status, output, or cleanup is needed; start, list, read logs, wake on, or kill \
      session jobs.";
 
 const HELP: &str = "usage: job start [--name NAME] -- <command...>
        job list
        job logs <id> [--tail LINES] [--from BYTE]
-       job wait <id> [--timeout SECONDS]
+       job wake [all | any | <job-id>]
        job kill <id>
 
 job runs commands as session-owned background jobs. A job outlives the command
@@ -36,8 +34,12 @@ log has a size cap and is marked truncated once output past the cap is discarded
 `job list` shows each job's id, name, status, age, and log size. Unverified jobs say
 why they could not be checked; they are not reported as running or stopped. `job
 kill` sends TERM, waits two seconds, then sends KILL to the job's process group; a
-job that already ended is left alone. `job wait` waits for a job to stop, or returns
-its current status after `--timeout` seconds. An unverified job cannot be waited on.
+job that already ended is left alone. `job wake` does not block: with no selector or
+`all` it asks the session to wake you when every running job stops, `any` when the
+first one stops, and a job id when that job stops. A job that is already stopped
+returns its final status immediately; a stopped job does not arm a wake. An
+unverified job cannot be woken on. When woken, continue with `job list` and `job
+logs`.
 
 Commands print job status as `running`, `exited N`, or `killed`. Starting a job with
 a name that is empty or contains control characters, or with bad arguments, is a
@@ -46,7 +48,7 @@ usage error. An unknown job id or a refusal is an ordinary error.";
 const USAGE: &str = "usage: job start [--name NAME] -- <command...>
        job list
        job logs <id> [--tail LINES] [--from BYTE]
-       job wait <id> [--timeout SECONDS]
+       job wake [all | any | <job-id>]
        job kill <id>";
 
 /// The model-facing `job` command.
@@ -116,8 +118,16 @@ impl Command for JobCommand {
                 let redact = |text: &str| session.redact_text(text);
                 manager::logs(&host, &id, selection, &redact).await
             }
-            Request::Wait { id, timeout } => match manager::wait(&host, &id, timeout).await {
-                Ok(record) => Ok(format!("{}\n", status_label(&record))),
+            Request::Wake { selector } => match manager::wake(&host, selector).await {
+                Ok(manager::WakeOutcome::Armed(jobs)) => {
+                    Ok(format!("wake armed for {}\n", jobs.join(", ")))
+                }
+                Ok(manager::WakeOutcome::Settled(record)) => {
+                    Ok(format!("{}\n", status_label(&record)))
+                }
+                Ok(manager::WakeOutcome::NothingRunning) => {
+                    Ok("no background jobs are running\n".to_owned())
+                }
                 Err(error) => Err(error),
             },
             Request::Kill { id } => match manager::kill(&host, &id).await {
@@ -153,9 +163,8 @@ pub(crate) enum Request {
         id: String,
         selection: LogSelection,
     },
-    Wait {
-        id: String,
-        timeout: Option<Duration>,
+    Wake {
+        selector: BackgroundWake,
     },
     Kill {
         id: String,
@@ -184,9 +193,9 @@ pub(crate) fn parse_command(argv: &[String]) -> std::result::Result<Request, Str
             let (id, selection) = parse_logs(rest)?;
             Ok(Request::Logs { id, selection })
         }
-        "wait" => {
-            let (id, timeout) = parse_wait(rest)?;
-            Ok(Request::Wait { id, timeout })
+        "wake" => {
+            let selector = parse_wake(rest)?;
+            Ok(Request::Wake { selector })
         }
         "kill" => Ok(Request::Kill {
             id: parse_kill(rest)?,
@@ -367,55 +376,22 @@ fn parse_from(value: &str) -> std::result::Result<u64, String> {
         .map_err(|_| "--from is too large".to_owned())
 }
 
-fn parse_wait(args: &[String]) -> std::result::Result<(String, Option<Duration>), String> {
-    let mut id: Option<String> = None;
-    let mut timeout: Option<Duration> = None;
-    let mut timeout_given = false;
-    let mut index = 0;
-    while index < args.len() {
-        let token = &args[index];
-        if token == "--timeout" {
-            if timeout_given {
-                return Err("--timeout may be given only once".to_owned());
-            }
-            index += 1;
-            let Some(value) = args.get(index) else {
-                return Err("--timeout needs a number of seconds".to_owned());
-            };
-            timeout = Some(parse_timeout(value)?);
-            timeout_given = true;
-            index += 1;
-        } else if let Some(value) = token.strip_prefix("--timeout=") {
-            if timeout_given {
-                return Err("--timeout may be given only once".to_owned());
-            }
-            timeout = Some(parse_timeout(value)?);
-            timeout_given = true;
-            index += 1;
-        } else if token.starts_with('-') {
-            return Err(format!("unknown option `{token}` for job wait"));
-        } else if id.is_none() {
-            id = Some(token.clone());
-            index += 1;
-        } else {
-            return Err("job wait takes one job id".to_owned());
+fn parse_wake(args: &[String]) -> std::result::Result<BackgroundWake, String> {
+    let mut selector: Option<BackgroundWake> = None;
+    for token in args {
+        if token.starts_with('-') {
+            return Err(format!("unknown option `{token}` for job wake"));
         }
+        if selector.is_some() {
+            return Err("job wake takes at most one selector".to_owned());
+        }
+        selector = Some(match token.as_str() {
+            "all" => BackgroundWake::All,
+            "any" => BackgroundWake::Any,
+            id => BackgroundWake::Job(id.to_owned()),
+        });
     }
-    let Some(id) = id else {
-        return Err("job wait needs a job id".to_owned());
-    };
-    Ok((id, timeout))
-}
-
-fn parse_timeout(value: &str) -> std::result::Result<Duration, String> {
-    let seconds: f64 = value
-        .parse()
-        .map_err(|_| "--timeout needs a non-negative finite number of seconds".to_owned())?;
-    if !seconds.is_finite() || seconds < 0.0 {
-        return Err("--timeout needs a non-negative finite number of seconds".to_owned());
-    }
-    Duration::try_from_secs_f64(seconds)
-        .map_err(|_| "--timeout needs a non-negative finite number of seconds".to_owned())
+    Ok(selector.unwrap_or(BackgroundWake::All))
 }
 
 fn parse_kill(args: &[String]) -> std::result::Result<String, String> {
@@ -552,42 +528,40 @@ mod tests {
     }
 
     #[test]
-    fn wait_accepts_a_non_negative_finite_timeout_and_no_timeout() {
+    fn wake_defaults_to_all_and_accepts_any_or_one_job_id() {
         assert_eq!(
-            parse(&["wait", "j1"]).unwrap(),
-            Request::Wait {
-                id: "j1".to_owned(),
-                timeout: None,
+            parse(&["wake"]).unwrap(),
+            Request::Wake {
+                selector: BackgroundWake::All
             }
         );
         assert_eq!(
-            parse(&["wait", "j1", "--timeout", "0"]).unwrap(),
-            Request::Wait {
-                id: "j1".to_owned(),
-                timeout: Some(Duration::ZERO),
+            parse(&["wake", "all"]).unwrap(),
+            Request::Wake {
+                selector: BackgroundWake::All
             }
         );
         assert_eq!(
-            parse(&["wait", "--timeout=1.5", "j1"]).unwrap(),
-            Request::Wait {
-                id: "j1".to_owned(),
-                timeout: Some(Duration::from_millis(1500)),
+            parse(&["wake", "any"]).unwrap(),
+            Request::Wake {
+                selector: BackgroundWake::Any
+            }
+        );
+        assert_eq!(
+            parse(&["wake", "j1"]).unwrap(),
+            Request::Wake {
+                selector: BackgroundWake::Job("j1".to_owned())
             }
         );
     }
 
     #[test]
-    fn wait_refuses_negative_non_finite_and_bad_timeouts() {
+    fn wake_refuses_extra_selectors_and_options() {
         for bad in [
-            vec!["wait"],
-            vec!["wait", "j1", "j2"],
-            vec!["wait", "j1", "--timeout"],
-            vec!["wait", "j1", "--timeout", "-1"],
-            vec!["wait", "j1", "--timeout", "NaN"],
-            vec!["wait", "j1", "--timeout", "inf"],
-            vec!["wait", "j1", "--timeout", "x"],
-            vec!["wait", "j1", "--timeout", "1", "--timeout", "2"],
-            vec!["wait", "j1", "--bogus"],
+            vec!["wake", "j1", "j2"],
+            vec!["wake", "all", "j1"],
+            vec!["wake", "--bogus"],
+            vec!["wake", "--timeout", "1"],
         ] {
             assert!(parse(&bad).is_err(), "{bad:?}");
         }

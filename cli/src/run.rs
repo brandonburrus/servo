@@ -9,11 +9,11 @@ use servo_agent_core::TuiConfig;
 use servo_agent_core::{
     Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
 };
-use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError};
+use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, wake_prompt};
 use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX};
-use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::StoppedBy;
+use servo_agent_sdk::{BackgroundProcesses, CommandLevel};
 use servo_agent_sdk::{EndReason, Error};
 use servo_agent_sdk::{Message, TurnReason, WorktreeChoice};
 use tokio_util::sync::CancellationToken;
@@ -224,45 +224,86 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
+    // A background job armed with `job wake` can wake this headless run into a
+    // synthetic turn too. The listener is installed before the first turn so a job
+    // that settles while it runs is already heard.
+    let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
+    let background = session.background();
+    if let Some(background) = &background {
+        background.set_wake_listener(Some(Arc::new(move |event| {
+            let _ = wake_tx.send(event);
+        })));
+    }
+
     // The session is over either way, so `session.end` hooks run on both paths: a
     // plugin that wrote a file at `session.start` cleans it up here, and only the
-    // reason tells it why. `run` drives exactly one turn, so a cancelled turn is
-    // the only interruption this frontend can hand a session.
-    // Where this turn starts, so its answer is the one printed: a turn a hook
-    // stopped before the input was committed adds nothing, and the newest
-    // assistant message is then the previous turn's.
-    let before = session.messages().len();
-    let (code, reason, named) = match session.send_with(&task, attachments, &cancel).await {
-        Ok(turn) => {
-            if !json {
-                print_answer(&session, before, &sink);
+    // reason tells it why. `run` drives one task to completion: its first turn may
+    // arm jobs, and settled jobs may wake it for synthetic turns before it ends.
+    let mut next_input = Some(task);
+    let mut next_attachments = Some(attachments);
+    let mut outcome = (0, EndReason::Completed, false);
+    loop {
+        let input = match next_input.take() {
+            Some(input) => input,
+            None => {
+                let event = match wake_rx.try_recv() {
+                    Ok(event) => Some(event),
+                    Err(_) if background.as_ref().is_some_and(|b| b.has_pending_wake()) => {
+                        wake_rx.recv().await
+                    }
+                    Err(_) => wake_rx.try_recv().ok(),
+                };
+                match event {
+                    Some(event) => wake_prompt(&event),
+                    None => break,
+                }
             }
-            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
-                eprintln!("{line}");
+        };
+        let turn_attachments = next_attachments.take().unwrap_or_default();
+        // Where this turn starts, so its answer is the one printed: a turn a hook
+        // stopped before the input was committed adds nothing, and the newest
+        // assistant message is then the previous turn's.
+        let before = session.messages().len();
+        match session.send_with(&input, turn_attachments, &cancel).await {
+            Ok(turn) => {
+                if !json {
+                    print_answer(&session, before, &sink);
+                }
+                for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+                    eprintln!("{line}");
+                }
+                let reason = if turn.reason == TurnReason::Interrupted {
+                    EndReason::Interrupted
+                } else {
+                    EndReason::Completed
+                };
+                outcome = (
+                    exit_code(turn.reason, turn.stopped_by.as_ref()),
+                    reason,
+                    false,
+                );
+                if reason != EndReason::Completed || cancel.is_cancelled() {
+                    break;
+                }
             }
-            let reason = if turn.reason == TurnReason::Interrupted {
-                EndReason::Interrupted
-            } else {
-                EndReason::Completed
-            };
-            (
-                exit_code(turn.reason, turn.stopped_by.as_ref()),
-                reason,
-                false,
-            )
+            Err(error) => {
+                if sink.streamed() {
+                    sink.break_line();
+                }
+                let failure = session.log_failure();
+                for line in failure_lines(sink.told(), failure.as_ref(), &error) {
+                    eprintln!("{line}");
+                }
+                // `failure_lines` names the log whenever it has a failure to name.
+                outcome = (1, EndReason::Error, failure.is_some());
+                break;
+            }
         }
-        Err(error) => {
-            if sink.streamed() {
-                sink.break_line();
-            }
-            let failure = session.log_failure();
-            for line in failure_lines(sink.told(), failure.as_ref(), &error) {
-                eprintln!("{line}");
-            }
-            // `failure_lines` names the log whenever it has a failure to name.
-            (1, EndReason::Error, failure.is_some())
-        }
-    };
+    }
+    if let Some(background) = &background {
+        background.set_wake_listener(None);
+    }
+    let (code, reason, named) = outcome;
     // Children first: a child is the parent's to clean up, and a driver that the
     // process exited before was a `session.end` hook that never ran. A child whose
     // own teardown could not be recorded is the run's record being short too.

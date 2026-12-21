@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CallId, ChildSpec, Delivery, EndReason, Error, EventStream, ModelInfo, QuestionId,
-    QuestionReply, ReasoningInfo, Result, SessionHandle, Spawned, TurnOutcome,
+    BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason, Error,
+    EventStream, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, Result, SessionHandle,
+    Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -26,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 
 use crate::aside::AsideSeed;
+use crate::background::wake_prompt;
 use crate::child::{Children, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::fold::fold;
@@ -66,6 +68,8 @@ enum Call {
         effort: Option<String>,
         reply: oneshot::Sender<Result<ReasoningInfo>>,
     },
+    /// A turn the session woke itself for after a background job settled.
+    Wake { input: String },
     /// A command for the person, run outside any turn and named once it started.
     Shell {
         command: String,
@@ -128,6 +132,23 @@ pub struct Started {
     pub closer: Closer,
 }
 
+/// Hand a settled-job event to an idle session as a synthetic turn.
+///
+/// The idle count is taken before the mailbox send so a frontend waiting on the
+/// session is not told it went idle while the wake is still on its way.
+fn deliver_wake(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, event: &BackgroundWakeEvent) {
+    if !idle.begin_if_open() {
+        return;
+    }
+    let input = wake_prompt(event);
+    let delivered = calls
+        .upgrade()
+        .is_some_and(|calls| calls.send(Call::Wake { input }).is_ok());
+    if !delivered {
+        idle.finish(None);
+    }
+}
+
 /// Open `session` into a task of its own, and hand back the handle that drives it.
 ///
 /// `hosted` is the same session as a command running inside it sees it, which can
@@ -146,6 +167,13 @@ pub fn start(
     let aside = session.aside_seed();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
+    if let Some(background) = session.background() {
+        let calls = calls.downgrade();
+        let idle = Arc::clone(&idle);
+        background.set_wake_listener(Some(Arc::new(move |event| {
+            deliver_wake(&calls, &idle, &event);
+        })));
+    }
     // On the session's own runtime even when a child is being built from a
     // command, which runs on the invocation runtime: the driver of that child is
     // the session, so it is supervised where the parent's close and the watcher
@@ -539,6 +567,12 @@ fn queued(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) -> TurnId {
     turn
 }
 
+/// Queue a turn the session woke itself for. Its idle count was taken before
+/// the call was sent, so it is not taken again here.
+fn enqueue_wake(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) {
+    let _ = queued(input, ids, queue);
+}
+
 /// Queue a turn whose caller waits for the answer instead of the name.
 fn enqueue_ask(
     task: String,
@@ -574,6 +608,15 @@ struct Idle {
 impl Idle {
     fn begin(&self) {
         self.state().busy += 1;
+    }
+
+    fn begin_if_open(&self) -> bool {
+        let mut state = self.state();
+        if state.ended {
+            return false;
+        }
+        state.busy += 1;
+        true
     }
 
     fn busy(&self) -> u32 {
@@ -642,10 +685,14 @@ impl Idle {
 struct LastWords {
     idle: Arc<Idle>,
     fanout: Arc<Fanout>,
+    background: Option<Arc<crate::Background>>,
 }
 
 impl Drop for LastWords {
     fn drop(&mut self) {
+        if let Some(background) = &self.background {
+            background.set_wake_listener(None);
+        }
         self.idle.end();
         self.fanout.release();
     }
@@ -666,6 +713,7 @@ async fn drive(
     let _last_words = LastWords {
         idle: Arc::clone(&idle),
         fanout: Arc::clone(&fanout),
+        background: session.background(),
     };
     let mut queue: VecDeque<Pending> = VecDeque::new();
     let steering = session.steering();
@@ -1040,6 +1088,12 @@ fn serve_while_running(
             )));
             None
         }
+        // A background wake is a turn of its own, queued behind this one. Its
+        // idle count was taken when the wake arrived.
+        Call::Wake { input } => {
+            enqueue_wake(input, ids, queue);
+            None
+        }
         // Idle-only too: a command's result is committed as a message, and one
         // committed while a turn runs would land between its calls and their
         // results. A person's command that is already running is the same answer.
@@ -1240,6 +1294,10 @@ async fn serve(
             let _ = reply.send(session.set_reasoning(effort.as_deref()));
             Served::Continue
         }
+        Call::Wake { input } => {
+            enqueue_wake(input, ids, queue);
+            Served::Continue
+        }
         // Run by `serve_idle`, which holds what a command needs, and never reaches
         // this for one; refused rather than dropped should that change.
         Call::Shell { reply, .. } => {
@@ -1273,6 +1331,9 @@ async fn end(
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
 ) {
+    if let Some(background) = session.background() {
+        background.set_wake_listener(None);
+    }
     // The session is marked over before the queued counts are released: a waiter
     // woken by the last count would otherwise be handed the turn that ended
     // before it, rather than told that the turn it waited for was discarded.
@@ -1327,6 +1388,7 @@ mod tests {
 
     use async_trait::async_trait;
     use futures::StreamExt;
+    use servo_agent_sdk::BackgroundProcesses;
     use servo_agent_sdk::Error;
     use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 
@@ -1877,12 +1939,45 @@ mod tests {
         drop(LastWords {
             idle: Arc::clone(&idle),
             fanout: Arc::clone(&fanout),
+            background: None,
         });
         let waited = idle.wait(&id).await;
         assert!(matches!(waited, Err(Error::Other(_))), "{waited:?}");
         assert!(
             stream.next().await.is_none(),
             "the stream a frontend was reading ends with the driver"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_the_driver_guard_clears_the_background_wake_listener() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let background = crate::Background::new(
+            Arc::new(crate::LocalExecutor::new()),
+            Vec::new(),
+            std::time::Duration::from_millis(10),
+            dir.path(),
+        );
+        background.set_wake_listener(Some(Arc::new(|_| {})));
+        let idle = Arc::new(Idle::default());
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        drop(LastWords {
+            idle,
+            fanout,
+            background: Some(Arc::clone(&background)),
+        });
+        let error = background
+            .wake(servo_agent_sdk::BackgroundWake::All)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("no session is listening")),
+            "{error:?}"
         );
     }
 
@@ -2310,14 +2405,16 @@ mod tests {
         use futures::StreamExt;
         use futures::stream::BoxStream;
         use servo_agent_sdk::{
-            Event, EventPayload, FinishReason, HookPoint, ModelDelta, ModelRequest, PromptEnv,
-            TurnReason, Usage, WireRequest,
+            BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake,
+            BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, HookPoint,
+            Message, ModelDelta, ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
         };
         use servo_agent_sdk::{Hook, Provider, SessionHandle, StreamItem};
         use tokio::sync::Notify;
         use tokio_util::sync::CancellationToken;
 
-        use super::super::{Children, Closer, EndReason, Fanout, start};
+        use super::super::{Call, Children, Closer, EndReason, Fanout, Idle, deliver_wake, start};
+        use crate::background::wake_prompt;
         use crate::session::{Session, SessionSettings};
         use crate::{
             Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell,
@@ -2330,6 +2427,9 @@ mod tests {
             Silence,
             /// Waits for the gate, then unwinds the way a plugin bug does.
             Unwinds(Arc<Notify>),
+            /// Waits for the gate, then answers, so a test can hold a turn open
+            /// while another call arrives.
+            Gated(Arc<Notify>),
             /// Answers in one delta, so the turn completes.
             Answers,
             /// Says something and then fails, the way a stream that dies part way
@@ -2346,6 +2446,7 @@ mod tests {
         /// far as asking the model.
         struct Scripted {
             script: Mutex<VecDeque<Reply>>,
+            requests: Mutex<Vec<ModelRequest>>,
             entered: Arc<Notify>,
         }
 
@@ -2353,6 +2454,7 @@ mod tests {
             fn new(script: impl IntoIterator<Item = Reply>) -> Arc<Self> {
                 Arc::new(Self {
                     script: Mutex::new(script.into_iter().collect()),
+                    requests: Mutex::new(Vec::new()),
                     entered: Arc::new(Notify::new()),
                 })
             }
@@ -2362,6 +2464,13 @@ mod tests {
             fn entered(&self) -> Arc<Notify> {
                 Arc::clone(&self.entered)
             }
+
+            fn requests(&self) -> Vec<ModelRequest> {
+                self.requests
+                    .lock()
+                    .expect("the test owns its lock")
+                    .clone()
+            }
         }
 
         #[async_trait]
@@ -2370,7 +2479,11 @@ mod tests {
                 "test"
             }
 
-            fn encode(&self, _req: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+            fn encode(&self, req: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+                self.requests
+                    .lock()
+                    .expect("the test owns its lock")
+                    .push(req.clone());
                 Ok(WireRequest {
                     body: b"{}".to_vec(),
                 })
@@ -2397,6 +2510,18 @@ mod tests {
                     Some(Reply::Unwinds(gate)) => {
                         gate.notified().await;
                         panic!("the provider fell over");
+                    }
+                    Some(Reply::Gated(gate)) => {
+                        gate.notified().await;
+                        Ok(Box::pin(futures::stream::iter(vec![
+                            Ok(ModelDelta::Text {
+                                text: "ok".to_owned(),
+                            }),
+                            Ok(ModelDelta::Finish {
+                                finish_reason: FinishReason::new(FinishReason::STOP),
+                                usage: Usage::default(),
+                            }),
+                        ])))
                     }
                     // Running out of script fails the turn: a loop that asks the
                     // model one time too many is a test failure, not a hang.
@@ -2615,6 +2740,13 @@ mod tests {
             stream: servo_agent_sdk::EventStream,
             keeps: Arc<Kept>,
             ended: Arc<Ended>,
+            background: Option<Arc<dyn BackgroundProcesses>>,
+        }
+
+        impl Driven {
+            fn background(&self) -> Arc<dyn BackgroundProcesses> {
+                Arc::clone(self.background.as_ref().expect("a session directory"))
+            }
         }
 
         fn driven(provider: Arc<Scripted>, ended: Arc<Ended>) -> Driven {
@@ -2655,7 +2787,42 @@ mod tests {
             reasoning: crate::config::ReasoningProfile,
             hooks: Vec<servo_agent_sdk::RegisteredHook>,
         ) -> Driven {
-            let cwd = std::env::temp_dir();
+            driven_in(provider, ended, frontend, reasoning, hooks, None)
+        }
+
+        /// The same session with its own directory, so a test can drive the
+        /// session-owned background process service.
+        fn driven_with_background(
+            provider: Arc<Scripted>,
+            ended: Arc<Ended>,
+            session_dir: std::path::PathBuf,
+        ) -> Driven {
+            driven_in(
+                provider,
+                ended,
+                None,
+                crate::config::ReasoningProfile::default(),
+                Vec::new(),
+                Some(session_dir),
+            )
+        }
+
+        fn driven_in(
+            provider: Arc<Scripted>,
+            ended: Arc<Ended>,
+            frontend: Option<Arc<dyn EventSink>>,
+            reasoning: crate::config::ReasoningProfile,
+            hooks: Vec<servo_agent_sdk::RegisteredHook>,
+            session_dir: Option<std::path::PathBuf>,
+        ) -> Driven {
+            let cwd = match &session_dir {
+                Some(dir) => {
+                    let work = dir.join("work");
+                    std::fs::create_dir_all(&work).expect("the work directory");
+                    work
+                }
+                None => std::env::temp_dir(),
+            };
             let keeps = Arc::new(Kept::default());
             // The session writes through the fanout the driver releases, so the
             // stream a test reads is the one a frontend would have read.
@@ -2669,8 +2836,12 @@ mod tests {
             let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
             let selector =
                 crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default());
+            let mut session_settings = settings(&cwd, &ended, reasoning, hooks);
+            session_settings.session_dir = session_dir.clone();
+            let mut shell_settings = ShellSettings::new(&cwd);
+            shell_settings.session_dir = session_dir;
             let mut session = Session::start(
-                settings(&cwd, &ended, reasoning, hooks),
+                session_settings,
                 crate::prompt::render(
                     &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                     &servo_agent_sdk::Contributions::default(),
@@ -2678,10 +2849,13 @@ mod tests {
                     SYSTEM_PROMPT_WARN_LIMIT,
                 ),
                 as_provider,
-                Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+                Shell::new(Arc::new(LocalExecutor::new()), shell_settings),
                 Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
             );
             session.share_reasoning(&selector);
+            let background = session
+                .background()
+                .map(|bg| bg as Arc<dyn BackgroundProcesses>);
             let hosted = Arc::new(Unused(provider.id().to_owned(), selector));
             let started = start(session, hosted, Children::new(), fanout);
             Driven {
@@ -2690,6 +2864,7 @@ mod tests {
                 stream,
                 keeps,
                 ended,
+                background,
             }
         }
 
@@ -3158,20 +3333,254 @@ mod tests {
             );
         }
 
+        fn latest_user_text(request: &ModelRequest) -> String {
+            request
+                .messages
+                .iter()
+                .rev()
+                .find_map(|message| match message {
+                    Message::User { content } => Some(
+                        content
+                            .iter()
+                            .filter_map(|part| match part {
+                                ContentPart::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            })
+                            .collect::<String>(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        }
+
+        fn wait_argv(release: &std::path::Path) -> Vec<String> {
+            vec![
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                "while [ ! -f \"$1\" ]; do sleep 0.01; done".to_owned(),
+                "sh".to_owned(),
+                release.display().to_string(),
+            ]
+        }
+
+        fn background_status(state: BackgroundState) -> BackgroundStatus {
+            BackgroundStatus {
+                state,
+                truncated: false,
+                log: std::path::PathBuf::new(),
+                started_at_ms: 0,
+                ended_at_ms: None,
+                unverified: None,
+            }
+        }
+
+        #[test]
+        fn wake_prompt_names_each_settled_job_and_its_outcome() {
+            let mut unverified = background_status(BackgroundState::Running);
+            unverified.unverified = Some("the guard was unreadable".to_owned());
+            let event = BackgroundWakeEvent {
+                jobs: vec![
+                    (
+                        "build".to_owned(),
+                        background_status(BackgroundState::Exited(servo_agent_sdk::ExitStatus {
+                            code: Some(0),
+                            signal: None,
+                        })),
+                    ),
+                    (
+                        "watch".to_owned(),
+                        background_status(BackgroundState::Killed(servo_agent_sdk::ExitStatus {
+                            code: None,
+                            signal: Some(9),
+                        })),
+                    ),
+                    (
+                        "wait".to_owned(),
+                        background_status(BackgroundState::Running),
+                    ),
+                    ("odd".to_owned(), unverified),
+                ],
+            };
+            assert_eq!(
+                wake_prompt(&event),
+                "Background jobs you asked to wake on settled:\n\
+                 - build: exited 0\n\
+                 - watch: killed by signal 9\n\
+                 - wait: still running\n\
+                 - odd: unverified: the guard was unreadable\n\
+                 Use `job list` or `job logs <id>` for details, then continue."
+            );
+        }
+
         #[tokio::test]
-        async fn an_idle_reload_reaches_the_driver_and_reports_a_missing_refresher() {
-            let driven = driven(Scripted::new([]), Arc::new(Ended::default()));
-            let error = driven
-                .session
-                .reload()
+        async fn deliver_wake_releases_its_count_when_no_turn_can_run() {
+            let event = BackgroundWakeEvent {
+                jobs: vec![(
+                    "build".to_owned(),
+                    background_status(BackgroundState::Running),
+                )],
+            };
+
+            let idle = Idle::default();
+            idle.end();
+            let (calls, mut mailbox) = tokio::sync::mpsc::unbounded_channel();
+            deliver_wake(&calls.downgrade(), &idle, &event);
+            assert_eq!(idle.busy(), 0);
+            assert!(mailbox.try_recv().is_err(), "an ended session runs nothing");
+
+            let idle = Idle::default();
+            let (calls, mailbox) = tokio::sync::mpsc::unbounded_channel();
+            drop(mailbox);
+            deliver_wake(&calls.downgrade(), &idle, &event);
+            assert_eq!(idle.busy(), 0, "a dropped mailbox releases its count");
+
+            let idle = Idle::default();
+            let (calls, mut mailbox) = tokio::sync::mpsc::unbounded_channel();
+            deliver_wake(&calls.downgrade(), &idle, &event);
+            assert_eq!(idle.busy(), 1);
+            match mailbox.try_recv().expect("the wake is sent") {
+                Call::Wake { input } => assert!(input.contains("- build: still running")),
+                _ => panic!("unexpected call"),
+            }
+            idle.finish(None);
+            assert_eq!(idle.busy(), 0);
+        }
+
+        #[tokio::test]
+        async fn a_settled_job_wakes_an_idle_session_with_a_synthetic_turn() {
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            let work = dir.path().join("work");
+            let release = work.join("release");
+            let provider = Scripted::new([Reply::Answers]);
+            let entered = provider.entered();
+            let asked = entered.notified();
+            let driven = driven_with_background(
+                Arc::clone(&provider),
+                Arc::new(Ended::default()),
+                dir.path().to_path_buf(),
+            );
+            let background = driven.background();
+            background
+                .start("build", &wait_argv(&release), &work)
                 .await
-                .expect_err("no refresher is installed");
-            assert!(error.to_string().contains("no reload wiring"), "{error}");
+                .unwrap();
+            background
+                .wake(BackgroundWake::Job("build".to_owned()))
+                .await
+                .unwrap();
+            std::fs::write(&release, "go").unwrap();
+            tokio::time::timeout(Duration::from_secs(5), asked)
+                .await
+                .expect("the wake starts a turn");
+            driven
+                .session
+                .wait_idle()
+                .await
+                .expect("the woken turn completes");
+
+            let requests = provider.requests();
+            assert_eq!(requests.len(), 1);
+            let prompt = latest_user_text(&requests[0]);
+            assert!(prompt.contains("Background jobs you asked to wake on settled:"));
+            assert!(prompt.contains("- build: exited 0"));
+            assert!(prompt.contains("Use `job list` or `job logs <id>`"));
+
             driven
                 .closer
                 .close(EndReason::Completed)
                 .await
                 .expect("the session closes");
+        }
+
+        #[tokio::test]
+        async fn a_wake_while_a_turn_runs_queues_its_turn_behind_it() {
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            let work = dir.path().join("work");
+            let release = work.join("release");
+            let gate = Arc::new(Notify::new());
+            let provider = Scripted::new([Reply::Gated(Arc::clone(&gate)), Reply::Answers]);
+            let driven = driven_with_background(
+                Arc::clone(&provider),
+                Arc::new(Ended::default()),
+                dir.path().to_path_buf(),
+            );
+            let background = driven.background();
+            let entered = provider.entered();
+            let asked = entered.notified();
+            driven.session.send("first").await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), asked)
+                .await
+                .expect("the first turn reaches the model");
+
+            background
+                .start("build", &wait_argv(&release), &work)
+                .await
+                .unwrap();
+            background
+                .wake(BackgroundWake::Job("build".to_owned()))
+                .await
+                .unwrap();
+            std::fs::write(&release, "go").unwrap();
+            background
+                .wait("build", Some(Duration::from_secs(2)))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(
+                provider.requests().len(),
+                1,
+                "the wake waits for the running turn"
+            );
+
+            gate.notify_one();
+            tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("both turns finish")
+                .expect("neither turn failed");
+            let requests = provider.requests();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(latest_user_text(&requests[0]), "first");
+            let woke = latest_user_text(&requests[1]);
+            assert!(woke.contains("- build: exited 0"), "{woke}");
+
+            driven
+                .closer
+                .close(EndReason::Completed)
+                .await
+                .expect("the session closes");
+        }
+
+        #[tokio::test]
+        async fn closing_a_session_clears_its_wake_listener() {
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            let work = dir.path().join("work");
+            let release = work.join("release");
+            let provider = Scripted::new([]);
+            let driven = driven_with_background(
+                Arc::clone(&provider),
+                Arc::new(Ended::default()),
+                dir.path().to_path_buf(),
+            );
+            let background = driven.background();
+            background
+                .start("build", &wait_argv(&release), &work)
+                .await
+                .unwrap();
+            background.wake(BackgroundWake::All).await.unwrap();
+
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                driven.closer.close(EndReason::Completed),
+            )
+            .await
+            .expect("the session closes")
+            .expect("nothing failed on the way out");
+            let error = background.wake(BackgroundWake::All).await.unwrap_err();
+            assert!(
+                matches!(&error, servo_agent_sdk::Error::Invalid(message) if message.contains("no session is listening")),
+                "{error:?}"
+            );
+            assert!(provider.requests().is_empty());
         }
     }
 

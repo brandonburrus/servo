@@ -11,12 +11,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, Error, Result, SessionCtx,
-    SessionHandle, without_escapes,
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake, Error, Result,
+    SessionCtx, SessionHandle, without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -93,6 +93,17 @@ impl JobStatus {
 pub(crate) struct Listed {
     pub record: Record,
     pub log_bytes: u64,
+}
+
+/// What a non-blocking `job wake` request did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WakeOutcome {
+    /// A wake is armed for these running jobs.
+    Armed(Vec<String>),
+    /// The named job had already stopped, so its record is returned at once.
+    Settled(Record),
+    /// There was no running job to wake on.
+    NothingRunning,
 }
 
 /// Which part of a log to read.
@@ -747,30 +758,62 @@ pub(crate) async fn logs(
     Ok(redact(&safe))
 }
 
-/// Wait for a job to stop or for `timeout` to pass.
-pub(crate) async fn wait(host: &Host, id: &str, timeout: Option<Duration>) -> Result<Record> {
-    let record = {
-        let _guard = store_lock().lock().await;
-        get_locked(host, id).await?.0
-    };
-    if let Some(reason) = &record.unverified {
-        return Err(Error::Process(format!(
-            "background job `{id}` is unverified and cannot be waited on: {reason}"
-        )));
-    }
-    if !record.status.is_running() {
-        return Ok(record);
-    }
-    let Some(background) = host.background() else {
-        return Err(Error::Invalid(format!(
-            "background job `{id}` has no live session host to wait on"
-        )));
-    };
-    match background.wait(id, timeout).await {
-        Ok(_) => sync_after(host, id).await,
-        Err(error) => {
-            let _ = sync_after(host, id).await;
-            Err(error)
+/// Arm a non-blocking wake for the selected jobs.
+///
+/// This returns as soon as the host has armed its watch. The session wakes the
+/// agent with a new turn when the selected jobs settle; a job that already
+/// settled is returned here instead of arming a wake just for it.
+pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOutcome> {
+    match &selector {
+        BackgroundWake::Job(id) => {
+            let record = {
+                let _guard = store_lock().lock().await;
+                get_locked(host, id).await?.0
+            };
+            if let Some(reason) = &record.unverified {
+                return Err(Error::Process(format!(
+                    "background job `{id}` is unverified and cannot be woken on: {reason}"
+                )));
+            }
+            if !record.status.is_running() {
+                return Ok(WakeOutcome::Settled(record));
+            }
+            let Some(background) = host.background() else {
+                return Err(Error::Invalid(format!(
+                    "background job `{id}` has no live session host to wake on"
+                )));
+            };
+            background.wake(selector.clone()).await?;
+            Ok(WakeOutcome::Armed(vec![id.clone()]))
+        }
+        BackgroundWake::All | BackgroundWake::Any => {
+            let listed = list(host).await?;
+            let running: Vec<&Record> = listed
+                .iter()
+                .map(|listed| &listed.record)
+                .filter(|record| record.status.is_running())
+                .collect();
+            let woken: Vec<String> = running
+                .iter()
+                .filter(|record| record.unverified.is_none())
+                .map(|record| record.id.clone())
+                .collect();
+            if woken.is_empty() {
+                if running.iter().any(|record| record.unverified.is_some()) {
+                    return Err(Error::Process(
+                        "the running background jobs are unverified and cannot be woken on"
+                            .to_owned(),
+                    ));
+                }
+                return Ok(WakeOutcome::NothingRunning);
+            }
+            let Some(background) = host.background() else {
+                return Err(Error::Invalid(
+                    "background jobs have no live session host to wake on".to_owned(),
+                ));
+            };
+            background.wake(selector).await?;
+            Ok(WakeOutcome::Armed(woken))
         }
     }
 }
@@ -834,6 +877,8 @@ fn slice_from(bytes: &[u8], offset: u64) -> Option<&[u8]> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use servo_agent_sdk::{BackgroundWakeEvent, BackgroundWakeListener};
+    use std::time::Duration;
 
     #[test]
     fn tail_reads_the_last_lines_and_preserves_an_incomplete_last_line() {
@@ -1009,6 +1054,8 @@ pub(crate) mod tests {
         pub(crate) guard_dir: PathBuf,
         log_dir: PathBuf,
         wait_outcome: std::sync::Mutex<Option<BackgroundState>>,
+        pub(crate) wake_calls: std::sync::Mutex<Vec<BackgroundWake>>,
+        listener: std::sync::Mutex<Option<BackgroundWakeListener>>,
         pub(crate) stopped: std::sync::atomic::AtomicU64,
         pub(crate) stop_all_fails: std::sync::atomic::AtomicBool,
         pub(crate) log_cap: std::sync::atomic::AtomicU64,
@@ -1024,6 +1071,8 @@ pub(crate) mod tests {
                 guard_dir: session.join("jobs").join("run"),
                 log_dir: session.join("jobs"),
                 wait_outcome: std::sync::Mutex::new(None),
+                wake_calls: std::sync::Mutex::new(Vec::new()),
+                listener: std::sync::Mutex::new(None),
                 stopped: std::sync::atomic::AtomicU64::new(0),
                 stop_all_fails: std::sync::atomic::AtomicBool::new(false),
                 log_cap: std::sync::atomic::AtomicU64::new(0),
@@ -1099,6 +1148,37 @@ pub(crate) mod tests {
                 .insert(id.to_owned(), done.clone());
             let _ = fs::remove_file(self.guard_dir.join(format!("{id}.guard")));
             Ok(done)
+        }
+
+        async fn wake(&self, selector: BackgroundWake) -> Result<()> {
+            self.wake_calls.lock().unwrap().push(selector.clone());
+            if let BackgroundWake::Job(id) = selector {
+                let status = self
+                    .jobs
+                    .lock()
+                    .unwrap()
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| Error::Invalid(format!("unknown background job `{id}`")))?;
+                if let Some(reason) = &status.unverified {
+                    return Err(Error::Process(format!(
+                        "background job `{id}` is unverified and cannot be woken on: {reason}"
+                    )));
+                }
+                if !status.state.is_running() {
+                    let listener = self.listener.lock().unwrap().clone();
+                    if let Some(listener) = listener {
+                        listener(BackgroundWakeEvent {
+                            jobs: vec![(id, status)],
+                        });
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {
+            *self.listener.lock().unwrap() = listener;
         }
 
         async fn kill(&self, id: &str) -> Result<BackgroundStatus> {
@@ -1205,7 +1285,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn start_list_logs_wait_and_kill_reconcile_through_the_host() {
+    async fn start_list_logs_wake_and_kill_reconcile_through_the_host() {
         let (temp, host, fake) = test_host();
         let work = temp.path().join("work");
         fs::create_dir_all(&work).unwrap();
@@ -1252,11 +1332,36 @@ pub(crate) mod tests {
                 .is_err()
         );
 
-        let running = wait(&host, "j1", Some(Duration::ZERO)).await.unwrap();
-        assert_eq!(running.status, JobStatus::Running);
-        let done = wait(&host, "j1", None).await.unwrap();
-        assert_eq!(done.status, JobStatus::Exited);
-        assert_eq!(done.exit_code, Some(0));
+        let armed = wake(&host, BackgroundWake::Job("j1".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(armed, WakeOutcome::Armed(vec!["j1".to_owned()]));
+        assert_eq!(
+            fake.wake_calls.lock().unwrap().as_slice(),
+            &[BackgroundWake::Job("j1".to_owned())]
+        );
+
+        let armed = wake(&host, BackgroundWake::All).await.unwrap();
+        assert_eq!(
+            armed,
+            WakeOutcome::Armed(vec!["j1".to_owned(), "j2".to_owned()])
+        );
+
+        fake.wait("j1", None).await.unwrap();
+        let settled = wake(&host, BackgroundWake::Job("j1".to_owned()))
+            .await
+            .unwrap();
+        match settled {
+            WakeOutcome::Settled(record) => {
+                assert_eq!(record.status, JobStatus::Exited);
+                assert_eq!(record.exit_code, Some(0));
+            }
+            other => panic!("expected settled record, got {other:?}"),
+        }
+        assert_eq!(
+            fake.wake_calls.lock().unwrap().as_slice(),
+            &[BackgroundWake::Job("j1".to_owned()), BackgroundWake::All]
+        );
 
         let killed = kill(&host, "j2").await.unwrap();
         assert_eq!(killed.status, JobStatus::Killed);
@@ -1264,6 +1369,10 @@ pub(crate) mod tests {
         assert!(fake.killed.lock().unwrap().contains(&"j2".to_owned()));
         let terminal = kill(&host, "j2").await.unwrap();
         assert_eq!(terminal, killed);
+        assert_eq!(
+            wake(&host, BackgroundWake::Any).await.unwrap(),
+            WakeOutcome::NothingRunning
+        );
     }
 
     #[tokio::test]
@@ -1283,7 +1392,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn wait_and_kill_refuse_unverified_jobs_without_claiming_they_stopped() {
+    async fn wake_and_kill_refuse_unverified_jobs_without_claiming_they_stopped() {
         let (temp, host, fake) = test_host();
         let work = temp.path().join("work");
         fs::create_dir_all(&work).unwrap();
@@ -1296,8 +1405,14 @@ pub(crate) mod tests {
         let listed = list(&host).await.unwrap();
         assert_eq!(listed[0].record.status, JobStatus::Running);
         assert!(listed[0].record.unverified.is_some());
-        let error = wait(&host, "j1", None).await.unwrap_err();
+        let error = wake(&host, BackgroundWake::Job("j1".to_owned()))
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("unverified"), "{error}");
+        let error = wake(&host, BackgroundWake::All).await.unwrap_err();
+        assert!(error.to_string().contains("unverified"), "{error}");
+        assert!(error.to_string().contains("cannot be woken on"), "{error}");
+        assert!(fake.wake_calls.lock().unwrap().is_empty());
         assert_eq!(fake.killed.lock().unwrap().len(), 0);
     }
 
@@ -1317,7 +1432,15 @@ pub(crate) mod tests {
                 .await
                 .is_err()
         );
-        assert!(wait(&host, "j1", None).await.is_err());
+        assert_eq!(
+            wake(&host, BackgroundWake::All).await.unwrap(),
+            WakeOutcome::NothingRunning
+        );
+        assert!(
+            wake(&host, BackgroundWake::Job("j1".to_owned()))
+                .await
+                .is_err()
+        );
         assert!(kill(&host, "j1").await.is_err());
     }
 }

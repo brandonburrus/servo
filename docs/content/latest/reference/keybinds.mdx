@@ -4,7 +4,7 @@ description: "Reference every keyboard shortcut in the Servo terminal interface,
 order: 40
 ---
 
-The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, a picker, the approval question, the owner question, or the answer box. This page lists every built-in binding. To change one, run [`/keybinds`](#change-keys-from-inside-servo) or see [Customize keybinds](#customize-keybinds).
+The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, a picker, the approval question, the owner question, the answer box, or the force-stop question. This page lists every built-in binding. To change one, run [`/keybinds`](#change-keys-from-inside-servo) or see [Customize keybinds](#customize-keybinds).
 
 ## Prompt
 
@@ -19,11 +19,11 @@ The terminal interface uses different keys depending on what has focus: the prom
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question is up is dropped. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or collapse expanded output when idle. While a cancellable slash command such as `/compact` runs, cancel it. |
+| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a cancellable slash command such as `/compact` runs, cancel it. |
 | `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. While a cancellable slash command runs, cancel it instead of leaving. |
 
 A key held with more modifiers than a binding names does what the nearest binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up` scrolls like `Shift+Up`. `Enter` is the exception: a modified `Enter` that is not listed above, such as `Ctrl+Shift+Enter`, does nothing.
@@ -121,6 +121,18 @@ A command that shows an answer apart from the conversation, such as `/btw`, floa
 
 The box's top edge names the key that closes it and, once the answer is longer than the box, the keys that scroll it, so it reads `Esc close` and then `Esc close · ↑↓ scroll`. Closing the box before the answer arrives stops the work that was producing it. A key held with `Shift`, `Ctrl`, or `Alt` does what the key it holds does when that key is bound, as in a picker, and every other key does nothing.
 
+## Force-stop question
+
+When a session is idle and background jobs are still running, pressing `Esc` asks whether to stop them. The question sits over the transcript, with `Enter force-stop · Esc cancel` on its top edge and the number of running jobs in its body.
+
+| Key | Action |
+|---|---|
+| `Enter` | Force-stop every running background job. |
+| `Esc` / `Ctrl+C` | Close the question without stopping anything. `Ctrl+C` closes only the question, and does not exit Servo or interrupt anything. |
+| Any other key | Close the question without stopping anything. The key is consumed and does not reach the prompt. |
+
+The question takes the keyboard while it is up: a paste is dropped, and no key reaches the field behind it. The top edge names the live keymap's first key for each action. The question closes on its own if the last running job settles.
+
 ## Customize keybinds
 
 Your keys live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when `SERVO_HOME` is set). You can change them two ways: from inside Servo with the [`/keybinds` screen](#change-keys-from-inside-servo), which writes the file for you and applies the change at once, or by editing the file yourself. Servo reads the file when the terminal interface starts, before it asks anything, and does not watch it, so restart `servo` to apply a change you made by hand. A missing file means the defaults above. Keybinds are not a `config.json` key, and there is no per-project keybinds file.
@@ -136,10 +148,10 @@ The screen takes the place of the transcript and the prompt until you close it, 
 | Column | Shows |
 |---|---|
 | Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Keys that differ from the defaults are in the accent colour, and an action with none reads `no key`. |
-| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `question`, or `aside`. |
+| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, or `force_stop`. |
 | Action | What the action does. A **Fixed** action says so at the right edge and cannot be changed. |
 
-Once you type, the search line counts the rows that match (`6 of 47`). When the list is longer than the box, the bottom edge says which rows are showing, for example rows 1 to 17 of 47. The status row teaches the keys that apply at each step.
+Once you type, the search line counts the rows that match (`6 of 49`). When the list is longer than the box, the bottom edge says which rows are showing, for example rows 1 to 17 of 49. The status row teaches the keys that apply at each step.
 
 | Key | Does |
 |---|---|
@@ -164,7 +176,7 @@ A confirmed key replaces every key the action had, so the action ends with exact
 
 The screen refuses a key it cannot give and keeps waiting for another, with the reason ahead of the prompt. `That key cannot be bound` covers keys the file has no way to write and read back as itself: media and lock keys, `F13` and up, chords held with Super, Hyper, or Meta, and capital letters (the file spells a letter in lower case). Only a press answers while the screen waits for a key or asks about a conflict, so holding a key down does not choose for you. The rest are the same keys the file refuses (see [Rules](#rules)): a plain character where you type a line, `Esc` held with a modifier, and a key a Fixed action holds. A key that is already the action's only key says `New line already runs on Shift+Enter` and changes nothing.
 
-If another action that shares the keyboard (the prompt and the transcript are one group, and the completion list, a picker, the approval question, the owner question, and the answer box each their own) already runs the key, the screen asks before it moves it:
+If another action that shares the keyboard (the prompt and the transcript are one group, and the completion list, a picker, the approval question, the answer box, the owner question, and the force-stop question each their own) already runs the key, the screen asks before it moves it:
 
 ```text
 Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)
@@ -218,9 +230,9 @@ The file is an object of contexts. Each context is an object of actions, and eac
 - An entry **replaces** the keys that action had. To keep a default and add another key, list both.
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
-- The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`, `question`, and `aside`. The tables below list every action in each.
+- The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`, `question`, `aside`, and `force_stop`. The tables below list every action in each.
 
-The status row's hints and the key lines on the top edge of a picker and of the answer box show your keys: each names the first key of its action, and a hint for an action with no key is left out.
+The status row's hints and the key lines on the top edge of a picker, of the answer box, and of the force-stop question show your keys: each names the first key of its action, and a hint for an action with no key is left out.
 
 ### Key syntax
 
@@ -326,13 +338,22 @@ The answer box. `esc` and `ctrl+c` are one fixed action, so the box can always b
 | `top` | `home` | | Jump to the top of the answer. |
 | `bottom` | `end` | | Jump to the bottom of the answer. |
 
+#### `force_stop`
+
+The question that asks whether to stop background jobs when `Esc` is pressed on an idle session. It takes the keyboard while it is up.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `confirm` | `enter` | Fixed | Force-stop every running background job. |
+| `cancel` | `esc`, `ctrl+c` | Fixed | Close the question without stopping anything. |
+
 ### Rules
 
 - **Reserved keys.** `esc`, however it is held, and `ctrl+c` always get you out of whatever has the keyboard, so no other action can take them.
 - **Fixed actions.** The actions marked Fixed keep their keys, and a key a fixed action holds in the same group of contexts cannot be given to another action.
-- **Text keys.** A plain character (including `space`, or a character held with only `shift`) types text wherever you write or answer a line, so you cannot bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`. Hold `ctrl` or `alt` with it. You can bind plain characters in `picker` and `aside`, where nothing is typed.
-- **One key, one action.** The prompt and the transcript share the keyboard, so a key runs one action across both contexts. The completion list, a picker, the approval question, the owner question, and the answer box each have their own keys. The list, the questions, and the box take over the keyboard while they are open, which is by design and never a conflict.
-- **How a key is matched.** A key is looked up exactly as pressed. When nothing is bound to it, the nearest binding it holds is used: first without Super, Hyper, and Meta, then without `alt`, then without `shift`, then without `ctrl`. So `Alt+Left` moves the cursor like `Left`, `Alt+Shift+Up` scrolls like `Shift+Up`, `Ctrl+Shift+Home` jumps like `Ctrl+Home`, and `Shift+Esc` interrupts like `Esc`. A character keeps its `ctrl` (`Ctrl+Alt+C` interrupts like `Ctrl+C`, but `Ctrl+X` is not `X`), and `Enter` never falls back, so `Super+Enter` does nothing. While the completion list or the approval question is open, only the exact keys listed for it act on it, apart from `Esc` (and `Tab` on the list), so `Shift+Up` still scrolls the transcript. A picker and the answer box ignore held modifiers when the key itself is bound, so `Ctrl+J` moves down like `j`. The owner question uses the prompt's editing and alternate-submit keys, with `Enter` submitting, `Shift+Enter` starting a newline, `j`/`k` and the arrow keys moving the choice in a choice question, and `Tab`/`Shift+Tab` moving focus between choices and optional context.
+- **Text keys.** A plain character (including `space`, or a character held with only `shift`) types text wherever you write or answer a line, so you cannot bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`. Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`, `aside`, and `force_stop`, where nothing is typed.
+- **One key, one action.** The prompt and the transcript share the keyboard, so a key runs one action across both contexts. The completion list, a picker, the approval question, the answer box, the owner question, and the force-stop question each have their own keys. The list, the questions, the box, and the force-stop question take over the keyboard while they are open, which is by design and never a conflict.
+- **How a key is matched.** A key is looked up exactly as pressed. When nothing is bound to it, the nearest binding it holds is used: first without Super, Hyper, and Meta, then without `alt`, then without `shift`, then without `ctrl`. So `Alt+Left` moves the cursor like `Left`, `Alt+Shift+Up` scrolls like `Shift+Up`, `Ctrl+Shift+Home` jumps like `Ctrl+Home`, and `Shift+Esc` interrupts like `Esc`. A character keeps its `ctrl` (`Ctrl+Alt+C` interrupts like `Ctrl+C`, but `Ctrl+X` is not `X`), and `Enter` never falls back, so `Super+Enter` does nothing. While the completion list or the approval question is open, only the exact keys listed for it act on it, apart from `Esc` (and `Tab` on the list), so `Shift+Up` still scrolls the transcript. A picker, the answer box, and the force-stop question ignore held modifiers when the key itself is bound, so `Ctrl+J` moves down like `j`. The owner question uses the prompt's editing and alternate-submit keys, with `Enter` submitting, `Shift+Enter` starting a newline, `j`/`k` and the arrow keys moving the choice in a choice question, and `Tab`/`Shift+Tab` moving focus between choices and optional context.
 
 ### Warnings
 
@@ -341,7 +362,7 @@ A file Servo cannot fully use never stops it from starting. Each problem is a wa
 | Warning | What happened |
 |---|---|
 | `keybinds.json: ...; using the default keys` | The file has a syntax error (the message names the line and column), is not an object, or could not be read. No entry is applied. |
-| `` `name` is not a context; ignored `` | The context is not one of the seven. |
+| `` `name` is not a context; ignored `` | The context is not one of the eight. |
 | `` `context` must be an object of actions `` | A context holds something other than an object. |
 | `` `context.action` is not an action; ignored `` | The context has no action of that name. |
 | `` `context.action` is fixed and cannot be changed `` | The action is marked Fixed. |

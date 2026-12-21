@@ -53,8 +53,21 @@ The SDK child contract gains a cloneable `ProcessSignal` handle, so a waiter tas
 own the child while a kill command signals its group concurrently, and
 `Executor::prepare` lets an executor prepare its confinement inputs before a background
 spawn. The service exposes start (job id, exact argv, caller cwd), status, wait,
-kill, retry-reap, active lookup, unverified lookup, `stop_all`, and log-cap
-configuration. Plugins choose neither executor nor guard semantics.
+kill, retry-reap, active lookup, unverified lookup, `stop_all`, non-blocking `wake`
+and `set_wake_listener`, and log-cap configuration. Plugins choose neither executor
+nor guard semantics.
+
+`wake` takes a selector — every running job (`all`), the first to settle (`any`),
+or one job id — arms a watch, and returns without blocking. It refuses an
+unverified job rather than guessing its outcome and returns a terminal job's final
+status immediately without arming; `all` and `any` skip unverified jobs when a
+verified job runs and refuse when none is verified. When the selected jobs settle,
+the service calls the installed wake listener with their statuses, including an
+unverified settlement reported as unverified. Core turns each wake event into a
+synthetic model turn describing the statuses and pointing at `job list` and `job
+logs`; a wake waits behind a running turn, starts a turn when the session is idle,
+and is dropped when the listener clears or the session ends. `wait` remains on the
+host service and SDK as a blocking read for callers that need one.
 
 The jobs plugin stores per-job metadata atomically under
 `<session>/plugins/jobs/<id>.json` and contributes the `job` command, `/jobs`, and

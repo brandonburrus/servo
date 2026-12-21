@@ -6,6 +6,7 @@
 //! under its own names without the host knowing that store.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -78,6 +79,30 @@ pub struct BackgroundUnverified {
     pub reason: String,
 }
 
+/// Which running background jobs a wake request waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackgroundWake {
+    /// Wait until every job that is running when the request is made settles.
+    All,
+    /// Wait until any job that is running when the request is made settles.
+    Any,
+    /// Wait until this one job settles.
+    Job(String),
+}
+
+/// The jobs that settled for a [`BackgroundWake`] request.
+///
+/// A job may settle as unverified rather than terminal; the event says so in
+/// the status instead of leaving the wait hanging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundWakeEvent {
+    /// The settled jobs and their statuses, ordered by job id.
+    pub jobs: Vec<(String, BackgroundStatus)>,
+}
+
+/// What a session's host calls when a [`BackgroundWake`] request is satisfied.
+pub type BackgroundWakeListener = Arc<dyn Fn(BackgroundWakeEvent) + Send + Sync>;
+
 /// The session-scoped background process service.
 ///
 /// One service belongs to a session and lives for as long as the session is
@@ -101,6 +126,22 @@ pub trait BackgroundProcesses: Send + Sync {
     /// An unverified job is refused with the reason rather than reported as
     /// running or stopped.
     async fn wait(&self, id: &str, timeout: Option<Duration>) -> Result<BackgroundStatus>;
+
+    /// Arm a non-blocking wake for the running jobs `selector` names.
+    ///
+    /// Returns once the watch is armed. When the selected jobs settle, the
+    /// listener installed with [`set_wake_listener`](Self::set_wake_listener)
+    /// is called with their statuses. A job selector that is unknown or
+    /// unverified is refused; one that is already terminal is delivered to the
+    /// listener at once so the caller still hears how it ended. A selection
+    /// with no running jobs is a no-op.
+    async fn wake(&self, selector: BackgroundWake) -> Result<()>;
+
+    /// Install the one listener woke requests notify, or clear it.
+    ///
+    /// Clearing cancels watches that have not fired; a session clears it when
+    /// it ends so no wake can arrive after teardown.
+    fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>);
 
     /// Stop `id` with TERM, then KILL after a short grace, and return its
     /// terminal status. A terminal job is returned unchanged.

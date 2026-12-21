@@ -341,8 +341,10 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
 dock               0+      steered and queued lines, while there are any
-readout            1       sticky above the field: spinner, Doing word, turn clock
-                           (blank while idle, so transcript height never changes)
+readout            1       sticky above the field: spinner, Doing word, turn clock,
+                           then background job indicator to the right
+                           (blank while idle unless background jobs run, so
+                           transcript height never changes)
 completion list    0+      rows the field opens upward into
 field              2-5+    rounded frame, caret, send control
 blank              1       the field's frame needs air under it, not air over it
@@ -858,6 +860,26 @@ the turn's ordinary status.
   restoring it when the higher box closes. Replaying a resumed log never opens the box for a
   question that was already resolved or cancelled.
 
+### Force-stop question
+
+- **A three-row rounded box over the transcript**, centered over the transcript band
+  and clearing what is underneath, with `╭ Stop background jobs? ─╮` in the picker's
+  dim border language and the title in `PROSE`. Nothing is drawn when the band is
+  shorter than three rows or narrower than twelve cells.
+- **The top edge carries the keys**, built from the live keymap: by default
+  `Enter force-stop · Esc cancel`. The body says `1 background job still running` or
+  `N background jobs still running` in `PROSE`, with `DIM` side borders.
+- **It is modal and consumes every key.** `Enter` (`force_stop.confirm`, fixed)
+  force-stops every running background job. `Esc` and `Ctrl+C` (`force_stop.cancel`,
+  fixed) close the question without stopping anything. Any other key closes it
+  without an action and does not reach the field, and a paste is dropped. `Ctrl+C`
+  cancels only the question and does not interrupt or exit, and the field's caret is
+  not drawn while the question is up.
+- **It opens on `Esc` while the session is idle and background jobs run.** It closes
+  on its own when the running count reaches zero. A failure while stopping is
+  reported in the transcript as `could not force-stop background jobs: <error>`. The
+  status row teaches `Enter Force-stop` and `Esc Cancel`.
+
 ### Keybinds screen
 
 - **One rounded box over the whole band between the title row and the status row**,
@@ -871,12 +893,13 @@ the turn's ordinary status.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 47` (the rows matching, of all of them) is held against
+  something is typed, `N of 49` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
   teaches: field, transcript, completion list, picker, approval, aside box,
-  question box), never the order the code branches. Four cells, left to right: the keys, the context, the label,
+  question box, force-stop question), never the order the code branches. Four
+  cells, left to right: the keys, the context, the label,
   and `Fixed` against the right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: `PROSE`
   on the defaults, `ACCENT` when they differ from them, and `no key` in `FAINT`
@@ -899,7 +922,7 @@ the turn's ordinary status.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 47), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 49), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
@@ -1139,7 +1162,11 @@ the turn's ordinary status.
   spent saying nothing and removing the row would move the transcript whenever a
   turn started — and it remains fixed above the field whatever row the reader has
   scrolled to, because a transcript scrolled away from a live reply looks exactly
-  like a surface doing nothing. The word stays as coarse as the stream: it
+  like a surface doing nothing. While any background job runs, the row also shows
+  an `ACCENT` wedge spinner and `Background Job(s): N` in `DIM` to the right of the
+  turn clock, and it stays visible with its spinner turning even while the session
+  is idle. On a narrow terminal the clock gives way before the job count. The word
+  stays as coarse as the stream: it
   carries deltas and command outcomes, so anything finer would be invented. It
   sits above the completion list and field with no blank row between them: the
   readout is already a row of air, and a second one pushed the surface's own

@@ -420,7 +420,7 @@ fn an_mcp_server_that_cannot_start_fails_its_own_command_and_nothing_else() {
 }
 
 #[test]
-fn background_jobs_start_wait_log_list_and_stop_with_the_session() {
+fn background_jobs_start_wake_log_list_and_stop_with_the_session() {
     common::run("background-jobs");
 }
 

@@ -53,8 +53,8 @@ pub use admin::{
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 pub use background::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified,
-    DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 pub use context::{

@@ -25,10 +25,10 @@ in `spec/ROADMAP.md`.
 - **Keys are data.** Every key the surface answers is a row of `DEFS` in
   `keymap.rs`: the action, the place that takes it (`Context`), its `keybinds.json`
   id, its `/keybinds` label, its default keys, and whether a person may move it
-  (`fixed`). `App::route`, `perform`, and `answer`, the picker and startup loops in
+  (`fixed`). `App::route`, `perform`, `App::handle`, and `answer`, the picker and startup loops in
   `surface.rs`, `Aside::key`, the status-row hints (`view.rs` `control_hints`), and
-  the top edges of the picker (`picker.rs` `keys_line`) and the answer box
-  (`aside.rs` `keys_line`) all read the one `Keymap`, so a moved key is taught and
+  the top edges of the picker (`picker.rs` `keys_line`), the answer box
+  (`aside.rs` `keys_line`), and the force-stop question (`view.rs` `draw_force_stop`) all read the one `Keymap`, so a moved key is taught and
   answered everywhere. `keymap_file.rs` reads `keybinds.json` at
   startup, in `Interactive::run`, and its problems are startup warnings, never a
   refusal to open; `keymap_file::write` is the one writer, and refuses an edit the
@@ -50,18 +50,19 @@ in `spec/ROADMAP.md`.
 ## Gotchas
 
 - **Key resolution is per place, not global.** Prompt and transcript are one
-  conflict set (`Keymap::focus`); completion, picker, approval, and the answer box
-  (`Context::Aside`, `Keymap::aside`) each stand alone. The completion list and the approval box look keys up exactly (`Esc`, and
+  conflict set (`Keymap::focus`); completion, picker, approval, the answer box
+  (`Context::Aside`, `Keymap::aside`), and the force-stop question (`Context::ForceStop`,
+  `Keymap::force_stop`) each stand alone. The completion list and the approval box look keys up exactly (`Esc`, and
   `Tab` for the list, survive a held modifier) so `Shift+Up` still scrolls under an
   open list; the focus set retries the nearest weaker form of a key (`Alt+Shift+Up`
   is `Shift+Up`, `Ctrl+Alt+C` is `Ctrl+C`) but never turns Enter or a Ctrl
-  character into a plainer key; a picker and the answer box retry every key down
+  character into a plainer key; a picker, the answer box, and the force-stop question retry every key down
   to the bare one.
   Modifiers a binding cannot name (Super, Hyper, Meta) stay part of the key, so
   `Super+Enter` is never `Enter`.
 - **Fixed and reserved keys cannot be moved**: `Esc`, `Ctrl+C`, and the keys of a
   `fixed` action in the same set (`usable` in `keymap_file.rs`). Plain characters
-  are bindable only in the picker and the answer box, because everywhere else a
+  are bindable only in the picker, the answer box, and the force-stop question, because everywhere else a
   letter is text.
   Loosening either risks a surface with no key that interrupts a turn or denies
   an escalation.
@@ -79,6 +80,20 @@ in `spec/ROADMAP.md`.
   Ctrl+C to any other one. `Keymap::closing` is the one key the status row and the
   box's edge name for closing. The box learns how many rows it has from the frame
   (`Aside::drew`, a `Cell`), because only the draw knows the wrapped height.
+- **The force-stop question is modal too.** When the app is idle with
+  `background_jobs > 0`, `Esc` sets `App.force_stop` instead of collapsing expanded
+  output; `draw_force_stop` draws a centered three-row box cleared over the band
+  (skipped under 3 rows or 12 cells). While it is up `App::handle` reads
+  `keymap.force_stop`, drops pastes, consumes every key, and only
+  `KeyAction::ForceStopConfirm` runs `Action::ForceStop`; `KeyAction::ForceStopCancel`
+  and any unbound key close it without an action and reach nothing behind it, so
+  Ctrl+C does not interrupt. `Action::ForceStop` calls `background.stop_all().await`,
+  reports a failure in the transcript, refreshes the count, and redraws.
+  `set_background_jobs(0)` closes the question. `background_jobs` is refreshed on
+  open, switch, after force-stop, and every tick via `active_ids().len()`, and
+  `draw_activity` keeps the readout row while jobs run so the idle wedge spinner can
+  turn; the indicator sits in `DIM` to the right of the turn clock and sheds the
+  clock first when narrow.
 - **One `EventStream` for the life of the process.** The startup question's
   stream is handed to the surface that follows (`Shared::into_terminal`,
   `KeptTerminal::keys`) and never dropped while keys are still read. Dropping a

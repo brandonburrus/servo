@@ -24,7 +24,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ansi;
 use crate::app::{
@@ -33,9 +33,10 @@ use crate::app::{
 };
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
+use crate::list;
 use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
-use crate::picker::Picker;
+use crate::picker::{self, Picker};
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
@@ -122,6 +123,10 @@ pub(crate) struct View<'a> {
     /// a function of what the surface already has: a snapshot of the screen does not
     /// depend on when it was taken.
     pub(crate) turn_ms: Option<u64>,
+    /// How many background jobs the session has running.
+    pub(crate) background_jobs: usize,
+    /// Whether the pop-up asking to force-stop them is open.
+    pub(crate) force_stop: bool,
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
     /// The list the field has open, while it is naming a command.
@@ -194,6 +199,8 @@ impl<'a> From<&'a App> for View<'a> {
             keys: &app.keymap,
             keybinds: app.keybinds.as_ref(),
             turn_ms: app.turn_ms,
+            background_jobs: app.background_jobs,
+            force_stop: app.force_stop,
             commands: app.commands,
             menu: app.list(),
             picker: app.picker.as_ref(),
@@ -388,7 +395,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             layout[5],
             view,
             rows,
-            view.picker.is_none() && view.keybinds.is_none() && view.aside.is_none(),
+            view.picker.is_none()
+                && view.keybinds.is_none()
+                && view.aside.is_none()
+                && !view.force_stop,
         );
     }
     draw_status(frame, layout[7], view);
@@ -413,6 +423,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
+    }
+    if view.force_stop {
+        draw_force_stop(frame, layout[1], view);
     }
     settled
 }
@@ -804,6 +817,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             hint(KeyAction::QuestionSubmit, "Submit"),
             hint(KeyAction::QuestionNewline, "Newline"),
             hint(KeyAction::QuestionDecline, "Decline"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if view.force_stop {
+        return [
+            hint(KeyAction::ForceStopConfirm, "Force-stop"),
+            hint(KeyAction::ForceStopCancel, "Cancel"),
         ]
         .into_iter()
         .flatten()
@@ -1206,42 +1228,118 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 /// clocks over the transcript are the ones that say what the time went to.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let waiting = view.question.is_some();
-    let word = if waiting {
-        "Waiting for user input...".to_owned()
-    } else {
-        match view.status.activity() {
-            Some(word) => word,
-            None => return,
-        }
-    };
+    if !waiting && view.status.activity().is_none() && view.background_jobs == 0 {
+        return;
+    }
     let palette = view.palette;
-    let tone = if waiting {
-        Role::Dim
-    } else {
-        match view.status {
-            Status::Retrying(_) => Role::Warn,
-            Status::Stopping => Role::Dim,
-            _ => Role::Dim,
-        }
-    };
-    // One cell in, the column the block marks hang in, so the row reads as part of
-    // the transcript rather than as a second status line under it.
-    let lead = vec![
-        Span::raw(" "),
-        Span::styled(
-            spinner((view.ticks / WEDGE) as u8).to_string(),
-            palette.style(Role::Accent),
-        ),
-        Span::raw(" "),
-        Span::styled(word, palette.style(tone)),
-    ];
-    let mut clock = Vec::new();
+    let mut left = Vec::new();
+    if waiting || view.status.activity().is_some() {
+        let word = if waiting {
+            "Waiting for user input...".to_owned()
+        } else {
+            view.status.activity().unwrap_or_default()
+        };
+        let tone = if waiting {
+            Role::Dim
+        } else {
+            match view.status {
+                Status::Retrying(_) => Role::Warn,
+                Status::Stopping => Role::Dim,
+                _ => Role::Dim,
+            }
+        };
+        // One cell in, the column the block marks hang in, so the row reads as part of
+        // the transcript rather than as a second status line under it.
+        left.push(vec![
+            Span::raw(" "),
+            Span::styled(
+                spinner((view.ticks / WEDGE) as u8).to_string(),
+                palette.style(Role::Accent),
+            ),
+            Span::raw(" "),
+            Span::styled(word, palette.style(tone)),
+        ]);
+    }
+    let mut right = Vec::new();
     if let Some(turn) = view.turn_ms
         && !view.hide_timers
     {
-        clock.push(vec![Span::styled(elapsed(turn), palette.style(Role::Dim))]);
+        right.push(vec![Span::styled(elapsed(turn), palette.style(Role::Dim))]);
     }
-    draw_row(frame, area, GAP, vec![lead], clock);
+    if view.background_jobs > 0 {
+        right.push(vec![
+            Span::styled(
+                spinner((view.ticks / WEDGE) as u8).to_string(),
+                palette.style(Role::Accent),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                format!("Background Job(s): {}", view.background_jobs),
+                palette.style(Role::Dim),
+            ),
+        ]);
+    }
+    draw_row(frame, area, GAP, left, right);
+}
+
+/// Draw the pop-up asking whether to force-stop the background jobs still running
+/// an idle session, over the transcript band.
+fn draw_force_stop(frame: &mut Frame<'_>, band: Rect, view: &View<'_>) {
+    if band.height < 3 || band.width < 12 {
+        return;
+    }
+    let palette = view.palette;
+    let keys = {
+        let first = |action: KeyAction| view.keys.first(action).map(|key| key.caps().join("+"));
+        [
+            first(KeyAction::ForceStopConfirm).map(|keys| format!("{keys} force-stop")),
+            first(KeyAction::ForceStopCancel).map(|keys| format!("{keys} cancel")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+    };
+    let title = "Stop background jobs?";
+    let count = view.background_jobs;
+    let body = format!(
+        "{count} background job{} still running",
+        if count == 1 { "" } else { "s" }
+    );
+    let width = (list::cells(title) + list::cells(&keys) + 10)
+        .max(list::cells(&body) + 6)
+        .max(22)
+        .min(band.width as usize);
+    let area = Rect {
+        x: band.x + band.width.saturating_sub(width as u16) / 2,
+        y: band.y + band.height.saturating_sub(3) / 2,
+        width: width as u16,
+        height: 3,
+    };
+    frame.render_widget(Clear, area);
+    frame.buffer_mut().set_style(area, palette.page_style());
+    let top = picker::seam(
+        '╭',
+        '╮',
+        vec![
+            Span::raw(" "),
+            Span::styled(title.to_owned(), palette.style(Role::Prose)),
+        ],
+        vec![Span::raw(" "), Span::styled(keys, palette.style(Role::Dim))],
+        width,
+        palette,
+    );
+    let text = list::fit(&body, width.saturating_sub(3));
+    let pad = width.saturating_sub(3 + list::cells(&text));
+    let line = Line::from(vec![
+        Span::styled("│", palette.style(Role::Dim)),
+        Span::raw(" "),
+        Span::styled(text, palette.style(Role::Prose)),
+        Span::raw(" ".repeat(pad)),
+        Span::styled("│", palette.style(Role::Dim)),
+    ]);
+    let bottom = picker::bottom(width, None, palette);
+    frame.render_widget(Paragraph::new(vec![top, line, bottom]), area);
 }
 
 /// The transcript as it was last drawn, block by block.
@@ -4103,6 +4201,8 @@ mod tests {
             keys: Keymap::standard(),
             keybinds: None,
             turn_ms: None,
+            background_jobs: 0,
+            force_stop: false,
             commands: CommandLevel::Command,
             menu: None,
             picker: None,
@@ -7666,6 +7766,101 @@ mod tests {
         clocked.turn_ms = None;
         let frame = probe_at(&clocked, 80, 24);
         assert!(!frame.row(23).contains("1m 05s"), "{}", frame.row(23));
+    }
+
+    /// Background jobs keep a count beside the turn clock, to its right, with a
+    /// spinner of their own that turns with the surface's ticks. With no turn
+    /// running the pane still shows the count above the field.
+    #[test]
+    fn background_jobs_show_beside_the_turn_clock_and_while_idle() {
+        let blocks = vec![turn("run the tests")];
+        let thinking = Status::Thinking;
+        let mut running = view(&blocks, &thinking);
+        running.turn_ms = Some(65_000);
+        running.background_jobs = 2;
+        running.ticks = 0;
+        let frame = probe_at(&running, 80, 24);
+        let readout = (1..23)
+            .map(|y| frame.row(y))
+            .find(|row| row.contains("Thinking"))
+            .unwrap_or_else(|| panic!("the readout says what it is doing"));
+        assert!(
+            readout.contains("Background Job(s): 2"),
+            "the count is on the readout: {readout}"
+        );
+        let clock = readout.find("1m 05s").expect("the clock is on the row");
+        let jobs = readout
+            .find("Background Job(s): 2")
+            .expect("the count is on the row");
+        assert!(
+            clock < jobs,
+            "the count sits to the right of the clock: {readout}"
+        );
+        assert_eq!(
+            cells(readout),
+            80,
+            "the count ends the row at the right edge: {readout}"
+        );
+        let mark = spinner(0);
+        assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+
+        running.ticks = WEDGE;
+        let turned = probe_at(&running, 80, 24);
+        let readout = (1..23)
+            .map(|y| turned.row(y))
+            .find(|row| row.contains("Thinking"))
+            .expect("the readout is still drawn");
+        let mark = spinner(1);
+        assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+
+        // The job count stays when the clock is shed to fit a narrow screen.
+        let narrow = probe_at(&running, 42, 24);
+        let readout = (1..23)
+            .map(|y| narrow.row(y))
+            .find(|row| row.contains("Background Job(s): 2"))
+            .expect("the count stays on a narrow row");
+        assert!(
+            !readout.contains("1m 05s"),
+            "the clock is shed first: {readout}"
+        );
+
+        let idle = Status::Idle;
+        let mut resting = view(&blocks, &idle);
+        resting.background_jobs = 3;
+        let frame = probe_at(&resting, 80, 24);
+        let readout = (1..23)
+            .map(|y| frame.row(y))
+            .find(|row| row.contains("Background Job(s): 3"))
+            .unwrap_or_else(|| panic!("the idle row shows the count"));
+        assert!(!readout.contains("Thinking"), "{readout}");
+        assert_eq!(cells(readout), 80, "{readout}");
+        assert!(readout.contains(&format!("{} Background Job(s): 3", spinner(0))));
+    }
+
+    /// The force-stop pop-up is a box over the transcript that asks the question
+    /// and teaches the answer keys; the status row carries those keys and the
+    /// field shows no caret while the question is up.
+    #[test]
+    fn the_force_stop_popup_asks_and_offers_its_keys() {
+        let blocks = vec![turn("run the tests")];
+        let idle = Status::Idle;
+        let mut view = view(&blocks, &idle);
+        view.background_jobs = 2;
+        view.force_stop = true;
+        let frame = probe_at(&view, 80, 24);
+        let text = frame.symbols.join("\n");
+        assert!(text.contains("Stop background jobs?"), "{text}");
+        assert!(text.contains("2 background jobs still running"), "{text}");
+        assert!(text.contains("Enter force-stop"), "{text}");
+        assert!(text.contains("Esc cancel"), "{text}");
+        assert!(text.contains("╭"), "the pop-up has a rounded top: {text}");
+        assert!(
+            text.contains("╰"),
+            "the pop-up has a rounded bottom: {text}"
+        );
+        let status = frame.row(23);
+        assert!(status.contains("Force-stop"), "{status}");
+        assert!(status.contains("Cancel"), "{status}");
     }
 
     /// Every mark on the surface sits in one column, on every block type: a fourth

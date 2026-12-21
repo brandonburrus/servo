@@ -14,7 +14,7 @@ resume.
 
 ## Contributions
 
-- The model-facing `job` command: `job start`, `list`, `logs`, `wait`, and
+- The model-facing `job` command: `job start`, `list`, `logs`, `wake`, and
   `kill` for this session's background jobs.
 - The person-facing [`/jobs`](/reference/slash-commands/jobs/) slash command:
   list jobs, read a job's log, or kill one. It never starts a job.
@@ -46,6 +46,11 @@ bookkeeping on top of the host's service:
   job is recorded as killed. Once ended, a job keeps its terminal record.
 - `job list` and `job logs` read this metadata and the host's status; unknown
   ids are errors. `job logs` reads the host-owned log under `<session>/jobs/`.
+- `job wake` arms a non-blocking watch on running jobs. When the selected jobs
+  settle, the host wakes the session with a synthetic turn that reports their
+  final statuses so the model can read their logs and continue. Unverified jobs
+  cannot be woken on, and an already stopped job prints its final status instead
+  of arming a watch.
 
 ## Settings
 

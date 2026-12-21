@@ -292,8 +292,11 @@ kept there, and a fork does not copy it.
 `background` returns the host's session-owned background process service, or
 `None` on a handle that does not have one, such as a test stub or a handle
 reproducing a stored log. A plugin uses the service to start, inspect, wait for,
-kill, and stop a session's jobs; the [background jobs concept](/docs/concepts/background-jobs/)
-describes the lifecycle. `redact_text` removes what the host would scrub from
+kill, and stop a session's jobs, and can arm a non-blocking `wake` watch that
+calls the listener installed with `set_wake_listener` when the selected jobs
+settle; the host turns that wake into a synthetic model turn. The
+[background jobs concept](/docs/concepts/background-jobs/) describes the
+lifecycle. `redact_text` removes what the host would scrub from
 text a plugin read itself, such as a job log, before showing it to a person or
 the model. `sandbox` returns the selected executor's posture for a live session
 and `None` when the handle cannot say.

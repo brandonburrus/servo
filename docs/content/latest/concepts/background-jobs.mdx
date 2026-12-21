@@ -5,7 +5,7 @@ order: 27
 ---
 
 A background job is a command a session starts without waiting for it to finish.
-The model starts, reads, waits for, and stops jobs with the `job` command, and a
+The model starts, reads, wakes on, and stops jobs with the `job` command, and a
 person lists, reads, or kills them with [`/jobs`](/reference/slash-commands/jobs/).
 Jobs belong to the session: they outlive the command that started them, carry
 the session's sandbox, and are stopped when the session ends.
@@ -31,14 +31,38 @@ id names one job within its session.
 | `job start [--name NAME] -- <command...>` | Start a job and print its id. It does not wait for output or completion. |
 | `job list` | Print one tab-separated line per job: id, name or `-`, status, age, log size, and optional truncated or unverified notes. |
 | `job logs <id> [--tail LINES] [--from BYTE]` | Read the job's log. Without a flag it prints the last 200 lines. The two flags cannot be combined, and a `--from` past the end is refused with both offsets. |
-| `job wait <id> [--timeout SECONDS]` | Wait for the job to end, or print its current status after the timeout. Without a timeout it waits as long as the job runs. An unverified job cannot be waited on. |
+| `job wake [all \| any \| <job-id>]` | Arm a non-blocking wake for running jobs. No selector or `all` wakes when every running job stops; `any` wakes when the first stops; a job id wakes when that job stops. |
 | `job kill <id>` | Send `TERM` to the job's process group, wait two seconds, then send `KILL` if needed. A job that already ended is left alone. |
 
 A job's status is `running`, `exited N` for exit code `N`, or `killed`. A job
 whose process group can no longer be checked is reported as `unverified` with the
-reason, never as running or stopped. `job wait` refuses an unverified job rather
-than guessing. `job kill` first asks the executor to check the guard again; if it
-still cannot confirm the process group, it reports the error and changes nothing.
+reason, never as running or stopped. `job wake` refuses an unverified job rather
+than guessing: a job id errors, and `all` or `any` skips unverified jobs when a
+verified job is running and errors when none is. `job kill` first asks the executor
+to check the guard again; if it still cannot confirm the process group, it reports
+the error and changes nothing.
+
+## Waking the session
+
+`job wake` does not block the model's turn. It arms a watch and returns once the
+watch is in place (`wake armed for <id>, ...`), so the model can end its turn or
+do other work while the selected jobs run. A job id that has already stopped
+prints its final status immediately and does not arm a wake. When no job matches
+`all` or `any`, the command prints `no background jobs are running`.
+
+When the selected jobs settle, the host wakes the session with a synthetic turn
+describing each job's final status and telling the model to continue with `job
+list` and `job logs`. If a turn is already running, the wake waits behind it; if
+the session is idle, the wake starts a turn of its own. A job that settles as
+unverified is reported as unverified in the wake rather than left pending, and
+closing the session clears the wake listener.
+
+In the terminal, while any background job is running the readout shows a spinner
+and `Background Job(s): N` to the right of the turn clock, and stays visible with
+its spinner turning even while the session is idle. Pressing `Esc` on an idle
+session with running jobs asks `Stop background jobs?`; `Enter` force-stops every
+running job, and `Esc`, `Ctrl+C`, or any other key closes the question without
+stopping them.
 
 `job` is reached through the model's `bash` tool. Bad arguments print its usage
 to standard error with exit code 2; an unknown id or refused action is an

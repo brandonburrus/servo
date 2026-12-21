@@ -14,11 +14,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, Error, ExecChild,
-    Executor, ExitStatus, ProcessSignal, Reaped, Result, Signal, SpawnSpec, Stdin,
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, Error, ExecChild, Executor, ExitStatus,
+    ProcessSignal, Reaped, Result, Signal, SpawnSpec, Stdin,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::task::JoinHandle;
 
 use crate::shell::DRAIN;
 
@@ -67,6 +69,44 @@ impl Job {
     }
 }
 
+#[derive(Default)]
+struct WakeState {
+    listener: Option<BackgroundWakeListener>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+/// The synthetic turn input a background wake sends the model.
+#[must_use]
+pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
+    let mut input = String::from("Background jobs you asked to wake on settled:\n");
+    for (id, status) in &event.jobs {
+        input.push_str(&format!("- {id}: {}\n", describe_status(status)));
+    }
+    input.push_str("Use `job list` or `job logs <id>` for details, then continue.");
+    input
+}
+
+fn describe_status(status: &BackgroundStatus) -> String {
+    if let Some(reason) = &status.unverified {
+        return format!("unverified: {reason}");
+    }
+    match &status.state {
+        BackgroundState::Running => "still running".to_owned(),
+        BackgroundState::Exited(exit) => describe_exit("exited", exit),
+        BackgroundState::Killed(exit) => describe_exit("killed", exit),
+    }
+}
+
+fn describe_exit(verb: &str, exit: &ExitStatus) -> String {
+    if let Some(code) = exit.code {
+        format!("{verb} {code}")
+    } else if let Some(signal) = exit.signal {
+        format!("{verb} by signal {signal}")
+    } else {
+        verb.to_owned()
+    }
+}
+
 /// The session-scoped background process service.
 pub struct Background {
     jobs_dir: PathBuf,
@@ -75,6 +115,7 @@ pub struct Background {
     log_cap: Arc<AtomicU64>,
     jobs: Mutex<BTreeMap<String, Arc<Job>>>,
     inflight: Mutex<BTreeSet<String>>,
+    wake: Arc<Mutex<WakeState>>,
 }
 
 impl std::fmt::Debug for Background {
@@ -108,6 +149,7 @@ impl Background {
             log_cap: Arc::new(AtomicU64::new(servo_agent_sdk::DEFAULT_BACKGROUND_LOG_CAP)),
             jobs: Mutex::new(BTreeMap::new()),
             inflight: Mutex::new(BTreeSet::new()),
+            wake: Arc::new(Mutex::new(WakeState::default())),
         })
     }
 
@@ -446,6 +488,115 @@ impl Background {
     }
 }
 
+enum WakePlan {
+    Settled(Vec<(String, BackgroundStatus)>),
+    Watched {
+        wait_all: bool,
+        targets: Vec<(String, watch::Receiver<BackgroundStatus>)>,
+    },
+    Nothing,
+}
+
+impl Background {
+    fn wake_plan(&self, selector: &BackgroundWake) -> Result<WakePlan> {
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        match selector {
+            BackgroundWake::Job(id) => {
+                let Some(job) = jobs.get(id) else {
+                    return Err(Error::Invalid(format!("background job `{id}` is unknown")));
+                };
+                let status = job.status();
+                if let Some(reason) = &status.unverified {
+                    return Err(Error::Process(format!(
+                        "background job `{id}` is unverified and cannot be woken on: {reason}"
+                    )));
+                }
+                if !status.state.is_running() {
+                    return Ok(WakePlan::Settled(vec![(id.clone(), status)]));
+                }
+                Ok(WakePlan::Watched {
+                    wait_all: true,
+                    targets: vec![(id.clone(), job.status.subscribe())],
+                })
+            }
+            BackgroundWake::All | BackgroundWake::Any => {
+                let targets: Vec<_> = jobs
+                    .iter()
+                    .filter(|(_, job)| job.status().is_running())
+                    .map(|(id, job)| (id.clone(), job.status.subscribe()))
+                    .collect();
+                if targets.is_empty() {
+                    return Ok(WakePlan::Nothing);
+                }
+                Ok(WakePlan::Watched {
+                    wait_all: matches!(selector, BackgroundWake::All),
+                    targets,
+                })
+            }
+        }
+    }
+
+    /// Whether a wake this session armed is still waiting for its jobs.
+    #[must_use]
+    pub fn has_pending_wake(&self) -> bool {
+        let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        state.tasks.retain(|task| !task.is_finished());
+        !state.tasks.is_empty()
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        for task in &state.tasks {
+            task.abort();
+        }
+    }
+}
+
+async fn wait_settled(mut rx: watch::Receiver<BackgroundStatus>) -> BackgroundStatus {
+    loop {
+        let current = rx.borrow_and_update().clone();
+        if !current.is_running() {
+            return current;
+        }
+        if rx.changed().await.is_err() {
+            return rx.borrow().clone();
+        }
+    }
+}
+
+async fn dispatch_wake(
+    wait_all: bool,
+    targets: Vec<(String, watch::Receiver<BackgroundStatus>)>,
+    wake: Arc<Mutex<WakeState>>,
+) {
+    let jobs = if wait_all {
+        let mut jobs = Vec::with_capacity(targets.len());
+        for (id, rx) in targets {
+            jobs.push((id, wait_settled(rx).await));
+        }
+        jobs
+    } else {
+        let waiting: Vec<_> = targets
+            .into_iter()
+            .map(|(id, rx)| {
+                Box::pin(async move {
+                    let status = wait_settled(rx).await;
+                    (id, status)
+                })
+            })
+            .collect();
+        vec![futures::future::select_all(waiting).await.0]
+    };
+    // The listener runs under the same lock that installs and clears it, so a
+    // session that has cleared its listener is never called after it returned.
+    let state = wake.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(listener) = &state.listener {
+        listener(BackgroundWakeEvent { jobs });
+    }
+}
+
 #[async_trait]
 impl BackgroundProcesses for Background {
     async fn start(&self, id: &str, argv: &[String], cwd: &Path) -> Result<BackgroundStatus> {
@@ -496,6 +647,41 @@ impl BackgroundProcesses for Background {
 
     async fn wait(&self, id: &str, timeout: Option<Duration>) -> Result<BackgroundStatus> {
         self.wait_for_terminal(id, timeout).await
+    }
+
+    async fn wake(&self, selector: BackgroundWake) -> Result<()> {
+        let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        if state.listener.is_none() {
+            return Err(Error::Invalid(
+                "no session is listening for background wake-ups".to_owned(),
+            ));
+        }
+        match self.wake_plan(&selector)? {
+            // Delivered with the lock held: clearing the listener is the session's
+            // teardown, and no wake may land after it returns.
+            WakePlan::Settled(jobs) => {
+                if let Some(listener) = &state.listener {
+                    listener(BackgroundWakeEvent { jobs });
+                }
+            }
+            WakePlan::Watched { wait_all, targets } => {
+                state.tasks.retain(|task| !task.is_finished());
+                let handle = tokio::spawn(dispatch_wake(wait_all, targets, Arc::clone(&self.wake)));
+                state.tasks.push(handle);
+            }
+            WakePlan::Nothing => {}
+        }
+        Ok(())
+    }
+
+    fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {
+        let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        state.listener = listener;
+        if state.listener.is_none() {
+            for task in state.tasks.drain(..) {
+                task.abort();
+            }
+        }
     }
 
     async fn kill(&self, id: &str) -> Result<BackgroundStatus> {
@@ -1644,6 +1830,297 @@ mod tests {
         assert_eq!(again, killed);
         let error = bg.kill("missing").await.unwrap_err();
         assert!(matches!(error, Error::Invalid(_)));
+    }
+
+    fn watched() -> (
+        BackgroundWakeListener,
+        tokio::sync::mpsc::UnboundedReceiver<BackgroundWakeEvent>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let listener: BackgroundWakeListener = Arc::new(move |event| {
+            let _ = tx.send(event);
+        });
+        (listener, rx)
+    }
+
+    fn workdir(root: &Path) -> PathBuf {
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        work
+    }
+
+    fn exit_of(code: i32) -> ExitStatus {
+        ExitStatus {
+            code: Some(code),
+            signal: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn wake_needs_a_listener_and_a_selection_with_nothing_running_is_a_no_op() {
+        let root = dir();
+        let work = workdir(root.path());
+        let bg = background(Arc::new(FakeExecutor::pushing([])), root.path());
+
+        let error = bg.wake(BackgroundWake::All).await.unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error}");
+        assert!(error.to_string().contains("no session is listening"));
+
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.wake(BackgroundWake::All).await.unwrap();
+        bg.wake(BackgroundWake::Any).await.unwrap();
+        assert!(rx.try_recv().is_err());
+
+        let (_tx, pending) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([SpawnPlan::pending(pending)])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("done", &argv(&["/bin/true"]), &work)
+            .await
+            .unwrap();
+        bg.wait("done", Some(Duration::from_secs(2))).await.unwrap();
+        bg.wake(BackgroundWake::All).await.unwrap();
+        bg.wake(BackgroundWake::Any).await.unwrap();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn wake_all_delivers_every_selected_job_when_the_last_one_settles() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (first_tx, first) = tokio::sync::oneshot::channel();
+        let (second_tx, second) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([
+                SpawnPlan::pending(first),
+                SpawnPlan::pending(second),
+            ])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("alpha", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.start("beta", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+
+        bg.wake(BackgroundWake::All).await.unwrap();
+        assert!(rx.try_recv().is_err());
+        first_tx.send(exit_of(1)).unwrap();
+        bg.wait("alpha", Some(Duration::from_secs(2)))
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err(), "all waits for the second job too");
+
+        second_tx.send(exit_of(2)).unwrap();
+        bg.wait("beta", Some(Duration::from_secs(2))).await.unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("the wake arrives")
+            .expect("the listener stays open");
+        assert_eq!(
+            event
+                .jobs
+                .iter()
+                .map(|(id, status)| (id.as_str(), status.state.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("alpha", BackgroundState::Exited(exit_of(1))),
+                ("beta", BackgroundState::Exited(exit_of(2))),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn wake_any_delivers_the_first_job_to_settle() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (first_tx, first) = tokio::sync::oneshot::channel();
+        let (second_tx, second) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([
+                SpawnPlan::pending(first),
+                SpawnPlan::pending(second),
+            ])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("alpha", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.start("beta", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+
+        bg.wake(BackgroundWake::Any).await.unwrap();
+        assert!(rx.try_recv().is_err());
+        second_tx.send(exit_of(9)).unwrap();
+        bg.wait("beta", Some(Duration::from_secs(2))).await.unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("the wake arrives")
+            .expect("the listener stays open");
+        assert_eq!(
+            event
+                .jobs
+                .iter()
+                .map(|(id, status)| (id.as_str(), status.state.clone()))
+                .collect::<Vec<_>>(),
+            vec![("beta", BackgroundState::Exited(exit_of(9)))]
+        );
+
+        first_tx.send(exit_of(0)).unwrap();
+        bg.wait("alpha", Some(Duration::from_secs(2)))
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err(), "any fires once, not for the rest");
+    }
+
+    #[tokio::test]
+    async fn wake_job_waits_for_only_that_job_and_delivers_a_settled_one_at_once() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (first_tx, first) = tokio::sync::oneshot::channel();
+        let (second_tx, second) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([
+                SpawnPlan::pending(first),
+                SpawnPlan::pending(second),
+            ])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("alpha", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.start("beta", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+
+        bg.wake(BackgroundWake::Job("beta".to_owned()))
+            .await
+            .unwrap();
+        first_tx.send(exit_of(3)).unwrap();
+        bg.wait("alpha", Some(Duration::from_secs(2)))
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        assert!(
+            rx.try_recv().is_err(),
+            "another job settling does not wake this one"
+        );
+
+        second_tx.send(exit_of(4)).unwrap();
+        bg.wait("beta", Some(Duration::from_secs(2))).await.unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("the wake arrives")
+            .expect("the listener stays open");
+        assert_eq!(
+            event
+                .jobs
+                .iter()
+                .map(|(id, status)| (id.as_str(), status.state.clone()))
+                .collect::<Vec<_>>(),
+            vec![("beta", BackgroundState::Exited(exit_of(4)))]
+        );
+
+        bg.wake(BackgroundWake::Job("alpha".to_owned()))
+            .await
+            .unwrap();
+        let immediate = rx
+            .try_recv()
+            .expect("an already settled job is delivered at once");
+        assert_eq!(
+            immediate
+                .jobs
+                .iter()
+                .map(|(id, status)| (id.as_str(), status.state.clone()))
+                .collect::<Vec<_>>(),
+            vec![("alpha", BackgroundState::Exited(exit_of(3)))]
+        );
+    }
+
+    #[tokio::test]
+    async fn wake_job_refuses_unknown_and_unverified_jobs_and_all_skips_unverified() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (_tx, pending) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([SpawnPlan::pending(pending)])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+
+        let error = bg
+            .wake(BackgroundWake::Job("missing".to_owned()))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error}");
+
+        bg.start("stuck", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        {
+            let job = bg
+                .jobs
+                .lock()
+                .unwrap()
+                .get("stuck")
+                .expect("the started job")
+                .clone();
+            let mut status = job.status();
+            status.unverified = Some("could not read the guard".to_owned());
+            job.status.send_replace(status);
+        }
+        let error = bg
+            .wake(BackgroundWake::Job("stuck".to_owned()))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Process(_)), "{error}");
+        assert!(error.to_string().contains("unverified"), "{error}");
+
+        bg.wake(BackgroundWake::All).await.unwrap();
+        bg.wake(BackgroundWake::Any).await.unwrap();
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clearing_the_listener_cancels_pending_wakes() {
+        let root = dir();
+        let work = workdir(root.path());
+        let (tx, pending) = tokio::sync::oneshot::channel();
+        let bg = background(
+            Arc::new(FakeExecutor::pushing([SpawnPlan::pending(pending)])),
+            root.path(),
+        );
+        let (listener, mut rx) = watched();
+        bg.set_wake_listener(Some(listener));
+        bg.start("work", &argv(&["/bin/sleep", "1"]), &work)
+            .await
+            .unwrap();
+        bg.wake(BackgroundWake::All).await.unwrap();
+
+        bg.set_wake_listener(None);
+        tx.send(exit_of(0)).unwrap();
+        bg.wait("work", Some(Duration::from_secs(2))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            rx.try_recv().is_err(),
+            "a cleared listener hears nothing when the job settles"
+        );
     }
 
     #[cfg(unix)]

@@ -101,7 +101,7 @@ impl Row {
 pub(crate) const MARKDOWN_HEADER: &str =
     "| ID | Name | Status | Age | Log | Notes |\n|---|---|---|---|---|---|";
 
-/// The status word `job list`, `job wait`, and `job kill` print.
+/// The status word `job list`, `job wake`, and `job kill` print.
 pub(crate) fn status_label(record: &Record) -> String {
     match record.status {
         crate::manager::JobStatus::Running => "running".to_owned(),

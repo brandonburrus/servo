@@ -630,7 +630,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 job start [--name N] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
 job list                              id, name, status (running|exited N|killed), age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
-job wait <id> [--timeout S]           block until exit or timeout; prints status
+job wake [all | any | <job-id>]      arm a non-blocking wake; prints armed or final status
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL
 ```
 
@@ -649,8 +649,18 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
   exclusive, and `--from` past the log's end is an error naming the requested and
   actual sizes. Displayed output has terminal escapes removed and session redaction
   applied; the on-disk log remains raw.
-- `job wait` refuses an unverified job rather than claiming its outcome, and returns
-  immediately for a job already terminal. `job kill` leaves a terminal job unchanged.
+- `job wake` does not block: it arms a watch on running jobs and prints `wake armed
+  for <ids>`. No selector or `all` selects every running job, `any` selects the first
+  to settle, and a job id selects that job. An already terminal job id prints its
+  final status without arming, and no matching running jobs prints `no background
+  jobs are running`. It refuses an unverified job id rather than claiming its
+  outcome; `all` and `any` skip unverified jobs when a verified job runs and refuse
+  when none is verified. When the selected jobs settle, the session's wake listener
+  receives their statuses (an unverified settlement is reported as unverified) and
+  the host wakes the model with a synthetic turn telling it to continue with `job
+  list` and `job logs`; a wake waits behind a running turn and is dropped when the
+  listener clears. The host service and SDK keep a blocking `wait` for callers that
+  need one. `job kill` leaves a terminal job unchanged.
 - Job logs are capped at `jobs.max_log_bytes` (default 50 MiB). Past the cap, output
   is discarded and the job is marked `truncated`.
 - A stale `running` record whose guard remains with an unverified host process is
