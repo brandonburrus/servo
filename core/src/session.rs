@@ -600,6 +600,9 @@ pub struct Session {
     /// Whether the first message of this session is sent to the summarizer for a
     /// title. See [`Session::set_auto_title`].
     auto_title: bool,
+    /// The best-effort title request started for the first message, kept so a
+    /// session that ends or drops first cancels it before the emitter is released.
+    title_task: Option<tokio::task::JoinHandle<()>>,
     /// Input steered into the turn that is running, left by the task that drives
     /// this session and read by the turn at its next round boundary.
     steering: Steering,
@@ -670,6 +673,7 @@ impl Session {
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
+            title_task: None,
             steering: Steering::default(),
             aside: AsideSeed::default(),
         };
@@ -873,6 +877,7 @@ impl Session {
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
+            title_task: None,
             steering: Steering::default(),
             aside: AsideSeed::default(),
         };
@@ -1384,7 +1389,7 @@ impl Session {
         let emitter = self.emitter.clone();
         let identity = self.identity.clone();
         let prompt = prompt.to_owned();
-        tokio::spawn(async move {
+        self.title_task = Some(tokio::spawn(async move {
             // A title that cannot be had is not an event: the session is fine and
             // the first line of its first message is still its title.
             let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
@@ -1398,7 +1403,7 @@ impl Session {
                     generated: true,
                 });
             }
-        });
+        }));
     }
 
     pub(crate) fn approvals(&self) -> Arc<Approvals> {
@@ -1859,6 +1864,10 @@ impl Session {
         }
         if std::mem::replace(&mut self.ended, true) {
             return Ok(());
+        }
+        if let Some(title) = self.title_task.take() {
+            title.abort();
+            let _ = title.await;
         }
         // Before the hooks, because this is the expensive one: a shim outlives the
         // `bash` call that started it, and a command still running is waited for
@@ -4137,6 +4146,14 @@ impl Reply {
                 arguments_raw: call.arguments.clone(),
             })
             .collect()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(title) = &self.title_task {
+            title.abort();
+        }
     }
 }
 
@@ -13122,6 +13139,67 @@ mod tests {
         );
     }
 
+    /// A summarizer that parks inside `send` until its task is cancelled, and
+    /// announces when it has started.
+    #[derive(Debug)]
+    struct StalledTitle {
+        started: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl Provider for StalledTitle {
+        fn id(&self) -> &str {
+            "stalled"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(Box::pin(futures::stream::iter(saying(
+                "late",
+                FinishReason::STOP,
+            ))))
+        }
+    }
+
+    #[derive(Debug)]
+    struct StalledSummarizer(Arc<StalledTitle>);
+
+    impl super::Providers for StalledSummarizer {
+        fn resolve(&self, _spec: &str) -> super::Result<super::ResolvedProvider> {
+            Err(servo_agent_sdk::Error::Invalid(
+                "only the summarizer is asked".to_owned(),
+            ))
+        }
+
+        fn resolve_summarizer(&self) -> super::Result<super::ResolvedProvider> {
+            Ok((
+                Arc::clone(&self.0) as Arc<dyn Provider>,
+                super::ModelChoice {
+                    provider: "stalled".to_owned(),
+                    model: "small".to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                crate::config::ReasoningProfile::default(),
+            ))
+        }
+    }
+
     /// A host whose summarizer role is one scripted provider.
     #[derive(Debug)]
     struct Summarizing(Arc<Plays>);
@@ -13170,6 +13248,48 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("no title was committed: {:?}", keeps.events());
+    }
+
+    /// Closing the session cancels an unfinished title request before the
+    /// emitter is released, so the task cannot commit after the close.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn closing_during_title_generation_cancels_the_title_task() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(StalledSummarizer(Arc::new(StalledTitle {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        }))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("the answer", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+            .await
+            .expect("the title request starts");
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("the close is clean");
+        release.notify_one();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(generated(&keeps).is_empty());
+        assert!(
+            session.emitter().failure().is_none(),
+            "a cancelled title request leaves the closed session clean"
+        );
     }
 
     /// The first message goes to the summarizer, whose few words become the title
