@@ -37,13 +37,6 @@ pub(crate) fn open_new(path: &Path) -> io::Result<File> {
     open_private(path, &mut options)
 }
 
-/// Open an owner-only file for reading without following a symlink.
-pub(crate) fn open_read(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    open_private(path, &mut options)
-}
-
 /// Open a session log for appending without following a symlink.
 pub(crate) fn open_log(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();

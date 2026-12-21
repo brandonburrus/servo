@@ -47,7 +47,7 @@ use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
 use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = servo_agent_sdk::EVENT_SCHEMA_VERSION;
 
 /// Where a `model.response`'s parsed reply bytes are written before the event
 /// that cites them is committed, so its blob reference in the log always resolves.

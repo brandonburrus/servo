@@ -998,7 +998,8 @@ impl LocalLogHandle {
             }
             EventPayload::ModelDelta { .. }
             | EventPayload::ToolOutput { .. }
-            | EventPayload::ShellOutput { .. } => return None,
+            | EventPayload::ShellOutput { .. }
+            | EventPayload::Unknown { .. } => return None,
         };
         Some((level, name, fields))
     }

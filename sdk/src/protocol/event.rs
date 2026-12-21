@@ -225,23 +225,227 @@ impl Event {
     }
 }
 
-/// The event vocabulary this slice can emit. Names and fields come from
-/// `spec/tech/protocols.md`; renaming one breaks stored logs.
+/// What a `session.created` record says about the log that holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogSchema {
+    /// The event schema version the writer used.
+    pub version: u32,
+    /// The Servo release that wrote the log, when the header names one.
+    pub written_by: Option<String>,
+}
+
+/// Read the schema header from one complete log line, when it is a
+/// `session.created` record.
 ///
-/// Types the slice cannot produce yet (children, context edits) are
-/// deliberately absent: the range of an enum should be the states the program can
-/// reach.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum EventPayload {
-    #[serde(rename = "session.created")]
-    SessionCreated {
+/// Only the header is parsed, so a log from a newer version can be named before
+/// any reader tries to decode fields it does not know. A malformed known record
+/// is left to the typed parser, which reports it as corrupt at its line.
+///
+/// # Errors
+///
+/// The line is not JSON, or its header fields have the wrong JSON types.
+pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
+    const MARKER: &[u8] = b"session.created";
+    if !line.windows(MARKER.len()).any(|window| window == MARKER) {
+        return Ok(None);
+    }
+    let value: Value = serde_json::from_slice(line)?;
+    if value.get("type").and_then(Value::as_str) != Some("session.created") {
+        return Ok(None);
+    }
+    let Some(version) = value
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .and_then(|version| u32::try_from(version).ok())
+    else {
+        // A known record with a malformed header is left to the typed parser,
+        // which reports it as corruption at its line.
+        return Ok(None);
+    };
+    Ok(Some(LogSchema {
+        version,
+        written_by: value
+            .get("servo_version")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }))
+}
+
+/// The event-log schema version this build writes and reads.
+///
+/// A `session.created` carrying a higher version is a log this build cannot
+/// read: readers report it instead of guessing at fields they do not know.
+/// Older versions stay readable, through a migration where one is needed.
+pub const EVENT_SCHEMA_VERSION: u32 = 1;
+
+/// The oldest event schema version this build still reads.
+pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
+
+/// Declares the event vocabulary once and derives the known-payload codec beside
+/// it. `EventPayload` keeps an `Unknown` arm so a record a newer build wrote
+/// survives a read and a fork; the private enum is what serde decodes known
+/// tags into, keeping unknown fields on known records additively tolerated.
+macro_rules! event_payload {
+    (
+        $(
+            $(#[$variant_doc:meta])*
+            $variant:ident($tag:literal) {
+                $(
+                    $(#[$field_doc:meta])*
+                    $(@serde($($serde:tt)*))?
+                    $field:ident : $ty:ty,
+                )*
+            },
+        )* $(,)?
+    ) => {
+        /// The event vocabulary this slice can emit. Names and fields come from
+        /// `spec/tech/protocols.md`; renaming one breaks stored logs.
+        ///
+        /// Types the slice cannot produce yet (children, context edits) are
+        /// deliberately absent: the range of an enum should be the states the program can
+        /// reach.
+        #[derive(Clone, Debug)]
+        pub enum EventPayload {
+            $(
+                $(#[$variant_doc])*
+                $variant {
+                    $(
+                        $(#[$field_doc])*
+                        $field: $ty,
+                    )*
+                },
+            )*
+            /// A record whose `type` this build does not know. The raw payload is
+            /// kept intact so reading and forking preserve it for a build that
+            /// does know the type.
+            Unknown {
+                r#type: String,
+                raw: Box<serde_json::value::RawValue>,
+            },
+        }
+
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(tag = "type")]
+        enum KnownEventPayload {
+            $(
+                #[serde(rename = $tag)]
+                $variant {
+                    $(
+                        $(#[$field_doc])*
+                        $(#[serde($($serde)*)])?
+                        $field: $ty,
+                    )*
+                },
+            )*
+        }
+
+        impl From<KnownEventPayload> for EventPayload {
+            fn from(value: KnownEventPayload) -> Self {
+                match value {
+                    $(
+                        KnownEventPayload::$variant { $($field),* } => {
+                            Self::$variant { $($field),* }
+                        }
+                    )*
+                }
+            }
+        }
+
+        impl From<&EventPayload> for KnownEventPayload {
+            fn from(value: &EventPayload) -> Self {
+                match value {
+                    $(
+                        EventPayload::$variant { $($field),* } => {
+                            Self::$variant { $($field: $field.clone()),* }
+                        }
+                    )*
+                    EventPayload::Unknown { .. } => {
+                        unreachable!("an unknown payload has no known encoding")
+                    }
+                }
+            }
+        }
+
+        const KNOWN_EVENT_TYPES: &[&str] = &[$($tag),*];
+
+        impl PartialEq for EventPayload {
+            fn eq(&self, other: &Self) -> bool {
+                match (self, other) {
+                    (
+                        Self::Unknown { r#type: left_type, raw: left_raw },
+                        Self::Unknown { r#type: right_type, raw: right_raw },
+                    ) => left_type == right_type && left_raw.get() == right_raw.get(),
+                    (Self::Unknown { .. }, _) | (_, Self::Unknown { .. }) => false,
+                    _ => KnownEventPayload::from(self) == KnownEventPayload::from(other),
+                }
+            }
+        }
+
+        impl serde::Serialize for EventPayload {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                match self {
+                    Self::Unknown { raw, .. } => {
+                        let payload: serde_json::Map<String, Value> =
+                            serde_json::from_str(raw.get())
+                                .map_err(serde::ser::Error::custom)?;
+                        serde::Serialize::serialize(&payload, serializer)
+                    }
+                    known => KnownEventPayload::from(known).serialize(serializer),
+                }
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for EventPayload {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let value = Value::deserialize(deserializer)?;
+                let tag = value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| serde::de::Error::missing_field("type"))?
+                    .to_owned();
+                if KNOWN_EVENT_TYPES.contains(&tag.as_str()) {
+                    return serde_json::from_value::<KnownEventPayload>(value)
+                        .map(Into::into)
+                        .map_err(serde::de::Error::custom);
+                }
+                let raw = serde_json::value::to_raw_value(&value)
+                    .map_err(serde::de::Error::custom)?;
+                Ok(Self::Unknown {
+                    r#type: tag,
+                    raw,
+                })
+            }
+        }
+
+        impl EventPayload {
+            /// The event type tag as it is written to the log.
+            #[must_use]
+            pub fn event_type(&self) -> &str {
+                match self {
+                    $(
+                        Self::$variant { .. } => $tag,
+                    )*
+                    Self::Unknown { r#type, .. } => r#type,
+                }
+            }
+        }
+    };
+}
+
+event_payload! {
+    SessionCreated("session.created") {
         schema_version: u32,
         session_id: SessionId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         parent_id: Option<SessionId>,
         /// How many spawns separate this session from one a person started.
-        #[serde(default)]
+        @serde(default)
         depth: u8,
         cwd: String,
         model: String,
@@ -256,18 +460,17 @@ pub enum EventPayload {
         system_prompt_blob: BlobRef,
         /// The effort the session started on, when its model supports effort
         /// control. Absent means the model's default or no control at all.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reasoning_effort: Option<ReasoningEffort>,
         /// The session and turn this one was copied from, when it is a fork.
         /// Absent for a session started from nothing.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         forked_from: Option<ForkedFrom>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
     /// prompt and model this run is using.
-    #[serde(rename = "session.resumed")]
-    SessionResumed {
+    SessionResumed("session.resumed") {
         /// Committed events the log held when it was opened, including the ones
         /// recovery synthesized.
         recovered_events: u64,
@@ -278,14 +481,14 @@ pub enum EventPayload {
         system_prompt_blob: BlobRef,
         /// Present only when this run's model differs from the one the log
         /// recorded, which is what `-m` on a resume does.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         provider: Option<String>,
         /// The effort this run resumed on, when it differs from what the log
         /// recorded because `--effort` named one. Absent leaves the recorded
         /// effort in place.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reasoning_effort: Option<ReasoningEffort>,
     },
     /// The model this session asks changed mid-run.
@@ -294,8 +497,7 @@ pub enum EventPayload {
     /// switch is not a resume: nothing was recovered, and the turns before it
     /// still belong to the model that made them. A reader takes the latest one
     /// as what the session uses now, which is what a resume starts from.
-    #[serde(rename = "model.changed")]
-    ModelChanged {
+    ModelChanged("model.changed") {
         /// The configured endpoint name, not the encoder.
         provider: String,
         model: String,
@@ -304,8 +506,7 @@ pub enum EventPayload {
         api: String,
     },
     /// An explicit reload rebuilt the session's prompt and contributions.
-    #[serde(rename = "session.reloaded")]
-    SessionReloaded {
+    SessionReloaded("session.reloaded") {
         /// The new rendered prompt's sha256.
         system_prompt_sha256: Sha256Hex,
         /// The new rendered prompt's blob.
@@ -315,24 +516,23 @@ pub enum EventPayload {
         /// The encoder serving the session's provider from here on. A reload
         /// keeps the provider and model names, and the config behind them may
         /// have changed. Absent leaves the recorded one in place.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         api: Option<String>,
         /// The executor commands run under from here on, on the same terms.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         executor: Option<String>,
         /// The reload also withdrew the effort override, because the reloaded
         /// model does not declare it. Part of this record rather than a
         /// `reasoning.changed` after it, so a log never holds the reload
         /// without the withdrawal.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
         reasoning_effort_cleared: bool,
     },
     /// The effort the session asks its model for changed mid-run.
-    #[serde(rename = "reasoning.changed")]
-    ReasoningChanged {
+    ReasoningChanged("reasoning.changed") {
         /// The effort the next request carries, or absent to return to the
         /// model's own default (or no effort control at all).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reasoning_effort: Option<ReasoningEffort>,
     },
     /// The session was named, by a person or by the model that summarized its
@@ -345,36 +545,36 @@ pub enum EventPayload {
     /// the cache is rebuilt from the log and a name that lived only in the cache
     /// would be lost with it. It is not conversation: a listing dates a session by
     /// the last record that is.
-    #[serde(rename = "session.renamed")]
-    SessionRenamed {
+    SessionRenamed("session.renamed") {
         /// The name as it is shown: trimmed, with no control characters, and cut
         /// to the length a title is shown at.
         title: String,
         /// The name came from the summarizer model, not from a person.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
         generated: bool,
     },
-    #[serde(rename = "user.message")]
-    UserMessage {
+    UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,
         /// Delivered into a turn that was already running, rather than opening
         /// one. Absent for the message that starts a turn, so a log written before
         /// steering existed reads as it always did.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
         steered: bool,
     },
-    #[serde(rename = "turn.started")]
-    TurnStarted { turn_id: TurnId },
+    TurnStarted("turn.started") {
+        turn_id: TurnId,
+    },
     /// Broadcast only: input steered into `from_turn` was not read by it and now
     /// opens `turn_id` as the next turn. No committed event is needed because the
     /// input's own `user.message` in that turn is the durable record of where it
     /// went; a watcher gets this one as soon as the move is decided rather than
     /// waiting to recognise its text in the next turn's opening message.
-    #[serde(rename = "steering.requeued")]
-    SteeringRequeued { from_turn: TurnId, turn_id: TurnId },
-    #[serde(rename = "model.request")]
-    ModelRequest {
+    SteeringRequeued("steering.requeued") {
+        from_turn: TurnId,
+        turn_id: TurnId,
+    },
+    ModelRequest("model.request") {
         turn_id: TurnId,
         req_id: ReqId,
         attempt: u32,
@@ -383,12 +583,12 @@ pub enum EventPayload {
         encoder_version: u32,
         model: String,
         /// The effort the request asked for, when one was in force.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reasoning_effort: Option<ReasoningEffort>,
         /// Whether the encoder marked the request for the provider's prompt
         /// cache. Only the fact is recorded: the markers themselves are part of
         /// the wire bytes and never of the transcript. Absent means no markers.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
         cache_markers: bool,
         message_ids: Vec<MsgId>,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
@@ -398,12 +598,12 @@ pub enum EventPayload {
         /// that replaced that transcript leaves text only this blob holds, so the
         /// record cites it the way it cites a rewritten prompt. Absent means the
         /// transcript the ids cite is what was sent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         messages_blob: Option<BlobRef>,
         /// The tool list a hook left in the request, as the JSON array of the
         /// `ToolDefinition` list, when the hook changed it. Absent means the
         /// built-in `bash` schema.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         tools_blob: Option<BlobRef>,
         params: Map<String, Value>,
         system_prompt_sha256: Sha256Hex,
@@ -411,30 +611,27 @@ pub enum EventPayload {
         body_len: u64,
     },
     /// Broadcast only: the streamed reasoning, text, and tool-call fragments.
-    #[serde(rename = "model.delta")]
-    ModelDelta {
+    ModelDelta("model.delta") {
         req_id: ReqId,
         /// What the model is thinking before it answers, when its provider
         /// streams it. Its own field rather than a flavour of `text`, so a
         /// reader tells a thought from an answer without reading either.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reasoning: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         text: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         tool_call_delta: Option<ToolCallDelta>,
     },
-    #[serde(rename = "model.retry")]
-    ModelRetry {
+    ModelRetry("model.retry") {
         req_id: ReqId,
         attempt: u32,
         error_kind: ErrorKind,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         status: Option<u16>,
         retry_in_ms: u64,
     },
-    #[serde(rename = "model.response")]
-    ModelResponse {
+    ModelResponse("model.response") {
         req_id: ReqId,
         msg_id: MsgId,
         text: String,
@@ -442,7 +639,7 @@ pub enum EventPayload {
         /// The reasoning this reply carried, recorded so a resumed surface draws
         /// the thought the live one drew, and so the next request can carry it
         /// back to an endpoint that expects it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reasoning: Option<String>,
         /// How long the model spent reasoning, in milliseconds: the window
         /// between its first thought and the first thing it said after thinking.
@@ -453,7 +650,7 @@ pub enum EventPayload {
         /// again spends more windows than this, and the ones after the first are
         /// only ever seen live: a resumed surface draws the first, which is the
         /// answer to how long this reply's reasoning took.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         thought_ms: Option<u64>,
         finish_reason: FinishReason,
         usage: Usage,
@@ -466,44 +663,43 @@ pub enum EventPayload {
         raw_blob: BlobRef,
         interrupted: bool,
     },
-    #[serde(rename = "model.error")]
-    ModelError {
+    ModelError("model.error") {
         req_id: ReqId,
         error_kind: ErrorKind,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         status: Option<u16>,
         message: String,
     },
-    #[serde(rename = "tool.started")]
-    ToolStarted {
+    ToolStarted("tool.started") {
         call_id: CallId,
         /// The model's one-line, human-readable label for the command. It is what
         /// a person reads instead of the command text.
         description: String,
         command: String,
         timeout_s: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         shell: Option<String>,
     },
     /// Broadcast only: output as it arrives.
-    #[serde(rename = "tool.output")]
-    ToolOutput { call_id: CallId, data: String },
-    #[serde(rename = "tool.finished")]
-    ToolFinished {
+    ToolOutput("tool.output") {
         call_id: CallId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: String,
+    },
+    ToolFinished("tool.finished") {
+        call_id: CallId,
+        @serde(default, skip_serializing_if = "Option::is_none")
         exit_code: Option<i32>,
         /// POSIX signal number when the command was killed.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         signal: Option<i32>,
         timed_out: bool,
         interrupted: bool,
         shell_reset: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         cwd: Option<String>,
         duration_ms: u64,
         output_inline: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         output_path: Option<String>,
         output_bytes: u64,
         output_lines: u64,
@@ -513,8 +709,7 @@ pub enum EventPayload {
     /// call never earned, so the transcript pairs the call with a result and the
     /// model is told who refused it. There is no `tool.started`: the command was
     /// never run.
-    #[serde(rename = "tool.vetoed")]
-    ToolVetoed {
+    ToolVetoed("tool.vetoed") {
         call_id: CallId,
         /// The plugin that refused it, by id.
         plugin: String,
@@ -525,36 +720,36 @@ pub enum EventPayload {
     /// did not call it, so it has no `call_id` and no reply announcing it: the id
     /// is the session's own, minted as `shell_<n>` from the counter messages and
     /// turns share.
-    #[serde(rename = "shell.started")]
-    ShellStarted {
+    ShellStarted("shell.started") {
         shell_id: CallId,
         command: String,
         timeout_s: u64,
     },
     /// Broadcast only: that command's output as it arrives, already redacted.
-    #[serde(rename = "shell.output")]
-    ShellOutput { shell_id: CallId, data: String },
+    ShellOutput("shell.output") {
+        shell_id: CallId,
+        data: String,
+    },
     /// How that command ended, and the message it became. It is the one record a
     /// fold reads: it folds to a user message the model reads before its next turn,
     /// addressed by `msg_id` the way a `user.message` is.
-    #[serde(rename = "shell.finished")]
-    ShellFinished {
+    ShellFinished("shell.finished") {
         shell_id: CallId,
         /// The message this result folds to, so `context.edit` can drop or
         /// summarize it.
         msg_id: MsgId,
         /// The command as it was recorded, after redaction.
         command: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         exit_code: Option<i32>,
         /// POSIX signal number when the command was killed.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         signal: Option<i32>,
         timed_out: bool,
         interrupted: bool,
         duration_ms: u64,
         output_inline: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         output_path: Option<String>,
         output_bytes: u64,
         output_lines: u64,
@@ -565,16 +760,14 @@ pub enum EventPayload {
     /// A fail-closed hook stays active and stops or denies where its point can;
     /// a fail-open hook is off for the rest of the session and the point goes
     /// on. One fault names one plugin once, and its changes are discarded.
-    #[serde(rename = "plugin.error")]
-    PluginError {
+    PluginError("plugin.error") {
         plugin: String,
         point: HookPoint,
         message: String,
     },
     /// A plugin started a child session. Not a transcript event: the child has its
     /// own log, and the parent records only that it exists.
-    #[serde(rename = "child.spawned")]
-    ChildSpawned {
+    ChildSpawned("child.spawned") {
         child_id: SessionId,
         kind: ChildKind,
         /// The spec it was started with, as the plugin wrote it.
@@ -585,45 +778,41 @@ pub enum EventPayload {
     ///
     /// The ids name logged messages. A tool result has none: it is edited with
     /// the assistant message that made its call.
-    #[serde(rename = "context.edit")]
-    ContextEdit {
+    ContextEdit("context.edit") {
         op: ContextOp,
         msg_ids: Vec<MsgId>,
         /// The summary, for `summarize` and for nothing else.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         text: Option<String>,
     },
-    #[serde(rename = "turn.finished")]
-    TurnFinished {
+    TurnFinished("turn.finished") {
         turn_id: TurnId,
         reason: TurnReason,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         stopped_by: Option<StoppedBy>,
     },
     /// A process group a dead process left behind, and what this run did with
     /// it. The transcript's own account of that turn is a deliberate silence -
     /// the result says the turn was interrupted and claims nothing about the
     /// shell - so this is where the fact is kept.
-    #[serde(rename = "command.reaped")]
-    CommandReaped {
+    CommandReaped("command.reaped") {
         /// The process group the record named.
         pid: u32,
         outcome: ReapOutcome,
         /// Why nothing was signalled. Present exactly when `unverified`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         reason: Option<String>,
         /// The descendant session the group belonged to. Present only when the
         /// group was one a resumed session settled on behalf of a descendant;
         /// absent means the command was this session's own.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        @serde(default, skip_serializing_if = "Option::is_none")
         session_id: Option<SessionId>,
     },
     /// A plugin command a `servo` shim asked the session to run. It nests inside
     /// the `tool.started`/`tool.finished` pair of the bash call that ran it, and
     /// `call_id` is absent when no bash call hosted the invocation.
-    #[serde(rename = "command.invoked")]
-    CommandInvoked {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+    CommandInvoked("command.invoked") {
+        @serde(default, skip_serializing_if = "Option::is_none")
         call_id: Option<CallId>,
         invocation_id: InvocationId,
         name: String,
@@ -632,15 +821,13 @@ pub enum EventPayload {
     /// How that invocation ended, and how long it took. One `command.invoked` has
     /// exactly one of these: an invocation that panicked is closed by the
     /// dispatcher's own recovery, not left open.
-    #[serde(rename = "command.finished")]
-    CommandFinished {
+    CommandFinished("command.finished") {
         invocation_id: InvocationId,
         exit_code: i32,
         duration_ms: u64,
     },
     /// Something needs a decision before the call can go on.
-    #[serde(rename = "approval.requested")]
-    ApprovalRequested {
+    ApprovalRequested("approval.requested") {
         approval_id: ApprovalId,
         call_id: CallId,
         /// What is being asked, e.g. `sandbox.escalation`.
@@ -648,18 +835,18 @@ pub enum EventPayload {
         detail: Escalation,
     },
     /// The decision on one request.
-    #[serde(rename = "approval.resolved")]
-    ApprovalResolved {
+    ApprovalResolved("approval.resolved") {
         approval_id: ApprovalId,
         decision: ApprovalDecision,
         by: ApprovalBy,
     },
-    #[serde(rename = "warning")]
-    Warning { code: String, message: String },
+    Warning("warning") {
+        code: String,
+        message: String,
+    },
     /// A plugin-authored record, namespaced by the plugin that wrote it. The
     /// data is opaque to the core and must carry metadata only.
-    #[serde(rename = "plugin.event")]
-    PluginEvent {
+    PluginEvent("plugin.event") {
         plugin: String,
         kind: String,
         data: Value,
@@ -1253,6 +1440,69 @@ mod tests {
             serde_json::from_value::<EventPayload>(json).unwrap(),
             finished
         );
+    }
+
+    /// Events a newer build wrote must survive a read and a write instead of
+    /// turning the line into a corrupt record or dropping fields.
+    #[test]
+    fn an_unknown_event_type_keeps_its_payload_verbatim() {
+        let line = r#"{"seq":4,"ts":"2026-08-01T00:00:00Z","type":"future.happened","detail":{"b":2,"a":1}}"#;
+        let event: Event = serde_json::from_str(line).unwrap();
+        let EventPayload::Unknown { r#type, raw } = &event.payload else {
+            panic!("expected an unknown payload");
+        };
+        assert_eq!(r#type, "future.happened");
+        assert_eq!(
+            serde_json::from_str::<Value>(raw.get()).unwrap(),
+            serde_json::json!({"type": "future.happened", "detail": {"b": 2, "a": 1}})
+        );
+        let written = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&written).unwrap(),
+            serde_json::json!({
+                "seq": 4,
+                "ts": "2026-08-01T00:00:00Z",
+                "type": "future.happened",
+                "detail": {"b": 2, "a": 1},
+            })
+        );
+        assert_eq!(serde_json::from_str::<Event>(&written).unwrap(), event);
+    }
+
+    #[test]
+    fn the_header_names_the_schema_and_writer_of_a_log() {
+        let line = br#"{"seq":1,"ts":"2026-09-01T10:00:00Z","type":"session.created","schema_version":2,"servo_version":"9.9.9"}"#;
+        assert_eq!(
+            log_schema(line).unwrap(),
+            Some(LogSchema {
+                version: 2,
+                written_by: Some("9.9.9".to_owned()),
+            })
+        );
+        let without_writer = br#"{"type":"session.created","schema_version":1}"#;
+        assert_eq!(
+            log_schema(without_writer).unwrap(),
+            Some(LogSchema {
+                version: 1,
+                written_by: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_record_mentioning_session_created_is_not_a_header() {
+        let line = br#"{"seq":2,"type":"user.message","msg_id":"m1","content":[{"type":"text","text":"session.created"}],"steered":false}"#;
+        assert_eq!(log_schema(line).unwrap(), None);
+        let malformed_header = br#"{"type":"session.created","schema_version":"two"}"#;
+        assert_eq!(log_schema(malformed_header).unwrap(), None);
+    }
+
+    /// A known tag with the wrong shape is still corrupt: the fallback is only
+    /// for a type this build does not know.
+    #[test]
+    fn a_known_type_still_validates_its_fields() {
+        let line = r#"{"type":"session.renamed","title":7}"#;
+        assert!(serde_json::from_str::<EventPayload>(line).is_err());
     }
 
     /// The message a result became is how the model's view of it is edited, so a

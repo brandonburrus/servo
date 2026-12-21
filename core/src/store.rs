@@ -21,7 +21,7 @@
 //! process opening the session learns who has it instead of interleaving with it.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write};
+use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,8 +30,8 @@ use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
-    BlobRef, ChildKind, ContentPart, Event, EventPayload, Forked, ForkedFrom, SessionId,
-    SessionMeta, SessionStatus, TurnReason,
+    BlobRef, ChildKind, ContentPart, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked, ForkedFrom,
+    MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus, TurnReason,
 };
 
 use crate::clock::utc_now;
@@ -92,6 +92,15 @@ pub enum StoreError {
     },
     /// A file exists but does not say what it should.
     Corrupt { path: PathBuf, reason: String },
+    /// The event log was written by a newer Servo whose schema this build does
+    /// not read. Opening it would drop records it does not know, so the reader
+    /// refuses instead of reporting the first unknown shape as corruption.
+    NewerLog {
+        /// The schema version the log names in `session.created`.
+        schema_version: u32,
+        /// The `servo_version` that header names, when it has one.
+        written_by: Option<String>,
+    },
     /// The session cannot be forked where it was asked to be.
     Fork {
         /// The session that was asked to be forked.
@@ -160,6 +169,20 @@ impl std::fmt::Display for StoreError {
                     .join(", ")
             ),
             Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::NewerLog {
+                schema_version,
+                written_by,
+            } => {
+                let writer = match written_by.as_deref().filter(|name| !name.is_empty()) {
+                    Some(name) => format!("a newer Servo ({name})"),
+                    None => "a newer Servo".to_owned(),
+                };
+                write!(
+                    f,
+                    "log was written by {writer} with event schema version {schema_version}; \
+                     this build reads up to schema version {EVENT_SCHEMA_VERSION}"
+                )
+            }
             Self::Fork { source, refusal } => write!(f, "cannot fork {source}: {refusal}"),
             Self::Name(refusal) => write!(f, "{refusal}"),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
@@ -479,6 +502,7 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(StoreError::io(&path, error)),
         };
+        gate_log_schema(&path, &bytes)?;
         const SPAWN: &[u8] = b"child.spawned";
         let copied_through = bytes
             .split(|byte| *byte == b'\n')
@@ -544,7 +568,9 @@ impl SessionStore {
         if !from_dir.is_dir() {
             return Err(StoreError::NotFound(source.clone()));
         }
-        let events = read_log(&from_dir)?.events;
+        let read = read_log_for_fork(&from_dir)?;
+        let raw_lines = read.lines;
+        let events = read.events;
         match events.iter().find_map(|event| match &event.payload {
             EventPayload::SessionCreated {
                 parent_id, depth, ..
@@ -557,6 +583,7 @@ impl SessionStore {
         }
         let cut = cut(&events, turn).map_err(refuse)?;
         let kept = &events[..cut.end];
+        let raw_lines = &raw_lines[..cut.end];
 
         // What the kept records cite, found before anything is made: a source
         // that lost one cannot be copied whole, and a half-made fork is not one.
@@ -627,9 +654,11 @@ impl SessionStore {
             seq: kept.last().and_then(|event| event.seq).unwrap_or_default(),
         };
         let mut copied = Vec::with_capacity(kept.len());
+        let mut rewritten = Vec::with_capacity(kept.len());
         let mut named = false;
         for event in kept {
             let mut event = event.clone();
+            let mut changed = false;
             match &mut event.payload {
                 EventPayload::SessionCreated {
                     session_id,
@@ -637,6 +666,7 @@ impl SessionStore {
                     ..
                 } if !named => {
                     named = true;
+                    changed = true;
                     *session_id = id.clone();
                     *forked_from = Some(from.clone());
                 }
@@ -653,13 +683,34 @@ impl SessionStore {
                     // directory and still reads after the source is gone.
                     if let Some(name) = spill_file(path, source) {
                         *path = dir.join(OUTPUTS_DIR).join(name).display().to_string();
+                        changed = true;
                     }
                 }
                 _ => {}
             }
+            rewritten.push(changed);
             copied.push(event);
         }
-        publish_fork(&dir, &rebuild_meta(&id, &copied), &copied, self.sync)?;
+        debug_assert_eq!(raw_lines.len(), copied.len());
+        let path = dir.join(EVENTS_FILE);
+        let records = copied
+            .iter()
+            .zip(&rewritten)
+            .zip(raw_lines)
+            .map(|((event, changed), raw)| {
+                if *changed {
+                    LogRecord::Event(event)
+                } else {
+                    LogRecord::Raw(raw)
+                }
+            })
+            .collect::<Vec<_>>();
+        publish_fork(&dir, &rebuild_meta(&id, &copied), &records, self.sync).map_err(|error| {
+            match error {
+                StoreError::Corrupt { reason, .. } => StoreError::Corrupt { path, reason },
+                other => other,
+            }
+        })?;
         // The session is only listed once its directory entry is durable too.
         sync_dir(&self.root, self.sync)?;
 
@@ -824,10 +875,14 @@ impl SessionStore {
     /// session whose `meta.json` is unreadable is rebuilt in memory from its
     /// log rather than left out, because a listing is where a person goes to
     /// find it. A directory whose log cannot be read at all is listed under
-    /// [`Listed::skipped`] and the walk carries on: one corrupt session must
-    /// not cost the person every other one. A directory whose log holds no
-    /// committed event yet is skipped silently: it is a session that was never
-    /// started, not one to show or resume.
+    /// [`Listed::skipped`] and the walk carries on, unless its cached
+    /// `meta.json` is valid: that cache still lists and dates the session for a
+    /// resume to report the read failure. One corrupt session must not cost the
+    /// person every other one. A log whose `session.created` names a newer
+    /// schema is skipped with [`StoreError::NewerLog`], and an older unsupported
+    /// schema is corrupt. A directory whose log holds no committed event yet is
+    /// skipped silently: it is a session that was never started, not one to
+    /// show or resume.
     ///
     /// A listing takes no lock and writes nothing, so it never races the
     /// process that owns a session. Its order is the cached `updated_at` for a
@@ -865,6 +920,13 @@ impl SessionStore {
                     listed.skipped.push(Skipped { id, error });
                     continue;
                 }
+            }
+            // A cached `meta.json` is only trusted after the log's own header
+            // says this build reads its schema. The header is the first line,
+            // so this check is one read rather than a scan of the whole log.
+            if let Err(error) = gate_log_header(&dir) {
+                listed.skipped.push(Skipped { id, error });
+                continue;
             }
             let meta = match read_meta(&dir) {
                 Ok(meta) if meta.id == id => meta,
@@ -1743,6 +1805,9 @@ struct Read {
     dropped: u64,
     /// Bytes that were, which is where a repair truncates to.
     good: u64,
+    /// Each parsed record's original bytes without its newline, when the reader
+    /// must preserve records it does not rewrite.
+    lines: Vec<Vec<u8>>,
 }
 
 /// The bytes a blob reference stands for, from a session directory that need not
@@ -1790,6 +1855,16 @@ fn is_blob_name(name: &str) -> bool {
 /// and left alone rather than truncated, because dropping it would also drop
 /// every valid event behind it.
 fn read_log(dir: &Path) -> Result<Read, StoreError> {
+    read_log_inner(dir, false)
+}
+
+/// Read a log with each parsed record's original line bytes, for a fork that
+/// copies untouched records verbatim instead of re-encoding them.
+fn read_log_for_fork(dir: &Path) -> Result<Read, StoreError> {
+    read_log_inner(dir, true)
+}
+
+fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
     let path = dir.join(EVENTS_FILE);
     let bytes = match read_private(&path) {
         Ok(bytes) => bytes,
@@ -1798,21 +1873,27 @@ fn read_log(dir: &Path) -> Result<Read, StoreError> {
                 events: Vec::new(),
                 dropped: 0,
                 good: 0,
+                lines: Vec::new(),
             });
         }
         Err(error) => return Err(StoreError::io(&path, error)),
     };
 
     let mut events = Vec::new();
+    let mut lines = Vec::new();
     let mut good = 0;
     for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
         let Some(text) = line.strip_suffix(b"\n") else {
             // No newline: the write was cut off mid-line.
             break;
         };
+        gate_schema_line(&path, text, index + 1)?;
         match serde_json::from_slice::<Event>(text) {
             Ok(event) => {
                 events.push(event);
+                if keep_lines {
+                    lines.push(text.to_vec());
+                }
                 good += line.len();
             }
             Err(error) => {
@@ -1828,7 +1909,67 @@ fn read_log(dir: &Path) -> Result<Read, StoreError> {
         events,
         dropped: (bytes.len() - good) as u64,
         good: good as u64,
+        lines,
     })
+}
+
+/// Gate a log's `session.created` header without reading the rest of the log.
+///
+/// A listing trusts a cached index for every other field, so the one check it
+/// still owes is that the log is one this build can read at all.
+fn gate_log_header(dir: &Path) -> Result<(), StoreError> {
+    let path = dir.join(EVENTS_FILE);
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // A log that cannot be opened or read has no schema answer; a listing
+    // falls back to the cached index for that session as it did before, and
+    // the resume that chooses it reads the log and reports the failure.
+    let Ok(file) = durable::open_private(&path, &mut options) else {
+        return Ok(());
+    };
+    let mut line = Vec::new();
+    if BufReader::new(file).read_until(b'\n', &mut line).is_err() {
+        return Ok(());
+    }
+    let Some(text) = line.strip_suffix(b"\n") else {
+        return Ok(());
+    };
+    gate_schema_line(&path, text, 1)
+}
+
+/// Refuse a complete log whose `session.created` header names a schema this
+/// build cannot read, whether it is too new or older than the migrations kept.
+///
+/// Only the header is inspected, so a newer log is named as such rather than
+/// failing on the first field shape this build does not recognize.
+fn gate_log_schema(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
+        let Some(text) = line.strip_suffix(b"\n") else {
+            break;
+        };
+        gate_schema_line(path, text, index + 1)?;
+    }
+    Ok(())
+}
+
+fn gate_schema_line(path: &Path, line: &[u8], number: usize) -> Result<(), StoreError> {
+    let Ok(Some(schema)) = servo_agent_sdk::log_schema(line) else {
+        return Ok(());
+    };
+    let version = schema.version;
+    if version > EVENT_SCHEMA_VERSION {
+        return Err(StoreError::NewerLog {
+            schema_version: version,
+            written_by: schema.written_by,
+        });
+    }
+    if version < MIN_EVENT_SCHEMA_VERSION {
+        return Err(StoreError::Corrupt {
+            path: path.to_path_buf(),
+            reason: format!("line {number}: unsupported event schema version {version}"),
+        });
+    }
+    Ok(())
 }
 
 /// Drop the torn tail of a log this process holds the lock on.
@@ -2316,25 +2457,37 @@ fn sync_dir(path: &Path, sync: SyncMode) -> Result<(), StoreError> {
 fn publish_fork(
     dir: &Path,
     meta: &SessionMeta,
-    events: &[Event],
+    records: &[LogRecord<'_>],
     sync: SyncMode,
 ) -> Result<(), StoreError> {
     write_meta(dir, meta, sync)?;
-    write_log(dir, events, sync)?;
+    write_log(dir, records, sync)?;
     sync_dir(dir, sync)
+}
+
+/// One record when a fork publishes its log: an event it rewrote, serialized
+/// canonically, or the source line bytes it left untouched.
+enum LogRecord<'a> {
+    Event(&'a Event),
+    Raw(&'a [u8]),
 }
 
 /// Write a whole log at once: synced to a file beside it, then renamed into
 /// place, so a crash leaves either no log or all of it. A log cut short would be
 /// read as a torn tail and silently repaired into a shorter fork.
-fn write_log(dir: &Path, events: &[Event], sync: SyncMode) -> Result<(), StoreError> {
+fn write_log(dir: &Path, records: &[LogRecord<'_>], sync: SyncMode) -> Result<(), StoreError> {
     let path = dir.join(EVENTS_FILE);
     let mut bytes = Vec::new();
-    for event in events {
-        serde_json::to_writer(&mut bytes, event).map_err(|error| StoreError::Corrupt {
-            path: path.clone(),
-            reason: error.to_string(),
-        })?;
+    for record in records {
+        match record {
+            LogRecord::Event(event) => {
+                serde_json::to_writer(&mut bytes, event).map_err(|error| StoreError::Corrupt {
+                    path: path.clone(),
+                    reason: error.to_string(),
+                })?;
+            }
+            LogRecord::Raw(line) => bytes.extend_from_slice(line),
+        }
         bytes.push(b'\n');
     }
     durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
@@ -2627,7 +2780,7 @@ mod tests {
         append(&dir, &jsonl(&[created(&id, "/work")]));
         append(
             &dir,
-            b"{\"seq\":2,\"type\":\"not.an.event\"}\nnot json at all\n",
+            b"{\"seq\":2,\"type\":\"user.message\"}\nnot json at all\n",
         );
         append(&dir, &jsonl(&[child_spawned(5, &named("child_a"), Child)]));
 
@@ -3280,7 +3433,7 @@ mod tests {
         let (broken_id, broken_dir) = leftover(&store);
         // A complete line no reader understands, with no cache to read instead:
         // the one shape a listing has to read and cannot.
-        append(&broken_dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
+        append(&broken_dir, b"{\"seq\":1,\"type\":\"user.message\"}\n");
 
         let listed = store.list(None).expect("list");
         assert_eq!(listed.entries.len(), 1);
@@ -3313,11 +3466,210 @@ mod tests {
         ));
     }
 
+    /// The checked-in v0.9.0 log still opens, rebuilds the same metadata, and
+    /// forks with every untouched record copied byte-for-byte.
+    #[test]
+    fn a_golden_log_from_a_shipped_release_reads_and_forks() {
+        let (_home, store) = store();
+        let (id, _dir) = golden_session(&store);
+        let opened = store.open(&id).expect("open the golden log");
+        assert_eq!(opened.meta().cwd, "/work");
+        assert_eq!(opened.meta().title.as_deref(), Some("Golden log"));
+        assert_eq!(opened.meta().status, SessionStatus::Idle);
+        assert_eq!(opened.events().len(), 7);
+
+        let forked = store.fork(&id, None).expect("fork the golden log");
+        let fork_dir = store.dir(&forked.id).expect("fork path");
+        let source_lines: Vec<&[u8]> = GOLDEN_V0_9_0.split_inclusive(|b| *b == b'\n').collect();
+        let fork_log = fs::read(fork_dir.join(EVENTS_FILE)).expect("fork log");
+        let fork_records: Vec<&[u8]> = fork_log.split_inclusive(|b| *b == b'\n').collect();
+        assert_eq!(fork_records.len(), source_lines.len());
+        assert_ne!(
+            fork_records[0], source_lines[0],
+            "only session.created is rewritten"
+        );
+        assert_eq!(
+            &fork_records[1..],
+            &source_lines[1..],
+            "untouched records stay verbatim"
+        );
+        assert_eq!(
+            fork_log[fork_records[0].len()..].to_vec(),
+            GOLDEN_V0_9_0[source_lines[0].len()..].to_vec()
+        );
+        let fork_meta = store.open(&forked.id).expect("open fork").meta().clone();
+        assert_eq!(fork_meta.forked_from.as_ref(), Some(&forked.from));
+        assert_eq!(forked.from.turn, 1);
+        assert_eq!(forked.from.seq, 7);
+        assert_eq!(forked.from.session_id, id);
+        assert!(
+            fork_dir.join(BLOBS_DIR).join("a".repeat(64)).is_file(),
+            "the blob the copied header cites is in the fork"
+        );
+    }
+
+    /// A future additive event is unknown to this build: it stays readable,
+    /// does not break metadata, and a fork copies its exact bytes rather than
+    /// re-serializing fields this build does not model.
+    #[test]
+    fn a_fork_preserves_an_unknown_future_event_verbatim() {
+        let (_home, store) = store();
+        let (id, dir) = golden_session(&store);
+        let unknown = br#"{"seq": 8, "ts": "2026-09-01T10:00:07.000Z", "type": "future.widget", "detail": {"z": 1, "a": [true, null]}, "kept": "yes"}"#;
+        append(&dir, unknown);
+        append(&dir, b"\n");
+
+        let read = read_log(&dir).expect("read unknown event");
+        let EventPayload::Unknown { r#type, raw } = &read.events[7].payload else {
+            panic!("expected Unknown, got {:?}", read.events[7].payload);
+        };
+        assert_eq!(r#type, "future.widget");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(raw.get()).expect("raw payload"),
+            serde_json::json!({
+                "type": "future.widget",
+                "detail": {"z": 1, "a": [true, null]},
+                "kept": "yes",
+            })
+        );
+
+        let opened = store.open(&id).expect("open with unknown event");
+        assert_eq!(opened.events().len(), 8);
+        assert_eq!(opened.meta().title.as_deref(), Some("Golden log"));
+        let forked = store.fork(&id, None).expect("fork with unknown event");
+        let fork_log = fs::read(store.dir(&forked.id).expect("fork path").join(EVENTS_FILE))
+            .expect("fork log");
+        let mut expected_tail = b"\n".to_vec();
+        expected_tail.extend_from_slice(unknown);
+        expected_tail.push(b'\n');
+        assert!(
+            fork_log.ends_with(&expected_tail),
+            "the unknown line's whitespace, key order, and fields are copied byte-for-byte"
+        );
+        let fork_events = store.committed(&forked.id).expect("read fork");
+        assert!(matches!(
+            &fork_events.last().expect("unknown survives").payload,
+            EventPayload::Unknown { r#type, .. } if r#type == "future.widget"
+        ));
+    }
+
+    /// A complete newer log is refused by every whole-log reader with a clear
+    /// upgrade error before its unfamiliar fields are called corruption.
+    #[test]
+    fn a_newer_schema_log_is_reported_as_newer() {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":2,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+        );
+
+        let check = |error: &StoreError| {
+            assert!(
+                matches!(
+                    error,
+                    StoreError::NewerLog {
+                        schema_version: 2,
+                        written_by: Some(by),
+                    } if by == "9.9.9"
+                ),
+                "{error:?}"
+            );
+            let text = error.to_string();
+            assert!(text.contains("newer Servo"), "{text}");
+            assert!(text.contains("9.9.9"), "{text}");
+            assert!(text.contains("version 2"), "{text}");
+        };
+        check(&store.committed(&id).expect_err("committed refuses newer"));
+        check(&store.open(&id).expect_err("open refuses newer"));
+        check(&store.children_of(&id).expect_err("children refuses newer"));
+        check(&store.fork(&id, None).expect_err("fork refuses newer"));
+        let listed = store.list(None).expect("list");
+        assert!(listed.entries.is_empty());
+        check(&listed.skipped[0].error);
+        assert!(matches!(
+            listed.skipped[0].error,
+            StoreError::NewerLog { .. }
+        ));
+
+        // A valid cached index does not make the newer log listable.
+        let (cached_id, cached_dir) = golden_session(&store);
+        let cached_meta = store.open(&cached_id).expect("golden open").meta().clone();
+        write_meta(&cached_dir, &cached_meta, SyncMode::Data).expect("seed cached meta");
+        fs::write(
+            cached_dir.join(EVENTS_FILE),
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":2,\"servo_version\":\"9.9.9\"}\n",
+        )
+        .expect("newer cached log");
+        let listed = store.list(None).expect("list with cache");
+        assert!(
+            listed.entries.is_empty(),
+            "cached meta must not hide a newer log"
+        );
+        check(
+            &listed
+                .skipped
+                .iter()
+                .find(|skipped| skipped.id == cached_id)
+                .expect("newer skipped")
+                .error,
+        );
+    }
+
+    /// A torn newer header has no newline and is not a record any reader
+    /// recognizes yet. It stays ignored rather than becoming a version error.
+    #[test]
+    fn a_torn_newer_header_is_not_a_schema_error() {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            b"{\"type\":\"session.created\",\"schema_version\":2,\"servo_version\":\"9.9.9\"",
+        );
+        assert!(store.committed(&id).expect("torn tail ignored").is_empty());
+    }
+
+    /// A version below the oldest supported one is corruption naming the line,
+    /// while a malformed known record remains ordinary line corruption.
+    #[test]
+    fn an_unsupported_old_schema_is_corrupt() {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            b"{\"type\":\"session.created\",\"schema_version\":0}\n",
+        );
+        match store.committed(&id).expect_err("unsupported old log") {
+            StoreError::Corrupt { reason, .. } => {
+                assert!(reason.contains("line 1"), "{reason}");
+                assert!(
+                    reason.contains("unsupported event schema version 0"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_malformed_known_record_in_an_older_log_stays_corrupt() {
+        let (_home, store) = store();
+        let (id, dir) = golden_session(&store);
+        append(&dir, b"{\"seq\":8,\"type\":\"user.message\"}\n");
+        match store.committed(&id).expect_err("malformed known record") {
+            StoreError::Corrupt { reason, .. } => {
+                assert!(reason.contains("line 8"), "{reason}");
+                assert!(reason.contains("msg_id"), "{reason}");
+            }
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+    }
+
     #[test]
     fn resuming_refuses_to_hide_a_session_it_cannot_read() {
         let (_home, store) = store();
         let (_broken, dir) = leftover(&store);
-        append(&dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
+        append(&dir, b"{\"seq\":1,\"type\":\"user.message\"}\n");
 
         // Nothing readable is here, and the one candidate is the broken one:
         // say so rather than "nothing to resume".
@@ -3701,7 +4053,7 @@ mod tests {
             "2026-12-09T11:00:00.000Z",
         );
         let (_broken, dir) = leftover(&store);
-        append(&dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
+        append(&dir, b"{\"seq\":1,\"type\":\"user.message\"}\n");
 
         match store.latest_in("/work") {
             Err(StoreError::Corrupt { .. }) => {}
@@ -3922,7 +4274,7 @@ mod tests {
 
         // A complete line no reader understands, with valid history after it.
         let before = jsonl(&[created(&id, "/work")]);
-        let corrupt = b"{\"seq\":2,\"type\":\"not.an.event\"}\n";
+        let corrupt = b"{\"seq\":2,\"type\":\"user.message\"}\n";
         let after = jsonl(&[user(3, "hello")]);
         let mut log = before.clone();
         log.extend_from_slice(corrupt);
@@ -3962,7 +4314,7 @@ mod tests {
         drop(open);
 
         // A complete line no reader understands, which `open` refuses outright.
-        append(&dir, b"{\"seq\":2,\"type\":\"not.an.event\"}\n");
+        append(&dir, b"{\"seq\":2,\"type\":\"user.message\"}\n");
         assert!(matches!(store.open(&id), Err(StoreError::Corrupt { .. })));
 
         // The lock and the index still come back, so the caller has a directory
@@ -4663,6 +5015,22 @@ mod tests {
         assert_eq!(fs::read(&outside).expect("outside file"), b"precious\n");
     }
 
+    /// The event log a v0.9.0 build writes. Each shipped release contributes
+    /// one file under `tests/fixtures/logs/`; adding a schema version must keep
+    /// every earlier release readable through the store's public reads.
+    const GOLDEN_V0_9_0: &[u8] = include_bytes!("../tests/fixtures/logs/0.9.0.jsonl");
+
+    /// Seed a session directory with a release's log and the one blob its
+    /// `session.created` cites.
+    fn golden_session(store: &SessionStore) -> (SessionId, PathBuf) {
+        let id = SessionId::from("01J00000000000000000000000");
+        let dir = store.dir(&id).expect("a session path");
+        fs::create_dir_all(dir.join(BLOBS_DIR)).expect("blobs dir");
+        fs::write(dir.join(BLOBS_DIR).join("a".repeat(64)), "the prompt").expect("a blob");
+        fs::write(dir.join(EVENTS_FILE), GOLDEN_V0_9_0).expect("a log");
+        (id, dir)
+    }
+
     /// A blob the fixtures cite: content-addressed, as every real one is.
     fn blob(dir: &Path, text: &str) -> String {
         let name = sha256_hex(text.as_bytes()).as_str().to_owned();
@@ -5187,10 +5555,11 @@ mod tests {
         let id = SessionId::from("fork");
         let events = vec![created(&id, "/work")];
 
+        let records = events.iter().map(LogRecord::Event).collect::<Vec<_>>();
         let failed = publish_fork(
             dir.path(),
             &rebuild_meta(&id, &events),
-            &events,
+            &records,
             SyncMode::Data,
         );
 
@@ -5207,10 +5576,11 @@ mod tests {
         let id = SessionId::from("fork");
         let events = vec![created(&id, "/work"), user(2, "hello")];
 
+        let records = events.iter().map(LogRecord::Event).collect::<Vec<_>>();
         publish_fork(
             dir.path(),
             &rebuild_meta(&id, &events),
-            &events,
+            &records,
             SyncMode::Data,
         )
         .expect("published");

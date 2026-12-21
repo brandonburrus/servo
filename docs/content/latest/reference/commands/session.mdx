@@ -21,6 +21,12 @@ Without a subcommand it lists sessions, newest first.
 Aliases: `list`. By default only sessions started in the current directory,
 including the ones a plugin spawned. `--all` includes every directory.
 
+A session whose log cannot be read, or whose `session.created` names a schema
+newer than this build reads, is skipped with a warning on stderr and the
+command still exits 0, so one unreadable session does not hide the others. A
+newer-schema warning names the schema and writer and tells you to upgrade
+Servo. `--json` prints only the listed sessions.
+
 The table's `BRANCH` column shows the git branch each session's directory is on
 now. It is read from git when you list, not recorded with the session, so a branch switched
 since the session ran shows the new branch, and a session in a

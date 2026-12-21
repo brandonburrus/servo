@@ -11,7 +11,11 @@ The event log is the session's source of truth. Every committed event is appende
 An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
 `ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
 Transient events are broadcast only and carry neither `seq` nor `ts`; they are
-folded into a later committed event. Schema version for this build is `1`.
+folded into a later committed event. Schema version for this build is `1`;
+`session.created` records it with the `servo_version` that wrote the log. Servo
+reads schema version 1, refuses a newer schema with an error naming the schema
+and writer, and treats an unsupported older schema as corrupt. The CLI's error
+hint tells you to upgrade Servo when the schema is newer.
 
 | Type | Persisted | Fields |
 |---|---|---|
@@ -55,8 +59,10 @@ event frames. `interrupted` records whether the reply was cut short. The
 to make the missing wire bytes explicit; it is a report field, not an event
 field. Credentials are redacted before any event is written.
 
-Readers ignore unknown fields and unknown event types; this build emits only
-the events listed above.
+Within a supported schema, readers ignore unknown fields; an event type this
+build does not know is preserved as an unknown payload and ignored by the fold,
+and a fork copies untouched records byte-for-byte. This build emits only the
+events listed above.
 
 A `network.denied` plugin event is metadata only: the redacted destination host,
 reason, and command id, plus port and timestamps, with no paths, query strings,

@@ -46,9 +46,13 @@ the result: the parsed reply in `model.response` and the bounded output in
 partial command output.
 
 Records name schema version `1` and carry the fields listed in the reference.
-Credentials are redacted before an event is written. Readers ignore unknown
-fields and unknown event types so a newer log remains readable by an older
-inspector.
+Credentials are redacted before an event is written. Servo checks the schema
+in `session.created` before reading a log: a log written with a newer schema is
+refused with an error naming the schema version and writer, and the CLI tells
+you to upgrade Servo; a schema below the supported minimum is corrupt. Within a
+supported schema, readers ignore unknown fields and preserve records of unknown
+event types as raw payloads that the fold ignores. Forks copy untouched records
+byte-for-byte.
 
 ## The transcript is a fold over events
 

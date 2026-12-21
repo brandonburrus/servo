@@ -265,7 +265,8 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ApprovalRequested { .. }
         | EventPayload::ApprovalResolved { .. }
         | EventPayload::Warning { .. }
-        | EventPayload::PluginEvent { .. } => Vec::new(),
+        | EventPayload::PluginEvent { .. }
+        | EventPayload::Unknown { .. } => Vec::new(),
     }
 }
 

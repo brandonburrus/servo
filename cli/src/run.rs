@@ -1347,7 +1347,7 @@ mod tests {
         let (id, session_dir) = indexed_session(&store);
         fs::write(
             session_dir.join(servo_agent_core::EVENTS_FILE),
-            b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
+            b"{\"seq\":2,\"type\":\"user.message\"}\n",
         )
         .expect("corrupt the log");
 
@@ -1369,7 +1369,7 @@ mod tests {
         let (id, session_dir) = indexed_session(&store);
         fs::write(
             session_dir.join(servo_agent_core::EVENTS_FILE),
-            b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
+            b"{\"seq\":2,\"type\":\"user.message\"}\n",
         )
         .expect("corrupt the log");
         fs::remove_file(session_dir.join(servo_agent_core::META_FILE)).expect("drop the index");

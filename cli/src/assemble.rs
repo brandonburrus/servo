@@ -1980,7 +1980,7 @@ pub(crate) mod tests {
             .expect("a path")
             .join(servo_agent_core::EVENTS_FILE);
         let mut written = fs::read(&log).expect("the log");
-        written.extend_from_slice(b"{\"seq\":99,\"type\":\"not.an.event\"}\n");
+        written.extend_from_slice(b"{\"seq\":99,\"type\":\"user.message\"}\n");
         fs::write(&log, written).expect("corrupt it");
 
         let mut recovery = Vec::new();
@@ -2021,7 +2021,7 @@ pub(crate) mod tests {
             .expect("a path")
             .join(servo_agent_core::EVENTS_FILE);
         let mut written = fs::read(&log).expect("the log");
-        written.extend_from_slice(b"{\"seq\":99,\"type\":\"not.an.event\"}\n");
+        written.extend_from_slice(b"{\"seq\":99,\"type\":\"user.message\"}\n");
         fs::write(&log, written).expect("corrupt it");
 
         let below = settle_below(&store, &root, &mut Vec::new());

@@ -54,11 +54,15 @@ Opening a session compares the cache with the log and rebuilds the cache when
 they disagree, including when the cache is missing. A rebuilt cache treats a
 turn that started and never finished as `Active`, so a crash-lost cache reports
 the same state the log does. Listing commands read `meta.json` without taking
-the writer lock and never write the cache. A directory without a
+the writer lock and never write the cache. Before trusting the cache, a listing
+checks the schema in `session.created`: a log written with a newer schema is
+left out with a warning naming the schema and writer and saying to upgrade
+Servo, while an older unsupported schema is corrupt. A directory without a
 `session.created` event is not a session, is omitted from listings, and fails
-to resume. A directory whose log cannot be read is left out with one warning
-instead of failing the whole listing, so one corrupt session does not hide the
-others.
+to resume. A directory whose log cannot be opened or read is left out with one
+warning instead of failing the whole listing, so one corrupt session does not
+hide the others; when that log has a valid cached `meta.json`, the cache still
+lists and dates the session, and opening it reports the read failure.
 
 ## Locks and readers
 
@@ -196,10 +200,13 @@ restoration or fallback.
 
 Session creation validates its inputs before writing an identity: the working
 directory must be a valid UTF-8 path to a directory, and the id must be a
-usable ULID. A log that lacks `session.created` is not a session. A corrupt
-complete record stops open rather than silently discarding the rest of the
-history. A torn tail is the one case Servo repairs, because an incomplete final
-line is exactly what a crash during append leaves behind.
+usable ULID. A log that lacks `session.created` is not a session. A log whose
+`session.created` names a newer schema than this build reads is refused with an
+error naming the schema and writer instead of being reported as corrupt; the
+CLI tells you to upgrade Servo. A schema older than supported is corrupt. A
+corrupt complete record stops open rather than silently discarding the rest of
+the history. A torn tail is the one case Servo repairs, because an incomplete
+final line is exactly what a crash during append leaves behind.
 
 The dispatcher socket for plugin commands lives in
 `$SERVO_HOME/run/servo-<uid>/<ulid>.sock`. When that path would exceed the macOS

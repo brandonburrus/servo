@@ -12,7 +12,9 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use servo_agent_sdk::protocol::{Event, EventPayload, ReqId, TurnId, Usage};
+use servo_agent_sdk::protocol::{
+    EVENT_SCHEMA_VERSION, Event, EventPayload, MIN_EVENT_SCHEMA_VERSION, ReqId, TurnId, Usage,
+};
 
 /// The requests one session sent, in the order it sent them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,6 +47,11 @@ pub(crate) enum LedgerError {
         line: usize,
         reason: String,
     },
+    /// The log's `session.created` names a schema this build does not read.
+    NewerLog {
+        schema_version: u32,
+        written_by: Option<String>,
+    },
 }
 
 impl std::fmt::Display for LedgerError {
@@ -53,6 +60,20 @@ impl std::fmt::Display for LedgerError {
             Self::Io(error) => error.fmt(f),
             Self::Link => f.write_str("the log is a symbolic link, which is not followed"),
             Self::Line { line, reason } => write!(f, "line {line}: {reason}"),
+            Self::NewerLog {
+                schema_version,
+                written_by,
+            } => {
+                let writer = match written_by.as_deref().filter(|name| !name.is_empty()) {
+                    Some(name) => format!("a newer Servo ({name})"),
+                    None => "a newer Servo".to_owned(),
+                };
+                write!(
+                    f,
+                    "log was written by {writer} with event schema version {schema_version}; \
+                     this build reads up to schema version {EVENT_SCHEMA_VERSION}"
+                )
+            }
         }
     }
 }
@@ -136,12 +157,24 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
             line: index + 1,
             reason,
         };
+        if let Ok(Some(schema)) = servo_agent_sdk::log_schema(line) {
+            if schema.version > EVENT_SCHEMA_VERSION {
+                return Err(LedgerError::NewerLog {
+                    schema_version: schema.version,
+                    written_by: schema.written_by,
+                });
+            }
+            if schema.version < MIN_EVENT_SCHEMA_VERSION {
+                return Err(bad(format!(
+                    "unsupported event schema version {}",
+                    schema.version
+                )));
+            }
+        }
         let value: Value = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
-        // The log's `type` tag has no catch-all variant, so a record of a type this
-        // reader does not use is never handed to the typed parser: a newer log
-        // written by a newer Servo still reads. It has already been parsed into a
-        // `Value` above, though, which is most of this function's cost on a long
-        // log; looking at the line's `type` before that parse is the upgrade path.
+        // The schema gate above already refused a newer log whole. A record of
+        // a type this reader does not use is skipped after that parse into a
+        // `Value`, so additive event types do not stop a ledger read.
         let used = matches!(
             value.get("type").and_then(Value::as_str),
             Some("session.created" | "model.request" | "model.response")
@@ -479,6 +512,36 @@ mod tests {
     }
 
     #[test]
+    fn a_log_from_a_newer_schema_is_refused_as_newer() {
+        let mut created = created_record(None);
+        created["schema_version"] = json!(EVENT_SCHEMA_VERSION + 1);
+        created["servo_version"] = json!("9.9.9");
+        let error = Log::default().push(created).parsed().unwrap_err();
+        assert!(matches!(
+            error,
+            LedgerError::NewerLog {
+                schema_version,
+                written_by: Some(ref by),
+            } if schema_version == EVENT_SCHEMA_VERSION + 1 && by == "9.9.9"
+        ));
+        let text = error.to_string();
+        assert!(text.contains("newer Servo"), "{text}");
+        assert!(text.contains("9.9.9"), "{text}");
+    }
+
+    #[test]
+    fn a_log_from_an_unsupported_older_schema_is_a_line_error() {
+        let mut created = created_record(None);
+        created["schema_version"] = json!(MIN_EVENT_SCHEMA_VERSION - 1);
+        let error = Log::default().push(created).parsed().unwrap_err();
+        assert!(matches!(
+            error,
+            LedgerError::Line { line: 1, ref reason }
+            if reason.contains("unsupported event schema version")
+        ));
+    }
+
+    #[test]
     fn a_log_with_no_requests_is_an_empty_ledger() {
         for log in [
             Log::default(),
@@ -489,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn record_types_this_reader_has_no_use_for_are_ignored_so_a_newer_log_still_reads() {
+    fn unknown_and_unused_event_types_are_ignored_so_an_additive_log_still_reads() {
         let ledger = Log::default()
             .created()
             .push(json!({"type": "something.newer", "weird": [1, {"x": null}]}))

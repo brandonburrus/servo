@@ -743,7 +743,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F80 — Version compatibility** (M16) (P5)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
-    - [ ] **S212** — Define and test supported older event logs and what readers report for unsupported versions.
+    - [x] **S212** — Define and test supported older event logs and what readers report for unsupported versions.
   - [ ] **F82 — Python SDK** (M16) (P4) (after `F81`, `F53`, `F80`)
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.
   - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)

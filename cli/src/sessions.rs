@@ -130,6 +130,7 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
             }
         },
         StoreError::Name(_) => "give a name of one line with at least one visible character",
+        StoreError::NewerLog { .. } => "upgrade Servo to read a log written by a newer version",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }
