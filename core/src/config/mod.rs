@@ -2160,7 +2160,6 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
-        narrow_project_budgeting(&layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),
@@ -2308,117 +2307,6 @@ fn narrow_project_sandbox(
         network.insert("deny".to_owned(), Value::Array(combined));
     }
     Ok(())
-}
-
-/// The caps a project may lower but not raise, in the order the plugin names them.
-const BUDGET_LIMITS: [&str; 4] = ["turns", "requests", "tokens", "cost"];
-
-const BUDGET_HINT: &str = "remove it from this project file, or set it in ~/.servo/config.json";
-
-/// Refuse a project file's `budgeting` block where it would loosen what is already
-/// in effect: a limit may be added where there was none or lowered, and
-/// `predictive_stopping` may be turned on, but raising a limit, removing it, or
-/// turning `predictive_stopping` off is an error.
-///
-/// A repository must not lift a cap its owner wrote. `base` is the user's file and
-/// any project file before this one, so a nearer project file can only tighten what
-/// a farther one left. Removing counts as loosening: the merge lets a `null` or any
-/// other value replace a number, and the plugin reads a `null` as no limit, so a
-/// limit the base set is only kept by a number no greater than it. A `limits` that
-/// is not an object replaces every limit at once. Where the base set no number for
-/// a limit there is nothing to remove, and what else a project puts there is left
-/// to the plugin's own validation. `-c` is never narrowed, because it is the
-/// person's own command line.
-///
-/// A `budgeting` that is not an object never gets here: the schema walk of a
-/// trusted project file refuses it first.
-fn narrow_project_budgeting(layer: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
-    let Some(budgeting) = layer.get("budgeting").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    if let Some(limits) = budgeting.get("limits") {
-        narrow_project_limits(limits, base, source)?;
-    }
-
-    // Unset is on: the plugin's default is the safeguard, and a `null` is unset.
-    let predictive = base
-        .pointer("/budgeting/predictive_stopping")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if predictive && budgeting.get("predictive_stopping") == Some(&Value::Bool(false)) {
-        return Err(ConfigError::file(
-            source,
-            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on",
-            BUDGET_HINT,
-        ));
-    }
-    Ok(())
-}
-
-fn narrow_project_limits(project: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
-    let Some(base) = base
-        .pointer("/budgeting/limits")
-        .and_then(Value::as_object)
-        .filter(|limits| !limits.is_empty())
-    else {
-        return Ok(());
-    };
-    let Some(project) = project.as_object() else {
-        return Err(ConfigError::file(
-            source,
-            format!(
-                "sets budgeting.limits to {}, which would drop the limits already in effect",
-                describe_value(project)
-            ),
-            BUDGET_HINT,
-        ));
-    };
-    for key in BUDGET_LIMITS {
-        let (Some(project), Some(user)) = (
-            project.get(key),
-            base.get(key).filter(|user| user.is_number()),
-        ) else {
-            continue;
-        };
-        let problem = match project.as_f64() {
-            None => format!(
-                "sets budgeting.limits.{key} to {}, which would remove the limit of {user} already in effect",
-                describe_value(project)
-            ),
-            Some(number) if number < 0.0 => format!(
-                "sets budgeting.limits.{key} to {project}, which would remove the limit of {user} already in effect"
-            ),
-            Some(_) if raises_limit(project, user) => format!(
-                "sets budgeting.limits.{key} to {project}, which raises the limit of {user} already in effect"
-            ),
-            Some(_) => continue,
-        };
-        return Err(ConfigError::file(source, problem, BUDGET_HINT));
-    }
-    Ok(())
-}
-
-/// How a rejected value reads in a message: a scalar as it is written, a container
-/// by its kind.
-fn describe_value(value: &Value) -> String {
-    match value {
-        Value::Array(_) => "an array".to_owned(),
-        Value::Object(_) => "an object".to_owned(),
-        scalar => scalar.to_string(),
-    }
-}
-
-/// Whether `project` is a higher cap than `user`.
-///
-/// Whole numbers are compared as integers so a count past 2^53 is not rounded
-/// equal; anything else (`cost` is dollars) is compared as a float.
-fn raises_limit(project: &Value, user: &Value) -> bool {
-    match (project.as_u64(), user.as_u64()) {
-        (Some(project), Some(user)) => project > user,
-        _ => {
-            matches!((project.as_f64(), user.as_f64()), (Some(project), Some(user)) if project > user)
-        }
-    }
 }
 
 fn parse_project_rules(
@@ -4060,7 +3948,7 @@ mod tests {
         let store = TrustStore::at(dir.path().join("servo-home").join(TRUST_FILE));
         let root = ProjectRoot::resolve(dir.path()).expect("root");
         store
-            .grant(&crate::trust::ProjectContent::resolve(&root.as_path()).expect("content"))
+            .grant(&crate::trust::ProjectContent::resolve(root.as_path()).expect("content"))
             .expect("grant");
     }
 
@@ -6395,6 +6283,146 @@ mod tests {
         assert_eq!(deny, [("local.example.com", None)]);
     }
 
+    use servo_agent_sdk::{
+        Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result as SdkResult,
+    };
+
+    /// A stand-in with budgeting's manifest, so the config tests exercise the
+    /// generic narrowing engine rather than the plugin crate.
+    struct BudgetingStub;
+
+    impl Plugin for BudgetingStub {
+        fn manifest(&self) -> Manifest {
+            const RULES: &[NarrowRule] = &[
+                NarrowRule::limit("limits.turns"),
+                NarrowRule::limit("limits.requests"),
+                NarrowRule::limit("limits.tokens"),
+                NarrowRule::limit("limits.cost"),
+                NarrowRule::default_on("predictive_stopping"),
+            ];
+            Manifest::new("budgeting", "0.0.0", "budgeting stub").with_narrow(RULES)
+        }
+
+        fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    enum Refusal {
+        Config(ConfigError),
+        Plugin(crate::plugins::PluginError),
+    }
+
+    impl Refusal {
+        fn problem(&self) -> &str {
+            match self {
+                Self::Config(error) => error.problem(),
+                Self::Plugin(error) => error.problem(),
+            }
+        }
+
+        fn hint(&self) -> &str {
+            match self {
+                Self::Config(error) => error.hint(),
+                Self::Plugin(error) => error.hint(),
+            }
+        }
+
+        fn source(&self) -> Option<&str> {
+            match self {
+                Self::Config(error) => error.source(),
+                Self::Plugin(error) => error.source(),
+            }
+        }
+    }
+
+    /// Load the config and run it through a plugin set carrying `plugin`, which
+    /// is where manifest-declared narrowing is enforced.
+    fn load_with_plugin(
+        sources: &Sources,
+        plugin: std::sync::Arc<dyn Plugin>,
+    ) -> Result<Config, Refusal> {
+        let config = load(sources, None).map_err(Refusal::Config)?;
+        let plugins: Vec<std::sync::Arc<dyn Plugin>> = vec![plugin];
+        crate::plugins::PluginSet::load(&plugins, &config.plugins, &[], "servo")
+            .map_err(Refusal::Plugin)?;
+        Ok(config)
+    }
+
+    /// Load the config and run it through a plugin set with the budgeting
+    /// manifest.
+    fn load_narrowed(sources: &Sources) -> Result<Config, Refusal> {
+        load_with_plugin(sources, std::sync::Arc::new(BudgetingStub))
+    }
+
+    fn narrowed_error(sources: &Sources) -> Refusal {
+        load_narrowed(sources).expect_err("the project is refused")
+    }
+
+    struct ThrottleStub;
+
+    impl Plugin for ThrottleStub {
+        fn manifest(&self) -> Manifest {
+            const RULES: &[NarrowRule] = &[NarrowRule::limit("limits.burst")];
+            Manifest::new("throttle", "0.0.0", "throttle stub").with_narrow(RULES)
+        }
+
+        fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_arbitrary_manifest_rule_narrows_any_plugin_id_and_limit_key() {
+        let mut user: Value = serde_json::from_str(user_config_with_model()).expect("json");
+        user["throttle"] = json!({"limits": {"burst": 5}});
+        let dir = tree(&[
+            ("home/config.json", &user.to_string()),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"throttle": {"limits": {"burst": 10}}}"#),
+        ]);
+        grant_project(&dir);
+        let sources = project_sources(&dir);
+
+        let refused =
+            load_with_plugin(&sources, std::sync::Arc::new(ThrottleStub)).expect_err("refused");
+        assert_eq!(
+            refused.problem(),
+            "sets throttle.limits.burst to 10, which raises the limit of 5 already in effect"
+        );
+        assert!(
+            refused
+                .source()
+                .is_some_and(|file| file.ends_with(".servo.json")),
+            "names the project file: {:?}",
+            refused.source()
+        );
+
+        std::fs::write(
+            dir.path().join(".servo.json"),
+            r#"{"throttle": {"limits": {"burst": 2}}}"#,
+        )
+        .expect("rewrite");
+        grant_project(&dir);
+        let config =
+            load_with_plugin(&sources, std::sync::Arc::new(ThrottleStub)).expect("tightened");
+        assert_eq!(config.plugins["throttle"]["limits"]["burst"], json!(2));
+    }
+
+    #[test]
+    fn narrowing_still_refuses_a_raising_layer_for_a_disabled_plugin() {
+        let dir = budget_repo(
+            json!({"disabled": true, "limits": {"requests": 10}}),
+            &json!({"budgeting": {"limits": {"requests": 50}}}),
+        );
+        let refused = narrowed_error(&project_sources(&dir));
+        assert_eq!(
+            refused.problem(),
+            "sets budgeting.limits.requests to 50, which raises the limit of 10 already in effect"
+        );
+    }
+
     /// The user's config with `budgeting` set to `budgeting`, or left out when it is
     /// `null`.
     fn user_with_budgeting(budgeting: Value) -> String {
@@ -6419,7 +6447,7 @@ mod tests {
     /// The effective `budgeting` block a trusted project and the user's file leave.
     fn budgeting_after(user: Value, project: Value) -> Value {
         let dir = budget_repo(user, &project);
-        let config = load(&project_sources(&dir), None).expect("the project narrows the budget");
+        let config = load_narrowed(&project_sources(&dir)).expect("the project narrows the budget");
         Value::Object(config.plugins["budgeting"].clone())
     }
 
@@ -6470,7 +6498,7 @@ mod tests {
                 json!({"limits": {key: 200}}),
                 &json!({"budgeting": {"limits": {key: 500}}}),
             );
-            let error = error(&project_sources(&dir), None);
+            let error = narrowed_error(&project_sources(&dir));
             assert_eq!(
                 error.problem(),
                 format!(
@@ -6499,7 +6527,7 @@ mod tests {
             json!({"limits": {"cost": 2.0}}),
             &json!({"budgeting": {"limits": {"cost": 2.01}}}),
         );
-        let error = error(&project_sources(&dir), None);
+        let error = narrowed_error(&project_sources(&dir));
         assert_eq!(
             error.problem(),
             "sets budgeting.limits.cost to 2.01, which raises the limit of 2.0 already in effect"
@@ -6513,7 +6541,7 @@ mod tests {
             json!({"limits": {"tokens": 1000}}),
             &json!({"budgeting": {"predictive_stopping": false}}),
         );
-        let error = error(&project_sources(&on_by_default), None);
+        let error = narrowed_error(&project_sources(&on_by_default));
         assert_eq!(
             error.problem(),
             "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
@@ -6529,7 +6557,7 @@ mod tests {
             &json!({"budgeting": {"predictive_stopping": false}}),
         );
         assert!(
-            load(&project_sources(&on_by_user), None).is_err(),
+            load_narrowed(&project_sources(&on_by_user)).is_err(),
             "a user's explicit true is not lifted either"
         );
     }
@@ -6577,7 +6605,7 @@ mod tests {
 
     fn assert_budget_refusal(user: Value, project: Value, problem: &str) {
         let dir = budget_repo(user, &project);
-        let refused = error(&project_sources(&dir), None);
+        let refused = narrowed_error(&project_sources(&dir));
         assert_eq!(refused.problem(), problem, "for {project}");
         assert_eq!(
             refused.hint(),
@@ -6668,6 +6696,7 @@ mod tests {
                 refused.problem(),
                 format!("sets budgeting to {what}, where an object is expected")
             );
+
             assert!(
                 refused
                     .source()
@@ -6752,7 +6781,7 @@ mod tests {
                     "SERVO_HOME",
                     dir.path().join("servo-home").to_str().expect("utf8"),
                 );
-            let refused = error(&sources, None);
+            let refused = narrowed_error(&sources);
             assert_eq!(refused.problem(), problem, "for {nearer}");
             assert!(
                 refused.source().is_some_and(|file| file.contains("pkg")),
@@ -6768,7 +6797,7 @@ mod tests {
         let dir = tree(&[("home/config.json", &user_with_budgeting(user_limits()))]);
         let sources = project_sources(&dir)
             .with_override(Override::parse("budgeting.limits.requests=null").expect("an override"));
-        let config = load(&sources, None).expect("the command line is not narrowed");
+        let config = load_narrowed(&sources).expect("the command line is not narrowed");
         assert_eq!(
             config.plugins["budgeting"]["limits"]["requests"],
             json!(null)
@@ -6839,7 +6868,7 @@ mod tests {
                 dir.path().join("servo-home").to_str().expect("utf8"),
             );
         // 150 is under the user's 200 but over the 100 the root file set.
-        let raised = error(&sources, None);
+        let raised = narrowed_error(&sources);
         assert_eq!(
             raised.problem(),
             "sets budgeting.limits.requests to 150, which raises the limit of 100 already in effect"
@@ -6855,7 +6884,8 @@ mod tests {
             r#"{"budgeting": {"limits": {"requests": 50}}}"#,
         )
         .expect("rewrite");
-        let config = load(&sources, None).expect("a nearer file may tighten further");
+        grant_project(&dir);
+        let config = load_narrowed(&sources).expect("a nearer file may tighten further");
         assert_eq!(config.plugins["budgeting"]["limits"]["requests"], json!(50));
 
         std::fs::write(
@@ -6863,7 +6893,8 @@ mod tests {
             r#"{"budgeting": {"predictive_stopping": false}}"#,
         )
         .expect("rewrite");
-        let switched_off = error(&sources, None);
+        grant_project(&dir);
+        let switched_off = narrowed_error(&sources);
         assert_eq!(
             switched_off.problem(),
             "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
@@ -6883,7 +6914,7 @@ mod tests {
             .with_override(
                 Override::parse("budgeting.predictive_stopping=false").expect("an override"),
             );
-        let config = load(&sources, None).expect("the command line is not narrowed");
+        let config = load_narrowed(&sources).expect("the command line is not narrowed");
         assert_eq!(
             config.plugins["budgeting"]["limits"]["requests"],
             json!(500)
@@ -8148,6 +8179,7 @@ mod tests {
         let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!("fast")), None);
 
         let first = edit_plugin_setting(&sources, &edit).expect("first");
+        grant_project(&dir);
         let second = edit_plugin_setting(&sources, &edit).expect("second");
 
         assert_eq!((first.changed, second.changed), (true, false));
@@ -8203,6 +8235,7 @@ mod tests {
             None,
         );
         edit_plugin_setting(&sources, &edit).expect("edited");
+        grant_project(&dir);
 
         let config = load(&sources, None).expect("the edited project config loads");
 

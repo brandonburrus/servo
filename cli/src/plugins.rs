@@ -353,8 +353,16 @@ pub(crate) fn toggle(name: &str, enabled: bool) -> Result<PluginToggle, Fail> {
             Ok(set)
         },
     )
-    .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+    .map_err(crate::app::fail_plugin)?;
     Ok(toggle)
+}
+
+fn lift_config(error: servo_agent_core::ConfigError) -> PluginError {
+    let mut lifted = PluginError::new(error.problem(), error.hint());
+    if let Some(source) = error.source() {
+        lifted = lifted.with_source(source);
+    }
+    lifted
 }
 
 /// Load the plugin set without checking the selected provider and executor.
@@ -449,8 +457,7 @@ pub(crate) fn load_validated(
     sources: &Sources,
     enabling: bool,
 ) -> Result<(servo_agent_core::PromptSetup, PluginSet), PluginError> {
-    let setup = servo_agent_core::load_prompt_config(sources)
-        .map_err(|error| PluginError::new(error.problem(), error.hint()))?;
+    let setup = servo_agent_core::load_prompt_config(sources).map_err(lift_config)?;
     let set = load_set(&setup, sources, enabling)?;
     Ok((setup, set))
 }
@@ -464,8 +471,7 @@ pub(crate) fn validate_candidate(
     id: &str,
     enabled: bool,
 ) -> Result<(), PluginError> {
-    let setup = servo_agent_core::load_prompt_config(sources)
-        .map_err(|error| PluginError::new(error.problem(), error.hint()))?;
+    let setup = servo_agent_core::load_prompt_config(sources).map_err(lift_config)?;
     let mut settings = setup.plugins.clone();
     if enabled {
         if let Some(entry) = settings.get_mut(id) {

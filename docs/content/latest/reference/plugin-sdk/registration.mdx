@@ -11,10 +11,24 @@ Every plugin describes itself with a manifest and registers its contributions in
 ```rust
 pub const API_VERSION: u32 = 1;
 
+pub enum NarrowCheck {
+    Limit,
+    DefaultOn,
+}
+
+pub struct NarrowRule { /* key, check */ }
+
+impl NarrowRule {
+    pub const fn limit(key: &'static str) -> Self;
+    pub const fn default_on(key: &'static str) -> Self;
+}
+
 pub struct Manifest { /* private */ }
 
 impl Manifest {
     pub fn new(id: &str, version: &str, description: &str) -> Self;
+    pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self;
+    pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self;
 }
 ```
 
@@ -24,11 +38,61 @@ impl Manifest {
 | `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
 | `description` | One sentence naming what the plugin adds. |
 | `api_version` | `API_VERSION` (`1`). |
+| `priority` | Load order; lower runs first. Defaults to `0`. |
+| `hook_timeout_s` | Optional per-plugin hook timeout, set with `with_hook_timeout_s`. |
+| `narrow` | Optional manifest-declared rules a project layer may only keep or tighten, set with `with_narrow`. Defaults to none. |
 
 A plugin id that collides with an installed plugin or a built-in fails at
 startup rather than replacing it. Plugin manifest ids are also config block
 names. Command names, slash command names, and frontend ids are a separate shape
 and stay hyphenated.
+
+### Narrowing project layers
+
+A plugin that owns a cap or safeguard declares it with `with_narrow`, naming
+keys relative to its own settings block:
+
+```rust
+use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+
+const NARROW: &[NarrowRule] = &[
+    NarrowRule::limit("limits.requests"),
+    NarrowRule::default_on("guard"),
+];
+
+struct Example;
+
+impl Plugin for Example {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("example", env!("CARGO_PKG_VERSION"), "Example plugin")
+            .with_narrow(NARROW)
+    }
+
+    fn register(&self, _registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+        Ok(())
+    }
+}
+```
+
+The host enforces these rules over every parsed config layer before it decides
+which plugins are enabled, including for a disabled plugin:
+
+- `Limit` marks a numeric cap. A project layer may add one where the effective
+  value is unset or not a number, or set one no greater than the effective
+  number. Raising the cap, replacing a non-empty parent object with a
+  non-object, or erasing a numeric cap with `null` or another non-number is an
+  error.
+- `DefaultOn` marks a safeguard that is on unless explicitly disabled. Unset,
+  `null`, and non-boolean values count as on. A project layer may leave it on
+  or set it to `true`; setting it to `false` while it is on is an error.
+
+User layers establish the effective base unchecked. Each project layer is
+compared against the effective value so far, so a nearer project file can only
+tighten what a farther one left. `-c` overrides are the person's own command
+line and are not narrowed. A refusal names the project file, the plugin id, and
+the key, and hints to remove the setting from the project file or set it in
+`~/.servo/config.json`. A `PluginConfig` built manually without layers has no
+layered scope to check.
 
 ## Plugin contract
 

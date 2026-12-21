@@ -20,9 +20,10 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
     API_VERSION, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
-    Manifest, Message, ModelRequest, Plugin, PluginConfig, Redactor, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook, RegisteredProvider,
-    Registry, Result, SecretStore, SecretsHandle, SettingsLayer, StreamRedaction, ToolCall,
+    Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
+    RegisteredProvider, Registry, Result, SecretStore, SecretsHandle, SettingsLayer,
+    StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -46,6 +47,7 @@ pub type PluginSettings = BTreeMap<String, Map<String, Value>>;
 pub struct PluginError {
     problem: String,
     hint: String,
+    source: Option<String>,
 }
 
 impl PluginError {
@@ -54,13 +56,27 @@ impl PluginError {
         Self {
             problem: problem.into(),
             hint: hint.into(),
+            source: None,
         }
+    }
+
+    /// Attach the file whose value caused the problem.
+    #[must_use]
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
     }
 
     /// What went wrong, without the hint.
     #[must_use]
     pub fn problem(&self) -> &str {
         &self.problem
+    }
+
+    /// The file the problem came from, when one layer caused it.
+    #[must_use]
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
     }
 
     /// What to do about it.
@@ -72,7 +88,11 @@ impl PluginError {
 
 impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.problem)
+        if let Some(source) = &self.source {
+            write!(f, "{source} {}", self.problem)
+        } else {
+            f.write_str(&self.problem)
+        }
     }
 }
 
@@ -185,6 +205,7 @@ impl PluginSet {
     ) -> std::result::Result<Self, PluginError> {
         let manifests = collect(plugins)?;
         check_configured_ids(&manifests, settings)?;
+        apply_narrowing(&manifests, settings)?;
 
         // Every on/off decision is made before anything registers, so a config that
         // turns a required plugin off is reported as that rather than as whatever
@@ -1700,6 +1721,188 @@ fn check_configured_ids(
         ));
     }
     Ok(())
+}
+
+/// Refuse project layers that loosen a setting whose manifest marks it narrow-only.
+///
+/// User layers establish the effective value unchecked; each project layer is
+/// compared against what is in effect so far, then merged recursively. `-c` arrives
+/// as a user layer and is exempt for the same reason.
+fn apply_narrowing(
+    manifests: &[Manifest],
+    settings: &PluginSettings,
+) -> std::result::Result<(), PluginError> {
+    for manifest in manifests {
+        if manifest.narrow.is_empty() {
+            continue;
+        }
+        let Some(entry) = settings.get(manifest.id) else {
+            continue;
+        };
+        let Some(layers) = entry.get(crate::config::PLUGIN_LAYERS_KEY) else {
+            continue;
+        };
+        let mut effective = Value::Object(Map::new());
+        for layer in settings_layers(layers) {
+            if layer.scope == ConfigScope::Project {
+                apply_layer_narrowing(manifest, &layer, &effective)?;
+            }
+            merge_value(&mut effective, &Value::Object(layer.settings));
+        }
+    }
+    Ok(())
+}
+
+fn apply_layer_narrowing(
+    manifest: &Manifest,
+    layer: &SettingsLayer,
+    effective: &Value,
+) -> std::result::Result<(), PluginError> {
+    for rule in manifest.narrow {
+        check_rule(
+            manifest.id,
+            rule,
+            &layer.settings,
+            effective,
+            &layer.file.display().to_string(),
+        )?;
+    }
+    Ok(())
+}
+
+const NARROW_HINT: &str = "remove it from this project file, or set it in ~/.servo/config.json";
+
+fn check_rule(
+    plugin: &str,
+    rule: &NarrowRule,
+    project: &Map<String, Value>,
+    effective: &Value,
+    source: &str,
+) -> std::result::Result<(), PluginError> {
+    let components: Vec<&str> = rule.key.split('.').collect();
+    let full_key = format!("{plugin}.{}", rule.key);
+    match rule.check {
+        NarrowCheck::Limit => {
+            if components.len() > 1 {
+                let parent = &components[..components.len() - 1];
+                let parent_key = format!("{plugin}.{}", parent.join("."));
+                let effective_parent = value_at(effective, parent);
+                if let Some(project_parent) = value_at_in_settings(project, parent)
+                    && !project_parent.is_object()
+                    && matches!(effective_parent, Some(Value::Object(object)) if !object.is_empty())
+                {
+                    let noun = if parent.last() == Some(&"limits") {
+                        "limits"
+                    } else {
+                        "settings"
+                    };
+                    return Err(PluginError::new(
+                        format!(
+                            "sets {parent_key} to {}, which would drop the {noun} already in effect",
+                            describe_value(project_parent)
+                        ),
+                        NARROW_HINT,
+                    )
+                    .with_source(source));
+                }
+            }
+            let Some(project_value) = value_at_in_settings(project, &components) else {
+                return Ok(());
+            };
+            let Some(effective_value) =
+                value_at(effective, &components).filter(|value| value.is_number())
+            else {
+                return Ok(());
+            };
+            let reason = if !project_value.is_number()
+                || project_value.as_f64().is_some_and(|number| number < 0.0)
+            {
+                format!("which would remove the limit of {effective_value} already in effect")
+            } else if raises_limit(project_value, effective_value) {
+                format!("which raises the limit of {effective_value} already in effect")
+            } else {
+                return Ok(());
+            };
+            Err(PluginError::new(
+                format!(
+                    "sets {full_key} to {}, {reason}",
+                    describe_value(project_value)
+                ),
+                NARROW_HINT,
+            )
+            .with_source(source))
+        }
+        NarrowCheck::DefaultOn => {
+            if value_at_in_settings(project, &components) != Some(&Value::Bool(false)) {
+                return Ok(());
+            }
+            let effective_on =
+                !matches!(value_at(effective, &components), Some(Value::Bool(false)));
+            if !effective_on {
+                return Ok(());
+            }
+            Err(PluginError::new(
+                format!("sets {full_key} to false, which turns off a safeguard that is on"),
+                NARROW_HINT,
+            )
+            .with_source(source))
+        }
+    }
+}
+
+fn value_at<'a>(value: &'a Value, components: &[&str]) -> Option<&'a Value> {
+    let mut cursor = value;
+    for component in components {
+        cursor = cursor.as_object()?.get(*component)?;
+    }
+    Some(cursor)
+}
+
+fn value_at_in_settings<'a>(
+    settings: &'a Map<String, Value>,
+    components: &[&str],
+) -> Option<&'a Value> {
+    let (first, rest) = components.split_first()?;
+    let mut cursor = settings.get(*first)?;
+    for component in rest {
+        cursor = cursor.as_object()?.get(*component)?;
+    }
+    Some(cursor)
+}
+
+fn merge_value(base: &mut Value, overlay: &Value) {
+    match (base, overlay) {
+        (Value::Object(base), Value::Object(overlay)) => {
+            for (key, value) in overlay {
+                if let Some(existing) = base.get_mut(key) {
+                    merge_value(existing, value);
+                } else {
+                    base.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        (base, overlay) => *base = overlay.clone(),
+    }
+}
+
+fn describe_value(value: &Value) -> String {
+    match value {
+        Value::Array(_) => "an array".to_owned(),
+        Value::Object(_) => "an object".to_owned(),
+        scalar => scalar.to_string(),
+    }
+}
+
+fn raises_limit(project: &Value, effective: &Value) -> bool {
+    match (project.as_u64(), effective.as_u64()) {
+        (Some(project), Some(effective)) => project > effective,
+        _ => {
+            matches!(
+                (project.as_f64(), effective.as_f64()),
+                (Some(project), Some(effective)) if project > effective
+            )
+        }
+    }
 }
 
 /// The keys inside a plugin entry that belong to the host rather than the plugin.

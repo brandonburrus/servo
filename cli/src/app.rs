@@ -13,9 +13,9 @@ use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
-    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot, ProjectTrust, Prompt,
-    Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
-    render, render_with, resolve_key, today,
+    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot,
+    ProjectTrust, Prompt, Shell, ShellSettings, Sources, TrustStore, load_prompt_config,
+    load_tui_config, load_with, render, render_with, resolve_key, today,
 };
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
@@ -876,7 +876,11 @@ pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
 }
 
 pub(crate) fn fail_plugin(error: PluginError) -> Fail {
-    Fail::new(error.problem(), error.hint())
+    let problem = match error.source() {
+        Some(source) => format!("{source} {}", error.problem()),
+        None => error.problem().to_owned(),
+    };
+    Fail::new(problem, error.hint())
 }
 
 fn fail_key(error: SdkError) -> Fail {

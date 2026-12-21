@@ -138,7 +138,7 @@ pub fn row(set: &PluginSet, required: &[&str], id: &str) -> Option<PluginListing
 impl From<crate::config::ConfigError> for PluginError {
     fn from(error: crate::config::ConfigError) -> Self {
         let source = error.source().unwrap_or("the user config");
-        Self::new(format!("{source} {}", error.problem()), error.hint())
+        Self::new(error.problem(), error.hint()).with_source(source)
     }
 }
 
@@ -1148,7 +1148,7 @@ mod tests {
             || panic!("reload must not run when the config cannot be written"),
         )
         .unwrap_err();
-        assert!(failed.problem().contains("user config"), "{failed}");
+        assert!(failed.to_string().contains("user config"), "{failed}");
         assert!(failed.hint().contains("SERVO_CONFIG"), "{failed}");
     }
 

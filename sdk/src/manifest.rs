@@ -32,6 +32,49 @@ pub struct Manifest {
     /// when the plugin needs more than the host's default (a hook that waits on a
     /// child session is one). `<id>.hook_timeout_s` in config still overrides it.
     pub hook_timeout_s: Option<u64>,
+    /// Settings a repository may only make stricter than the owner left them.
+    pub narrow: &'static [NarrowRule],
+}
+
+/// How a project layer may change one setting declared by a plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NarrowCheck {
+    /// A numeric cap. A project may leave it unset, lower it, or add one where
+    /// the owner left none; it may not raise it or remove it.
+    Limit,
+    /// A safeguard that is on unless turned off. A project may leave it on or
+    /// turn it on; it may not turn it off while the effective value is on.
+    DefaultOn,
+}
+
+/// One setting's narrowing check, named by its dotted path inside the plugin's
+/// config block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NarrowRule {
+    /// Dotted path below the plugin id, for example `limits.requests`.
+    pub key: &'static str,
+    /// The check the host applies to project layers.
+    pub check: NarrowCheck,
+}
+
+impl NarrowRule {
+    /// A numeric cap that a project may only lower or set where none is set.
+    #[must_use]
+    pub const fn limit(key: &'static str) -> Self {
+        Self {
+            key,
+            check: NarrowCheck::Limit,
+        }
+    }
+
+    /// A setting that defaults on and that a project may not turn off.
+    #[must_use]
+    pub const fn default_on(key: &'static str) -> Self {
+        Self {
+            key,
+            check: NarrowCheck::DefaultOn,
+        }
+    }
 }
 
 impl Manifest {
@@ -48,6 +91,7 @@ impl Manifest {
             description,
             priority: 0,
             hook_timeout_s: None,
+            narrow: &[],
         }
     }
 
@@ -56,6 +100,14 @@ impl Manifest {
     #[must_use]
     pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self {
         self.hook_timeout_s = Some(seconds);
+        self
+    }
+
+    /// The same manifest, declaring which settings a project layer may not
+    /// loosen.
+    #[must_use]
+    pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self {
+        self.narrow = narrow;
         self
     }
 
@@ -111,6 +163,21 @@ mod tests {
         let slow = plain.with_hook_timeout_s(120);
         assert_eq!(slow.hook_timeout_s, Some(120));
         assert_eq!(slow.id, "jobs", "the rest is untouched");
+    }
+
+    #[test]
+    fn a_manifest_declares_no_narrowing_unless_asked_to() {
+        let plain = Manifest::new("jobs", "0.0.0", "background jobs");
+        assert!(plain.narrow.is_empty());
+        const RULES: &[NarrowRule] = &[NarrowRule::limit("limits.requests")];
+        let narrowed = plain.with_narrow(RULES);
+        assert!(std::ptr::eq(narrowed.narrow, RULES));
+        assert_eq!(narrowed.narrow[0].key, "limits.requests");
+        assert_eq!(narrowed.narrow[0].check, NarrowCheck::Limit);
+        assert_eq!(
+            NarrowRule::default_on("guard").check,
+            NarrowCheck::DefaultOn
+        );
     }
 
     #[test]

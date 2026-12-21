@@ -18,7 +18,7 @@ pub mod usage;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
 
 use hooks::{CheckTurn, Config, GateRequest, RecordReply};
 use settings::Settings;
@@ -30,6 +30,15 @@ pub const PLUGIN_ID: &str = "budgeting";
 /// being reached. A surface words its advice by it: raising a limit does nothing for
 /// a log that cannot be read.
 pub const UNCHECKABLE_PREFIX: &str = "budget cannot be checked:";
+
+/// Settings a project layer may only keep or tighten.
+const NARROW_RULES: &[NarrowRule] = &[
+    NarrowRule::limit("limits.turns"),
+    NarrowRule::limit("limits.requests"),
+    NarrowRule::limit("limits.tokens"),
+    NarrowRule::limit("limits.cost"),
+    NarrowRule::default_on("predictive_stopping"),
+];
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -51,6 +60,7 @@ impl Plugin for Budgeting {
             "Session budgets: stops further turns and model requests at the turns, requests, \
              tokens, or cost limits the owner sets",
         )
+        .with_narrow(NARROW_RULES)
     }
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
