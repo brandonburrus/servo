@@ -37,7 +37,7 @@ use servo_agent_sdk::{
 use crate::clock::utc_now;
 use crate::durable::{self, SyncMode};
 use crate::events::EventSink;
-use crate::fold::fold;
+use crate::fold::safe_string;
 use crate::fork::{ForkRefusal, cited_blobs, cited_prompt, cut};
 use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
@@ -705,12 +705,12 @@ impl SessionStore {
                 }
             })
             .collect::<Vec<_>>();
-        publish_fork(&dir, &rebuild_meta(&id, &copied), &records, self.sync).map_err(|error| {
-            match error {
+        publish_fork(&dir, &rebuild_meta(&id, &copied).0, &records, self.sync).map_err(
+            |error| match error {
                 StoreError::Corrupt { reason, .. } => StoreError::Corrupt { path, reason },
                 other => other,
-            }
-        })?;
+            },
+        )?;
         // The session is only listed once its directory entry is durable too.
         sync_dir(&self.root, self.sync)?;
 
@@ -796,8 +796,8 @@ impl SessionStore {
     /// directory holds, [`StoreError::NothingToResume`] says so, because "nothing
     /// stored" would be false.
     ///
-    /// Newest is decided from the logs, not from the cached `updated_at` the
-    /// listing sorts by. The index is a cache: a `meta.json` write that did not
+    /// Newest is decided from the logs, which are also what the listing
+    /// sorts by. The index is a cache: a `meta.json` write that did not
     /// land leaves the entry older than the log behind it, and choosing on that
     /// would resume a conversation the person moved on from while the newer one
     /// sat unread — and unreconciled, because a session this never selects is
@@ -822,10 +822,9 @@ impl SessionStore {
         let (children, started): (Vec<_>, Vec<_>) = entries
             .into_iter()
             .partition(|meta| meta.parent_id.is_some());
-        // The listing's order is the cache's, so it is not the answer; only the
-        // ordering is redone here, and the entries themselves are already the
-        // ones this `cwd` may resume.
-        if let Some(newest) = self.ordered_by_activity(started).into_iter().next() {
+        // The listing is already ordered by activity, and partitioning keeps
+        // the relative order of the sessions a person started.
+        if let Some(newest) = started.into_iter().next() {
             return Ok((newest.id, skipped));
         }
         match skipped.into_iter().next() {
@@ -840,12 +839,12 @@ impl SessionStore {
     /// The entries ordered the way a resume chooses: the newest activity first,
     /// with the id breaking a tie because a ULID is monotonic in time.
     ///
-    /// [`SessionStore::list`] sorts by the cached `updated_at`, which is only as
-    /// current as the last lock holder left it: a session whose `meta.json` went
-    /// stale sorts below one it outranks. A listing and the resume that follows
-    /// it must agree on how recent a session is, so both are ordered here, out of
-    /// the log's own last timestamp, and a listing is ordered before its limit is
-    /// applied rather than after.
+    /// A listing and the resume that follows it must agree on how recent a
+    /// session is, so both are ordered out of the log's own last activity
+    /// timestamp. The cache is only the fallback for a log that has no readable
+    /// record, because a stale `meta.json` must not move a session past one whose
+    /// log is newer. A listing is ordered before its limit is applied rather than
+    /// after.
     ///
     /// The order says nothing about which sessions are listed. A listing shows
     /// every session, children included, so its first entry is the newest one of
@@ -885,11 +884,10 @@ impl SessionStore {
     /// show or resume.
     ///
     /// A listing takes no lock and writes nothing, so it never races the
-    /// process that owns a session. Its order is the cached `updated_at` for a
-    /// session whose index exists, which the lock holder keeps current: a
-    /// listing that is merely out of order is a display problem, while a resume
-    /// that is out of order continues the wrong conversation, so
-    /// [`SessionStore::latest_in`] re-reads the log before it chooses.
+    /// process that owns a session. Its order is the same activity order
+    /// [`SessionStore::latest_in`] chooses in, read from the log rather than
+    /// trusted from a cache the writer may not have reached yet. Only a log with
+    /// no readable record falls back to the cached `updated_at`.
     pub fn list(&self, cwd: Option<&str>) -> Result<Listed, StoreError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -943,7 +941,7 @@ impl SessionStore {
                     if !is_initialized(&events) {
                         continue;
                     }
-                    rebuild_meta(&id, &events)
+                    rebuild_meta(&id, &events).0
                 }
             };
             if asked
@@ -954,9 +952,7 @@ impl SessionStore {
             }
         }
 
-        listed
-            .entries
-            .sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
+        listed.entries = self.ordered_by_activity(listed.entries);
         Ok(listed)
     }
 
@@ -1394,138 +1390,30 @@ impl std::fmt::Debug for LogSink {
 }
 
 impl LogSink {
-    /// Keep `meta.json` current for the events that change it.
+    /// Keep `meta.json` current for the event that was just appended.
     ///
     /// `session.created` is the one that publishes the entry: it is what gives
     /// the session an identity, and before it there is nothing a listing or a
-    /// resume could use. Turn boundaries and resumes update it after that;
-    /// rewriting it for every delta would cost more than it says.
+    /// resume could use. Every later event updates the cache through the same
+    /// projection a rebuild uses, so the live entry and the log cannot disagree
+    /// about a title, a timestamp, or a status.
     fn note(&self, event: &Event) {
-        // An event without a timestamp is not one of ours; `utc_now` covers it
-        // so the index never goes backwards in time.
-        let now = event.ts.clone().unwrap_or_else(utc_now);
-        match &event.payload {
-            EventPayload::SessionCreated {
-                cwd,
-                model,
-                provider,
-                api,
-                parent_id,
-                depth,
-                forked_from,
-                servo_version,
-                ..
-            } => self.publish(|meta| {
-                meta.cwd = cwd.clone();
-                meta.model = model.clone();
-                meta.provider = provider.clone();
-                meta.api = api.clone();
-                meta.parent_id = parent_id.clone();
-                meta.depth = *depth;
-                meta.forked_from = forked_from.clone();
-                meta.servo_version = servo_version.clone();
-                meta.created_at = now.clone();
-                meta.updated_at = now.clone();
-            }),
-            EventPayload::SessionResumed {
-                model,
-                provider,
-                servo_version,
-                ..
-            } => self.set(|meta| {
-                // `-m` and a different endpoint on a resume: the log says what
-                // this run uses, so the cache has to say it too or a flag-free
-                // resume reads the model it replaced.
-                if let Some(model) = model {
-                    meta.model = model.clone();
-                }
-                if let Some(provider) = provider {
-                    meta.provider = provider.clone();
-                }
-                meta.servo_version = servo_version.clone();
-                meta.updated_at = now.clone();
-            }),
-            EventPayload::ModelChanged {
-                provider,
-                model,
-                api,
-            } => self.set(|meta| {
-                // The list shows the model a session is on now, not the one it
-                // started on.
-                meta.model = model.clone();
-                meta.provider = provider.clone();
-                meta.api = api.clone();
-                meta.updated_at = now.clone();
-            }),
-            EventPayload::SessionReloaded { api: Some(api), .. } => self.set(|meta| {
-                meta.api = api.clone();
-                meta.updated_at = now.clone();
-            }),
-            EventPayload::UserMessage { content, .. } => {
-                let title = first_text(content);
-                self.set(|meta| {
-                    if meta.title.is_none() {
-                        meta.title = title;
-                    }
-                    meta.updated_at = now;
-                });
-            }
-            // A command a person ran is conversation, since the model reads it.
-            EventPayload::ShellFinished { .. } => self.set(|meta| meta.updated_at = now),
-            // Not activity: renaming an old session does not make it the one a
-            // bare resume picks, so `updated_at` is left where it was.
-            EventPayload::SessionRenamed { title, generated } => {
-                // A person's name stays whatever the summarizer says later, and a
-                // generated name that lost that race is not the title.
-                if !*generated {
-                    self.open.named.store(true, Ordering::SeqCst);
-                }
-                if !*generated || !self.open.named.load(Ordering::SeqCst) {
-                    self.set(|meta| {
-                        meta.title = Some(title.clone());
-                    });
-                }
-            }
-            EventPayload::TurnStarted { .. } => self.set(|meta| {
-                meta.status = SessionStatus::Active;
-                meta.updated_at = now;
-            }),
-            EventPayload::TurnFinished { reason, .. } => {
-                let status = match reason {
-                    TurnReason::Completed | TurnReason::Stopped => SessionStatus::Idle,
-                    TurnReason::Interrupted => SessionStatus::Interrupted,
-                    TurnReason::Error => SessionStatus::Error,
-                };
-                self.set(|meta| {
-                    meta.status = status;
-                    meta.updated_at = now;
-                });
-            }
-            _ => {}
-        }
+        let publish = matches!(event.payload, EventPayload::SessionCreated { .. });
+        self.update(publish, event);
     }
 
     /// Rewrite the index for a change in memory.
-    fn set(&self, change: impl FnOnce(&mut SessionMeta)) {
-        self.update(false, change);
-    }
-
-    /// Rewrite the index even when the entry it would write is unchanged: the
-    /// first committed event is what makes the session discoverable, so it
-    /// cannot rely on an earlier `create` having published it.
-    fn publish(&self, change: impl FnOnce(&mut SessionMeta)) {
-        self.update(true, change);
-    }
-
-    fn update(&self, publish: bool, change: impl FnOnce(&mut SessionMeta)) {
+    fn update(&self, publish: bool, event: &Event) {
         let mut guard = self
             .open
             .meta
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut meta = guard.clone();
-        change(&mut meta);
+        let mut named = self.open.named.load(Ordering::SeqCst);
+        apply(&mut meta, &mut named, event);
         if !publish && meta == *guard {
+            self.open.named.store(named, Ordering::SeqCst);
             return;
         }
         // A failed index write costs a rebuild, not the session; the change it
@@ -1533,6 +1421,7 @@ impl LogSink {
         // The cache is atomically replaced now and synced at the turn boundary.
         let _ = write_meta_cache(self.open.dir(), &meta);
         *guard = meta;
+        self.open.named.store(named, Ordering::SeqCst);
     }
 }
 
@@ -1644,7 +1533,7 @@ fn scan(
         )?;
     }
 
-    let meta = rebuild_meta(id, &events);
+    let (meta, named) = rebuild_meta(id, &events);
     let cached = read_meta(&dir).ok().filter(|cached| cached.id == *id);
     if cached.as_ref() != Some(&meta) {
         // A failed write costs nothing here: the rebuilt entry is already the
@@ -1652,15 +1541,6 @@ fn scan(
         let _ = write_meta(&dir, &meta, sync);
     }
 
-    let named = events.iter().any(|event| {
-        matches!(
-            &event.payload,
-            EventPayload::SessionRenamed {
-                generated: false,
-                ..
-            }
-        )
-    });
     Ok(OpenSession {
         dir,
         meta: Arc::new(Mutex::new(meta)),
@@ -1707,94 +1587,146 @@ fn write_meta(dir: &Path, meta: &SessionMeta, sync: SyncMode) -> Result<(), Stor
     durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
 }
 
-/// The index entry the log implies, for a `meta.json` that is gone or wrong.
-fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
-    let snapshot = fold(events.to_vec());
-    let created_at = events
-        .first()
-        .and_then(|event| event.ts.clone())
-        .unwrap_or_else(utc_now);
-    // A rename is not activity, so it does not date the session.
-    let updated_at = events
-        .iter()
-        .rev()
-        .find(|event| !matches!(event.payload, EventPayload::SessionRenamed { .. }))
-        .and_then(|event| event.ts.clone())
-        .unwrap_or_else(|| created_at.clone());
-
-    // The latest name a person gave it, else the latest the summarizer gave, else
-    // the first thing they said.
-    let named = |generated: bool| {
-        events.iter().rev().find_map(|event| match &event.payload {
-            EventPayload::SessionRenamed {
-                title,
-                generated: from,
-            } if *from == generated => Some(title.clone()),
-            _ => None,
-        })
-    };
-    let title = named(false).or_else(|| named(true)).or_else(|| {
-        events.iter().find_map(|event| match &event.payload {
-            EventPayload::UserMessage { content, .. } => first_text(content),
-            _ => None,
-        })
-    });
-    // A turn that started and never finished is the turn the process died in.
-    // The incremental path has already put the cache in `Active` for that log,
-    // so a rebuild has to agree instead of reading it as a session at rest.
-    let status = match snapshot.turns.last().map(|turn| turn.reason) {
-        None | Some(Some(TurnReason::Completed | TurnReason::Stopped)) => SessionStatus::Idle,
-        Some(None) => SessionStatus::Active,
-        Some(Some(TurnReason::Interrupted)) => SessionStatus::Interrupted,
-        Some(Some(TurnReason::Error)) => SessionStatus::Error,
-    };
-
-    // A child's own `session.created` is the only record of the link: the parent
-    // has a `child.spawned`, but a rebuild reads one log. A fork's lineage is
-    // there for the same reason: its source's log never mentions it.
-    let origin = events
-        .iter()
-        .find_map(|event| match &event.payload {
-            EventPayload::SessionCreated {
-                parent_id,
-                depth,
-                forked_from,
-                ..
-            } => Some((parent_id.clone(), *depth, forked_from.clone())),
-            _ => None,
-        })
-        .unwrap_or((None, 0, None));
-    let info = snapshot.session;
-    SessionMeta {
-        id: id.clone(),
-        cwd: info
-            .as_ref()
-            .map(|info| info.cwd.clone())
-            .unwrap_or_default(),
-        title,
-        created_at,
-        updated_at,
-        model: info
-            .as_ref()
-            .map(|info| info.model.clone())
-            .unwrap_or_default(),
-        provider: info
-            .as_ref()
-            .map(|info| info.provider.clone())
-            .unwrap_or_default(),
-        api: info
-            .as_ref()
-            .map(|info| info.api.clone())
-            .unwrap_or_default(),
-        parent_id: origin.0,
-        depth: origin.1,
-        forked_from: origin.2,
-        status,
-        servo_version: info
-            .as_ref()
-            .map(|info| info.servo_version.clone())
-            .unwrap_or_default(),
+/// Apply one committed event to the index entry a log projects.
+///
+/// This is the only place metadata is derived from an event: the live cache
+/// and [`rebuild_meta`] both call it, so a timestamp, title, or status cannot
+/// mean one thing while a session runs and another after a crash. `named`
+/// records whether a person has named the session, which keeps a later
+/// generated title from replacing their choice.
+fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
+    if let Some(ts) = activity_ts(event) {
+        meta.updated_at = ts.to_owned();
     }
+    if meta.created_at.is_empty()
+        && let Some(ts) = event.ts.as_deref()
+    {
+        meta.created_at = ts.to_owned();
+    }
+    match &event.payload {
+        EventPayload::SessionCreated {
+            cwd,
+            model,
+            provider,
+            api,
+            parent_id,
+            depth,
+            forked_from,
+            servo_version,
+            ..
+        } => {
+            if let Some(ts) = event.ts.as_deref() {
+                meta.created_at = ts.to_owned();
+            }
+            meta.cwd = safe_string(cwd.clone());
+            meta.model = safe_string(model.clone());
+            meta.provider = safe_string(provider.clone());
+            meta.api = safe_string(api.clone());
+            meta.parent_id = parent_id.clone();
+            meta.depth = *depth;
+            meta.forked_from = forked_from.clone();
+            meta.servo_version = safe_string(servo_version.clone());
+        }
+        EventPayload::SessionResumed {
+            model,
+            provider,
+            servo_version,
+            ..
+        } => {
+            // `-m` and a different endpoint on a resume: the log says what
+            // this run uses, so the cache has to say it too or a flag-free
+            // resume reads the model it replaced.
+            if let Some(model) = model {
+                meta.model = safe_string(model.clone());
+            }
+            if let Some(provider) = provider {
+                meta.provider = safe_string(provider.clone());
+            }
+            meta.servo_version = safe_string(servo_version.clone());
+        }
+        EventPayload::ModelChanged {
+            provider,
+            model,
+            api,
+        } => {
+            // The list shows the model a session is on now, not the one it
+            // started on.
+            meta.model = safe_string(model.clone());
+            meta.provider = safe_string(provider.clone());
+            meta.api = safe_string(api.clone());
+        }
+        EventPayload::SessionReloaded { api: Some(api), .. } => {
+            meta.api = safe_string(api.clone());
+        }
+        EventPayload::UserMessage { content, .. } => {
+            if meta.title.is_none() {
+                meta.title = first_text(content);
+            }
+        }
+        // Not activity: renaming an old session does not make it the one a
+        // bare resume picks, so `updated_at` is left where it was. A person's
+        // name stays whatever the summarizer says later, and a generated name
+        // that lost that race is not the title.
+        EventPayload::SessionRenamed { title, generated } => {
+            if !*generated {
+                *named = true;
+                meta.title = Some(title.clone());
+            } else if !*named {
+                meta.title = Some(title.clone());
+            }
+        }
+        EventPayload::TurnStarted { .. } => {
+            meta.status = SessionStatus::Active;
+        }
+        EventPayload::TurnFinished { reason, .. } => {
+            meta.status = match reason {
+                TurnReason::Completed | TurnReason::Stopped => SessionStatus::Idle,
+                TurnReason::Interrupted => SessionStatus::Interrupted,
+                TurnReason::Error => SessionStatus::Error,
+            };
+        }
+        _ => {}
+    }
+}
+
+/// The timestamp by which an event dates a session, or `None` for a rename or
+/// an event recorded without a time.
+fn activity_ts(event: &Event) -> Option<&str> {
+    if matches!(event.payload, EventPayload::SessionRenamed { .. }) {
+        return None;
+    }
+    event.ts.as_deref()
+}
+
+/// The index entry the log implies, for a `meta.json` that is gone or wrong,
+/// and whether a person named the session.
+fn rebuild_meta(id: &SessionId, events: &[Event]) -> (SessionMeta, bool) {
+    let mut meta = SessionMeta {
+        id: id.clone(),
+        cwd: String::new(),
+        title: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+        model: String::new(),
+        provider: String::new(),
+        api: String::new(),
+        parent_id: None,
+        depth: 0,
+        forked_from: None,
+        status: SessionStatus::Idle,
+        servo_version: String::new(),
+    };
+    let mut named = false;
+    for event in events {
+        apply(&mut meta, &mut named, event);
+    }
+    if meta.created_at.is_empty() {
+        meta.created_at = utc_now();
+    }
+    if meta.updated_at.is_empty() {
+        meta.updated_at = meta.created_at.clone();
+    }
+    (meta, named)
 }
 
 /// What a log file held, read without changing it.
@@ -2298,13 +2230,8 @@ fn last_activity(dir: &Path) -> Option<String> {
         let Ok(event) = serde_json::from_slice::<Event>(line) else {
             continue;
         };
-        // A name is not activity: an old session someone renamed is not the one a
-        // bare resume should pick up.
-        if matches!(event.payload, EventPayload::SessionRenamed { .. }) {
-            continue;
-        }
-        if let Some(ts) = event.ts {
-            return Some(ts);
+        if let Some(ts) = activity_ts(&event) {
+            return Some(ts.to_owned());
         }
     }
     None
@@ -3803,9 +3730,10 @@ mod tests {
         let (_home, store) = store();
         let (here_id, dir) = leftover(&store);
 
-        // A second session with a cached entry that is newer than its log, and
-        // a first one whose entry only exists in its log: the listing sorts by
-        // what each one says, without reading a log whose index is there.
+        // A second session with a cached entry that claims to be newer than
+        // its log, and a first one whose entry only exists in its log: the
+        // listing sorts by the logs, not by the cache, and does not stop
+        // reading one because an index is there.
         let there = store.create(new_session("/there")).expect("create");
         let there_id = there.meta().id.clone();
         append(there.dir(), &jsonl(&[created(&there_id, "/there")]));
@@ -3823,7 +3751,7 @@ mod tests {
 
         let all = store.list(None).expect("list").entries;
         assert_eq!(all.len(), 2);
-        assert_eq!(all[0].cwd, "/there");
+        assert_eq!(all[0].cwd, "/here");
 
         let only_here = store.list(Some("/here")).expect("list").entries;
         assert_eq!(only_here.len(), 1);
@@ -3893,26 +3821,19 @@ mod tests {
         drop(events);
         drop(listed_first);
 
-        // The cache puts the wrong one first...
+        // A listing and a resume both read the log, so the stale cache cannot
+        // put the wrong session first.
         let listed = store.list(Some("/work")).expect("list");
-        assert_eq!(listed.entries[0].id, listed_first_id);
-
-        // ...and the log is what a resume must continue.
+        assert_eq!(listed.entries[0].id, used_last_id);
         let (latest, skipped) = store.latest_in("/work").expect("latest");
         assert_eq!(latest, used_last_id);
         assert!(skipped.is_empty());
-        // Choosing wrote nothing: the stale entry is still there for the next
+        // Reading wrote nothing: the stale entry is still there for the next
         // scan to repair, with its lock, instead of being rewritten here.
         assert_eq!(
             read_meta(&used_last_dir).expect("index").updated_at,
             "2026-12-09T09:00:00.000Z"
         );
-
-        // A listing orders by the same activity, so a caller that takes a limit
-        // of one and a caller that resumes name the same session: the cache's
-        // first entry is not the answer.
-        let ordered = store.ordered_by_activity(listed.entries);
-        assert_eq!(ordered[0].id, used_last_id);
     }
 
     #[cfg(unix)]
@@ -3992,13 +3913,14 @@ mod tests {
 
         // A listing is where a child is still found: it is listed, newest first,
         // and a resume by its id still names it.
-        let listed = store.list(Some("/work")).expect("list").entries;
-        let ordered: Vec<SessionId> = store
-            .ordered_by_activity(listed)
+        let listed: Vec<SessionId> = store
+            .list(Some("/work"))
+            .expect("list")
+            .entries
             .into_iter()
             .map(|meta| meta.id)
             .collect();
-        assert_eq!(ordered, vec![child.clone(), parent]);
+        assert_eq!(listed, vec![child.clone(), parent]);
         assert_eq!(store.resolve(child.as_str()).expect("by id"), child);
     }
 
@@ -4913,14 +4835,17 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_reaches_the_index_with_the_api_it_moved_to() {
+    fn a_reload_reaches_the_index_with_the_api_it_moved_to_and_dates_the_session() {
         let (_home, store) = store();
         let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
         let events = open.sink(Arc::new(DiscardEvents));
-        let reloaded = |seq, api: Option<&str>| {
+        events.write(created(&id, "/work")).expect("write");
+        let reloaded = |seq, ts, api: Option<&str>| {
             Event::committed(
                 seq,
-                "2026-12-09T10:00:01.000Z",
+                ts,
                 EventPayload::SessionReloaded {
                     system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                     system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
@@ -4932,12 +4857,25 @@ mod tests {
             )
         };
 
-        events.write(reloaded(2, Some("other_api"))).expect("write");
+        events
+            .write(reloaded(2, "2026-12-09T10:00:01.000Z", Some("other_api")))
+            .expect("write");
         assert_eq!(open.meta().api, "other_api");
+        assert_eq!(open.meta().updated_at, "2026-12-09T10:00:01.000Z");
 
-        // A record that names none leaves what the index holds.
-        events.write(reloaded(3, None)).expect("write");
-        assert_eq!(open.meta().api, "other_api");
+        // A record that names no api leaves what the index holds, but it is
+        // still activity and moves the date.
+        events
+            .write(reloaded(3, "2026-12-09T10:00:02.000Z", None))
+            .expect("write");
+        let live = open.meta();
+        assert_eq!(live.api, "other_api");
+        assert_eq!(live.updated_at, "2026-12-09T10:00:02.000Z");
+        drop(events);
+        drop(open);
+
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        assert_eq!(store.open(&id).expect("open").meta(), live, "rebuilt");
     }
 
     /// A cache rebuilt from a log whose last turn was cut short reads the same way
@@ -5252,6 +5190,154 @@ mod tests {
         );
     }
 
+    /// The live cache and a rebuild run the same projection, including for the
+    /// events the live path used to ignore, and for a rename that is not
+    /// activity.
+    #[test]
+    fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let sink = open.sink(Arc::new(DiscardEvents));
+        let at = |seq, seconds| {
+            Event::committed(
+                seq,
+                format!("2026-12-09T10:00:{seconds:02}.000Z"),
+                EventPayload::ReasoningChanged {
+                    reasoning_effort: None,
+                },
+            )
+        };
+        let turn = |seq, seconds, payload| {
+            Event::committed(seq, format!("2026-12-09T10:00:{seconds:02}.000Z"), payload)
+        };
+
+        sink.write(created(&id, "/work")).expect("write");
+        sink.write(turn(
+            2,
+            1,
+            EventPayload::SessionResumed {
+                recovered_events: 1,
+                dropped_bytes: 0,
+                servo_version: "1.2.3".to_owned(),
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                model: Some("m2".to_owned()),
+                provider: Some("p2".to_owned()),
+                reasoning_effort: None,
+            },
+        ))
+        .expect("write");
+        sink.write(turn(
+            3,
+            2,
+            EventPayload::ModelChanged {
+                api: "api3".to_owned(),
+                provider: "p3".to_owned(),
+                model: "m3".to_owned(),
+            },
+        ))
+        .expect("write");
+        sink.write(turn(
+            4,
+            3,
+            EventPayload::SessionReloaded {
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                plugins: Vec::new(),
+                api: Some("api4".to_owned()),
+                executor: None,
+                reasoning_effort_cleared: false,
+            },
+        ))
+        .expect("write");
+        sink.write(turn(
+            5,
+            4,
+            EventPayload::TurnStarted {
+                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+            },
+        ))
+        .expect("write");
+        sink.write(turn(
+            6,
+            5,
+            EventPayload::TurnFinished {
+                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                reason: TurnReason::Error,
+                stopped_by: None,
+            },
+        ))
+        .expect("write");
+        sink.write(turn(
+            7,
+            6,
+            EventPayload::UserMessage {
+                msg_id: MsgId::from("msg_7"),
+                content: vec![ContentPart::Text {
+                    text: "first thing said".to_owned(),
+                }],
+                steered: false,
+            },
+        ))
+        .expect("write");
+        sink.write(renamed(8, "Generated", true)).expect("write");
+        sink.write(renamed(9, "mine", false)).expect("write");
+        sink.write(renamed(10, "Later generated", true))
+            .expect("write");
+        sink.write(turn(
+            11,
+            7,
+            EventPayload::SessionReloaded {
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                plugins: Vec::new(),
+                api: None,
+                executor: None,
+                reasoning_effort_cleared: false,
+            },
+        ))
+        .expect("write");
+        sink.write(at(12, 8)).expect("write");
+        sink.write(turn(
+            13,
+            9,
+            EventPayload::TurnStarted {
+                turn_id: servo_agent_sdk::TurnId::from("turn_2"),
+            },
+        ))
+        .expect("write");
+        sink.write(turn(
+            14,
+            10,
+            EventPayload::TurnFinished {
+                turn_id: servo_agent_sdk::TurnId::from("turn_2"),
+                reason: TurnReason::Interrupted,
+                stopped_by: None,
+            },
+        ))
+        .expect("write");
+
+        let live = open.meta();
+        assert_eq!(live.api, "api4", "a reload without an api keeps it");
+        assert_eq!(live.title.as_deref(), Some("mine"));
+        assert_eq!(live.status, SessionStatus::Interrupted);
+        assert_eq!(live.updated_at, "2026-12-09T10:00:10.000Z");
+        assert_eq!(live.model, "m3");
+        assert_eq!(live.provider, "p3");
+        assert_eq!(live.servo_version, "1.2.3");
+        drop(sink);
+        drop(open);
+
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        assert_eq!(
+            store.open(&id).expect("open").meta(),
+            live,
+            "the rebuilt entry is the projection the live cache applied"
+        );
+    }
+
     #[test]
     fn a_generated_title_replaces_the_first_message_and_survives_a_rebuild() {
         let (_home, store) = store();
@@ -5558,7 +5644,7 @@ mod tests {
         let records = events.iter().map(LogRecord::Event).collect::<Vec<_>>();
         let failed = publish_fork(
             dir.path(),
-            &rebuild_meta(&id, &events),
+            &rebuild_meta(&id, &events).0,
             &records,
             SyncMode::Data,
         );
@@ -5579,7 +5665,7 @@ mod tests {
         let records = events.iter().map(LogRecord::Event).collect::<Vec<_>>();
         publish_fork(
             dir.path(),
-            &rebuild_meta(&id, &events),
+            &rebuild_meta(&id, &events).0,
             &records,
             SyncMode::Data,
         )

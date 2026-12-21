@@ -135,7 +135,7 @@ fn safe(value: &mut String) {
     }
 }
 
-fn safe_string(value: String) -> String {
+pub(crate) fn safe_string(value: String) -> String {
     display_safe(&value).into_owned()
 }
 

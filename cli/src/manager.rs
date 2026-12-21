@@ -130,17 +130,18 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 
 /// What a listing hands a frontend.
 ///
-/// Ordered by the log's own activity before the limit is applied, which is the
-/// order `resume(Latest)` chooses in: a limit of one names the newest session
-/// listed, not the one the cache happens to sort first. Every session is listed,
+/// [`SessionStore::list`] has already ordered the entries by the log's own
+/// activity, so truncating here takes the newest before the limit and agrees
+/// with the order `resume(Latest)` chooses in: a limit of one names the newest
+/// session listed. Every session is listed,
 /// children included, so that newest may be a child; `resume(Latest)` takes the
 /// newest a person started and a child is resumed by its id (while the session
 /// that started it is still stored), which is why the listing is where a child is
 /// found. A session that could not be read is named in the warnings rather than
 /// dropped, because the frontends show those and the manager writes to no terminal
 /// of its own.
-fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
-    let mut entries = store.ordered_by_activity(listed.entries);
+fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
+    let mut entries = listed.entries;
     entries.truncate(limit);
     let warnings = listed
         .skipped
@@ -641,7 +642,7 @@ impl SessionManager for Sessions {
         let listed = store
             .list(cwd.as_deref())
             .map_err(|error| failed(sessions::fail(error)))?;
-        Ok(listing(&store, listed, filter.limit.unwrap_or(LIST_LIMIT)))
+        Ok(listing(listed, filter.limit.unwrap_or(LIST_LIMIT)))
     }
 
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
@@ -1158,7 +1159,6 @@ mod tests {
     /// not a session that quietly left the history while the listing succeeded.
     #[test]
     fn a_listing_names_the_session_it_could_not_read() {
-        let store = SessionStore::new(tempdir());
         let id = SessionId::from("01JR000000000000000000SKIP".to_owned());
         let listed = servo_agent_core::Listed {
             entries: Vec::new(),
@@ -1167,7 +1167,7 @@ mod tests {
                 error: servo_agent_core::StoreError::NotInitialized(id.clone()),
             }],
         };
-        let listing = listing(&store, listed, LIST_LIMIT);
+        let listing = listing(listed, LIST_LIMIT);
         assert!(
             listing.entries.is_empty(),
             "a skipped session is not an entry"
@@ -1198,27 +1198,20 @@ mod tests {
         }
     }
 
-    /// A directory that is not a store, for the calls that only need somewhere
-    /// for `last_activity` to fail to read.
-    fn empty_store() -> SessionStore {
-        SessionStore::new(tempfile::tempdir().expect("temp dir").keep())
-    }
-
-    /// The order a resume with no id sorts in, and the limit applied after it: a
-    /// limit of one names the newest session listed.
+    /// The store hands the listing newest first and the limit is applied after:
+    /// a limit of one names the newest session listed.
     #[test]
-    fn a_listing_is_newest_first_and_stops_at_the_limit() {
-        let store = empty_store();
+    fn a_listing_stops_at_the_limit_in_the_order_the_store_returned() {
         let listed = servo_agent_core::Listed {
             entries: vec![
-                meta("01JR0000000000000000000MILD", "2026-12-09T11:00:00.000Z"),
                 meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),
+                meta("01JR0000000000000000000MILD", "2026-12-09T11:00:00.000Z"),
                 meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
             ],
             skipped: Vec::new(),
         };
 
-        let limited = listing(&store, listed, 2);
+        let limited = listing(listed, 2);
         let named: Vec<&str> = limited
             .entries
             .iter()
@@ -1234,11 +1227,10 @@ mod tests {
         );
 
         let everything = listing(
-            &store,
             servo_agent_core::Listed {
                 entries: vec![
-                    meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
                     meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),
+                    meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
                 ],
                 skipped: Vec::new(),
             },
@@ -1252,23 +1244,22 @@ mod tests {
     }
 
     /// A resume of the latest passes over a child, so a listing is the only place
-    /// one is found without its id: it has to show it, and show it newest first
-    /// like any other session, even under a limit of one.
+    /// one is found without its id: it has to show it in the store's newest-first
+    /// order like any other session, even under a limit of one.
     #[test]
     fn a_listing_shows_a_child_that_a_resume_of_the_latest_passes_over() {
-        let store = empty_store();
         let mut child = meta("01JR0000000000000000000CHILD", "2026-12-09T13:00:00.000Z");
         child.parent_id = Some(SessionId::from("01JR000000000000000000PARENT".to_owned()));
         child.depth = 1;
         let listed = servo_agent_core::Listed {
             entries: vec![
-                meta("01JR000000000000000000PARENT", "2026-12-09T11:00:00.000Z"),
                 child,
+                meta("01JR000000000000000000PARENT", "2026-12-09T11:00:00.000Z"),
             ],
             skipped: Vec::new(),
         };
 
-        let limited = listing(&store, listed, 1);
+        let limited = listing(listed, 1);
         let named: Vec<&str> = limited
             .entries
             .iter()
