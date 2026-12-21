@@ -13,7 +13,7 @@ const installCommand = 'cargo install servo-agent';
   title="Servo"
   description="Servo is a personal AI coding agent harness: one bash tool, durable sessions, and a fixed loop you can read."
   pagefind={true}
-  hideHeader={true}
+  backdrop={true}
 >
   <div class="landing-page landing-page--solo">
     <section class="landing-hero" aria-labelledby="landing-title">
@@ -21,13 +21,13 @@ const installCommand = 'cargo install servo-agent';
         <h1
           id="landing-title"
           class="landing-title enter reveal"
-          style="--reveal-delay: 0ms; --reveal-duration: 1100ms"
+          style="--reveal-delay: 0ms; --reveal-duration: 700ms"
         >
           Servo
         </h1>
         <p
           class="landing-tagline enter reveal"
-          style="--reveal-delay: 140ms; --reveal-duration: 1100ms"
+          style="--reveal-delay: 80ms; --reveal-duration: 700ms"
         >
           Agentic AI harness designed for simplicity, transparency, and extensibility.
         </p>
@@ -35,7 +35,7 @@ const installCommand = 'cargo install servo-agent';
 
       <div
         class="landing-actions enter reveal reveal--fade"
-        style="--reveal-delay: 700ms; --reveal-duration: 1200ms"
+        style="--reveal-delay: 180ms; --reveal-duration: 700ms"
       >
         <div class="install-bar">
           <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
@@ -61,7 +61,7 @@ const installCommand = 'cargo install servo-agent';
         <a
           class:list={['area-card', `tone-${area.tone}`, 'enter', 'reveal']}
           href={area.href}
-          style={`--reveal-delay: ${1500 + index * 320}ms; --reveal-duration: 2200ms`}
+          style={`--reveal-delay: ${320 + index * 80}ms; --reveal-duration: 700ms`}
         >
           <span class="area-card-icon icon-tile">
             <Icon name={area.icon} size={20} />

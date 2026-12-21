@@ -4,13 +4,22 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import Icon from '../../components/Icon.astro';
 import { mdxComponents } from '../../lib/mdx-components';
 import { manifest } from '../../lib/site';
-import { changelogAnchor, compareVersions, formatDate } from '../../lib/versioning';
+import {
+  changelogAnchor,
+  compareVersions,
+  formatDate,
+  versionRoot,
+} from '../../lib/versioning';
 
 const entries = (await getCollection('changelog')).sort((a, b) =>
   compareVersions(b.data.version, a.data.version),
 );
 const rendered = await Promise.all(
-  entries.map(async (entry) => ({ entry, ...(await render(entry)) })),
+  entries.map(async (entry) => ({
+    entry,
+    anchor: changelogAnchor(entry.data.version),
+    ...(await render(entry)),
+  })),
 );
 ---
 
@@ -20,20 +29,41 @@ const rendered = await Promise.all(
   version={manifest.current}
   activeArea="changelog"
 >
-  <div class="standalone">
+  <div class="standalone changelog-page">
     <div class="standalone-head">
       <h1>Changelog</h1>
-      <p>Release notes for Servo, newest first. Each release also keeps its own docs in the version selector below.</p>
+      <p>Release notes for every Servo release, newest first. Jump to a release below, or open the docs for that version.</p>
     </div>
-    {rendered.map(({ entry, Content }) => (
-      <article class="changelog-entry" id={changelogAnchor(entry.data.version)}>
-        <p class="changelog-date">
-          <Icon name="history" size={15} />
-          {formatDate(entry.data.date)} <span aria-hidden="true">/</span>
-          <a href={`#${changelogAnchor(entry.data.version)}`}>v{entry.data.version}</a>
-        </p>
-        <Content components={mdxComponents} />
-      </article>
-    ))}
+    <nav class="changelog-jump" aria-label="Releases">
+      {rendered.map(({ entry, anchor }) => (
+        <a href={`#${anchor}`} aria-current={entry.data.version === manifest.current ? 'true' : undefined}>
+          v{entry.data.version}
+        </a>
+      ))}
+    </nav>
+    {rendered.map(({ entry, anchor, Content }) => {
+      const latest = entry.data.version === manifest.current;
+      return (
+        <article class="changelog-entry" id={anchor}>
+          <header class="changelog-release-head">
+            <h2 class="changelog-release-title">
+              <a href={`#${anchor}`}>v{entry.data.version}</a>
+              {latest && <span class="changelog-latest">Latest</span>}
+            </h2>
+            <div class="changelog-release-meta">
+              <p class="changelog-date">
+                <Icon name="history" size={15} />
+                {formatDate(entry.data.date)}
+              </p>
+              <a class="changelog-docs-link" href={versionRoot(manifest, entry.data.version)}>
+                {latest ? 'Current docs' : `Docs for v${entry.data.version}`}
+                <Icon name="arrow-right" size={14} />
+              </a>
+            </div>
+          </header>
+          <Content components={mdxComponents} />
+        </article>
+      );
+    })}
   </div>
 </BaseLayout>

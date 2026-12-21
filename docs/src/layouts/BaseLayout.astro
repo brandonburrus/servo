@@ -20,7 +20,7 @@ interface Props {
   noindex?: boolean;
   pagefind?: boolean;
   canonicalPath?: string;
-  hideHeader?: boolean;
+  backdrop?: boolean;
 }
 
 const {
@@ -34,7 +34,7 @@ const {
   noindex = false,
   pagefind = true,
   canonicalPath,
-  hideHeader = false,
+  backdrop = false,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://getservo.dev');
@@ -79,23 +79,31 @@ const ogImage = new URL('/og/default.png', site).toString();
     </script>
     <ClientRouter />
   </head>
-  <body class:list={[hideHeader && 'hide-header']}>
-    {hideHeader && (
+  <body class:list={[backdrop && 'has-backdrop']}>
+    {backdrop && (
       <div class="ambient" aria-hidden="true">
         <TopographyBackdrop />
       </div>
     )}
     <a class="skip-link" href="#main">Skip to content</a>
-    {!hideHeader && <SiteHeader activeArea={activeArea} navGroups={navGroups} activeSlug={activeSlug} />}
+    <SiteHeader
+      activeArea={activeArea}
+      navGroups={navGroups}
+      activeSlug={activeSlug}
+      version={version}
+      options={options}
+    />
     <main
       id="main"
+      tabindex="-1"
       data-pagefind-body={pagefind ? '' : undefined}
       data-pagefind-filter={pagefind ? `version:${version}` : undefined}
       data-pagefind-meta={pagefind ? `version:${version}` : undefined}
     >
       <slot />
     </main>
-    {!hideHeader && <SiteFooter version={version} options={options} />}
+    <SiteFooter version={version} options={options} />
+    <div id="page-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     <SearchDialog />
     <script type="module" src="/site.js"></script>
   </body>

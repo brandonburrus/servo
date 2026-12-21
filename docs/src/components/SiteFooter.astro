@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import VersionSwitcher from './VersionSwitcher.astro';
+import ThemeToggle from './ThemeToggle.astro';
 import { manifest } from '../lib/site';
 import { versionOptions, type VersionOption } from '../lib/nav';
 
@@ -21,20 +22,9 @@ const switcherOptions = options ?? versionOptions(manifest, version, 'home', new
     </p>
     <div class="footer-controls">
       <div class="footer-version">
-        <VersionSwitcher options={switcherOptions} activeVersion={version} />
+        <VersionSwitcher options={switcherOptions} activeVersion={version} variant="footer" idPrefix="footer-version" />
       </div>
-      <button
-        type="button"
-        class="icon-button footer-theme-toggle theme-toggle"
-        id="theme-toggle"
-        aria-label="Switch to dark theme"
-      >
-        <span class="theme-glyph" aria-hidden="true">
-          <Icon name="sun" size={17} class="theme-icon theme-icon--sun" />
-          <Icon name="moon" size={17} class="theme-icon theme-icon--moon" />
-        </span>
-        <span class="theme-label">Dark</span>
-      </button>
+      <ThemeToggle variant="footer" />
     </div>
   </div>
 </footer>
