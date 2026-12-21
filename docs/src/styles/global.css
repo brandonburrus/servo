@@ -3253,7 +3253,7 @@ details[open] > summary .ft-icon--open {
 }
 
 .footer-inner {
-  max-width: 1160px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 28px 24px;
   display: grid;
@@ -4618,7 +4618,7 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
   }
 
   .footer-inner {
-    padding: 20px 18px 22px;
+    padding: 20px 14px 22px;
     gap: 12px;
   }
 
