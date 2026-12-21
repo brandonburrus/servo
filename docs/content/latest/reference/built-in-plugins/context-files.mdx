@@ -170,13 +170,16 @@ until the project root is trusted.
 
 - Servo decides which paths a command touches by reading the command text, not by
   watching what it does, so it is a good guess rather than a guarantee. It
-  understands quoting, `&&` and pipes, `cd` and subshells, `-C dir`-style flags,
+  understands comments, quoting, `&&` and pipes, `cd`, `pushd`, `popd`, compound
+  command keywords (`then`, `do`, `{`), subshells, `-C dir`-style flags,
   `--flag=path`, redirections, globs, and heredocs, and it skips URLs, quoted
   search patterns, and variables other than `$PWD`. A wrong guess costs a missing
   or extra attachment, never a changed command. If a file you expected did not
   attach, naming its directory in a command (`ls sub/`) attaches it.
-- A `cd` that fails is not accounted for: words after `cd missing && ...` are still
-  read against the directory the command started in.
+- An unresolvable `cd` (a variable other than `$PWD`, `cd -`, bare `cd` without a
+  known home, or a directory that does not exist) marks the working directory
+  unknown. Relative paths after it are not guessed until an absolute path or a
+  new known `cd`.
 - Nested files match only bare file names from `files`, as described above.
 - Rules in a subdirectory's own `.cursor/rules` are not read. Only the configured
   directories under the workspace root are scanned.

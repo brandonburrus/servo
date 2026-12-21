@@ -59,14 +59,16 @@ fn touched_with_home(
         roots,
         home,
         found: Vec::new(),
+        walked: 0,
     };
     // Where the command starts is touched even when it names nothing: `dir: sub`
     // with `ls` is as much about `sub` as `cd sub && ls`.
     if start.is_dir() {
         scan.add(start.clone());
     }
-    let mut cwd = start;
-    let mut saved: Vec<PathBuf> = Vec::new();
+    let mut cwd = Some(start);
+    let mut directories: Vec<Option<PathBuf>> = Vec::new();
+    let mut saved: Vec<(Option<PathBuf>, Vec<Option<PathBuf>>)> = Vec::new();
     let mut words: Vec<Word> = Vec::new();
     let mut targets: Vec<Word> = Vec::new();
     let mut redirect = false;
@@ -85,14 +87,15 @@ fn touched_with_home(
             Token::Redirect => redirect = true,
             Token::Skip => skip = true,
             Token::Separator | Token::Open | Token::Close => {
-                scan.segment(&mut words, &mut targets, &mut cwd);
+                scan.segment(&mut words, &mut targets, &mut cwd, &mut directories);
                 redirect = false;
                 skip = false;
                 match token {
-                    Token::Open => saved.push(cwd.clone()),
+                    Token::Open => saved.push((cwd.clone(), directories.clone())),
                     Token::Close => {
-                        if let Some(outer) = saved.pop() {
+                        if let Some((outer, stack)) = saved.pop() {
                             cwd = outer;
+                            directories = stack;
                         }
                     }
                     _ => {}
@@ -103,7 +106,7 @@ fn touched_with_home(
             break;
         }
     }
-    scan.segment(&mut words, &mut targets, &mut cwd);
+    scan.segment(&mut words, &mut targets, &mut cwd, &mut directories);
     scan.found.truncate(MAX_PATHS);
     scan.found
 }
@@ -140,6 +143,8 @@ struct Scan {
     roots: Roots,
     home: Option<PathBuf>,
     found: Vec<PathBuf>,
+    /// Directory entries read by every glob in this command, together.
+    walked: usize,
 }
 
 impl Scan {
@@ -152,31 +157,89 @@ impl Scan {
 
     /// One simple command: the words and the redirection targets between two
     /// separators. A `cd` moves `cwd` for everything after it.
-    fn segment(&mut self, words: &mut Vec<Word>, targets: &mut Vec<Word>, cwd: &mut PathBuf) {
+    fn segment(
+        &mut self,
+        words: &mut Vec<Word>,
+        targets: &mut Vec<Word>,
+        cwd: &mut Option<PathBuf>,
+        directories: &mut Vec<Option<PathBuf>>,
+    ) {
         let words = std::mem::take(words);
         let targets = std::mem::take(targets);
-        let first = words
-            .iter()
-            .position(|word| word.quoted || !is_assignment(&word.text))
-            .unwrap_or(words.len());
+        let mut first = 0;
+        while first < words.len() {
+            let word = &words[first];
+            if !word.quoted
+                && (is_assignment(&word.text)
+                    || matches!(
+                        word.text.as_str(),
+                        "then"
+                            | "do"
+                            | "{"
+                            | "}"
+                            | "else"
+                            | "elif"
+                            | "if"
+                            | "while"
+                            | "until"
+                            | "for"
+                            | "fi"
+                            | "done"
+                            | "!"
+                    ))
+            {
+                first += 1;
+            } else {
+                break;
+            }
+        }
+        if first == words.len() {
+            return;
+        }
         let mut base = cwd.clone();
 
         let name = words
             .get(first)
             .filter(|w| !w.quoted)
             .map(|w| w.text.as_str());
-        if matches!(name, Some("cd" | "pushd")) {
+        if matches!(name, Some("cd" | "pushd" | "popd")) {
+            if name == Some("popd") {
+                if let Some(previous) = directories.pop() {
+                    if let Some(dir) = &previous
+                        && dir.is_dir()
+                    {
+                        self.add(dir.clone());
+                    }
+                    *cwd = previous;
+                } else {
+                    *cwd = None;
+                }
+                return;
+            }
             let argument = words[first + 1..].iter().find(|w| !w.text.starts_with('-'));
-            if let Some(dir) = argument.and_then(|w| self.resolve(&w.text, &base))
-                && dir.is_dir()
-            {
+            let target = match argument {
+                Some(word) if word.text == "-" => None,
+                Some(word) => self.resolve(&word.text, base.as_deref()),
+                None if name == Some("cd") => self.home.clone().and_then(|home| {
+                    let home = normalize(&home);
+                    self.roots.inside(&home)
+                }),
+                None => None,
+            }
+            .filter(|dir| dir.is_dir());
+            if let Some(dir) = target {
+                if name == Some("pushd") {
+                    directories.push(base);
+                }
                 self.add(dir.clone());
-                *cwd = dir;
+                *cwd = Some(dir);
+            } else {
+                *cwd = None;
             }
             return;
         }
 
-        let mut index = 0;
+        let mut index = first;
         while index < words.len() {
             let word = &words[index];
             index += 1;
@@ -198,26 +261,30 @@ impl Scan {
                         next
                     }
                 };
-                if let Some(dir) = value.and_then(|value| self.resolve(value, &base))
+                if let Some(dir) = value.and_then(|value| self.resolve(value, base.as_deref()))
                     && dir.is_dir()
                 {
                     self.add(dir.clone());
-                    base = dir;
+                    base = Some(dir);
                 }
                 continue;
             }
-            self.consider(word, &base);
+            self.consider(word, base.as_deref());
         }
         for target in &targets {
-            self.consider(target, &base);
+            self.consider(target, base.as_deref());
         }
     }
 
     /// `word` with `$PWD` and a leading `~` filled in, or `None` when it names
     /// a variable or substitution that cannot be known from here.
-    fn expand(&self, word: &str, base: &Path) -> Option<String> {
-        let here = base.to_string_lossy();
-        let mut word = word.replace("${PWD}", &here).replace("$PWD", &here);
+    fn expand(&self, word: &str, base: Option<&Path>) -> Option<String> {
+        let mut word = if word.contains("$PWD") || word.contains("${PWD}") {
+            let here = base?.to_string_lossy();
+            word.replace("${PWD}", &here).replace("$PWD", &here)
+        } else {
+            word.to_owned()
+        };
         if word == "~" || word.starts_with("~/") {
             let home = self.home.as_ref()?;
             word = format!("{}{}", home.to_string_lossy(), &word[1..]);
@@ -227,13 +294,19 @@ impl Scan {
     }
 
     /// `word` as an absolute path inside the workspace, without checking it exists.
-    fn resolve(&self, word: &str, base: &Path) -> Option<PathBuf> {
+    fn resolve(&self, word: &str, base: Option<&Path>) -> Option<PathBuf> {
         let word = self.expand(word, base)?;
-        self.roots.inside(&normalize(&base.join(word)))
+        let path = Path::new(&word);
+        let joined = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            base?.join(path)
+        };
+        self.roots.inside(&normalize(&joined))
     }
 
     /// Decide whether one word is a path, and note what it names.
-    fn consider(&mut self, word: &Word, base: &Path) {
+    fn consider(&mut self, word: &Word, base: Option<&Path>) {
         let Some(text) = value_of(&word.text) else {
             return;
         };
@@ -269,7 +342,7 @@ impl Scan {
         }
     }
 
-    fn exists(&self, word: &str, base: &Path) -> bool {
+    fn exists(&self, word: &str, base: Option<&Path>) -> bool {
         self.resolve(word, base).is_some_and(|path| path.exists())
     }
 
@@ -277,7 +350,7 @@ impl Scan {
     ///
     /// The directory the pattern starts from counts as touched even when nothing
     /// matches, because naming it is what a person did.
-    fn glob(&mut self, word: &str, base: &Path) {
+    fn glob(&mut self, word: &str, base: Option<&Path>) {
         let mut literal: Vec<String> = Vec::new();
         let mut rest: Vec<&str> = Vec::new();
         for part in word.split('/') {
@@ -305,14 +378,17 @@ impl Scan {
         let matcher = glob.compile_matcher();
         let recursive = pattern.contains('/');
         let mut stack = vec![dir.clone()];
-        let (mut seen, mut matched) = (0, 0);
+        let mut matched = 0;
         while let Some(here) = stack.pop() {
+            if self.walked >= GLOB_WALK_LIMIT {
+                return;
+            }
             let Ok(entries) = fs::read_dir(&here) else {
                 continue;
             };
             for entry in entries.flatten() {
-                seen += 1;
-                if seen > GLOB_WALK_LIMIT || matched >= MAX_GLOB_MATCHES {
+                self.walked += 1;
+                if self.walked > GLOB_WALK_LIMIT || matched >= MAX_GLOB_MATCHES {
                     return;
                 }
                 let path = entry.path();
@@ -568,6 +644,7 @@ impl Lexer {
                         self.tokens.push(Token::Separator);
                     }
                 }
+                '#' if !self.started => self.skip_comment(),
                 '(' => {
                     self.flush();
                     self.tokens.push(Token::Open);
@@ -581,6 +658,16 @@ impl Lexer {
             }
         }
         self.flush();
+    }
+
+    /// A `#` at the start of a word comments out the rest of the line.
+    fn skip_comment(&mut self) {
+        while let Some(ch) = self.peek(0) {
+            if ch == '\n' {
+                return;
+            }
+            self.at += 1;
+        }
     }
 
     fn single_quoted(&mut self) {
@@ -1000,6 +1087,77 @@ mod tests {
         let mut looped = ws.touched("for f in src/*.rs; do wc -l $f; done");
         looped.sort();
         assert_eq!(looped, ["src", "src/lib.rs", "src/main.rs"]);
+    }
+
+    #[test]
+    fn comments_quotes_and_compound_keywords_keep_commands_apart() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched("echo hi # don't'\ncat src/lib.rs"),
+            ["src/lib.rs"]
+        );
+        assert_eq!(ws.touched("cat src/lib.rs # it's fine\n"), ["src/lib.rs"]);
+        assert_eq!(ws.touched("echo 'a # b' src/lib.rs"), ["src/lib.rs"]);
+        assert_eq!(ws.touched("cat src/#not-a-comment"), ["src/#not-a-comment"]);
+        assert_eq!(
+            ws.touched("if true; then cd crates/x && cat lib.rs; fi"),
+            ["crates/x", "crates/x/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("for f in README.md; do cd src && cat lib.rs; done"),
+            ["README.md", "src", "src/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("{ cd src && cat lib.rs; }"),
+            ["src", "src/lib.rs"]
+        );
+    }
+
+    #[test]
+    fn unresolvable_cd_forgets_the_directory_and_popd_restores_it() {
+        let ws = Workspace::new();
+        let relative = |command: &str, home: Option<PathBuf>| -> Vec<String> {
+            touched_with_home(command, None, &ws.root, home)
+                .iter()
+                .map(|path| {
+                    path.strip_prefix(&ws.root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        };
+        assert!(relative("cd \"$VAR\" && cat lib.rs", None).is_empty());
+        assert!(relative("cd && cat lib.rs", None).is_empty());
+        assert!(relative("cd - && cat lib.rs", None).is_empty());
+        assert_eq!(
+            relative("cd && cat lib.rs", Some(ws.root.join("crates/x"))),
+            ["crates/x", "crates/x/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("pushd src && pushd deep && popd && cat lib.rs"),
+            ["src", "src/deep", "src/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("pushd crates/x && cat lib.rs && popd && cat crates/x/lib.rs"),
+            ["crates/x", "crates/x/lib.rs"]
+        );
+    }
+
+    #[test]
+    fn one_directory_walk_budget_covers_every_glob_in_the_command() {
+        let ws = Workspace::new();
+        let many = ws.root.join("many");
+        fs::create_dir_all(&many).unwrap();
+        for n in 0..(GLOB_WALK_LIMIT + 1) {
+            fs::write(many.join(format!("{n:04}.txt")), "x").unwrap();
+        }
+        assert!(
+            ws.touched("ls many/*.nope many/*.txt")
+                .iter()
+                .all(|path| path == "many"),
+            "the second glob must not walk past the command's shared budget"
+        );
     }
 
     #[test]
