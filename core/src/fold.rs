@@ -419,6 +419,7 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
             title,
             choices,
             multiple,
+            ..
         } => snapshot.questions.push(QuestionRecord {
             question_id,
             call_id,
@@ -551,6 +552,7 @@ mod tests {
             title: Some("Environment".to_owned()),
             choices: vec!["Staging".to_owned(), "Production".to_owned()],
             multiple: true,
+            allow_blank: false,
         };
         let resolved = EventPayload::QuestionResolved {
             question_id: servo_agent_sdk::QuestionId::from("q_1"),

@@ -100,6 +100,13 @@ error is non-blocking for that invocation and stays enabled, so a failed
 permission decision falls through instead of allowing. A timeout or panic
 disables only that handler until `/reload`.
 
+Blocking a `user_message` ends the turn before the prompt reaches the model and
+emits a `warning` with code `user_message_blocked` naming the refusing plugin
+and its reason; a stop with a reason instead marks the turn as stopped by that
+plugin. Blocking a steered input also commits `steer.refused` for its turn, so
+the terminal removes that line from the steering dock while keeping the lines
+behind it.
+
 ## Trust, privacy, and limits
 
 Handlers from user config are your own choice. A project's `.servo.json` may

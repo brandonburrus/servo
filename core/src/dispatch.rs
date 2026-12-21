@@ -1336,6 +1336,7 @@ impl QuestionHost for ModelQuestionHost {
             self.call_id.clone(),
             request.choices.clone(),
             request.multiple,
+            request.allow_blank,
             self.emitter.clone(),
             release,
         )?;
@@ -1346,6 +1347,7 @@ impl QuestionHost for ModelQuestionHost {
             title: request.title,
             choices: request.choices,
             multiple: request.multiple,
+            allow_blank: request.allow_blank,
         });
         if self.emitter.failure().is_some() {
             return Err(Error::Invalid(

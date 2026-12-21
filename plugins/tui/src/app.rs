@@ -873,6 +873,7 @@ pub(crate) struct Question {
     pub(crate) title: Option<String>,
     pub(crate) choices: Vec<String>,
     pub(crate) multiple: bool,
+    pub(crate) allow_blank: bool,
     pub(crate) answer: Input,
     pub(crate) context: Input,
     /// Whether a choice question's optional context field has the keyboard.
@@ -890,6 +891,7 @@ impl Question {
         title: Option<String>,
         choices: Vec<String>,
         multiple: bool,
+        allow_blank: bool,
     ) -> Self {
         let selected = vec![false; choices.len()];
         Self {
@@ -898,6 +900,7 @@ impl Question {
             title,
             choices,
             multiple,
+            allow_blank,
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
@@ -919,6 +922,7 @@ struct WaitingQuestion {
     title: Option<String>,
     choices: Vec<String>,
     multiple: bool,
+    allow_blank: bool,
 }
 
 /// A surface's state for one session.
@@ -2337,6 +2341,10 @@ impl App {
                 }
                 true
             }
+            EventPayload::SteerRefused { turn_id } => {
+                self.refused_steer(&turn_id);
+                true
+            }
             EventPayload::Warning { message, .. } => {
                 self.warning(message);
                 true
@@ -2371,6 +2379,7 @@ impl App {
                 title,
                 choices,
                 multiple,
+                allow_blank,
             } => {
                 let counted = self.count_question(&call_id);
                 if self.replaying {
@@ -2383,6 +2392,7 @@ impl App {
                         title,
                         choices,
                         multiple,
+                        allow_blank,
                     ));
                 } else {
                     self.questions.push_back(WaitingQuestion {
@@ -2391,6 +2401,7 @@ impl App {
                         title,
                         choices,
                         multiple,
+                        allow_blank,
                     });
                 }
                 true
@@ -2447,6 +2458,7 @@ impl App {
                 next.title,
                 next.choices,
                 next.multiple,
+                next.allow_blank,
             ));
         }
     }
@@ -3000,6 +3012,17 @@ impl App {
         }
     }
 
+    /// Take the line a `user_message` hook refused out of the dock.
+    ///
+    /// The turn consumed that line without committing it, so it is neither the
+    /// transcript's nor queued for a turn of its own. Only the oldest line that
+    /// turn took goes: the lines behind it were not judged yet and still are.
+    fn refused_steer(&mut self, turn: &TurnId) {
+        if let Some(at) = self.steering.iter().position(|line| &line.turn == turn) {
+            self.steering.remove(at);
+        }
+    }
+
     /// A block a command printed.
     pub(crate) fn said(&mut self, markdown: &str) {
         self.push_block(Block::Output(markdown.to_owned()));
@@ -3455,7 +3478,7 @@ impl App {
             return Action::None;
         };
         if !question.is_choice() {
-            if question.answer.text().trim().is_empty() {
+            if !question.allow_blank && question.answer.text().trim().is_empty() {
                 if let Some(question) = &mut self.question {
                     question.blank = true;
                 }
@@ -6307,6 +6330,22 @@ mod tests {
         app.apply(user_message("something else", true));
         assert_eq!(waiting(&app), ["for the next turn"]);
         assert_eq!(user_blocks(&app), ["something else"]);
+    }
+
+    #[test]
+    fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.sent("queued before".to_owned());
+        app.steered("refused".to_owned(), turn_id("t1"));
+        app.steered("after".to_owned(), turn_id("t1"));
+        app.apply(event(EventPayload::SteerRefused {
+            turn_id: turn_id("t1"),
+        }));
+        assert_eq!(waiting(&app), ["after"]);
+        finished_turn(&mut app, "t1", TurnReason::Stopped);
+        assert_eq!(app.queued, ["after", "queued before"]);
+        assert!(matches!(app.status, Status::Working));
     }
 
     #[test]
@@ -9921,6 +9960,17 @@ last line\n",
         choices: &[&str],
         multiple: bool,
     ) -> StreamItem {
+        owner_question_full(id, text, title, choices, multiple, false)
+    }
+
+    fn owner_question_full(
+        id: &str,
+        text: &str,
+        title: Option<&str>,
+        choices: &[&str],
+        multiple: bool,
+        allow_blank: bool,
+    ) -> StreamItem {
         event(EventPayload::QuestionRequested {
             question_id: QuestionId::from(id.to_owned()),
             call_id: "call_q".into(),
@@ -9928,6 +9978,7 @@ last line\n",
             title: title.map(str::to_owned),
             choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
             multiple,
+            allow_blank,
         })
     }
 
@@ -10218,6 +10269,26 @@ last line\n",
         app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         assert!(!app.question.as_ref().expect("open").blank);
         assert_eq!(question_answer(&app), " \tx");
+    }
+
+    #[test]
+    fn a_question_that_allows_blank_submits_an_empty_answer() {
+        let mut app = app();
+        app.apply(owner_question_full(
+            "q1",
+            "Optional note?",
+            None,
+            &[],
+            false,
+            true,
+        ));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+                if id == QuestionId::from("q1".to_owned()) && answer.is_empty()
+        ));
+        assert!(app.question.is_none());
     }
 
     /// Esc declines the front question and the next queued one takes its place

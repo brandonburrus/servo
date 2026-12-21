@@ -5133,6 +5133,7 @@ mod tests {
             title: None,
             choices: Vec::new(),
             multiple: false,
+            allow_blank: false,
         };
         let settled = EventPayload::QuestionResolved {
             question_id: servo_agent_sdk::QuestionId::from("q_2"),
@@ -5145,6 +5146,7 @@ mod tests {
             title: None,
             choices: Vec::new(),
             multiple: false,
+            allow_blank: false,
         };
         let extra = [
             Event::committed(11, "2026-12-18T10:00:11.000Z", open),

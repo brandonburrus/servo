@@ -132,7 +132,11 @@ cancellation aborts in-flight handlers; terminal events (`interrupt`,
 A reentrant seam avoids a mailbox deadlock when automatic compaction fires at
 turn start.
 
-Compaction fires `pre_compaction` before a manual or automatic compaction and
+Blocking a `user_message` ends the turn before the prompt commits and emits a
+`warning` with code `user_message_blocked` naming the plugin and reason, while a
+`stop` verdict puts that plugin on the turn as `stopped_by`; a refused steered
+input also commits `steer.refused` for its turn so the surface removes only that
+line from its steering dock. Compaction fires `pre_compaction` before a manual or automatic compaction and
 `post_compaction` only after a committed `Compacted` edit, never for `Nothing`
 or errors; a manual block reports its reason and an automatic block skips
 silently. Worktree hooks fire before `user_message` for automatic placement and

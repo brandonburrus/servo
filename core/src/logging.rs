@@ -1027,6 +1027,7 @@ impl LocalLogHandle {
                 title,
                 choices,
                 multiple,
+                ..
             } => {
                 let mut fields = fields()
                     .string("question_id", question_id.as_str())
@@ -1054,6 +1055,11 @@ impl LocalLogHandle {
                 fields()
                     .string("question_id", question_id.as_str())
                     .string("outcome", outcome.as_str()),
+            ),
+            EventPayload::SteerRefused { turn_id } => (
+                LogLevel::Info,
+                "steer.refused",
+                fields().string("turn_id", turn_id.as_str()),
             ),
             EventPayload::HookCompleted {
                 event,
@@ -1531,6 +1537,7 @@ mod tests {
                     title: Some("Environment".to_owned()),
                     choices: vec!["Staging".to_owned(), "Production".to_owned()],
                     multiple: true,
+                    allow_blank: false,
                 },
             );
             handle.observe(

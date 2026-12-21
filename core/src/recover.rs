@@ -927,6 +927,7 @@ mod tests {
             title: None,
             choices: Vec::new(),
             multiple: false,
+            allow_blank: false,
         }
     }
 

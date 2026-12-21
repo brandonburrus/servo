@@ -1051,6 +1051,7 @@ impl Session {
     fn install_elicitation(&self) {
         let service = Arc::new(elicit::ElicitationService::new(
             Arc::clone(&self.approvals),
+            Arc::clone(&self.call_clocks),
             self.emitter.clone(),
             self.ids.clone(),
             self.hooks.session_state(),
@@ -1145,6 +1146,19 @@ impl Session {
     /// switch hooks run only for a started session, since their completion records
     /// belong to its log.
     pub async fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
+        self.set_model_with_cancel(spec, None).await
+    }
+
+    pub(crate) async fn set_model_with_cancel(
+        &mut self,
+        spec: &str,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<ModelChoice> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(Error::Invalid(
+                "the model switch was interrupted".to_owned(),
+            ));
+        }
         let Some(prepared) = self.prepare_model_switch(spec)? else {
             return Ok(self.model_choice());
         };
@@ -1164,11 +1178,16 @@ impl Session {
         payload.reasoning_changed = Some(reasoning_changed);
         let verdict = if started {
             self.hooks
-                .run(HookEvent::Observed { payload: &payload }, None)
+                .run(HookEvent::Observed { payload: &payload }, cancel)
                 .await
         } else {
             Verdict::Continue
         };
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(Error::Invalid(
+                "the model switch was interrupted".to_owned(),
+            ));
+        }
         if let Verdict::Block { plugin, reason } = verdict {
             let message = if reason.is_empty() {
                 format!("model switch blocked by {plugin}")
@@ -1237,7 +1256,7 @@ impl Session {
         if started {
             let _ = self
                 .hooks
-                .run(HookEvent::Observed { payload: &payload }, None)
+                .run(HookEvent::Observed { payload: &payload }, cancel)
                 .await;
         }
         Ok(choice)
@@ -2095,7 +2114,7 @@ impl Session {
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
         self.steering.open(turn_id.clone());
-        self.announce_start_cancelled(Some(cancel)).await;
+        self.announce_start().await;
         let outcome = self
             .run_turn(turn_id, input, attachments, origin, cancel)
             .await;
@@ -2222,6 +2241,24 @@ impl Session {
             .await
     }
 
+    /// A `user_message` hook that blocks the prompt keeps its own refusal out of
+    /// `stopped_by`, which is for a plugin ending the turn. The warning carries
+    /// the reason to the surface so the prompt is not dropped in silence.
+    fn warn_blocked_user_message(&self, verdict: &Verdict) {
+        let Verdict::Block { plugin, reason } = verdict else {
+            return;
+        };
+        let message = if reason.is_empty() {
+            format!("the prompt was blocked by {plugin}")
+        } else {
+            format!("the prompt was blocked by {plugin}: {reason}")
+        };
+        self.emitter.commit(EventPayload::Warning {
+            code: "user_message_blocked".to_owned(),
+            message,
+        });
+    }
+
     /// Ask the `session.start` hooks, once, before the first turn.
     ///
     /// The constructors are synchronous and a hook is not, so a session announces
@@ -2229,10 +2266,6 @@ impl Session {
     /// opened and never used never announces itself, and so has nothing to tear
     /// down: the pair stays honest at both ends.
     async fn announce_start(&mut self) {
-        self.announce_start_cancelled(None).await;
-    }
-
-    async fn announce_start_cancelled(&mut self, cancel: Option<&CancellationToken>) {
         if std::mem::replace(&mut self.announced, true) {
             return;
         }
@@ -2245,7 +2278,7 @@ impl Session {
                 .run_payload(
                     HookEvent::Observed { payload: &payload },
                     payload.clone(),
-                    cancel,
+                    None,
                 )
                 .await;
         }
@@ -2261,7 +2294,7 @@ impl Session {
                 .run_payload(
                     HookEvent::Observed { payload: &payload },
                     payload.clone(),
-                    cancel,
+                    None,
                 )
                 .await;
         }
@@ -2269,7 +2302,7 @@ impl Session {
         let mut payload = self.hook_payload(HookPoint::SessionStart);
         payload.source = Some(self.announce_source.to_owned());
         self.hooks
-            .run_payload(HookEvent::SessionStart { session: &info }, payload, cancel)
+            .run_payload(HookEvent::SessionStart { session: &info }, payload, None)
             .await;
     }
 
@@ -2713,7 +2746,11 @@ impl Session {
     /// refused input, and what was left behind it stays in the inbox for the task
     /// that drives the session to queue. Input left alone because the turn was
     /// cancelled is requeued the same way.
-    async fn deliver_steering(&mut self, cancel: &CancellationToken) -> Option<Verdict> {
+    async fn deliver_steering(
+        &mut self,
+        turn_id: &TurnId,
+        cancel: &CancellationToken,
+    ) -> Option<Verdict> {
         while !cancel.is_cancelled() {
             let mut text = self.steering.pop()?;
             if self.hooks.has(HookPoint::UserMessage) {
@@ -2729,6 +2766,10 @@ impl Session {
                     return None;
                 }
                 if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                    self.emitter.commit(EventPayload::SteerRefused {
+                        turn_id: turn_id.clone(),
+                    });
+                    self.warn_blocked_user_message(&verdict);
                     return Some(verdict);
                 }
             }
@@ -2751,6 +2792,47 @@ impl Session {
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
         // ends a turn has refused to answer rather than answered nothing.
+        // A turn cancelled before it starts still records its input, as it did
+        // before preparation existed, and asks nothing of the provider.
+        let preparation = if cancel.is_cancelled() {
+            None
+        } else {
+            // Resolve anything the provider needs, such as a keychain-backed key,
+            // before the input or redaction snapshots are written. The wait runs as
+            // an awaited task off the actor so an interrupt still reaches it.
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    self.turn_started(&turn_id);
+                    self.interrupted(&turn_id).await;
+                    return Ok(Turn {
+                        reason: TurnReason::Interrupted,
+                        stopped_by: None,
+                    });
+                }
+                result = self.provider.prepare() => Some(result),
+            }
+        };
+
+        let mut text = input.to_owned();
+        let origin = match origin {
+            TurnOrigin::User => {
+                if self.hooks.has(HookPoint::UserMessage) {
+                    let verdict = self.user_message_hooks(&mut text, "user", cancel).await;
+                    if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                        self.warn_blocked_user_message(&verdict);
+                        return Ok(self.stop_turn(&turn_id, &verdict).await);
+                    }
+                }
+                TurnOrigin::User
+            }
+            TurnOrigin::Developer { trigger } => TurnOrigin::Developer { trigger },
+        };
+
+        // A turn can be stopped before it begins. Stopping it before its input is
+        // committed is what keeps the log a valid conversation: an input with no
+        // reply is one the next request would have to explain, and a plugin that
+        // ends a turn has refused to answer rather than answered nothing.
         if self.hooks.has(HookPoint::TurnStart) {
             let messages = self.messages();
             let verdict = self
@@ -2768,38 +2850,8 @@ impl Session {
             }
         }
 
-        // A turn cancelled before it starts still records its input, as it did
-        // before preparation existed, and asks nothing of the provider.
-        let preparation = if cancel.is_cancelled() {
-            None
-        } else {
-            // Resolve anything the provider needs, such as a keychain-backed key,
-            // before the input or redaction snapshots are written. The wait runs as
-            // an awaited task off the actor so an interrupt still reaches it.
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.turn_started(&turn_id);
-                    self.turn_finished(&turn_id, TurnReason::Interrupted, None)
-                        .await;
-                    return Ok(Turn {
-                        reason: TurnReason::Interrupted,
-                        stopped_by: None,
-                    });
-                }
-                result = self.provider.prepare() => Some(result),
-            }
-        };
-
         match origin {
             TurnOrigin::User => {
-                let mut text = input.to_owned();
-                if self.hooks.has(HookPoint::UserMessage) {
-                    let verdict = self.user_message_hooks(&mut text, "user", cancel).await;
-                    if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
-                        return Ok(self.stop_turn(&turn_id, &verdict).await);
-                    }
-                }
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
                 // brings a person's history with it and keeps the title it has.
@@ -2815,14 +2867,13 @@ impl Session {
                 }
             }
             TurnOrigin::Developer { trigger } => {
-                self.record_developer_message(input.to_owned(), trigger);
+                self.record_developer_message(text, trigger);
             }
         }
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {
-            self.turn_finished(&turn_id, TurnReason::Interrupted, None)
-                .await;
+            self.interrupted(&turn_id).await;
             return Ok(Turn {
                 reason: TurnReason::Interrupted,
                 stopped_by: None,
@@ -2841,7 +2892,7 @@ impl Session {
             // message to read, and every later one has the results of the calls
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
-            if let Some(verdict) = self.deliver_steering(cancel).await {
+            if let Some(verdict) = self.deliver_steering(&turn_id, cancel).await {
                 return Ok(self.finish_stopped(&turn_id, &verdict).await);
             }
 
@@ -9181,6 +9232,97 @@ mod tests {
         assert_eq!(committed_of(&keeps, on_closing).len(), 1);
     }
 
+    #[tokio::test]
+    async fn a_user_message_veto_runs_before_turn_start_hooks() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (blocker, heard_blocker) =
+            configured("command#0", servo_agent_sdk::HookPoint::UserMessage, |_| {
+                servo_agent_sdk::HookOutcome::Block {
+                    reason: "refused".to_owned(),
+                }
+            });
+        let (starter, heard_starter) =
+            configured("command#1", servo_agent_sdk::HookPoint::TurnStart, |_| {
+                servo_agent_sdk::HookOutcome::Continue
+            });
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Arc::new(UnusedProvider),
+            vec![starter, blocker],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a blocked turn is a completed turn");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(take_seen(&heard_blocker).len(), 1);
+        assert!(
+            take_seen(&heard_starter).is_empty(),
+            "turn.start must not run for a prompt the user_message hook blocks"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_preparation_runs_interrupt_before_turn_end() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut hooks = Vec::new();
+        configured_into(
+            &mut hooks,
+            &seen,
+            "command#0",
+            servo_agent_sdk::HookPoint::Interrupt,
+            |_| servo_agent_sdk::HookOutcome::Continue,
+        );
+        configured_into(
+            &mut hooks,
+            &seen,
+            "command#1",
+            servo_agent_sdk::HookPoint::TurnEnd,
+            |_| servo_agent_sdk::HookOutcome::Continue,
+        );
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::gated([saying("never", FinishReason::STOP)]),
+            hooks,
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let cancel = CancellationToken::new();
+        let mut sending = Box::pin(session.send("hello", &cancel));
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::select! {
+                result = &mut sending => panic!("the turn finished during preparation: {result:?}"),
+                () = async {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    cancel.cancel();
+                } => {}
+            }
+            sending.await
+        })
+        .await
+        .expect("cancellation unblocked the turn")
+        .expect("a cancelled turn is a completed turn");
+        let seen = take_seen(&seen);
+        assert_eq!(
+            points(&seen),
+            [
+                servo_agent_sdk::HookPoint::Interrupt,
+                servo_agent_sdk::HookPoint::TurnEnd,
+            ],
+            "preparation cancellation follows the interrupt lifecycle"
+        );
+        assert_eq!(seen[0].source.as_deref(), Some("turn"));
+    }
+
     /// A harness wake is conversation for the model, but no person typed it:
     /// it closes no user hooks, takes no user identity, and records a developer
     /// message instead of a user one.
@@ -13432,15 +13574,29 @@ mod tests {
             [("hello".to_owned(), false), ("fine".to_owned(), true)],
             "the refused input and the one behind it were not committed"
         );
-        let closing = committed_of(&keeps, on_closing);
+        let closing = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SteerRefused { .. }
+                    | servo_agent_sdk::EventPayload::TurnFinished { .. }
+            )
+        });
         let [
+            servo_agent_sdk::EventPayload::SteerRefused { turn_id: refused },
             servo_agent_sdk::EventPayload::TurnFinished {
-                reason, stopped_by, ..
+                turn_id,
+                reason,
+                stopped_by,
+                ..
             },
         ] = &closing[..]
         else {
-            panic!("one ending: {closing:?}");
+            panic!("one refused steer and one ending: {closing:?}");
         };
+        assert_eq!(
+            refused, turn_id,
+            "the surface is told the turn whose line was refused"
+        );
         assert_eq!(*reason, servo_agent_sdk::TurnReason::Stopped);
         assert_eq!(
             stopped_by,
@@ -14508,6 +14664,55 @@ mod tests {
         assert_eq!(warnings.len(), 2, "one per call: {warnings:?}");
     }
     #[tokio::test]
+    async fn cancellation_during_first_turn_does_not_skip_startup_hooks() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut hooks = Vec::new();
+        for (index, point) in [
+            servo_agent_sdk::HookPoint::Headless,
+            servo_agent_sdk::HookPoint::InstructionsLoaded,
+            servo_agent_sdk::HookPoint::SessionStart,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            configured_into(
+                &mut hooks,
+                &seen,
+                &format!("command#{index}"),
+                point,
+                |_| servo_agent_sdk::HookOutcome::Continue,
+            );
+        }
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::new([saying("never", FinishReason::STOP)]),
+            hooks,
+            instructed_prompt(),
+            asks(false, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("the turn finishes");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        let startup = take_seen(&seen);
+        assert_eq!(
+            points(&startup),
+            [
+                servo_agent_sdk::HookPoint::Headless,
+                servo_agent_sdk::HookPoint::InstructionsLoaded,
+                servo_agent_sdk::HookPoint::SessionStart,
+            ],
+            "a cancelled first turn still announces the session"
+        );
+    }
+
+    #[tokio::test]
     async fn configured_lifecycle_hooks_report_startup_reload_and_end() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let keeps = Keeps::default();
@@ -14870,6 +15075,15 @@ mod tests {
             committed_of(&keeps, on_input).is_empty(),
             "a blocked input is never committed"
         );
+        let warnings = committed_of(&keeps, on_warning);
+        assert!(
+            matches!(
+                warnings.as_slice(),
+                [servo_agent_sdk::EventPayload::Warning { code, message }]
+                    if code == "user_message_blocked" && message.contains("not this")
+            ),
+            "the block reason is shown without naming a plugin on the turn: {warnings:?}"
+        );
         assert_eq!(committed_of(&keeps, on_closing).len(), 1);
 
         let keeps = Keeps::default();
@@ -14898,6 +15112,33 @@ mod tests {
         assert_eq!(steered.len(), 1);
         assert_eq!(steered[0].prompt.as_deref(), Some("block me"));
         assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        let warnings = committed_of(&keeps, on_warning);
+        assert!(
+            matches!(
+                warnings.as_slice(),
+                [servo_agent_sdk::EventPayload::Warning { code, message }]
+                    if code == "user_message_blocked" && message.contains("not this")
+            ),
+            "a refused steer carries its reason too: {warnings:?}"
+        );
+        let closing = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SteerRefused { .. }
+                    | servo_agent_sdk::EventPayload::TurnFinished { .. }
+            )
+        });
+        let [
+            servo_agent_sdk::EventPayload::SteerRefused { turn_id: refused },
+            servo_agent_sdk::EventPayload::TurnFinished { turn_id, .. },
+        ] = &closing[..]
+        else {
+            panic!("one refused steer and one ending: {closing:?}");
+        };
+        assert_eq!(
+            refused, turn_id,
+            "the surface is told the turn whose line was refused"
+        );
         assert!(
             session.steering().close().is_empty(),
             "the refused input is not queued as a turn of its own"

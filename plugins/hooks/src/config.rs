@@ -60,10 +60,7 @@ impl Settings {
         };
         let mut handlers = Vec::new();
         for layer in layers {
-            if layer.scope == ConfigScope::Project
-                && host.project_root().is_some()
-                && !host.project_trusted()
-            {
+            if layer.scope == ConfigScope::Project && !host.project_trusted() {
                 continue;
             }
             handlers.extend(parse_layer(&layer, host)?);

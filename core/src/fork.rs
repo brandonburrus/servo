@@ -260,6 +260,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ShellFinished { .. }
         | EventPayload::PluginError { .. }
         | EventPayload::HookCompleted { .. }
+        | EventPayload::SteerRefused { .. }
         | EventPayload::McpElicitationRequested { .. }
         | EventPayload::McpElicitationResolved { .. }
         | EventPayload::ChildSpawned { .. }

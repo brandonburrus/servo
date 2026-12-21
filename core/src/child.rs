@@ -707,6 +707,13 @@ impl Hosting {
         self.hooks.set(runner);
     }
 
+    /// The same session, firing reentrant hooks through `runner`.
+    #[must_use]
+    pub fn with_hook_runner(self, runner: Arc<dyn servo_agent_sdk::HookRunner>) -> Self {
+        self.hooks.set(runner);
+        self
+    }
+
     /// The same session, naming `dir` as its own directory in the store.
     #[must_use]
     pub fn with_dir(mut self, dir: impl Into<PathBuf>) -> Self {
@@ -886,7 +893,15 @@ impl SessionHandle for CurrentSession {
         payload: servo_agent_sdk::HookPayload,
     ) -> servo_agent_sdk::HookOutcome {
         match self.lineage.hosting.hooks.get() {
-            Some(runner) => runner.fire(payload).await,
+            Some(runner) => {
+                if runner.runs_at(payload.point) {
+                    self.lineage
+                        .hosting
+                        .identity
+                        .ensure_created(&self.lineage.emitter);
+                }
+                runner.fire(payload).await
+            }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
     }
@@ -1097,7 +1112,15 @@ impl SessionHandle for ChildSession {
         payload: servo_agent_sdk::HookPayload,
     ) -> servo_agent_sdk::HookOutcome {
         match self.lineage.hosting.hooks.get() {
-            Some(runner) => runner.fire(payload).await,
+            Some(runner) => {
+                if runner.runs_at(payload.point) {
+                    self.lineage
+                        .hosting
+                        .identity
+                        .ensure_created(&self.lineage.emitter);
+                }
+                runner.fire(payload).await
+            }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
     }
@@ -1307,6 +1330,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
 
     let background = session.background();
     let child_redaction = session.redaction();
+    let hooks = session.hook_runner();
     // The opening turn runs inside the driver task, so that every turn of the
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
@@ -1361,7 +1385,8 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                         background.map(|service| service as Arc<dyn BackgroundProcesses>),
                     ),
                     hooks: HookService::default(),
-                },
+                }
+                .with_hook_runner(hooks),
                 host,
                 emitter,
                 children: lineage.children.clone(),
@@ -2204,6 +2229,82 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    struct Observed(Arc<AtomicBool>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for Observed {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            if matches!(event, servo_agent_sdk::HookEvent::Observed { .. }) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    struct HookHost {
+        cwd: std::path::PathBuf,
+        heard: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl ChildHost for HookHost {
+        async fn build(
+            self: Arc<Self>,
+            request: ChildRequest<'_>,
+        ) -> servo_agent_sdk::Result<Session> {
+            Ok(session_with(
+                &self.cwd.join(request.depth.to_string()),
+                vec![servo_agent_sdk::RegisteredHook::new(
+                    "recorder",
+                    Arc::new(Observed(Arc::clone(&self.heard))),
+                )],
+                Arc::new(DiscardEvents),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_spawned_child_handle_fires_reentrant_hooks() {
+        let dir = tempdir("child-hooks");
+        let heard = Arc::new(AtomicBool::new(false));
+        let host = Arc::new(HookHost {
+            cwd: dir.clone(),
+            heard: Arc::clone(&heard),
+        });
+        let children = Children::new();
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
+            host,
+            Emitter::new(Arc::new(DiscardEvents)),
+            children,
+        );
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+
+        spawned
+            .session
+            .fire_hook(servo_agent_sdk::HookPayload::new(
+                servo_agent_sdk::HookPoint::UserMessage,
+            ))
+            .await;
+
+        assert!(
+            heard.load(Ordering::SeqCst),
+            "the child handle has its hook runner"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// The opening turn is the task the plugin asked for, and its answer comes back
     /// to the plugin rather than through a second round trip.
     #[tokio::test]
@@ -2373,6 +2474,112 @@ mod tests {
         assert_eq!(created, 1);
         drop(spawned);
         drop(session);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A hook a worktree command fires before the first turn writes its
+    /// bookkeeping after the session is named, so the log can be folded.
+    #[tokio::test]
+    async fn a_reentrant_worktree_hook_is_named_before_it_writes() {
+        struct Bookkeeping(Emitter);
+
+        #[async_trait]
+        impl servo_agent_sdk::HookRunner for Bookkeeping {
+            async fn fire(
+                &self,
+                _payload: servo_agent_sdk::HookPayload,
+            ) -> servo_agent_sdk::HookOutcome {
+                self.0.commit(EventPayload::Warning {
+                    code: "bookkeeping".to_owned(),
+                    message: "hook ran".to_owned(),
+                });
+                servo_agent_sdk::HookOutcome::Continue
+            }
+
+            async fn elicit(
+                &self,
+                _request: servo_agent_sdk::ElicitationRequest,
+            ) -> servo_agent_sdk::ElicitationOutcome {
+                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            }
+        }
+
+        let dir = tempdir("child-hook-identity");
+        let record = Arc::new(Record::default());
+        let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+        let identity = Identity::pending();
+        session.share_identity(&identity);
+        let emitter = session.emitter().clone();
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(identity)
+                .with_hook_runner(Arc::new(Bookkeeping(emitter))),
+            Arc::new(Host {
+                cwd: dir.clone(),
+                asked: Mutex::new(Vec::new()),
+                ended: Arc::new(Mutex::new(Vec::new())),
+                reasoning: crate::config::ReasoningProfile::default(),
+            }),
+            session.emitter().clone(),
+            Children::new(),
+        );
+
+        handle
+            .fire_hook(servo_agent_sdk::HookPayload::new(
+                servo_agent_sdk::HookPoint::WorktreeCreate,
+            ))
+            .await;
+
+        let payloads = record.payloads();
+        assert!(
+            matches!(
+                payloads.first(),
+                Some(EventPayload::SessionCreated { session_id, .. })
+                    if session_id.as_str() == "sess_parent"
+            ),
+            "{payloads:?}"
+        );
+        assert!(
+            matches!(
+                payloads.get(1),
+                Some(EventPayload::Warning { code, .. }) if code == "bookkeeping"
+            ),
+            "{payloads:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Firing a hook point no registered hook listens at writes nothing, so a
+    /// deferred session is not named before its first prompt.
+    #[tokio::test]
+    async fn a_hook_point_with_nothing_to_run_does_not_name_the_session() {
+        let dir = tempdir("child-hook-empty");
+        let record = Arc::new(Record::default());
+        let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+        let identity = Identity::pending();
+        session.share_identity(&identity);
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(identity)
+                .with_hook_runner(session.hook_runner()),
+            Arc::new(Host {
+                cwd: dir.clone(),
+                asked: Mutex::new(Vec::new()),
+                ended: Arc::new(Mutex::new(Vec::new())),
+                reasoning: crate::config::ReasoningProfile::default(),
+            }),
+            session.emitter().clone(),
+            Children::new(),
+        );
+
+        let outcome = handle
+            .fire_hook(servo_agent_sdk::HookPayload::new(
+                servo_agent_sdk::HookPoint::WorktreeCreate,
+            ))
+            .await;
+
+        assert!(matches!(outcome, servo_agent_sdk::HookOutcome::Continue));
+        assert!(record.payloads().is_empty(), "{:?}", record.payloads());
         std::fs::remove_dir_all(&dir).ok();
     }
 

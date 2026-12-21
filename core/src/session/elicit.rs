@@ -18,6 +18,7 @@ use servo_agent_sdk::{
 use super::{Approvals, Ids};
 use crate::events::Emitter;
 use crate::hooks::{ElicitationHandler, HookChain, Verdict};
+use crate::shell::CallClocks;
 
 /// The outcome of one owner question.
 enum Asked {
@@ -163,6 +164,7 @@ impl Drop for ResolutionGuard {
 /// The session's elicitation service, held by the hook chain.
 pub(crate) struct ElicitationService {
     approvals: Arc<Approvals>,
+    call_clocks: Arc<CallClocks>,
     emitter: Emitter,
     ids: Ids,
     state: SessionState,
@@ -171,28 +173,33 @@ pub(crate) struct ElicitationService {
 impl ElicitationService {
     pub(crate) fn new(
         approvals: Arc<Approvals>,
+        call_clocks: Arc<CallClocks>,
         emitter: Emitter,
         ids: Ids,
         state: SessionState,
     ) -> Self {
         Self {
             approvals,
+            call_clocks,
             emitter,
             ids,
             state,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn ask(
         &self,
         call_id: &CallId,
         title: &str,
         question: &str,
         choices: Vec<String>,
+        allow_blank: bool,
     ) -> Asked {
         let request = match QuestionRequest::new(question)
             .with_title(title)
             .with_choices(choices, false)
+            .with_allow_blank(allow_blank)
             .validate()
         {
             Ok(request) => request,
@@ -201,11 +208,13 @@ impl ElicitationService {
             }
         };
         let question_id = QuestionId::new(self.ids.next("q"));
+        let _pauses = self.call_clocks.pause_all();
         let (receiver, mut attempt) = match self.approvals.begin_question_with_choices(
             question_id.clone(),
             call_id.clone(),
             request.choices.clone(),
             false,
+            request.allow_blank,
             self.emitter.clone(),
             None,
         ) {
@@ -224,6 +233,7 @@ impl ElicitationService {
             title: request.title,
             choices: request.choices,
             multiple: request.multiple,
+            allow_blank: request.allow_blank,
         });
         if self.emitter.failure().is_some() {
             return Asked::Cancelled("the session log cannot record a question".to_owned());
@@ -269,6 +279,7 @@ impl ElicitationService {
                 &title,
                 &question,
                 vec!["Accept".to_owned(), "Decline".to_owned()],
+                false,
             )
             .await;
         match reply {
@@ -337,6 +348,7 @@ impl ElicitationService {
                     &title,
                     &question,
                     vec!["Accept".to_owned(), "Decline".to_owned()],
+                    false,
                 )
                 .await;
             return match reply {
@@ -360,6 +372,7 @@ impl ElicitationService {
                     accepted_fields.push(field.name.clone());
                     content.insert(field.name, value);
                 }
+                Err(FieldAnswer::Decline(_)) if !field.required => continue,
                 Err(FieldAnswer::Decline(reason)) => return Resolution::decline("user", reason),
                 Err(FieldAnswer::Policy(reason)) => {
                     return Resolution::decline("policy", Some(reason));
@@ -386,7 +399,9 @@ impl ElicitationService {
                 format!("That answer was not valid for this field. Try again.\n\n{base_question}")
             };
             let choices = field.choices();
-            let reply = self.ask(call_id, &title, &question, choices).await;
+            let reply = self
+                .ask(call_id, &title, &question, choices, field.allow_blank())
+                .await;
             match reply {
                 Asked::Declined => return Err(FieldAnswer::Decline(None)),
                 Asked::Cancelled(reason) => return Err(FieldAnswer::Cancel(reason)),
@@ -496,7 +511,7 @@ impl ElicitationHandler for ElicitationService {
             request.request_id.clone(),
             request.mode.clone(),
         );
-        let resolution = if self.emitter.failure().is_some() {
+        let mut resolution = if self.emitter.failure().is_some() {
             Resolution::cancel("the session log cannot record the request")
         } else {
             self.route(
@@ -508,8 +523,20 @@ impl ElicitationHandler for ElicitationService {
             )
             .await
         };
+        if self.emitter.failure().is_some() {
+            resolution = Resolution::cancel("the session log cannot record the answer");
+        }
         guard.finish(&resolution);
+        if self.emitter.failure().is_some() {
+            resolution = Resolution::cancel("the session log cannot record the answer");
+        }
         self.observe(chain, &guard, &resolution).await;
+        if self.emitter.failure().is_some() {
+            return ElicitationOutcome::cancelled(
+                "cancel",
+                Some("the session log cannot record the answer".to_owned()),
+            );
+        }
         let reason = resolution
             .reason
             .as_deref()
@@ -553,9 +580,14 @@ struct FieldSpec {
     title: String,
     question_hint: String,
     kind: FieldKind,
+    required: bool,
 }
 
 impl FieldSpec {
+    fn allow_blank(&self) -> bool {
+        matches!(&self.kind, FieldKind::String { min, .. } if min.unwrap_or(0) == 0)
+    }
+
     fn choices(&self) -> Vec<String> {
         match &self.kind {
             FieldKind::Enum { choices, .. } => {
@@ -595,9 +627,6 @@ impl FieldSpec {
                 let QuestionReply::Answered(answer) = reply else {
                     return None;
                 };
-                if answer.trim().is_empty() {
-                    return None;
-                }
                 let length = answer.chars().count() as u64;
                 if min.is_some_and(|min| length < min) || max.is_some_and(|max| length > max) {
                     return None;
@@ -672,19 +701,35 @@ fn parse_form(schema: Option<&Value>) -> Result<Vec<FieldSpec>, FormError> {
             return Err(FormError::Unsupported("unsupported_schema".to_owned()));
         }
     }
-    if let Some(required) = root.get("required") {
-        let Some(required) = required.as_array() else {
-            return Err(FormError::Invalid("invalid_schema".to_owned()));
-        };
-        if !required.iter().all(Value::is_string) {
-            return Err(FormError::Invalid("invalid_schema".to_owned()));
+    let required: std::collections::BTreeSet<String> = match root.get("required") {
+        None => std::collections::BTreeSet::new(),
+        Some(required) => {
+            let Some(required) = required.as_array() else {
+                return Err(FormError::Invalid("invalid_schema".to_owned()));
+            };
+            let Some(required) = required
+                .iter()
+                .map(|name| name.as_str().map(str::to_owned))
+                .collect::<Option<std::collections::BTreeSet<_>>>()
+            else {
+                return Err(FormError::Invalid("invalid_schema".to_owned()));
+            };
+            required
         }
-    }
+    };
     let properties = match root.get("properties") {
-        None => return Ok(Vec::new()),
+        None => {
+            if !required.is_empty() {
+                return Err(FormError::Unsupported("unsupported_schema".to_owned()));
+            }
+            return Ok(Vec::new());
+        }
         Some(Value::Object(properties)) => properties,
         Some(_) => return Err(FormError::Invalid("invalid_schema".to_owned())),
     };
+    if required.iter().any(|name| !properties.contains_key(name)) {
+        return Err(FormError::Unsupported("unsupported_schema".to_owned()));
+    }
     let order = root
         .get("propertyOrder")
         .and_then(Value::as_array)
@@ -711,12 +756,13 @@ fn parse_form(schema: Option<&Value>) -> Result<Vec<FieldSpec>, FormError> {
         let value = properties
             .get(&name)
             .expect("property name came from the map");
-        fields.push(parse_field(&name, value)?);
+        let required = required.contains(&name);
+        fields.push(parse_field(&name, value, required)?);
     }
     Ok(fields)
 }
 
-fn parse_field(name: &str, schema: &Value) -> Result<FieldSpec, FormError> {
+fn parse_field(name: &str, schema: &Value, required: bool) -> Result<FieldSpec, FormError> {
     let Value::Object(map) = schema else {
         return Err(FormError::Invalid("invalid_schema".to_owned()));
     };
@@ -776,6 +822,7 @@ fn parse_field(name: &str, schema: &Value) -> Result<FieldSpec, FormError> {
             description
         },
         kind,
+        required,
     })
 }
 
@@ -933,12 +980,22 @@ mod tests {
         service: Arc<ElicitationService>,
         chain: HookChain,
         requests: Arc<OwnerRequests>,
+        clocks: Arc<CallClocks>,
         log: Log,
     }
 
     fn harness(asks: bool, hooks: Vec<RegisteredHook>) -> Harness {
         let log = Log::default();
-        let emitter = Emitter::new(Arc::new(log.clone()));
+        harness_with_log(asks, hooks, Arc::new(log.clone()), log)
+    }
+
+    fn harness_with_log(
+        asks: bool,
+        hooks: Vec<RegisteredHook>,
+        sink: Arc<dyn EventSink>,
+        log: Log,
+    ) -> Harness {
+        let emitter = Emitter::new(sink);
         let chain = HookChain::new(
             &hooks,
             &BTreeMap::new(),
@@ -950,8 +1007,10 @@ mod tests {
             asks,
             headless: ApprovalPolicy::Never,
         }));
+        let clocks = Arc::new(CallClocks::default());
         let service = Arc::new(ElicitationService::new(
             Arc::clone(&requests),
+            Arc::clone(&clocks),
             emitter,
             Ids::new(),
             chain.session_state(),
@@ -960,7 +1019,22 @@ mod tests {
             service,
             chain,
             requests,
+            clocks,
             log,
+        }
+    }
+
+    struct FailingLog {
+        log: Log,
+        fail_on: fn(&EventPayload) -> bool,
+    }
+
+    impl EventSink for FailingLog {
+        fn write(&self, event: Event) -> io::Result<()> {
+            if (self.fail_on)(&event.payload) {
+                return Err(io::Error::other("disk full"));
+            }
+            self.log.write(event)
         }
     }
 
@@ -1296,7 +1370,9 @@ mod tests {
                 "properties": {
                     "name": { "type": "string" },
                     "email": { "type": "string" }
-                }
+                },
+                "propertyOrder": ["name", "email"],
+                "required": ["name"]
             })),
         );
         let id = wait_question(&harness.log, 0).await;
@@ -1311,6 +1387,82 @@ mod tests {
         assert_eq!(outcome.source, "user");
         assert_eq!(outcome.content, None);
         assert_eq!(question_details(&harness.log).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_declined_optional_field_is_omitted_from_the_answer() {
+        let harness = harness(true, Vec::new());
+        let task = ask(
+            &harness,
+            form_request(json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "email": { "type": "string" }
+                },
+                "propertyOrder": ["name", "email"],
+                "required": ["name"]
+            })),
+        );
+        let id = wait_question(&harness.log, 0).await;
+        harness
+            .requests
+            .resolve_question(&id, QuestionReply::Answered("Ada".to_owned()))
+            .expect("the owner answers");
+        let id = wait_question(&harness.log, 1).await;
+        harness
+            .requests
+            .resolve_question(&id, QuestionReply::Declined)
+            .expect("the owner skips the optional field");
+
+        let outcome = task.await.expect("task");
+
+        assert_eq!(outcome.action, "accept");
+        assert_eq!(outcome.source, "user");
+        assert_eq!(outcome.content, Some(json!({ "name": "Ada" })));
+        assert_eq!(question_details(&harness.log).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_blank_string_answer_is_allowed_only_when_the_schema_permits_it() {
+        let harness = harness(true, Vec::new());
+        let task = ask(
+            &harness,
+            form_request(json!({
+                "type": "object",
+                "properties": {
+                    "note": { "type": "string" },
+                    "code": { "type": "string", "minLength": 1 }
+                },
+                "propertyOrder": ["note", "code"],
+                "required": ["note", "code"]
+            })),
+        );
+        let id = wait_question(&harness.log, 0).await;
+        harness
+            .requests
+            .resolve_question(&id, QuestionReply::Answered("   ".to_owned()))
+            .expect("the owner may submit whitespace when minLength allows it");
+        let id = wait_question(&harness.log, 1).await;
+        assert!(
+            harness
+                .requests
+                .resolve_question(&id, QuestionReply::Answered(String::new()))
+                .is_err(),
+            "minLength 1 refuses a blank answer before parsing"
+        );
+        harness
+            .requests
+            .resolve_question(&id, QuestionReply::Answered(" x ".to_owned()))
+            .expect("the owner answers the required field");
+
+        let outcome = task.await.expect("task");
+
+        assert_eq!(outcome.action, "accept");
+        assert_eq!(
+            outcome.content,
+            Some(json!({ "note": "   ", "code": " x " }))
+        );
     }
 
     #[tokio::test]
@@ -1488,6 +1640,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_log_failure_while_recording_the_answer_cancels_without_content() {
+        let log = Log::default();
+        let sink = Arc::new(FailingLog {
+            log: log.clone(),
+            fail_on: |payload| matches!(payload, EventPayload::McpElicitationResolved { .. }),
+        });
+        let harness = harness_with_log(true, Vec::new(), sink, log);
+        let task = ask(
+            &harness,
+            form_request(json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } }
+            })),
+        );
+        let id = wait_question(&harness.log, 0).await;
+        harness
+            .requests
+            .resolve_question(&id, QuestionReply::Answered("Ada".to_owned()))
+            .expect("the owner answers");
+
+        let outcome = task.await.expect("task");
+
+        assert_eq!(outcome.action, "cancel");
+        assert_eq!(outcome.source, "cancel");
+        assert_eq!(outcome.content, None);
+        assert_eq!(
+            outcome.reason.as_deref(),
+            Some("the session log cannot record the answer")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_owner_question_pauses_the_originating_call_clock() {
+        let harness = harness(true, Vec::new());
+        let call_id = CallId::from("call_1");
+        let _registration = harness.clocks.register(&call_id);
+        let clock = harness.clocks.clock(&call_id).expect("registered");
+        clock.arm(Duration::from_millis(30));
+        let task = ask(&harness, url_request(Some("https://example.com")));
+        let id = wait_question(&harness.log, 0).await;
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(clock.elapsed() < Duration::from_millis(20));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), clock.wait_expired())
+                .await
+                .is_err(),
+            "the clock expired while the owner was deciding"
+        );
+
+        harness
+            .requests
+            .resolve_question(
+                &id,
+                QuestionReply::AnsweredChoices {
+                    choices: vec!["Decline".to_owned()],
+                    context: None,
+                },
+            )
+            .expect("the owner answers");
+        let outcome = task.await.expect("task");
+        assert_eq!(outcome.action, "decline");
+    }
+
+    #[tokio::test]
     async fn secrets_are_redacted_from_questions_logs_and_hooks_but_answers_reach_the_server() {
         let (requests_seen, request_seer) = seer(HookPoint::McpElicitation);
         let (results_seen, result_seer) = seer(HookPoint::McpElicitationResult);
@@ -1632,6 +1849,14 @@ mod tests {
             (json!({ "properties": [] }), ("invalid", "invalid_schema")),
             (json!({ "required": "name" }), ("invalid", "invalid_schema")),
             (json!({ "required": [1] }), ("invalid", "invalid_schema")),
+            (
+                json!({ "required": ["name"] }),
+                ("unsupported", "unsupported_schema"),
+            ),
+            (
+                json!({ "properties": { "x": { "type": "string" } }, "required": ["name"] }),
+                ("unsupported", "unsupported_schema"),
+            ),
             (
                 json!({ "properties": { "x": { "$ref": "#/x" } } }),
                 ("unsupported", "unsupported_schema"),

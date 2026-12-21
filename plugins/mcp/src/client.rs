@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use rmcp::handler::client::ClientHandler;
@@ -28,7 +28,7 @@ pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// no handle declines every elicitation rather than guessing.
 #[derive(Default)]
 pub(crate) struct ElicitationBridge {
-    session: Mutex<Option<Arc<dyn SessionHandle>>>,
+    session: Mutex<Option<Weak<dyn SessionHandle>>>,
 }
 
 impl ElicitationBridge {
@@ -36,7 +36,8 @@ impl ElicitationBridge {
     /// handle an earlier call attached.
     pub(crate) fn attach(&self, session: Option<Arc<dyn SessionHandle>>) {
         if let Some(session) = session {
-            *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
+            *self.session.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::downgrade(&session));
         }
     }
 
@@ -44,7 +45,8 @@ impl ElicitationBridge {
         self.session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .as_ref()
+            .and_then(Weak::upgrade)
     }
 }
 
@@ -470,6 +472,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dropped_session_handle_declines_later_questions() {
+        let client = serve(served(), "fixture", Arc::default(), Arc::default())
+            .await
+            .expect("connects");
+        let session = Answers::new(ElicitationOutcome::accepted("user", None));
+        let bridge = Arc::new(ElicitationBridge::default());
+        bridge.attach(Some(session.clone()));
+        assert!(bridge.session().is_some());
+
+        drop(session);
+        assert!(bridge.session().is_none());
+        let result = handler(bridge)
+            .create_elicitation(form_params(), request_context(&client))
+            .await
+            .expect("answers");
+        assert_eq!(result.action, ElicitationAction::Decline);
+    }
+
+    #[tokio::test]
     async fn a_form_question_is_answered_with_typed_content() {
         let client = serve(served(), "fixture", Arc::default(), Arc::default())
             .await
@@ -543,7 +564,7 @@ mod tests {
         weird.action = "surprise".to_owned();
         let session = Answers::new(weird);
         let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session));
+        bridge.attach(Some(session.clone()));
         let result = handler(bridge)
             .create_elicitation(form_params(), request_context(&client))
             .await
@@ -568,8 +589,9 @@ mod tests {
                 ElicitationAction::Cancel,
             ),
         ] {
+            let session = Answers::new(outcome);
             let bridge = Arc::new(ElicitationBridge::default());
-            bridge.attach(Some(Answers::new(outcome)));
+            bridge.attach(Some(session.clone()));
             let result = handler(bridge)
                 .create_elicitation(form_params(), request_context(&client))
                 .await

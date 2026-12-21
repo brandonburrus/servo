@@ -752,6 +752,14 @@ impl ElicitationOutcome {
 pub trait HookRunner: Send + Sync {
     async fn fire(&self, payload: HookPayload) -> HookOutcome;
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome;
+
+    /// Whether an enabled hook may run at `point`.
+    ///
+    /// A host uses this to avoid naming a session before firing a hook that has
+    /// nothing to run. A runner that does not know its registrations assumes it may.
+    fn runs_at(&self, _point: HookPoint) -> bool {
+        true
+    }
 }
 
 /// The point of the loop a hook is being asked at, and what it may change there.

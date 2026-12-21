@@ -154,6 +154,23 @@ impl HookRunner for ChainRunner {
         let chain = HookChain { inner };
         chain.elicit(request).await
     }
+
+    fn runs_at(&self, point: HookPoint) -> bool {
+        let Some(inner) = self.inner.upgrade() else {
+            return false;
+        };
+        let chain = HookChain { inner };
+        chain.entries_at(point).iter().any(|entry| {
+            let identity = match entry.hook.configured_handler() {
+                true => entry
+                    .hook
+                    .handler_id()
+                    .unwrap_or_else(|| entry.plugin.clone()),
+                false => entry.plugin.clone(),
+            };
+            !chain.is_off(&identity)
+        })
+    }
 }
 
 /// Which plugins' hooks the session has turned off, because one of them faulted.
@@ -270,7 +287,8 @@ impl HookChain {
     ) -> (Self, Self) {
         let next_points = ordered(registered);
         let old_points = self.points.read().expect("hooks lock").clone();
-        let previous = self.sharing(old_points, timeouts.clone());
+        let old_timeouts = self.timeouts.read().expect("hooks lock").clone();
+        let previous = self.sharing(old_points, old_timeouts);
         let next = self.sharing(next_points.clone(), timeouts.clone());
         let removed = previous.without(&next);
         let added = next.without(&previous);
@@ -1878,6 +1896,37 @@ mod tests {
         assert_eq!(slow.asked(), 1);
         assert!(completed(&log).is_empty());
         assert!(!chain.faults().is_off("command#0"));
+    }
+
+    #[tokio::test]
+    async fn a_removed_plugin_keeps_its_old_timeout_for_session_end() {
+        let slow = Handler::new(
+            HookPoint::SessionEnd,
+            i32::MAX,
+            "command#0",
+            Answer::Sleep(Duration::from_secs(30)),
+        )
+        .with_timeout(Duration::from_secs(30));
+        let (mut chain, log) = configured_chain(
+            vec![Arc::clone(&slow)],
+            BTreeMap::from([("hooks".to_owned(), Duration::from_millis(10))]),
+        );
+        let (removed, _added) = chain.replace(
+            &[],
+            &BTreeMap::from([("hooks".to_owned(), Duration::from_secs(5))]),
+        );
+        let started = Instant::now();
+        let payload = HookPayload::new(HookPoint::SessionEnd);
+        let mut ending = HookEvent::Observed { payload: &payload };
+        removed
+            .run_configured_only(&mut ending, &payload, None)
+            .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the removed chain used the reload's timeout"
+        );
+        assert_eq!(completed(&log)[0].2, "timeout");
+        assert!(removed.faults().is_off("command#0"));
     }
 
     #[tokio::test]

@@ -177,6 +177,23 @@ fn layers_concatenate_and_untrusted_project_layers_are_skipped() {
 }
 
 #[test]
+fn untrusted_project_layer_is_skipped_without_a_project_root() {
+    let layer = SettingsLayer {
+        scope: ConfigScope::Project,
+        file: "/repo/.servo.json".into(),
+        settings: object(serde_json::json!({"handlers": [
+            {"event": "tool_before", "type": "command", "command": "/bin/true"}
+        ]})),
+    };
+    let mut registry = Registry::new(PLUGIN_ID);
+    let config = PluginConfig::new(Map::new())
+        .with_layers(vec![layer])
+        .with_host(HostContext::new());
+    plugin().register(&mut registry, &config).expect("skips");
+    assert!(registry.into_contributions().hooks().is_empty());
+}
+
+#[test]
 fn invalid_untrusted_project_layer_is_skipped() {
     let layer = SettingsLayer {
         scope: ConfigScope::Project,
@@ -339,6 +356,57 @@ echo '{"decision":"block","reason":"no sk-secret here"}'"#,
 }
 
 #[tokio::test]
+async fn permission_offer_cwd_and_nested_data_are_redacted_recursively() {
+    let hook = hook_for(
+        "permission_request",
+        r#"input=$(cat)
+case "$input" in
+  *'sk-secret'*) echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"leaked"}}'; exit 0;;
+esac
+case "$input" in
+  *'"hook_event_name":"permission_request"'*) ;;
+  *) echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"missing event"}}'; exit 0;;
+esac
+case "$input" in
+  *'"session_id":"sess_1"'*) ;;
+  *) echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"missing session"}}'; exit 0;;
+esac
+case "$input" in
+  *'"cwd":"/repo/[redacted]"'*) ;;
+  *) echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"missing cwd redaction"}}'; exit 0;;
+esac
+case "$input" in
+  *'"grant":{"token":"[redacted]"}'*) ;;
+  *) echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"missing grant redaction"}}'; exit 0;;
+esac
+echo '{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionReason":"ok"}}'"#,
+    );
+    let state = SessionState::new();
+    let redact: RedactFn = Arc::new(|text: &str| text.replace("sk-secret", "[redacted]"));
+    state.set_redactor(Some(redact));
+    let ctx = state.ctx(
+        &SessionId::from("sess_1"),
+        Path::new("/repo/sk-secret"),
+        "hooks",
+    );
+    let mut payload = permission();
+    payload.offer = Some(serde_json::json!({
+        "write": ["/out/sk-secret"],
+        "grant": {"token": "sk-secret"}
+    }));
+    payload.detail = Some(serde_json::json!({
+        "nested": {"sk-secret-key": ["sk-secret"]}
+    }));
+
+    assert_eq!(
+        hook.call_payload(&payload, &ctx).await.expect("answers"),
+        HookOutcome::Allow {
+            reason: "ok".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
 async fn a_matcher_selects_the_subject_by_point() {
     let contributions = registered(
         serde_json::json!({"handlers": [{
@@ -464,6 +532,17 @@ async fn closed_stdin_and_oversized_streams_are_errors() {
     let closed = hook_for("tool_before", "exec 0<&-; exit 0");
     assert!(closed.call_payload(&payload, &ctx()).await.is_err());
 
+    let blocked = hook_for("tool_before", "exec 0<&-; echo blocked >&2; exit 2");
+    assert_eq!(
+        blocked
+            .call_payload(&payload, &ctx())
+            .await
+            .expect("exit 2 blocks"),
+        HookOutcome::Block {
+            reason: "blocked".to_owned()
+        }
+    );
+
     let big_out = hook_for(
         "tool_before",
         "cat >/dev/null; head -c 1100000 /dev/zero | tr '\\0' x",
@@ -483,6 +562,42 @@ async fn closed_stdin_and_oversized_streams_are_errors() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("exceeded 1 MiB"), "{error}");
+}
+
+#[tokio::test]
+async fn a_command_handler_takes_its_children_down_with_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("alive");
+    let script = format!(
+        "(sleep 0.4; printf alive > '{}') >/dev/null 2>&1 &\ncat >/dev/null\nexit 0",
+        marker.display()
+    );
+    let hook = hook_for("tool_before", &script);
+    assert_eq!(
+        hook.call_payload(&tool_before("bash"), &ctx())
+            .await
+            .expect("continues"),
+        HookOutcome::Continue
+    );
+
+    let cancelled_marker = dir.path().join("cancelled");
+    let script = format!(
+        "(sleep 0.4; printf alive > '{}') >/dev/null 2>&1 &\ncat >/dev/null\nsleep 30",
+        cancelled_marker.display()
+    );
+    let hook = hook_for("tool_before", &script);
+    let _ = tokio::time::timeout(
+        Duration::from_millis(100),
+        hook.call_payload(&tool_before("bash"), &ctx()),
+    )
+    .await;
+
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(!marker.exists(), "a background child survived exit");
+    assert!(
+        !cancelled_marker.exists(),
+        "a background child survived cancel"
+    );
 }
 
 #[tokio::test]

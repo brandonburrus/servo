@@ -1223,74 +1223,134 @@ async fn serve_idle(
     idle: &Idle,
     steering: &Steering,
 ) -> Served {
-    let Call::Shell { command, reply } = call else {
-        return serve(call, session, ids, queue).await;
-    };
-    // A turn that is queued has been promised the session next.
-    if !queue.is_empty() {
-        let _ = reply.send(Err(busy()));
-        return Served::Continue;
-    }
+    match call {
+        Call::Shell { command, reply } => {
+            // A turn that is queued has been promised the session next.
+            if !queue.is_empty() {
+                let _ = reply.send(Err(busy()));
+                return Served::Continue;
+            }
 
-    let shell_id = CallId::from(ids.next("shell"));
-    idle.begin();
-    let cancel = CancellationToken::new();
-    let mut reply = Some(reply);
+            let shell_id = CallId::from(ids.next("shell"));
+            idle.begin();
+            let cancel = CancellationToken::new();
+            let mut reply = Some(reply);
+            // Told once the command is in the log, which is what "started" means to
+            // the person waiting: the same call answers a log that took nothing.
+            let started = || {
+                if let Some(reply) = reply.take() {
+                    let _ = reply.send(Ok(shell_id.clone()));
+                }
+            };
+            let (outcome, left) = hold(
+                session.run_shell(&shell_id, &command, &cancel, started),
+                &cancel,
+                ids,
+                mailbox,
+                queue,
+                idle,
+                steering,
+            )
+            .await;
+            // A log that failed after the start was told to the caller took the
+            // command's `shell.finished` with it, and nothing is broadcast that the
+            // log did not take first, so no event will say the command is over: a
+            // frontend would wait on it for good. Nothing more can be recorded
+            // either, so the session ends, which is what a frontend reading its
+            // stream does see.
+            let unlogged = reply.is_none() && outcome.is_err();
+            // A command that never started is the only one whose caller is still
+            // waiting.
+            if let (Some(reply), Err(error)) = (reply, outcome) {
+                let _ = reply.send(Err(error));
+            }
+            finish_idle(mailbox, session, ids, queue, idle, steering, left, unlogged).await
+        }
+        Call::SetModel { spec, reply } => {
+            idle.begin();
+            let cancel = CancellationToken::new();
+            let (result, left) = hold(
+                session.set_model_with_cancel(&spec, Some(&cancel)),
+                &cancel,
+                ids,
+                mailbox,
+                queue,
+                idle,
+                steering,
+            )
+            .await;
+            let _ = reply.send(result.map(|choice| ModelInfo {
+                provider: choice.provider,
+                model: choice.model,
+                api: choice.api,
+            }));
+            finish_idle(mailbox, session, ids, queue, idle, steering, left, false).await
+        }
+        call => serve(call, session, ids, queue).await,
+    }
+}
+
+/// Hold the session idle while a call of its own runs, answering the calls that
+/// arrive meanwhile the way a running turn would.
+#[allow(clippy::too_many_arguments)]
+async fn hold<T>(
+    running: impl std::future::Future<Output = T>,
+    cancel: &CancellationToken,
+    ids: &Ids,
+    mailbox: &mut Mailbox<'_>,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+    steering: &Steering,
+) -> (T, bool) {
+    futures::pin_mut!(running);
     let mut left = false;
-    let outcome = {
-        // Told once the command is in the log, which is what "started" means to
-        // the person waiting: the same call answers a log that took nothing.
-        let started = || {
-            if let Some(reply) = reply.take() {
-                let _ = reply.send(Ok(shell_id.clone()));
-            }
-        };
-        let running = session.run_shell(&shell_id, &command, &cancel, started);
-        futures::pin_mut!(running);
-        loop {
-            if left {
-                break running.await;
-            }
-            tokio::select! {
-                done = &mut running => break done,
-                call = mailbox.calls.recv() => match call {
-                    // The same few calls a turn answers while it runs: an interrupt
-                    // stops the command, a send queues behind it, and the rest is
-                    // refused or waits for it to end.
-                    Some(call) => {
-                        let source = std::sync::atomic::AtomicU8::new(1);
-                        if let Some(waiting) = serve_while_running(
-                            call,
-                            &cancel,
-                            &source,
-                            ids,
-                            queue,
-                            steering,
-                            idle,
-                        ) {
-                            mailbox.deferred.push_back(waiting);
-                        }
+    let outcome = loop {
+        if left {
+            break running.await;
+        }
+        tokio::select! {
+            done = &mut running => break done,
+            call = mailbox.calls.recv() => match call {
+                // The same few calls a turn answers while it runs: an interrupt
+                // stops it, a send queues behind it, and the rest is refused or
+                // waits for it to end.
+                Some(call) => {
+                    let source = std::sync::atomic::AtomicU8::new(1);
+                    if let Some(waiting) = serve_while_running(
+                        call,
+                        cancel,
+                        &source,
+                        ids,
+                        queue,
+                        steering,
+                        idle,
+                    ) {
+                        mailbox.deferred.push_back(waiting);
                     }
-                    // Nobody will read the answer or end the session, so the
-                    // command is stopped rather than run for no one.
-                    None => {
-                        left = true;
-                        cancel.cancel();
-                    }
-                },
-            }
+                }
+                // Nobody will read the answer or end the session, so the call is
+                // stopped rather than run for no one.
+                None => {
+                    left = true;
+                    cancel.cancel();
+                }
+            },
         }
     };
-    // A log that failed after the start was told to the caller took the command's
-    // `shell.finished` with it, and nothing is broadcast that the log did not take
-    // first, so no event will say the command is over: a frontend would wait on it
-    // for good. Nothing more can be recorded either, so the session ends, which is
-    // what a frontend reading its stream does see.
-    let unlogged = reply.is_none() && outcome.is_err();
-    // A command that never started is the only one whose caller is still waiting.
-    if let (Some(reply), Err(error)) = (reply, outcome) {
-        let _ = reply.send(Err(error));
-    }
+    (outcome, left)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_idle(
+    mailbox: &mut Mailbox<'_>,
+    session: &mut Session,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+    steering: &Steering,
+    left: bool,
+    unlogged: bool,
+) -> Served {
     // A close that arrived while it ran ends the session instead of running the
     // turn that follows, and a frontend waiting on it has to hear that, as for a
     // turn.
@@ -1308,9 +1368,9 @@ async fn serve_idle(
         });
     }
     // The calls that had to wait are answered in the order they arrived. One of
-    // them can be a command, swept in with the rest as this one ended, so they are
-    // served as an idle session would. That is a call to this function, which an
-    // `async fn` cannot make without boxing the future.
+    // them can be an idle call, swept in with the rest as this one ended, so they
+    // are served as an idle session would. That is a call to this function, which
+    // an `async fn` cannot make without boxing the future.
     while let Some(call) = mailbox.deferred.pop_front() {
         match Box::pin(serve_idle(
             call, session, ids, mailbox, queue, idle, steering,
@@ -2895,6 +2955,27 @@ mod tests {
             hooks: Vec<servo_agent_sdk::RegisteredHook>,
             session_dir: Option<std::path::PathBuf>,
         ) -> Driven {
+            driven_with_providers(
+                provider,
+                ended,
+                frontend,
+                reasoning,
+                hooks,
+                session_dir,
+                None,
+            )
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn driven_with_providers(
+            provider: Arc<Scripted>,
+            ended: Arc<Ended>,
+            frontend: Option<Arc<dyn EventSink>>,
+            reasoning: crate::config::ReasoningProfile,
+            hooks: Vec<servo_agent_sdk::RegisteredHook>,
+            session_dir: Option<std::path::PathBuf>,
+            providers: Option<Arc<dyn crate::session::Providers>>,
+        ) -> Driven {
             let cwd = match &session_dir {
                 Some(dir) => {
                     let work = dir.join("work");
@@ -2918,6 +2999,7 @@ mod tests {
                 crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default());
             let mut session_settings = settings(&cwd, &ended, reasoning, hooks);
             session_settings.session_dir = session_dir.clone();
+            session_settings.providers = providers;
             let mut shell_settings = ShellSettings::new(&cwd);
             shell_settings.session_dir = session_dir;
             let mut session = Session::start(
@@ -3130,6 +3212,127 @@ mod tests {
                 driven.closer.close(EndReason::Completed).await.is_ok(),
                 "a session whose turn was stopped still closes"
             );
+        }
+
+        struct AnyModel {
+            provider: Arc<Scripted>,
+        }
+
+        impl std::fmt::Debug for AnyModel {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("AnyModel")
+            }
+        }
+
+        impl crate::session::Providers for AnyModel {
+            fn resolve(
+                &self,
+                spec: &str,
+            ) -> std::result::Result<
+                (
+                    Arc<dyn servo_agent_sdk::Provider>,
+                    crate::session::ModelChoice,
+                    crate::config::ReasoningProfile,
+                ),
+                servo_agent_sdk::Error,
+            > {
+                let (provider, model) = spec.split_once('/').expect("provider/model");
+                Ok((
+                    Arc::clone(&self.provider) as Arc<dyn servo_agent_sdk::Provider>,
+                    crate::session::ModelChoice {
+                        provider: provider.to_owned(),
+                        model: model.to_owned(),
+                        api: "chat_completions".to_owned(),
+                    },
+                    crate::config::ReasoningProfile::default(),
+                ))
+            }
+        }
+
+        /// A hook that holds a model switch open does not hold the actor's
+        /// mailbox: an interrupt reaches it, cancels the switch, and answers the
+        /// caller without committing the new model.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn an_interrupt_stops_a_stalled_model_switch() {
+            struct Stalled {
+                entered: Arc<Notify>,
+                release: Arc<Notify>,
+            }
+
+            #[async_trait]
+            impl Hook for Stalled {
+                fn point(&self) -> HookPoint {
+                    HookPoint::PreModelSwitch
+                }
+
+                async fn call(
+                    &self,
+                    _event: &mut servo_agent_sdk::HookEvent<'_>,
+                    _ctx: &servo_agent_sdk::SessionCtx,
+                ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                    Ok(servo_agent_sdk::HookOutcome::Continue)
+                }
+            }
+
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let provider = Scripted::new([Reply::Answers]);
+            let driven = driven_with_providers(
+                Arc::clone(&provider),
+                Arc::new(Ended::default()),
+                None,
+                crate::config::ReasoningProfile::default(),
+                vec![servo_agent_sdk::RegisteredHook::new(
+                    "stalled",
+                    Arc::new(Stalled {
+                        entered: Arc::clone(&entered),
+                        release,
+                    }),
+                )],
+                None,
+                Some(Arc::new(AnyModel { provider })),
+            );
+            driven
+                .session
+                .send("hello")
+                .await
+                .expect("the turn is queued");
+            tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the first turn ends")
+                .expect("a turn ended");
+
+            let switching = {
+                let session = Arc::clone(&driven.session);
+                tokio::spawn(async move { session.set_model("beta/other").await })
+            };
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .expect("the switch reached its hook");
+            tokio::time::timeout(Duration::from_secs(1), driven.session.interrupt())
+                .await
+                .expect("the interrupt reaches the actor while the hook is stalled")
+                .expect("an interrupt between turns is answered");
+            let result = tokio::time::timeout(Duration::from_secs(1), switching)
+                .await
+                .expect("the stopped switch returns")
+                .expect("the task did not panic");
+            assert!(
+                matches!(&result, Err(servo_agent_sdk::Error::Invalid(message)) if message.contains("interrupted")),
+                "the interrupted switch answered {result:?}"
+            );
+            let snapshot = driven.session.snapshot().await.expect("a snapshot");
+            assert_eq!(
+                snapshot.session.expect("the session is started").model,
+                "test"
+            );
+            driven
+                .closer
+                .close(EndReason::Completed)
+                .await
+                .expect("the session closes");
         }
 
         /// A turn that failed or finished has no plugin behind it, so a frontend

@@ -17,6 +17,18 @@ use crate::config::{HandlerEntry, HeaderSource, Transport};
 const OUTPUT_CAP: usize = 1024 * 1024;
 const REASON_CAP: usize = 1024;
 
+#[cfg(unix)]
+struct ProcessGroup {
+    pgid: nix::unistd::Pid,
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        let _ = nix::sys::signal::killpg(self.pgid, nix::sys::signal::Signal::SIGKILL);
+    }
+}
+
 /// The only environment a command handler inherits: where the process lives
 /// and how to find tools. Provider keys, proxies, session variables, and
 /// anything else ambient stay out.
@@ -81,10 +93,16 @@ impl ConfiguredHandler {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .kill_on_drop(true);
+                #[cfg(unix)]
+                command.process_group(0);
                 command.envs(forwarded_env(std::env::vars_os()));
                 let mut child = command
                     .spawn()
                     .map_err(|error| Error::Invalid(format!("spawn failed: {error}")))?;
+                #[cfg(unix)]
+                let _process_group = child.id().map(|pid| ProcessGroup {
+                    pgid: nix::unistd::Pid::from_raw(pid as i32),
+                });
                 let bytes = serde_json::to_vec(&body)
                     .map_err(|error| Error::Invalid(format!("payload failed: {error}")))?;
                 let stdin = child.stdin.take();
@@ -110,18 +128,19 @@ impl ConfiguredHandler {
                     read_capped(stderr),
                     child.wait()
                 );
-                written?;
-                let stdout = stdout?;
-                let stderr = stderr?;
                 let status =
                     status.map_err(|error| Error::Invalid(format!("process failed: {error}")))?;
                 let code = status.code();
-                if code == Some(0) {
-                    return Ok(Invocation::Response(stdout));
-                }
                 if code == Some(2) && block_capable(payload.point) {
+                    let stderr = stderr?;
                     let stderr = String::from_utf8_lossy(&stderr);
                     return Ok(Invocation::ExitBlock(bounded_reason(&stderr, ctx)));
+                }
+                written?;
+                let stdout = stdout?;
+                stderr?;
+                if code == Some(0) {
+                    return Ok(Invocation::Response(stdout));
                 }
                 Err(Error::Invalid(format!(
                     "handler exited with status {}",
@@ -454,17 +473,17 @@ fn wire_payload(payload: &HookPayload, ctx: &SessionCtx) -> Value {
             }),
         );
     }
-    for field in ["prompt", "reason", "message", "url"] {
-        if let Some(text) = map.get(field).and_then(Value::as_str) {
-            map.insert(field.into(), json!(ctx.redact(text)));
-        }
-    }
-    for field in ["detail", "tool_input", "tool_output", "requested_schema"] {
-        if let Some(value) = map.get(field).cloned() {
-            map.insert(field.into(), json!(redact_value(&value, ctx)));
-        }
-    }
-    Value::Object(map)
+    let redacted: Map<String, Value> = map
+        .into_iter()
+        .map(|(key, value)| {
+            if key == "hook_event_name" || key == "session_id" {
+                (key, value)
+            } else {
+                (ctx.redact(&key), redact_value(&value, ctx))
+            }
+        })
+        .collect();
+    Value::Object(redacted)
 }
 
 fn redact_value(value: &Value, ctx: &SessionCtx) -> Value {
@@ -475,7 +494,7 @@ fn redact_value(value: &Value, ctx: &SessionCtx) -> Value {
         }
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, value)| (key.clone(), redact_value(value, ctx)))
+                .map(|(key, value)| (ctx.redact(key), redact_value(value, ctx)))
                 .collect(),
         ),
         other => other.clone(),

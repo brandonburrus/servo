@@ -35,6 +35,7 @@ pub(crate) struct PendingQuestion {
     call_id: CallId,
     choices: Vec<String>,
     multiple: bool,
+    allow_blank: bool,
     answer: oneshot::Sender<QuestionReply>,
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
@@ -135,7 +136,7 @@ impl OwnerRequests {
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
-        self.begin_question_with_choices(id, call_id, Vec::new(), false, emitter, release)
+        self.begin_question_with_choices(id, call_id, Vec::new(), false, false, emitter, release)
     }
 
     /// Register a question whose answer is restricted to the offered choices.
@@ -146,6 +147,7 @@ impl OwnerRequests {
         call_id: CallId,
         choices: Vec<String>,
         multiple: bool,
+        allow_blank: bool,
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
@@ -161,6 +163,7 @@ impl OwnerRequests {
                 call_id,
                 choices,
                 multiple,
+                allow_blank,
                 answer,
                 outcome: Arc::clone(&outcome),
             },
@@ -193,7 +196,7 @@ impl OwnerRequests {
                             "a choice question takes chosen choices".to_owned(),
                         ));
                     }
-                    if answer.trim().is_empty() {
+                    if !request.allow_blank && answer.trim().is_empty() {
                         return Err(Error::Invalid(
                             "a question answer cannot be blank".to_owned(),
                         ));
@@ -499,6 +502,7 @@ mod tests {
                 CallId::from("call_1"),
                 vec!["Lint".to_owned(), "Tests".to_owned()],
                 false,
+                false,
                 Emitter::new(std::sync::Arc::new(recorded.clone())),
                 None,
             )
@@ -546,6 +550,7 @@ mod tests {
                 CallId::from("call_1"),
                 vec!["Lint".to_owned(), "Tests".to_owned()],
                 true,
+                false,
                 Emitter::new(std::sync::Arc::new(recorded)),
                 None,
             )
@@ -571,6 +576,7 @@ mod tests {
                 CallId::from("call_1"),
                 vec!["Lint".to_owned(), "Tests".to_owned()],
                 true,
+                false,
                 Emitter::new(std::sync::Arc::new(recorded)),
                 None,
             )
