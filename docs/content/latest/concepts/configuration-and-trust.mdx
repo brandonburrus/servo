@@ -128,7 +128,7 @@ block is skipped and user handlers still run. Granting trust lets a project's
 command and HTTP handlers run on your machine, with your rights and outside the
 sandbox, so read a project's `.servo.json` before you trust it. A project file
 that sets `hooks.disabled` or `hooks.hook_timeout_s` is refused, because those are
-host-owned and user-only. See [Hooks](/reference/built-in-plugins/hooks/).
+host-owned and user-only. See [Hooks](/docs/concepts/hooks/).
 
 `servo trust` is hidden from agent help and refused inside bash tool calls
 (`SERVO_BASH`); only a person can grant or revoke trust.

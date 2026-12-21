@@ -1,7 +1,7 @@
 ---
 title: Plugins
 description: "What plugins are and an overview of how Servo's plugin architecture works"
-order: 28
+order: 30
 ---
 
 Servo is assembled from plugins around a small core. The core owns the agent
@@ -67,6 +67,7 @@ The default build links sixteen plugins:
 | [`mcp`](/reference/built-in-plugins/mcp/) | No, enabled by default | One `mcp-<server>` command per configured MCP server, session start and end hooks, and `/mcp` |
 | [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
+| [`hooks`](/reference/built-in-plugins/hooks/) | No, enabled by default | User-configured command and HTTP handlers at lifecycle events |
 | [`worktree`](/reference/built-in-plugins/worktree/) | No, enabled by default | `/worktree`, `/branch`, and git worktrees for sessions, including automatic ones with `worktree.auto` |
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | No, enabled by default | A restore point for each change a session makes to your git checkout, and `/undo` |
 | [`jobs`](/reference/built-in-plugins/jobs/) | No, enabled by default | Background jobs: the `job` command, `/jobs`, session hooks that reconcile job records, and per-job metadata |
@@ -74,7 +75,6 @@ The default build links sixteen plugins:
 | [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
-| [`hooks`](/reference/built-in-plugins/hooks/) | No, enabled by default | User-configured command and HTTP handlers at lifecycle events |
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 
 ## Loading and startup checks

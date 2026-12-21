@@ -1,0 +1,136 @@
+---
+title: Hooks
+description: "How user-configured command and HTTP handlers observe, decide, or veto lifecycle events without writing a Rust plugin."
+order: 24
+---
+
+Servo's built-in `hooks` plugin attaches command or HTTP handlers to session
+lifecycle events. A handler can watch what a session is doing, refuse an action,
+answer a permission request, or decline an MCP elicitation. You list handlers
+under `hooks.handlers` in your user config or a trusted project's
+`.servo.json`; the plugin registers nothing until the list names at least one.
+
+Hooks let a person add policy and integrations around the agent loop without
+writing a Rust plugin. Common uses are auditing tool calls, blocking a prompt
+before it reaches the model, sending permission questions to an external
+service, and blocking worktree changes or model switches. The model cannot add
+or change a handler.
+
+## What hooks can see and decide
+
+Eighteen events are configurable across the session lifecycle: session start
+(including resume and reload) and end; loaded instructions; the headless
+approval path; user messages; turn end; interruptions; tool calls before and
+after they run; manual and automatic compaction; permission requests; worktree
+creation and removal; model switches; and MCP elicitation requests and results.
+
+Most events are observation-only and ignore a handler's decision. Eight events
+can decide an action. Seven can block it: `user_message`, `tool_before`,
+`pre_compaction`, `worktree_create`, `worktree_remove`, `pre_model_switch`, and
+`mcp_elicitation`. The eighth, `permission_request`, can allow once, deny, ask,
+or defer. Allowing a permission grants only the offered capability once, never
+an unsandboxed run.
+
+Configured handlers cannot rewrite event payloads. They observe a copy after
+the built-in Rust hooks have run, and can only continue, block, deny, or make
+the decisions above. Changing a tool call, prompt, model request, or turn is
+limited to Rust plugin hooks, which share the same hook points.
+
+Internal plugin hooks run first in priority order. Configured handlers then run
+after them in merged config order, user handlers before trusted project
+handlers, one at a time for each event. The first blocking decision
+short-circuits the remaining handlers for that event.
+
+## Configure handlers
+
+A handler names its event and one transport, `command` or `http`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/usr/local/bin/audit-tool",
+        "matcher": "^bash$",
+        "timeout_s": 10
+      },
+      {
+        "event": "permission_request",
+        "type": "http",
+        "url": "https://hooks.example.com/permission",
+        "headers": { "Authorization": { "secret": "hooks-token" } }
+      }
+    ]
+  }
+}
+```
+
+A `command` handler runs an absolute executable path directly, never through a
+shell, with the event's JSON payload on stdin. It returns an optional JSON
+decision on stdout; on a decision-capable event, exit status `2` blocks using
+the stderr text as the reason. Its environment is allowlisted rather than
+inherited.
+
+An `http` handler POSTs the JSON payload to an `https` URL or a loopback `http`
+URL. It sends only the headers you configure, which may be literal values or
+secret references resolved from the secret store, and it does not use a proxy
+or follow redirects.
+
+An optional `matcher` is a regular expression over the event's subject, and
+`timeout_s` is 1 through 600 seconds, default 30. The user-only
+`hooks.hook_timeout_s` caps every configured handler; the effective timeout is
+the smaller of the two. Unknown keys or invalid entries are refused naming the
+file and key.
+
+## Decisions and failures
+
+A handler's JSON response may carry `decision: "block"` with a `reason`, or
+`continue: false` with a `stopReason`, on a block-capable event.
+`permission_request` reads `hookSpecificOutput.permissionDecision`, where
+`allow` grants only the offered capability once, never an unsandboxed run, and
+`ask` or `defer` fall through to the owner or the headless policy; `tool_before`
+and `mcp_elicitation` use the same field with `deny` to refuse a call or decline
+a request. Unknown fields and replies with no recognized decision are no-ops.
+
+Every invocation records `hook.completed` with the event, handler id, outcome,
+duration, and any redacted reason, before the decision takes effect. A handler
+error is non-blocking for that invocation and stays enabled, so a failed
+permission decision falls through instead of allowing. A timeout or panic
+disables only that handler until `/reload`.
+
+## Trust, privacy, and limits
+
+Handlers from user config are your own choice. A project's `.servo.json` may
+set `hooks` only after a [project trust grant](/docs/concepts/configuration-and-trust/#project-trust);
+without one, the project's whole `hooks` block is skipped and your user handlers
+still run. `hooks.disabled` and `hooks.hook_timeout_s` are user-only and refused
+in a project file. A handler runs on your machine with your rights and outside
+the sandbox, so read a project's `.servo.json` before trusting it.
+
+The session redacts the payload before a handler sees it, and a command handler
+gets only its allowlisted environment, not provider keys or ambient variables.
+HTTP headers are limited to what you configure.
+
+MCP elicitation follows the same boundary. When a server asks for a form or URL
+confirmation, `mcp_elicitation` handlers see the request and may deny it; a
+denial declines with source `hook`. Otherwise Servo asks the owner when one is
+attached, and with no owner declines by policy. Servo never accepts an
+elicitation automatically, and accepted content is never logged, only its field
+names.
+
+Disable the plugin with `servo plugin disable hooks` or
+`"hooks": { "disabled": true }`; the change applies after `/reload` or in the
+next session. No configured handlers run and no `hook.completed` events are
+emitted, while Rust plugin hooks remain active.
+
+## Where to go next
+
+- [Hooks plugin reference](/reference/built-in-plugins/hooks/) lists all eighteen events, every config key, response fields, payload fields, and failure behavior.
+- [Hooks SDK reference](/reference/plugin-sdk/hooks/) covers writing a Rust plugin hook that can change a session.
+- [Servo events](/reference/servo-events/) documents the `hook.completed` event and other session events.
+- [Configuration and trust](/docs/concepts/configuration-and-trust/) explains project trust.
+- [MCP](/docs/concepts/mcp/) explains servers, elicitation, and secret references.
+- [Secrets](/docs/concepts/secrets/) explains stored secrets and redaction.
+- [Plugins](/docs/concepts/plugins/) explains how built-in and custom plugins fit into Servo.

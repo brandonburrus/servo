@@ -82,6 +82,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
+| [Hooks](/reference/built-in-plugins/hooks/) | User-configured command and HTTP handlers at lifecycle events, their decisions, and MCP elicitation |
 | [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
 | [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.max_history` setting |
 | [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
@@ -90,12 +91,12 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
-| [Hooks](/reference/built-in-plugins/hooks/) | User-configured command and HTTP handlers at lifecycle events, their decisions, and MCP elicitation |
 
 ## Related
 
 - [Skills concept](/docs/concepts/skills/)
 - [MCP servers concept](/docs/concepts/mcp/)
+- [Hooks concept](/docs/concepts/hooks/)
 - [Checkpoints concept](/docs/concepts/checkpoints/)
 - [Budgeting concept](/docs/concepts/budgets/)
 - [Background jobs concept](/docs/concepts/background-jobs/)
