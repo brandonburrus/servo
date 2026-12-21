@@ -15,7 +15,7 @@ path = "src/bin/servo-fixture.rs"
 
 [dependencies]
 servo-agent.workspace = true
-servo-agent-core.workspace = true
+servo-agent-core = { workspace = true, features = ["otlp"] }
 servo-agent-sdk.workspace = true
 servo-agent-testkit.workspace = true
 servo-agent-fixture-plugin.workspace = true

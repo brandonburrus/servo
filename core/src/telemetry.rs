@@ -16,7 +16,9 @@ use opentelemetry::trace::{
     Span, SpanBuilder, SpanContext, SpanKind, Status, TraceContextExt, Tracer, TracerProvider as _,
 };
 use opentelemetry::{Array, Context, KeyValue, StringValue, Value};
+#[cfg(feature = "otlp")]
 use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response, ResponseBodyTooLarge};
+#[cfg(feature = "otlp")]
 use opentelemetry_otlp::{
     RetryPolicy, SpanExporter as OtlpExporter, WithExportConfig, WithHttpConfig, WithTonicConfig,
 };
@@ -26,7 +28,9 @@ use opentelemetry_sdk::trace::{
 };
 use servo_agent_sdk::{EventPayload, HookPoint, SessionId, TurnReason, Usage};
 
-use crate::config::{OtlpConfig, OtlpProtocol};
+use crate::config::OtlpConfig;
+#[cfg(any(feature = "otlp", test))]
+use crate::config::OtlpProtocol;
 use crate::redact::Redactions;
 
 /// The one warning a process emits when trace export fails.
@@ -50,6 +54,7 @@ const MAX_BATCH: usize = 256;
 /// How long the worker waits for more spans before exporting a partial batch.
 const BATCH_WINDOW: Duration = Duration::from_millis(100);
 /// Maximum response body accepted from an OTLP/HTTP collector.
+#[cfg(feature = "otlp")]
 const MAX_RESPONSE_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 /// A failure to build the configured exporter.
@@ -173,6 +178,15 @@ impl fmt::Debug for Telemetry {
 
 impl Telemetry {
     /// Build the process exporter for an OTLP configuration.
+    #[cfg(not(feature = "otlp"))]
+    pub fn from_config(_config: &OtlpConfig) -> Result<Self, TelemetryError> {
+        Err(TelemetryError::new(
+            "this build has no OTLP exporter; rebuild with the otlp feature",
+        ))
+    }
+
+    /// Build the process exporter for an OTLP configuration.
+    #[cfg(feature = "otlp")]
     pub fn from_config(config: &OtlpConfig) -> Result<Self, TelemetryError> {
         let latch = Arc::new(Latch::default());
         let resource = resource();
@@ -386,6 +400,7 @@ fn resource() -> Resource {
         .build()
 }
 
+#[cfg(feature = "otlp")]
 fn build_exporter(config: &OtlpConfig) -> Result<OtlpExporter, TelemetryError> {
     match config.protocol {
         OtlpProtocol::Grpc => OtlpExporter::builder()
@@ -420,9 +435,11 @@ fn build_exporter(config: &OtlpConfig) -> Result<OtlpExporter, TelemetryError> {
 
 /// A reqwest HTTP client for OTLP/HTTP, using the workspace's reqwest instead
 /// of pulling a second HTTP stack.
+#[cfg(feature = "otlp")]
 #[derive(Debug)]
 struct ReqwestHttpClient(reqwest::Client);
 
+#[cfg(feature = "otlp")]
 #[async_trait::async_trait]
 impl HttpClient for ReqwestHttpClient {
     async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
@@ -3063,6 +3080,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "otlp")]
     #[test]
     fn otlp_http_sends_the_configured_url_verbatim() {
         use std::io::{Read, Write};
@@ -3120,6 +3138,7 @@ mod tests {
         collector.join().expect("collector thread");
     }
 
+    #[cfg(feature = "otlp")]
     #[tokio::test]
     async fn otlp_http_does_not_follow_a_collector_redirect() {
         use std::io::{Read, Write};

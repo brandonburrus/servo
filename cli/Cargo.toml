@@ -23,11 +23,13 @@ path = "src/lib.rs"
 
 [features]
 # What `cargo install servo-agent` gets: the interactive surface, linked in.
-default = ["tui"]
+default = ["tui", "otlp"]
 # The terminal frontend. A feature rather than a dependency of the binary so a
 # headless build does not compile ratatui and crossterm to run one turn, and a
 # feature rather than a second binary so there is still one way to start.
 tui = ["dep:servo-agent-tui"]
+# OTLP trace export, forwarded to the core feature.
+otlp = ["servo-agent-core/otlp"]
 
 [dependencies]
 servo-agent-core.workspace = true

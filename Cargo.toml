@@ -34,7 +34,7 @@ publish = false
 
 [workspace.dependencies]
 servo-agent = { path = "cli", version = "0.9.0" }
-servo-agent-core = { path = "core", version = "0.9.0" }
+servo-agent-core = { path = "core", version = "0.9.0", default-features = false }
 servo-agent-sdk = { path = "sdk", version = "0.9.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.9.0" }
 servo-agent-tui = { path = "plugins/tui", version = "0.9.0" }
