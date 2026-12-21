@@ -38,7 +38,7 @@ impl Context {
 pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) -> Option<String> {
     let key = context.key();
     let hint = match (kind, status) {
-        ("http_status", Some(401 | 403)) => match &context.key {
+        ("http_status" | "http_permanent", Some(401 | 403)) => match &context.key {
             KeyHint::Env(variable) => format!(
                 "`{key}api_key_env` names `${variable}`: check that it is set in this shell and holds a current key"
             ),
@@ -53,11 +53,15 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
                 )
             }
         },
-        ("http_status", Some(404 | 405)) => format!(
+        ("http_status" | "http_permanent", Some(404 | 405)) => format!(
             "`{}base_url` is `{}`: it has to end where the endpoint's own `/chat/completions` begins",
             key, context.base_url
         ),
-        ("http_status", Some(400 | 422)) => format!(
+        ("context_length", _) => format!(
+            "the prompt is over the context window of `{}model`: shorten the conversation or choose a model with a larger window",
+            key
+        ),
+        ("http_status" | "http_permanent", Some(400 | 422)) => format!(
             "the endpoint rejected the request body: check `{}model` and any `extra_body`",
             key
         ),
@@ -65,11 +69,19 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
             "the endpoint is rate limiting and servo has already retried: wait, or raise the account's limit"
                 .to_owned()
         }
+        ("http_permanent", Some(429)) => {
+            "the endpoint says the account's quota is exhausted and did not retry: raise the account's limit"
+                .to_owned()
+        }
         ("http_status", Some(500..=599)) => {
             "the endpoint failed and servo has already retried: check the provider's status page"
                 .to_owned()
         }
-        ("http_status", _) => return None,
+        ("http_permanent", Some(500..=599)) => {
+            "the endpoint rejected the request with a permanent server error: check the provider's status page"
+                .to_owned()
+        }
+        ("http_status" | "http_permanent", _) => return None,
         ("connect" | "timeout", _) => format!(
             "check the host in `{}base_url` (`{}`) and that the network reaches it",
             key, context.base_url
@@ -172,8 +184,30 @@ mod tests {
     }
 
     #[test]
+    fn a_permanent_status_gets_the_same_config_hint_as_a_retryable_one() {
+        for status in [401, 403, 404, 405, 400, 422] {
+            assert_eq!(
+                model_error("http_permanent", Some(status), &context()),
+                model_error("http_status", Some(status), &context()),
+                "{status}"
+            );
+        }
+        let quota = hint("http_permanent", Some(429));
+        assert!(quota.contains("quota"), "{quota}");
+        assert!(!quota.contains("already retried"), "{quota}");
+    }
+
+    #[test]
+    fn a_context_window_failure_points_at_the_model_and_the_prompt() {
+        let hint = hint("context_length", Some(400));
+        assert!(hint.contains("providers.gw.model"), "{hint}");
+        assert!(hint.contains("context window"), "{hint}");
+    }
+
+    #[test]
     fn an_unexplained_failure_gets_no_hint_rather_than_a_wrong_one() {
         assert_eq!(model_error("http_status", Some(418), &context()), None);
+        assert_eq!(model_error("http_permanent", Some(418), &context()), None);
         assert_eq!(model_error("other", None, &context()), None);
         assert_eq!(model_error("process", None, &context()), None);
     }
