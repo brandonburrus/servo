@@ -22,7 +22,8 @@ use sse_stream::Sse;
 use url::Url;
 
 use crate::http::{
-    EVENT_STREAM, HttpError, JSON, MAX_SSE_EVENT_SIZE, client_builder, event_stream, media_type_is,
+    EVENT_STREAM, HttpError, JSON, MAX_SSE_EVENT_SIZE, SSE_IDLE_TIMEOUT, client_builder,
+    event_stream, media_type_is,
 };
 
 /// How long the server has to send the `endpoint` event after the stream opens.
@@ -141,6 +142,14 @@ impl fmt::Debug for SseTransport {
 
 /// Open the stream, wait for the `endpoint` event, and return the transport.
 pub(crate) async fn connect(options: Connect) -> Result<SseTransport, LegacyError> {
+    connect_with_idle(options, SSE_IDLE_TIMEOUT).await
+}
+
+/// Open the stream with a chosen idle timeout between body chunks.
+pub(crate) async fn connect_with_idle(
+    options: Connect,
+    idle_timeout: Duration,
+) -> Result<SseTransport, LegacyError> {
     let Connect {
         url,
         headers,
@@ -170,7 +179,7 @@ pub(crate) async fn connect(options: Connect) -> Result<SseTransport, LegacyErro
             content_type.map(|value| String::from_utf8_lossy(value).into_owned()),
         ));
     }
-    let mut events = event_stream(response, MAX_SSE_EVENT_SIZE);
+    let mut events = event_stream(response, MAX_SSE_EVENT_SIZE, idle_timeout);
     let data = tokio::time::timeout(endpoint_timeout, endpoint_event(&mut events))
         .await
         .map_err(|_| LegacyError::EndpointTimeout(endpoint_timeout))??;
@@ -358,6 +367,8 @@ pub(crate) mod fixture {
         behavior: Behavior,
         seen: Mutex<Seen>,
         stream: Mutex<Option<mpsc::UnboundedSender<Event>>>,
+        /// Streams left open with no sender, so their HTTP responses stay half-open.
+        orphaned: Mutex<Vec<mpsc::UnboundedSender<Event>>>,
     }
 
     pub(crate) struct Legacy {
@@ -380,6 +391,7 @@ pub(crate) mod fixture {
                 behavior,
                 seen: Mutex::new(Seen::default()),
                 stream: Mutex::new(None),
+                orphaned: Mutex::new(Vec::new()),
             });
             let app = Router::new()
                 .route("/sse", get(stream))
@@ -407,6 +419,14 @@ pub(crate) mod fixture {
         /// End the open stream.
         pub(crate) fn end_stream(&self) {
             self.shared.stream.lock().unwrap().take();
+        }
+
+        /// Keep the open stream's HTTP response open but stop it from carrying events,
+        /// as a half-open connection does, so a new GET can open a fresh stream.
+        pub(crate) fn sever_stream(&self) {
+            if let Some(sender) = self.shared.stream.lock().unwrap().take() {
+                self.shared.orphaned.lock().unwrap().push(sender);
+            }
         }
 
         pub(crate) fn with_seen<T>(&self, read: impl FnOnce(&Seen) -> T) -> T {
@@ -739,6 +759,33 @@ mod tests {
         assert!(transport.receive().await.is_none());
         assert!(transport.close().await.is_ok());
         assert!(transport.receive().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn sse_a_half_open_stream_closes_at_the_idle_timeout_and_a_new_stream_answers() {
+        let legacy = Legacy::start(Behavior::default()).await;
+        let idle = Duration::from_millis(150);
+        let mut transport = connect_with_idle(connect_to(&legacy.url), idle)
+            .await
+            .unwrap();
+        transport.send(message(PING)).await.unwrap();
+        assert!(is_reply_to_ping(&transport.receive().await.unwrap()));
+        legacy.sever_stream();
+        transport.send(message(PING)).await.unwrap();
+        let started = std::time::Instant::now();
+        let closed = tokio::time::timeout(Duration::from_secs(5), transport.receive()).await;
+        assert!(matches!(closed, Ok(None)), "{closed:?}");
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        let mut fresh = connect_with_idle(connect_to(&legacy.url), idle)
+            .await
+            .unwrap();
+        fresh.send(message(PING)).await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(5), fresh.receive())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(is_reply_to_ping(&reply), "{reply:?}");
+        legacy.with_seen(|seen| assert_eq!(seen.posts.len(), 3));
     }
 
     #[tokio::test]

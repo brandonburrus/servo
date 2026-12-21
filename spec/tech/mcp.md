@@ -238,10 +238,15 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   root. It is advisory context for a server that asks, not a filesystem
   confinement or an access grant.
 - **Streamable HTTP.** Requests go through the workspace HTTP client (rustls with
-  compiled-in roots), with `headers` and, when logged in, a bearer token. An
-  expired MCP session is re-initialized. Only same-origin 307 and 308 redirects are
-  followed, at most 10, so headers never leave the server's origin. A JSON reply or
-  one SSE event over 16 MiB fails the request.
+  compiled-in roots), with `headers` and, when logged in, a bearer token. TCP
+  connects are limited to 15 seconds, and keepalive probes start after 30 seconds
+  of silence, repeat every 15 seconds, and give up after three; there is no total
+  request timeout. An SSE response body (streamable HTTP or legacy SSE) that sends
+  no bytes for 120 seconds ends with an idle error, so a half-open stream cannot
+  hold a connection open forever. An expired MCP session is re-initialized. Only
+  same-origin 307 and 308 redirects are followed, at most 10, so headers never
+  leave the server's origin. A JSON reply or one SSE event over 16 MiB fails the
+  request.
 - **Legacy SSE.** The client opens the SSE stream at `url`, waits up to 15 seconds
   for the `endpoint` event, and posts JSON-RPC messages to that endpoint; replies
   arrive on the stream. An endpoint on a different origin than `url` is refused as a
@@ -253,9 +258,12 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   fails in a way worth retrying (a remote server that is not answering yet) is tried
   again up to three times, after 0.5, 1, and 2 seconds, then fails the request; the
   next request starts a fresh cycle, so a server that recovers is picked up without a
-  reload. A request that is in flight when the connection closes is not repeated,
+  reload. A tool call that has no result after 120 seconds or a tool listing after
+  60 seconds drops the connecting generation and fails with a reconnect hint. A
+  request that is in flight when the connection closes or times out is not repeated,
   because a tool call may already have taken effect: it exits 1 and says to run the
-  command again.
+  command again. A late failure from an older generation does not drop a newer
+  connection.
 - **Tool list.** Fetched once per connection (every page, up to 64) and refreshed
   when the server sends `notifications/tools/list_changed`.
 - **Stop.** When the session ends, its connections close together within about
@@ -294,8 +302,10 @@ the MCP authorization flow through rmcp's `AuthorizationManager`:
    secret each time and is never written into `mcp/<server>`.
 5. **Use:** a connection loads the credential and sends the access token,
    refreshing it within 30 seconds of expiry and once on a `401`; a refreshed
-   token is written back. A refresh the server rejects leaves the server in
-   `needs login`.
+   token is written back. Refreshes are serialized across processes by a file lock
+   under `SERVO_HOME/locks/mcp`, so two Servo processes cannot rotate the same
+   refresh token against each other. A refresh the server rejects leaves the
+   server in `needs login`.
 
 `servo mcp login <name>` and `/mcp login <name>` run the flow. `servo mcp rm`
 deletes `mcp/<name>` when no remaining file defines the name.

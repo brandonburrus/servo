@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::RoleClient;
-use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, ErrorData, Tool};
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -39,6 +39,13 @@ const FAILURE_CACHE: Duration = Duration::from_secs(5);
 
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long one tool call may take before the connection is dropped.
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The message rmcp uses for a streamable HTTP response stream that ended
+/// before its final response. A request is not safe to repeat after that.
+const STREAM_CLOSED: &str = "streamable HTTP response stream closed before its final response";
 
 /// How long closing the connections at session end may take, in all.
 ///
@@ -272,6 +279,9 @@ pub(crate) struct Server {
     /// Serializes connection attempts without the state lock, so waiters share
     /// one attempt and a cancelled attempt releases the next caller.
     connecting: AsyncMutex<()>,
+    /// Serializes tool listings. Calls do not take it, so a slow listing does
+    /// not hold up tool calls.
+    listing: AsyncMutex<()>,
     /// Bumped by shutdown to cancel attempts that started before it.
     shutdown: watch::Sender<u64>,
 }
@@ -288,6 +298,7 @@ impl Server {
             failure_cache: FAILURE_CACHE,
             state: AsyncMutex::new(State::default()),
             connecting: AsyncMutex::new(()),
+            listing: AsyncMutex::new(()),
             shutdown: watch::channel(0).0,
         }
     }
@@ -476,28 +487,56 @@ impl Server {
 
     /// The server's tools, fetched on first use and again after it says they changed.
     pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
-        let (peer, generation) = self.ready(cwd).await?;
-        let mut state = self.state.lock().await;
-        let changed = state
-            .live
-            .as_ref()
-            .is_some_and(|live| live.stale.swap(false, Ordering::SeqCst));
-        if changed {
-            state.tools = None;
-        }
-        if let Some(tools) = &state.tools {
-            return Ok(Arc::clone(tools));
-        }
-        let listed = tokio::time::timeout(LIST_TIMEOUT, peer.list_all_tools())
-            .await
-            .map_err(|_| McpError::request(self.name(), "listing its tools took too long"))?;
-        match listed {
-            Ok(tools) => {
-                let tools = Arc::new(tools);
-                state.tools = Some(Arc::clone(&tools));
-                Ok(tools)
+        let _listing = self.listing.lock().await;
+        loop {
+            let (peer, generation) = self.ready(cwd).await?;
+            let mut state = self.state.lock().await;
+            if state
+                .live
+                .as_ref()
+                .is_none_or(|live| live.generation != generation)
+            {
+                continue;
             }
-            Err(error) => Err(self.broken(&mut state, generation, error)),
+            if state
+                .live
+                .as_ref()
+                .is_some_and(|live| live.stale.swap(false, Ordering::SeqCst))
+            {
+                state.tools = None;
+            }
+            if let Some(tools) = &state.tools {
+                return Ok(Arc::clone(tools));
+            }
+            drop(state);
+            match tokio::time::timeout(LIST_TIMEOUT, peer.list_all_tools()).await {
+                Ok(Ok(tools)) => {
+                    let tools = Arc::new(tools);
+                    let mut state = self.state.lock().await;
+                    if state
+                        .live
+                        .as_ref()
+                        .is_some_and(|live| live.generation == generation)
+                    {
+                        state.tools = Some(Arc::clone(&tools));
+                        return Ok(tools);
+                    }
+                }
+                Ok(Err(error)) => {
+                    let mut state = self.state.lock().await;
+                    return Err(self.broken(&mut state, generation, error));
+                }
+                Err(_) => {
+                    let mut state = self.state.lock().await;
+                    let said = stderr_for(&state, generation);
+                    drop_generation(&mut state, generation);
+                    let detail = format!(
+                        "listing its tools took too long ({} seconds); the connection was dropped; run the command again to reconnect",
+                        LIST_TIMEOUT.as_secs()
+                    );
+                    return Err(self.request_error(detail, said));
+                }
+            }
         }
     }
 
@@ -511,12 +550,21 @@ impl Server {
     ) -> Result<CallToolResult, McpError> {
         let (peer, generation) = self.ready(cwd).await?;
         let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        match peer.call_tool(params).await {
-            Ok(result) => Ok(result),
-            Err(ServiceError::McpError(data)) => Err(McpError::request(self.name(), data.message)),
-            Err(error) => {
+        match tokio::time::timeout(CALL_TIMEOUT, peer.call_tool(params)).await {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(error)) => {
                 let mut state = self.state.lock().await;
                 Err(self.broken(&mut state, generation, error))
+            }
+            Err(_) => {
+                let mut state = self.state.lock().await;
+                let said = stderr_for(&state, generation);
+                drop_generation(&mut state, generation);
+                let detail = format!(
+                    "calling tool `{tool}` took longer than {} seconds; the connection was dropped; run the command again to reconnect",
+                    CALL_TIMEOUT.as_secs()
+                );
+                Err(self.request_error(detail, said))
             }
         }
     }
@@ -526,35 +574,40 @@ impl Server {
     /// the failed request itself is not repeated, because a tool call may already
     /// have taken effect.
     fn broken(&self, state: &mut State, generation: u64, error: ServiceError) -> McpError {
-        let current = state
+        let matching = state
             .live
             .as_ref()
-            .filter(|live| live.generation == generation);
-        let closed = matches!(error, ServiceError::TransportClosed)
-            || current.is_some_and(|live| {
+            .is_some_and(|live| live.generation == generation);
+        let closed = match &error {
+            ServiceError::TransportClosed | ServiceError::Timeout { .. } => true,
+            ServiceError::McpError(data) => is_stream_closed(data),
+            _ => false,
+        } || (matching
+            && state.live.as_ref().is_some_and(|live| {
                 live.client.is_closed() || live.client.peer().is_transport_closed()
-            });
+            }));
         if closed {
             // What the program wrote on its way out is usually why it went.
-            let said = current
-                .and_then(|live| live.stderr.as_ref())
-                .map(|tail| tail.text())
-                .filter(|text| !text.is_empty());
-            if current.is_some() {
-                state.live = None;
-                state.tools = None;
-            }
+            let said = stderr_for(state, generation);
+            drop_generation(state, generation);
             let detail =
                 "the connection closed during the request; run the command again to reconnect";
-            return McpError::request(
-                self.name(),
-                match said {
-                    Some(said) => format!("{detail}. The server wrote:\n{said}"),
-                    None => detail.to_owned(),
-                },
-            );
+            return self.request_error(detail.to_owned(), said);
         }
-        McpError::request(self.name(), error)
+        match error {
+            ServiceError::McpError(data) => McpError::request(self.name(), data.message),
+            other => McpError::request(self.name(), other),
+        }
+    }
+
+    fn request_error(&self, detail: String, said: Option<String>) -> McpError {
+        McpError::request(
+            self.name(),
+            match said {
+                Some(said) => format!("{detail}. The server wrote:\n{said}"),
+                None => detail,
+            },
+        )
     }
 
     /// Connect if needed and report how the server stands.
@@ -588,6 +641,42 @@ impl Server {
             // a grandchild running if the process exits right after.
             let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
         }
+    }
+}
+
+/// Whether an MCP error is rmcp's signal that a response stream ended before
+/// its final response. The marker's random token is not part of the contract;
+/// the exact message and a numeric marker are what is observable.
+fn is_stream_closed(data: &ErrorData) -> bool {
+    data.code == ErrorCode::INTERNAL_ERROR
+        && data.message == STREAM_CLOSED
+        && data
+            .data
+            .as_ref()
+            .and_then(|data| data.get("io.modelcontextprotocol/transportClosed"))
+            .is_some_and(serde_json::Value::is_u64)
+}
+
+/// The stderr a matching live connection has collected, if any.
+fn stderr_for(state: &State, generation: u64) -> Option<String> {
+    state
+        .live
+        .as_ref()
+        .filter(|live| live.generation == generation)
+        .and_then(|live| live.stderr.as_ref())
+        .map(|tail| tail.text())
+        .filter(|text| !text.is_empty())
+}
+
+/// Drop a connection only when it is still the one the failed request used.
+fn drop_generation(state: &mut State, generation: u64) {
+    if state
+        .live
+        .as_ref()
+        .is_some_and(|live| live.generation == generation)
+    {
+        state.live = None;
+        state.tools = None;
     }
 }
 
@@ -1138,6 +1227,36 @@ mod tests {
         assert_eq!(fake.attempts(), 2);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_ends_a_call_that_is_in_flight_without_waiting_for_its_timeout() {
+        let fake = Arc::new(Fake::serving());
+        let server = Arc::new(server(&fake));
+        server.tools(cwd()).await.expect("connects");
+        let calling = tokio::spawn({
+            let server = Arc::clone(&server);
+            async move {
+                server
+                    .call(cwd(), "slow", arguments(json!({ "ms": 300_000 })))
+                    .await
+            }
+        });
+        tokio::task::yield_now().await;
+        let started = Instant::now();
+
+        server.shutdown().await;
+        let error = calling
+            .await
+            .expect("the calling task did not panic")
+            .expect_err("shutdown closes the connection");
+        assert_eq!(error.kind(), Kind::Request);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(fake.attempts(), 1);
+    }
+
     #[tokio::test]
     async fn a_failure_retrying_cannot_change_is_not_retried() {
         let fake = Arc::new(Fake::scripted([Step::Refuse { retry: false }; 10]));
@@ -1252,6 +1371,36 @@ mod tests {
         assert_eq!(fake.attempts(), 2);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_not_replayed() {
+        let fake = Arc::new(Fake::serving());
+        let server = server(&fake);
+        server.tools(cwd()).await.expect("connects");
+        let started = Instant::now();
+
+        let error = server
+            .call(cwd(), "slow", arguments(json!({ "ms": 300_000 })))
+            .await
+            .expect_err("the call times out");
+
+        assert_eq!(error.kind(), Kind::Request);
+        assert!(
+            error.problem().contains(
+                "calling tool `slow` took longer than 120 seconds; the connection was dropped; run the command again to reconnect"
+            ),
+            "{}",
+            error.problem()
+        );
+        assert!(started.elapsed() >= CALL_TIMEOUT, "{:?}", started.elapsed());
+        assert_eq!(fake.attempts(), 1, "the call was not repeated");
+        let result = server
+            .call(cwd(), "echo", arguments(json!({ "text": "next" })))
+            .await
+            .expect("reconnects");
+        assert_eq!(text_of(&result), "next");
+        assert_eq!(fake.attempts(), 2);
+    }
+
     #[tokio::test]
     async fn a_listing_after_the_connection_closed_reconnects_instead_of_serving_a_dead_list() {
         let fake = Arc::new(Fake::serving());
@@ -1306,7 +1455,30 @@ mod tests {
         );
         assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
         assert!(state.tools.is_some());
-        let error = server.broken(&mut state, 2, ServiceError::TransportClosed);
+        let error = server.broken(
+            &mut state,
+            stale_generation,
+            ServiceError::McpError(ErrorData::internal_error("a stale request failed", None)),
+        );
+        assert!(error.problem().contains("a stale request failed"));
+        assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
+        let error = server.broken(
+            &mut state,
+            2,
+            ServiceError::McpError(ErrorData::internal_error("an ordinary server error", None)),
+        );
+        assert!(error.problem().contains("an ordinary server error"));
+        assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
+        assert!(state.tools.is_some());
+        let error = server.broken(
+            &mut state,
+            2,
+            ServiceError::McpError(ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                STREAM_CLOSED,
+                Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+            )),
+        );
         assert!(
             error
                 .problem()
@@ -1314,6 +1486,36 @@ mod tests {
         );
         assert!(state.live.is_none());
         assert!(state.tools.is_none());
+    }
+
+    #[test]
+    fn only_the_exact_closed_stream_signal_is_recognized() {
+        let closed = ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            STREAM_CLOSED,
+            Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+        );
+        assert!(is_stream_closed(&closed));
+        for data in [
+            ErrorData::internal_error(STREAM_CLOSED, None),
+            ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                STREAM_CLOSED,
+                Some(json!({ "io.modelcontextprotocol/transportClosed": true })),
+            ),
+            ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                "another error",
+                Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+            ),
+            ErrorData::new(
+                ErrorCode::INVALID_PARAMS,
+                STREAM_CLOSED,
+                Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+            ),
+        ] {
+            assert!(!is_stream_closed(&data), "{data:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1609,6 +1811,49 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+        assert!(
+            error.problem().contains("the connection was dropped"),
+            "{}",
+            error.problem()
+        );
+        fake.stall_listing(false);
+        let tools = server.tools(cwd()).await.expect("reconnects");
+        assert!(!tools.is_empty());
+        assert_eq!(fake.attempts(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_listing_does_not_hold_up_a_call_and_timeout_drops_only_that_connection() {
+        let fake = Arc::new(Fake::serving());
+        let server = server(&fake);
+        server
+            .call(cwd(), "echo", arguments(json!({ "text": "connected" })))
+            .await
+            .expect("connects");
+        fake.stall_listing(true);
+        let started = Instant::now();
+
+        let (listing, called) = tokio::join!(server.tools(cwd()), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                server.call(cwd(), "echo", arguments(json!({ "text": "during" }))),
+            )
+            .await
+            .expect("the call does not wait for the listing")
+            .expect("the call succeeds")
+        },);
+
+        let error = listing.expect_err("the listing times out");
+        assert!(error.problem().contains("listing its tools took too long"));
+        assert_eq!(text_of(&called), "during");
+        assert!(started.elapsed() >= LIST_TIMEOUT, "{:?}", started.elapsed());
+        fake.stall_listing(false);
+        server
+            .tools(cwd())
+            .await
+            .expect("the next listing reconnects");
+        assert_eq!(fake.attempts(), 2);
     }
 
     #[tokio::test(start_paused = true)]

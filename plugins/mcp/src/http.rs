@@ -69,11 +69,29 @@ type Failure = StreamableHttpError<HttpError>;
 #[derive(Clone, Debug)]
 pub(crate) struct HttpClient {
     client: reqwest::Client,
+    idle_timeout: Duration,
 }
 
 /// How long opening a connection may take. There is no total timeout: a reply streams for
 /// as long as the tool behind it runs.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long a TCP connection may sit silent before keepalive probes check it.
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+
+/// How often the probes are sent.
+const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How many unacknowledged probes end a half-open TCP connection.
+const TCP_KEEPALIVE_RETRIES: u32 = 3;
+
+/// How long an SSE response may send no bytes before its stream is ended.
+///
+/// A valid call can run without interim events for as long as the connection layer's call
+/// timeout of 120 seconds, so the idle limit matches it; the call timeout bounds the POST
+/// stream, and this bounds a listener GET or a POST whose peer vanished without closing
+/// the socket.
+pub(crate) const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The most redirects one request follows.
 const MAX_REDIRECTS: usize = 10;
@@ -106,8 +124,13 @@ fn same_origin_redirects() -> reqwest::redirect::Policy {
 
 impl HttpClient {
     pub(crate) fn new() -> Result<Self, reqwest::Error> {
+        Self::with_idle_timeout(SSE_IDLE_TIMEOUT)
+    }
+
+    fn with_idle_timeout(idle_timeout: Duration) -> Result<Self, reqwest::Error> {
         Ok(Self {
             client: client_builder().redirect(same_origin_redirects()).build()?,
+            idle_timeout,
         })
     }
 }
@@ -156,9 +179,14 @@ const MAX_RETRY_AFTER_BYTES: usize = 128;
 
 const READ_FAILED: &str = "<failed to read response body>";
 
-/// A client that opens connections within [`CONNECT_TIMEOUT`] and has no total timeout.
+/// A client that opens connections within [`CONNECT_TIMEOUT`], checks silent TCP
+/// connections with keepalive probes, and has no total timeout.
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT)
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_keepalive(Some(TCP_KEEPALIVE))
+        .tcp_keepalive_interval(Some(TCP_KEEPALIVE_INTERVAL))
+        .tcp_keepalive_retries(Some(TCP_KEEPALIVE_RETRIES))
 }
 
 fn client_error(error: reqwest::Error) -> Failure {
@@ -267,6 +295,7 @@ fn legacy_discover_response(
 #[derive(Debug)]
 enum EventStreamError {
     TooLarge(usize),
+    Idle(Duration),
     Body(reqwest::Error),
 }
 
@@ -274,6 +303,7 @@ impl fmt::Display for EventStreamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge(max) => write!(f, "SSE event exceeded the maximum size of {max} bytes"),
+            Self::Idle(timeout) => write!(f, "no data from the server for {timeout:?}"),
             Self::Body(error) => error.fmt(f),
         }
     }
@@ -282,29 +312,35 @@ impl fmt::Display for EventStreamError {
 impl std::error::Error for EventStreamError {}
 
 /// The events of an SSE response, ending with an error when one event outgrows
-/// `max_event_size`.
+/// `max_event_size` or the server sends no bytes for `idle_timeout`.
 pub(crate) fn event_stream(
     response: reqwest::Response,
     max_event_size: usize,
+    idle_timeout: Duration,
 ) -> BoxStream<'static, Result<Sse, SseError>> {
-    let state = (EventSizeLimiter::new(max_event_size), false);
-    let bytes = response
-        .bytes_stream()
-        .scan(state, move |(limiter, failed), chunk| {
-            if *failed {
-                return std::future::ready(None);
+    let state = (
+        response.bytes_stream(),
+        EventSizeLimiter::new(max_event_size),
+        false,
+    );
+    let chunks =
+        futures::stream::unfold(state, move |(mut bytes, mut limiter, failed)| async move {
+            if failed {
+                return None;
             }
-            let item = match chunk {
-                Ok(chunk) => limiter
+            let item = match tokio::time::timeout(idle_timeout, bytes.next()).await {
+                Err(_) => Err(EventStreamError::Idle(idle_timeout)),
+                Ok(None) => return None,
+                Ok(Some(Ok(chunk))) => limiter
                     .observe(&chunk)
                     .map(|()| chunk)
                     .map_err(|EventTooLarge| EventStreamError::TooLarge(max_event_size)),
-                Err(error) => Err(EventStreamError::Body(error.without_url())),
+                Ok(Some(Err(error))) => Err(EventStreamError::Body(error.without_url())),
             };
-            *failed = item.is_err();
-            std::future::ready(Some(item))
+            let failed = item.is_err();
+            Some((item, (bytes, limiter, failed)))
         });
-    SseStream::from_bytes_stream(bytes).boxed()
+    SseStream::from_bytes_stream(chunks).boxed()
 }
 
 impl StreamableHttpClient for HttpClient {
@@ -475,7 +511,7 @@ impl StreamableHttpClient for HttpClient {
         match content_type.as_deref() {
             Some(value) if media_type_is(value.as_bytes(), EVENT_STREAM) => {
                 Ok(StreamableHttpPostResponse::Sse(
-                    event_stream(response, limits.max_sse_event_size),
+                    event_stream(response, limits.max_sse_event_size, self.idle_timeout),
                     reply_session,
                 ))
             }
@@ -594,7 +630,11 @@ impl StreamableHttpClient for HttpClient {
                 content_type.map(|value| String::from_utf8_lossy(value).into_owned()),
             ));
         }
-        Ok(event_stream(response, max_sse_event_size))
+        Ok(event_stream(
+            response,
+            max_sse_event_size,
+            self.idle_timeout,
+        ))
     }
 }
 
@@ -1497,6 +1537,74 @@ mod tests {
             matches!(error, StreamableHttpError::UnexpectedContentType(None)),
             "{error}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn http_an_sse_stream_silent_for_the_idle_timeout_ends_with_an_error() {
+        let response = reqwest::Response::from(http::Response::new(reqwest::Body::wrap_stream(
+            stream::pending::<Result<Vec<u8>, std::io::Error>>(),
+        )));
+        let started = tokio::time::Instant::now();
+        let mut events = event_stream(response, 64, Duration::from_secs(60));
+        let error = events.next().await.unwrap().unwrap_err();
+        assert_eq!(started.elapsed(), Duration::from_secs(60));
+        assert!(
+            error
+                .to_string()
+                .contains("no data from the server for 60s"),
+            "{error}"
+        );
+        assert!(events.next().await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn http_an_sse_stream_that_keeps_sending_data_is_not_closed_by_the_idle_timeout() {
+        let chunks = stream::unfold(0u8, |sent| async move {
+            if sent == 3 {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            Some((Ok::<_, std::io::Error>(b"data: x\n\n".to_vec()), sent + 1))
+        });
+        let response =
+            reqwest::Response::from(http::Response::new(reqwest::Body::wrap_stream(chunks)));
+        let started = tokio::time::Instant::now();
+        let mut events = event_stream(response, 64, Duration::from_secs(60));
+        for _ in 0..3 {
+            let event = events.next().await.unwrap().unwrap();
+            assert_eq!(event.data.as_deref(), Some("x"));
+        }
+        assert_eq!(started.elapsed(), Duration::from_secs(60));
+        assert!(events.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn http_get_stream_ends_a_stalled_body_at_the_clients_idle_timeout() {
+        let fixture = Fixture::serving(|_| {
+            let mut response = http::Response::new(Body::from_stream(stream::pending::<
+                Result<Vec<u8>, std::io::Error>,
+            >()));
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+            response
+        })
+        .await;
+        let client = HttpClient::with_idle_timeout(Duration::from_millis(100)).unwrap();
+        let mut events = client
+            .get_stream(fixture.url.clone(), None, None, None, HashMap::new())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        let error = events.next().await.unwrap().unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            error
+                .to_string()
+                .contains("no data from the server for 100ms"),
+            "{error}"
+        );
+        assert!(events.next().await.is_none());
     }
 
     #[tokio::test]

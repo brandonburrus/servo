@@ -246,17 +246,22 @@ The plugin keeps one connection per effective server for a session.
   lines to explain a failure.
 - **Streamable HTTP.** Requests use the workspace HTTP client, which does TLS with
   rustls and a set of root certificates compiled into Servo, with the configured
-  `headers` and, when logged in, a bearer token. An expired MCP session is
+  `headers` and, when logged in, a bearer token. A TCP connect is limited to 15
+  seconds, and keepalive probes start after 30 seconds of silence, repeat every
+  15 seconds, and stop after three; there is no total request timeout. An SSE
+  response body that sends nothing for 120 seconds ends with an idle error, so a
+  stream whose peer vanished cannot block later calls. An expired MCP session is
   re-initialized, and a dropped event stream is reopened up to three times,
   waiting 0.5, 1, and 2 seconds. Only same-origin 307 and 308 redirects are
   followed, at most 10, so headers never leave the server's origin. A JSON reply or
   one event over 16 MiB fails the request.
 - **Legacy SSE.** The client opens the event stream at `url`, waits up to 15
   seconds for the `endpoint` event, and posts JSON-RPC messages to that endpoint,
-  with replies arriving on the stream. An endpoint on a different origin than `url`
-  is refused, so a server cannot redirect the client's headers elsewhere. No
-  redirects are followed. The bearer token is read for every request, so a login
-  that expires during a long session is refreshed.
+  with replies arriving on the stream. A stream that sends nothing for 120 seconds
+  ends with an idle error, just as in streamable HTTP. An endpoint on a different
+  origin than `url` is refused, so a server cannot redirect the client's headers
+  elsewhere. No redirects are followed. The bearer token is read for every request,
+  so a login that expires during a long session is refreshed.
 - **Retries and reconnecting.** A start that fails because the server may not be up
   yet, such as a remote server that refuses the connection, is tried again up to
   three times, waiting 0.5, 1, and 2 seconds. A failure that waiting cannot
@@ -265,10 +270,13 @@ The plugin keeps one connection per effective server for a session.
   seconds, a missing secret, and a server that needs a login. When a request finds
   the connection closed, because the program exited or the stream ended, Servo
   drops it and the next request starts a new one, so a server that recovers is
-  used again without a reload. A call that was in flight when the connection closed
-  is not repeated, because a tool call may already have had its effect. It fails with
-  exit code 1 and a message that says the connection closed during the request and
-  to run the command again to reconnect, followed by whatever the server wrote to
+  used again without a reload. A tool call still unanswered after 120 seconds or a
+  tool listing after 60 seconds drops that connection and fails with a reconnect
+  hint. A failed request from an older connection is not allowed to drop a newer
+  one. A call that was in flight when the connection closed or timed out is not
+  repeated, because a tool call may already have had its effect. It fails with
+  exit code 1 and a message that says the connection closed or was dropped and to
+  run the command again to reconnect, followed by whatever the server wrote to
   stderr.
 - **Tool list.** Fetched once per connection, every page up to 64, within 60
   seconds, and fetched again after the server sends
@@ -311,7 +319,10 @@ interface. The flow follows the MCP authorization specification:
    is read from its own secret each time and is never written into `mcp/<server>`.
 5. **Use.** A connection loads the credential and sends the access token as a
    bearer token, refreshing it shortly before it expires and writing the refreshed
-   token back. A refresh that the server rejects leaves the server needing a login.
+   token back. Refreshes are serialized across Servo processes with a file lock
+   under `SERVO_HOME/locks/mcp`, so processes sharing one login do not race to
+   rotate the same refresh token. A refresh that the server rejects leaves the
+   server needing a login.
 
 Login needs the [`secrets`](/reference/built-in-plugins/secrets/) plugin, because
 the credentials have nowhere else to live. `servo mcp rm` deletes `mcp/<server>`
@@ -359,9 +370,6 @@ boundary.
   ask Servo for sampling.
 - A tool call that fails because the connection closed is never repeated
   automatically.
-- A login is stored per server name, and two Servo processes refreshing one login
-  at the same time are not coordinated. A server that rotates refresh tokens
-  rejects the loser, whose request then fails as needing a login.
 
 ## Related
 
