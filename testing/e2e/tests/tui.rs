@@ -810,6 +810,7 @@ fn a_keybinds_file_moves_a_key_and_the_status_row_teaches_the_new_one() {
     surface.type_at("first\u{1b}jsecond\r");
     surface.wait_for("both lines arrived");
     surface.wait_for(&format!("{}+J Newline", alt()));
+    finished(&mut surface);
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
@@ -2477,6 +2478,7 @@ fn turn(surface: &mut Surface, line: &str, answer: &str) {
     surface.type_at(&format!("{line}\r"));
     surface.wait_for(answer);
     surface.wait_for(SETTLED);
+    finished(surface);
 }
 
 /// With `compaction.auto` on, the turn after the last reply nears the window starts
