@@ -308,7 +308,7 @@ impl McpSlash {
             }
             "tools" => self.tools(rest, services).await,
             "add" => self.add(rest, services),
-            "rm" | "remove" | "delete" => self.remove(rest, services),
+            "rm" | "remove" | "delete" => self.remove(rest, services).await,
             "login" => self.login(rest, services).await,
             other => Err(McpError::usage(
                 format!("`{other}` is not a form of `/mcp`"),
@@ -353,13 +353,29 @@ impl McpSlash {
 
     /// Remove a server from config, to stop when the session reloads, and forget its
     /// login when that was its last definition.
-    fn remove(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
+    async fn remove(
+        &self,
+        rest: &[String],
+        services: &dyn FrontendServices,
+    ) -> StdResult<(), Fail> {
         let (name, scope) = parse_remove(rest)?;
         self.ensure_unchanged(&name)?;
         let edit = admin::remove_edit(&self.resolved, &name, scope)?;
         let report = services.manager().edit_plugin_setting(&edit)?;
         self.mark_changed(&name);
-        let forgot = forget_removed_login(&self.resolved, &edit, &self.secrets)?;
+        let resolved = self.resolved.clone();
+        let forgetting = edit.clone();
+        let secrets = self.secrets.clone();
+        let forgot = tokio::task::spawn_blocking(move || {
+            forget_removed_login(&resolved, &forgetting, &secrets)
+        })
+        .await
+        .map_err(|error| {
+            Fail::from(Error::Other(format!(
+                "the task deleting the stored login did not finish: {error}"
+            )))
+        })?
+        .map_err(Fail::from)?;
         let mut text = format!(
             "Removed MCP server `{name}` from `{}`; it stops after `/reload`",
             report.file.display()
@@ -1933,6 +1949,56 @@ mod tests {
         let message = refusal(typed(&slash, &said, "rm demo -- prog").await);
         assert!(message.contains("`--`"), "{message}");
         assert!(said.manager.recorded().is_empty());
+    }
+
+    /// A store whose delete takes long enough to notice if it blocks the runtime.
+    struct SlowDelete;
+
+    impl servo_agent_sdk::SecretStore for SlowDelete {
+        fn id(&self) -> &str {
+            "slow"
+        }
+
+        fn get(&self, _: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
+            Ok(None)
+        }
+
+        fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str) -> Result<bool> {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            Ok(true)
+        }
+
+        fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// A locked keychain blocks only its own call, not the surface drawing around it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn removing_a_login_does_not_block_the_async_runtime() {
+        let secrets = SecretsHandle::new();
+        secrets.provide(Some(Arc::new(SlowDelete)));
+        let slash = command(remote(&["demo"]), Fake::serving(), secrets);
+        let said = Said::new();
+        let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counting = Arc::clone(&ticks);
+        let ticker = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        typed(&slash, &said, "rm demo").await.expect("removes");
+
+        assert_eq!(
+            ticks.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the runtime kept ticking while the store delete ran"
+        );
+        ticker.await.expect("the ticker finished");
     }
 
     #[tokio::test]
