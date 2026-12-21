@@ -4,7 +4,7 @@ const TOPOGRAPHY_WIDTH = 1440;
 const TOPOGRAPHY_HEIGHT = 900;
 const GRAIN_SIZE = 180;
 
-type SurfaceKind = 'header' | 'footer' | 'search';
+type SurfaceKind = 'header' | 'footer' | 'search' | 'cards';
 
 interface SurfaceSpec {
   kind: SurfaceKind;
@@ -13,12 +13,13 @@ interface SurfaceSpec {
   config: Partial<GlassConfig>;
   light?: Partial<GlassConfig>;
   dark?: Partial<GlassConfig>;
+  optional?: boolean;
 }
 
 interface SurfaceEntry {
   spec: SurfaceSpec;
   root: HTMLElement;
-  glass: HTMLElement;
+  glasses: HTMLElement[];
   ground: HTMLCanvasElement;
   config: Partial<GlassConfig>;
   instance?: LiquidGlass;
@@ -38,6 +39,7 @@ const BASE_GLASS: Partial<GlassConfig> = {
   saturation: 0.03,
   tintStrength: 0.15,
   brightness: 0,
+  opacity: 1,
   shadowOpacity: 0.1,
   shadowSpread: 16,
   shadowOffsetY: 2,
@@ -90,6 +92,22 @@ const SURFACES: SurfaceSpec[] = [
       shadowSpread: 14,
       shadowOffsetY: 2,
     },
+  },
+  {
+    kind: 'cards',
+    rootSelector: '.liquid-root--cards',
+    glassSelector: '.area-card',
+    config: {
+      cornerRadius: 18,
+      blurAmount: 0.18,
+      refraction: 0.28,
+      chromAberration: 0.01,
+      zRadius: 12,
+      shadowOpacity: 0.14,
+      shadowSpread: 18,
+      shadowOffsetY: 6,
+    },
+    optional: true,
   },
   {
     kind: 'search',
@@ -417,8 +435,10 @@ class GroundPainter {
 
 function configureSurface(spec: SurfaceSpec): SurfaceEntry | null {
   const root = document.querySelector<HTMLElement>(spec.rootSelector);
-  const glass = root?.querySelector<HTMLElement>(spec.glassSelector);
-  if (!root || !glass) return null;
+  const glasses = root
+    ? Array.from(root.querySelectorAll<HTMLElement>(`:scope > ${spec.glassSelector}`))
+    : [];
+  if (!root || glasses.length === 0) return null;
 
   const ground = document.createElement('canvas');
   ground.className = 'liquid-ground';
@@ -426,12 +446,12 @@ function configureSurface(spec: SurfaceSpec): SurfaceEntry | null {
   root.prepend(ground);
 
   const config = configFor(spec, isDarkTheme());
-  glass.dataset.config = JSON.stringify(config);
+  for (const glass of glasses) glass.dataset.config = JSON.stringify(config);
 
   return {
     spec,
     root,
-    glass,
+    glasses,
     ground,
     config,
     lastVersion: -1,
@@ -443,13 +463,15 @@ function configureSurface(spec: SurfaceSpec): SurfaceEntry | null {
 function cleanupSurfaces(entries: SurfaceEntry[]): void {
   for (const entry of entries) {
     entry.ground.remove();
-    for (const child of Array.from(entry.glass.children)) {
-      if (child instanceof HTMLCanvasElement) child.remove();
+    for (const glass of entry.glasses) {
+      for (const child of Array.from(glass.children)) {
+        if (child instanceof HTMLCanvasElement) child.remove();
+      }
+      glass.style.removeProperty('position');
+      glass.style.removeProperty('overflow');
+      glass.style.removeProperty('touch-action');
+      glass.removeAttribute('data-config');
     }
-    entry.glass.style.removeProperty('position');
-    entry.glass.style.removeProperty('overflow');
-    entry.glass.style.removeProperty('touch-action');
-    entry.glass.removeAttribute('data-config');
     entry.root.style.removeProperty('user-select');
     entry.root.style.removeProperty('-webkit-user-select');
   }
@@ -470,6 +492,7 @@ function boot(): void {
   let painter: GroundPainter | null = null;
   let fullFrame = 0;
   let footerFrame = 0;
+  let cardsFrame = 0;
   let cancelled = false;
   let tornDown = false;
 
@@ -481,8 +504,10 @@ function boot(): void {
     document.documentElement.classList.remove('has-liquid-glass');
     if (fullFrame) window.cancelAnimationFrame(fullFrame);
     if (footerFrame) window.cancelAnimationFrame(footerFrame);
+    if (cardsFrame) window.cancelAnimationFrame(cardsFrame);
     fullFrame = 0;
     footerFrame = 0;
+    cardsFrame = 0;
     for (const cleanup of cleanups) cleanup();
     cleanups.length = 0;
     for (const entry of entries) {
@@ -513,6 +538,7 @@ function boot(): void {
     for (const spec of SURFACES) {
       const entry = configureSurface(spec);
       if (!entry) {
+        if (spec.optional) continue;
         cleanupSurfaces(entries);
         entries.length = 0;
         teardown();
@@ -556,7 +582,9 @@ function boot(): void {
       darkTheme = nextDark;
       for (const entry of entries) {
         entry.config = configFor(entry.spec, darkTheme);
-        entry.glass.dataset.config = JSON.stringify(entry.config);
+        for (const glass of entry.glasses) {
+          glass.dataset.config = JSON.stringify(entry.config);
+        }
       }
     };
 
@@ -600,9 +628,32 @@ function boot(): void {
       });
     }
 
+    const cardsEntry = entries.find((entry) => entry.spec.kind === 'cards');
+    if (cardsEntry) {
+      const updateCards = () => {
+        cardsFrame = 0;
+        if (cancelled || !painter) return;
+        const rect = cardsEntry.root.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+        cardsEntry.instance?.markChanged();
+      };
+      window.addEventListener(
+        'scroll',
+        () => {
+          if (cardsFrame) return;
+          cardsFrame = window.requestAnimationFrame(updateCards);
+        },
+        { signal, passive: true },
+      );
+      cleanups.push(() => {
+        if (cardsFrame) window.cancelAnimationFrame(cardsFrame);
+        cardsFrame = 0;
+      });
+    }
+
     const searchEntry = entries.find((entry) => entry.spec.kind === 'search');
-    if (searchEntry && searchEntry.glass instanceof HTMLDialogElement) {
-      const dialog = searchEntry.glass;
+    if (searchEntry && searchEntry.glasses[0] instanceof HTMLDialogElement) {
+      const dialog = searchEntry.glasses[0];
       let dialogTimer = 0;
       const markSearch = () => {
         if (!cancelled) searchEntry.instance?.markChanged();
@@ -636,7 +687,7 @@ function boot(): void {
         if (cancelled) return;
         const instance = await LiquidGlass.init({
           root: entry.root,
-          glassElements: [entry.glass],
+          glassElements: entry.glasses,
           defaults: entry.config,
         });
         if (cancelled) {

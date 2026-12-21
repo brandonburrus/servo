@@ -3495,6 +3495,7 @@ details[open] > summary .ft-icon--open {
 
 .liquid-root {
   position: relative;
+  overflow-x: clip;
 }
 
 .liquid-root--header {
@@ -3514,6 +3515,11 @@ details[open] > summary .ft-icon--open {
   inset: 0;
   z-index: 40;
   pointer-events: none;
+}
+
+.liquid-root--cards {
+  position: relative;
+  z-index: 0;
 }
 
 .liquid-root--search > .search-dialog {
@@ -3550,18 +3556,56 @@ html.has-liquid-glass .search-dialog {
   position: absolute;
   inset: 0;
   z-index: 0;
-  overflow: clip !important;
   pointer-events: none;
 }
 
-html.has-liquid-glass .site-header,
-html.has-liquid-glass .site-header[data-scrolled='true'] {
+html.has-liquid-glass .liquid-surface {
   background: transparent;
-  box-shadow: 0 10px 26px -22px rgba(0, 0, 0, 0.55);
 }
 
-html.has-liquid-glass .site-footer {
-  box-shadow: 0 -12px 28px -24px rgba(0, 0, 0, 0.45);
+html.has-liquid-glass .liquid-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--surface-strong) 62%, transparent);
+  pointer-events: none;
+}
+
+html.has-liquid-glass .area-card {
+  isolation: isolate;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html.has-liquid-glass .area-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--surface-strong) 50%, transparent);
+  pointer-events: none;
+  transition: background var(--dur-fast) ease;
+}
+
+html.has-liquid-glass .area-card:hover::after {
+  background: color-mix(in srgb, var(--surface-strong) 64%, transparent);
+}
+
+html.has-liquid-glass .area-card,
+html.has-liquid-glass .area-card:hover {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.has-liquid-glass .site-header,
+html.has-liquid-glass .site-header[data-scrolled='true'],
+html.has-liquid-glass .site-footer,
+html.has-liquid-glass .search-dialog {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 html.has-liquid-glass .search-dialog {
