@@ -30,7 +30,11 @@ change. It is derived from the log and rebuilt when lost. The title is the lates
 `session.renamed`, or the first line of the first message when the session was
 never named. A session is dated by the `ts` of its last event, not by the cache;
 a rename is not counted as an event for this. Session directories are mode
-`0700` and files `0600`.
+`0700` and files `0600`. Each session directory is created exclusively, so an
+id collision is refused rather than adopted. `$SERVO_HOME` belongs on a local
+filesystem with reliable `flock`; network mounts cannot enforce single-writer
+exclusion. Session-owned reads refuse symlinks and non-regular files and are
+bounded at 256 MiB.
 
 The id is the name the UI shows; `servo session ls` puts it last on the row,
 after the title, because a ULID is 26 cells of noise ahead of what the session
@@ -117,7 +121,10 @@ intact record from an edited one.
 
 Blob references are validated as sixty-four lowercase hex digits before being
 joined to `blobs/`, so a hand-edited record cannot name a file outside the
-session directory.
+session directory. A blob is trusted only when its bytes hash to its name; an
+empty, corrupt, or replaced blob is written again under a unique temporary name,
+synced, renamed into place, and its directory synced, so concurrent writes
+leave a complete copy and failures remove their temporary file.
 
 ## Related
 

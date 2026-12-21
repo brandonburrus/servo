@@ -32,7 +32,13 @@ see the [Servo Events](/reference/servo-events/) and [Session Files](/reference/
 The session ID is a 26-character Crockford base32 ULID. ULIDs sort by creation
 time, so directory order roughly follows session age. Directories are mode
 `0700` and files are mode `0600`, so another account sharing a `SERVO_HOME`
-cannot read prompts, commands, or output.
+cannot read prompts, commands, or output. Each new session directory and its
+subdirectories are created exclusively, so an existing directory is refused
+rather than adopted under a second lock. `$SERVO_HOME` must be on a local
+filesystem with reliable `flock`; network mounts that do not coordinate file
+locks cannot enforce the single-writer guarantee. Session-owned reads refuse
+symlinks and non-regular files, bound reads at 256 MiB, and open without
+blocking so a planted FIFO returns instead of hanging a listing.
 
 A session is dated by the `ts` of the last readable event in its log, not by
 `meta.json`. The cache changes on title or model edits as well as on events, so
@@ -47,8 +53,12 @@ the catalog is wrong.
 
 `meta.json` holds the id, working directory, title, creation and update times,
 model, provider, API, parent and depth, status, and Servo version. Servo
-rewrites it atomically (write a temporary file, then rename) when a session is
-created and when its title, status, or model changes.
+rewrites it atomically (write a temporary file, sync it, rename it into place,
+and sync the directory) when a session is created and when its title, status,
+or model changes, and syncs the log and index again at each turn boundary.
+Blobs, sidecars, and spills are synced before the record that cites them
+commits. Full drive-cache sync is opt-in, so the default covers process crash
+and `kill -9` rather than loss of the drive cache.
 
 Opening a session compares the cache with the log and rebuilds the cache when
 they disagree, including when the cache is missing. A rebuilt cache treats a
@@ -104,7 +114,8 @@ those payloads separately and cites them by address.
   still counted but not saved. Each spill is created with `create_new` and mode
   `0600`, the next number continues past the highest existing file, so a resumed
   session never overwrites a file an earlier result points at, and a failed spill
-  removes its partial file.
+  removes its partial file. A completed spill is synced with its directory before
+  the result event that cites it commits.
 
 Blob file names must be 64 lowercase hexadecimal characters. Servo checks that
 shape before joining a reference to the blob directory, which prevents a
@@ -113,7 +124,12 @@ blocking device. Deleting `blobs/` or `outputs/` loses data the session cannot
 reconstruct, while deleting `meta.json` only costs a cache rebuild.
 
 A blob write that fails stops the operation before the event that would cite it
-commits. A record never points at a payload that was not written.
+commits. A record never points at a payload that was not written. A blob on disk
+is trusted only after its bytes hash to its name: an empty, corrupt, or replaced
+blob is rewritten instead of skipped. Installation writes a unique owner-only
+temporary file, syncs it, renames it into place, and syncs the directory, so two
+concurrent writers of the same bytes each leave a complete copy and a failure
+removes its own temporary file.
 
 ## Resume and recovery
 

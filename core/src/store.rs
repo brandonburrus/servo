@@ -58,6 +58,15 @@ pub use servo_agent_sdk::{
 /// cache instead, which is what a selection does for a log it cannot read.
 const TAIL_BYTES: u64 = 64 * 1024;
 
+/// The largest session-owned file a plain read will load into memory.
+///
+/// Every file in a session directory other than the append-only log has a
+/// bounded purpose, and the log itself is read whole when a session opens.
+/// Refusing larger files keeps a damaged or planted file from exhausting the
+/// process; the size is far above what an attachment or a session's records
+/// are allowed to reach.
+const MAX_PRIVATE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// What went wrong reaching a session's directory.
 #[derive(Debug)]
 pub enum StoreError {
@@ -957,15 +966,20 @@ impl SessionStore {
     }
 
     fn make_dirs(&self, dir: &Path) -> Result<(), StoreError> {
+        // The store root is shared and may already exist. The session directory
+        // itself must be new: adopting one already there would put two sessions
+        // under one lock and let a fresh session inherit another's records.
+        create_dir_private(&self.root).map_err(|error| StoreError::io(&self.root, error))?;
+        let session = dir.to_path_buf();
+        create_new_dir_private(&session).map_err(|error| StoreError::io(&session, error))?;
         for sub in [
-            dir.to_path_buf(),
             dir.join(BLOBS_DIR),
             dir.join(OUTPUTS_DIR),
             dir.join(RUN_DIR),
             dir.join(BIN_DIR),
             dir.join(SESSION_TMP_DIR),
         ] {
-            create_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
+            create_new_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
         }
         // The session directory and the folders inside it are entries whose
         // survival a later blob or log depends on.
@@ -1300,13 +1314,22 @@ impl OpenSession {
     /// name is the content.
     pub fn write_blob(&self, bytes: &[u8]) -> Result<BlobRef, StoreError> {
         let hash = sha256_hex(bytes);
-        let path = self.dir.join(BLOBS_DIR).join(hash.as_str());
-        if !path.exists() {
-            let dir = self.dir.join(BLOBS_DIR);
-            create_dir_private(&dir).map_err(|error| StoreError::io(&dir, error))?;
-            let temp = path.with_extension("tmp");
-            write_private(&temp, bytes).map_err(|error| StoreError::io(&temp, error))?;
-            fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))?;
+        let dir = self.dir.join(BLOBS_DIR);
+        let path = dir.join(hash.as_str());
+        // A name only stands for its content when the file under it hashes to
+        // that name. A zero-length, corrupt or replaced blob is written again
+        // instead of being trusted because the path exists; an existing valid
+        // copy is left alone. Two writers of the same payload each install a
+        // complete file under a unique temporary name, so neither sees a
+        // partial write.
+        if !blob_matches(&path, hash.as_str()) {
+            let existed = fs::symlink_metadata(&dir).is_ok();
+            ensure_private_dir(&dir).map_err(|error| StoreError::io(&dir, error))?;
+            if !existed {
+                sync_dir(&self.dir, self.sync)?;
+            }
+            durable::atomic_write(&path, bytes, self.sync)
+                .map_err(|error| StoreError::io(&path, error))?;
         }
         Ok(BlobRef::new(format!("sha256:{}", hash.as_str())))
     }
@@ -1895,6 +1918,9 @@ fn gate_log_header(dir: &Path) -> Result<(), StoreError> {
     let Ok(file) = durable::open_private(&path, &mut options) else {
         return Ok(());
     };
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Ok(());
+    }
     let mut line = Vec::new();
     if BufReader::new(file).read_until(b'\n', &mut line).is_err() {
         return Ok(());
@@ -2317,6 +2343,12 @@ fn verify_private_dir(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
     Ok(())
 }
 
+/// Verify an existing file under a blob name hashes to that name and is a
+/// regular, readable file. A missing or invalid file is simply not a copy yet.
+fn blob_matches(path: &Path, name: &str) -> bool {
+    read_private(path).is_ok_and(|bytes| sha256_hex(&bytes).as_str() == name)
+}
+
 /// Create a directory and any missing parents, owner-only on Unix.
 ///
 /// The mode applies only to directories this call creates, so one that exists
@@ -2332,24 +2364,63 @@ pub(crate) fn create_dir_private(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+/// Make a new directory, owner-only on Unix, and never adopt one already there.
+fn create_new_dir_private(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 /// Open a file, creating it owner-only when it is new (Unix only).
+///
+/// `O_NONBLOCK` makes opening a FIFO in place of the expected file return at
+/// once instead of waiting for a writer, which no reader here wants. Other
+/// non-regular files are rejected after the open, before any read.
 fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+        options
+            .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits());
     }
     options.open(path)
 }
 
 /// Read a session-owned file without following a symlink planted in its place.
+///
+/// Only a regular file no larger than [`MAX_PRIVATE_FILE_BYTES`] is read, and
+/// the read itself is bounded even if the file grows after its size is checked.
 fn read_private(path: &Path) -> io::Result<Vec<u8>> {
     let mut options = OpenOptions::new();
     options.read(true);
-    let mut file = open_private(path, &mut options)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    let file = open_private(path, &mut options)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if meta.len() > MAX_PRIVATE_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file is too large to read",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_PRIVATE_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_PRIVATE_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file grew past the read limit",
+        ));
+    }
     Ok(bytes)
 }
 
@@ -2454,14 +2525,6 @@ fn write_log(dir: &Path, records: &[LogRecord<'_>], sync: SyncMode) -> Result<()
         bytes.push(b'\n');
     }
     durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
-}
-
-/// Replace a file's contents with `bytes`, owner-only when it is new.
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    let mut file = open_private(path, &mut options)?;
-    file.write_all(bytes)
 }
 
 #[cfg(test)]
@@ -4561,6 +4624,174 @@ mod tests {
             .expect("read blobs")
             .count();
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn concurrent_writes_of_one_blob_leave_one_complete_copy() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let payload = vec![b'x'; 256 * 1024];
+        let barrier = std::sync::Barrier::new(8);
+        let refs = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let open = Arc::clone(&open);
+                    let payload = &payload;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        open.write_blob(payload).expect("write blob")
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("writer"))
+                .collect::<Vec<_>>()
+        });
+        assert!(refs.windows(2).all(|pair| pair[0] == pair[1]));
+        assert_eq!(open.read_blob(&refs[0]).expect("read"), payload);
+        let names: Vec<_> = fs::read_dir(open.dir().join(BLOBS_DIR))
+            .expect("read blobs")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+        let name = names[0].to_string_lossy();
+        assert!(!name.contains(".tmp"), "{names:?}");
+    }
+
+    #[test]
+    fn a_zero_length_or_corrupt_blob_is_written_again() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let payload = b"the prompt";
+        let hash = sha256_hex(payload);
+        let path = open.dir().join(BLOBS_DIR).join(hash.as_str());
+        fs::write(&path, b"").expect("seed empty blob");
+        open.write_blob(payload).expect("heal empty blob");
+        assert_eq!(fs::read(&path).expect("read"), payload);
+
+        fs::write(&path, b"tampered").expect("corrupt blob");
+        open.write_blob(payload).expect("heal corrupt blob");
+        assert_eq!(fs::read(&path).expect("read"), payload);
+        assert_eq!(
+            read_private(&path).expect("read private"),
+            payload,
+            "the healed blob is a regular file"
+        );
+    }
+
+    #[test]
+    fn a_failed_blob_install_keeps_no_temporary_file() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let payload = b"the prompt";
+        let hash = sha256_hex(payload);
+        let blobs = open.dir().join(BLOBS_DIR);
+        let path = blobs.join(hash.as_str());
+        fs::create_dir(&path).expect("block the blob path with a directory");
+        assert!(open.write_blob(payload).is_err());
+
+        let names: Vec<_> = fs::read_dir(&blobs)
+            .expect("read blobs")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec![hash.as_str().to_owned()], "{names:?}");
+
+        fs::remove_dir(&path).expect("unblock the blob path");
+        open.write_blob(payload)
+            .expect("write after failed install");
+        assert_eq!(
+            open.read_blob(&BlobRef::new(format!("sha256:{hash}")))
+                .expect("read"),
+            payload
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_a_blob_replaces_a_symlink_instead_of_following_it() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let payload = b"the prompt";
+        let hash = sha256_hex(payload);
+        let path = open.dir().join(BLOBS_DIR).join(hash.as_str());
+        let outside = _home.path().join("outside");
+        fs::write(&outside, b"keep").expect("seed outside file");
+        std::os::unix::fs::symlink(&outside, &path).expect("symlink blob");
+
+        open.write_blob(payload).expect("write blob");
+        assert_eq!(fs::read(&outside).expect("outside intact"), b"keep");
+        assert_eq!(fs::read(&path).expect("blob is a file"), payload);
+        let meta = fs::symlink_metadata(&path).expect("metadata");
+        assert!(meta.file_type().is_file(), "not a symlink");
+    }
+
+    #[test]
+    fn oversized_private_files_are_refused_without_reading_them() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let path = open.dir().join(META_FILE);
+        let file = File::create(&path).expect("create oversized index");
+        file.set_len(MAX_PRIVATE_FILE_BYTES + 1)
+            .expect("sparse file");
+        let error = read_private(&path).expect_err("refuse oversized file");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_a_session_file_is_refused_without_waiting() {
+        use std::time::{Duration, Instant};
+
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write created");
+        drop(events);
+        drop(open);
+
+        let path = store.root().join(id.as_str()).join(META_FILE);
+        fs::remove_file(&path).expect("remove index");
+        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600))
+            .expect("fifo in place of index");
+        let started = Instant::now();
+        let listed = store.list(None).expect("list");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "listing did not wait"
+        );
+        assert_eq!(listed.entries.len(), 1, "the log still lists the session");
+        let error = read_private(&path).expect_err("refuse fifo");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn making_a_session_directory_refuses_one_already_there() {
+        let (_home, store) = store();
+        let id = crate::id::new_session_id();
+        let dir = store.dir(&id).expect("session path");
+        fs::create_dir_all(&dir).expect("existing directory");
+        let error = store
+            .make_dirs(&dir)
+            .expect_err("do not adopt existing directory");
+        match error {
+            StoreError::Io { source, .. } => {
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("expected an AlreadyExists io error, got {other:?}"),
+        }
+        assert!(
+            !dir.join(BLOBS_DIR).exists(),
+            "nothing was created inside it"
+        );
     }
 
     /// A blob reference is a content address or it names nothing. A path-shaped

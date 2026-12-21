@@ -25,9 +25,12 @@ the holder's PID and does not touch the file.
 A committed event carries a gap-free `seq` starting at 1 and a `ts` timestamp.
 Servo appends the record and flushes it to disk one at a time, before delivering
 it to live subscribers. That ordering means a subscriber never observes an
-event that a crash could lose before it hit disk. The guarantee covers a
-process crash and `kill -9`. It does not claim durability across power loss,
-because Servo does not issue a full filesystem barrier on every append.
+event that a crash could lose before it hit disk. The log and metadata cache are
+synced again at each turn boundary before the frontend is told the turn is over,
+and a sync failure there is reported rather than swallowed. Blobs, sidecars, and
+spills are synced before the record that cites them commits. The default
+guarantee covers a process crash and `kill -9`; full drive-cache synchronization
+is opt-in, so a power loss of the drive cache is not covered by default.
 
 Transient events are broadcast to live subscribers and never written to disk.
 `model.delta` streams model tokens as they arrive, and `tool.output` and

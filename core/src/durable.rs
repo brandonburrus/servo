@@ -44,13 +44,17 @@ pub(crate) fn open_log(path: &Path) -> io::Result<File> {
     open_private(path, &mut options)
 }
 
-/// Set `O_NOFOLLOW` and owner-only creation mode on Unix.
+/// Set `O_NOFOLLOW`, `O_NONBLOCK` and owner-only creation mode on Unix.
+///
+/// Non-blocking opening means a FIFO in place of the expected file fails or
+/// returns for a type check instead of waiting for a writer.
 pub(crate) fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+        options
+            .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits());
     }
     options.open(path)
 }
