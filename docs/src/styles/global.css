@@ -678,7 +678,7 @@ html.menu-open body {
 
 .mobile-nav-controls {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   padding: 6px 4px 2px;
 }
