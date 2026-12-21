@@ -17,6 +17,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::KeyCode;
@@ -43,6 +44,7 @@ use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
+use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
 use crate::markdown;
 
@@ -123,6 +125,8 @@ pub(crate) struct View<'a> {
     /// a function of what the surface already has: a snapshot of the screen does not
     /// depend on when it was taken.
     pub(crate) turn_ms: Option<u64>,
+    /// Prompt adornments contributed by the terminal and plugins.
+    pub(crate) adornments: &'a [Arc<dyn PromptAdornment>],
     /// How many background jobs the session has running.
     pub(crate) background_jobs: usize,
     /// Whether the pop-up asking to force-stop them is open.
@@ -199,6 +203,7 @@ impl<'a> From<&'a App> for View<'a> {
             keys: &app.keymap,
             keybinds: app.keybinds.as_ref(),
             turn_ms: app.turn_ms,
+            adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             force_stop: app.force_stop,
             commands: app.commands,
@@ -401,6 +406,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && !view.force_stop,
         );
     }
+    draw_prompt_adornments_below(frame, layout[6], view);
     draw_status(frame, layout[7], view);
     // Last, so a box can never be painted over: a command's box is over the
     // transcript's own band, and the rows below it belong to the field and the
@@ -446,32 +452,78 @@ fn pieces_width(pieces: &[Piece], gap: usize) -> usize {
     }
 }
 
+/// One piece on the right side of a chrome row, with whether it gives way before
+/// other pieces when the row runs out of room.
+struct RightPiece {
+    spans: Piece,
+    durable: bool,
+}
+
+impl RightPiece {
+    fn durable(spans: Piece) -> Self {
+        Self {
+            spans,
+            durable: true,
+        }
+    }
+
+    fn sheds_first(spans: Piece) -> Self {
+        Self {
+            spans,
+            durable: false,
+        }
+    }
+}
+
+fn right_pieces_width(pieces: &[RightPiece], gap: usize) -> usize {
+    let cells: usize = pieces
+        .iter()
+        .map(|piece| piece.spans.iter().map(Span::width).sum::<usize>())
+        .sum();
+    if pieces.len() > 1 {
+        cells + gap * (pieces.len() - 1)
+    } else {
+        cells
+    }
+}
+
 /// A chrome row: `left` against the left edge, `right` against the right one.
 ///
 /// The left side is the row: a title has to say where you are and a status row has
 /// to say what answers, so both keep their left and shed their right from the
 /// front, giving up the key that matters least before the one that stops a turn.
-/// What is left over is clipped rather than taken away whole: a row that named
-/// nothing would read as a surface that knows nothing.
-fn draw_row(
+/// A right piece marked `durable: false` sheds before any other right piece. What
+/// is left over is clipped rather than taken away whole: a row that named nothing
+/// would read as a surface that knows nothing.
+fn draw_row(frame: &mut Frame<'_>, area: Rect, gap: usize, left: Vec<Piece>, right: Vec<Piece>) {
+    draw_row_inner(
+        frame,
+        area,
+        gap,
+        left,
+        right.into_iter().map(RightPiece::durable).collect(),
+    );
+}
+
+fn draw_row_inner(
     frame: &mut Frame<'_>,
     area: Rect,
     gap: usize,
     mut left: Vec<Piece>,
-    mut right: Vec<Piece>,
+    mut right: Vec<RightPiece>,
 ) {
     let room = area.width as usize;
     // The gap between the two sides, which is the width of one separation while
     // both have something in them.
-    let between = |left: &[Piece], right: &[Piece]| -> usize {
+    let between = |left: &[Piece], right: &[RightPiece]| -> usize {
         if left.is_empty() || right.is_empty() {
             0
         } else {
             gap
         }
     };
-    let fits = |left: &[Piece], right: &[Piece]| -> bool {
-        pieces_width(left, gap) + between(left, right) + pieces_width(right, gap) <= room
+    let fits = |left: &[Piece], right: &[RightPiece]| -> bool {
+        pieces_width(left, gap) + between(left, right) + right_pieces_width(right, gap) <= room
     };
     loop {
         if fits(&left, &right) {
@@ -480,7 +532,9 @@ fn draw_row(
         // Whole pieces at a time, and the widest-purpose piece last: the keys go
         // from their front, then the detail trailing the left side, and only then
         // is what the row exists to say cut short.
-        if !right.is_empty() {
+        if let Some(index) = right.iter().position(|piece| !piece.durable) {
+            right.remove(index);
+        } else if !right.is_empty() {
             right.remove(0);
         } else if left.len() > 1 {
             left.pop();
@@ -489,13 +543,14 @@ fn draw_row(
         }
     }
     if !fits(&left, &right) {
-        let room_left = room.saturating_sub(pieces_width(&right, gap) + between(&left, &right));
+        let room_left =
+            room.saturating_sub(right_pieces_width(&right, gap) + between(&left, &right));
         if let Some(last) = left.last_mut().and_then(|piece| piece.last_mut()) {
             last.content = clip(last.content.as_ref(), room_left).into();
         }
     }
 
-    let (l, r) = (pieces_width(&left, gap), pieces_width(&right, gap));
+    let (l, r) = (pieces_width(&left, gap), right_pieces_width(&right, gap));
     let space = " ".repeat(gap);
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (index, piece) in left.into_iter().enumerate() {
@@ -513,7 +568,7 @@ fn draw_row(
             if index > 0 {
                 spans.push(Span::raw(space.clone()));
             }
-            spans.extend(piece);
+            spans.extend(piece.spans);
         }
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -1211,8 +1266,46 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
     frame.render_widget(Paragraph::new(line), row);
 }
 
-/// A frozen view's unseen-row overlay is drawn over the transcript, not in a row of
-/// its own: shifting the rows a reader is looking at is what freezing prevents.
+/// Prompt adornments for one slot, ordered by `order` with registration order
+/// breaking ties, rendered with the semantic styles of the palette.
+fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Piece> {
+    let env = PromptAdornmentEnv {
+        cwd: view.cwd,
+        model: view.model,
+        effort: view.effort,
+        busy: view.status.busy(),
+        turn_ms: view.turn_ms,
+        background_jobs: view.background_jobs,
+        tick: view.ticks,
+    };
+    let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
+        .adornments
+        .iter()
+        .enumerate()
+        .filter(|(_, adornment)| adornment.slot() == slot)
+        .collect();
+    ordered.sort_by_key(|(index, adornment)| (adornment.order(), *index));
+    ordered
+        .into_iter()
+        .filter_map(|(_, adornment)| adornment.render(&env))
+        .filter(|spans| !spans.is_empty())
+        .map(|spans| {
+            spans
+                .into_iter()
+                .filter_map(|span| {
+                    let text: String = span
+                        .text
+                        .chars()
+                        .map(|ch| if ch.is_control() { ' ' } else { ch })
+                        .collect();
+                    (!text.is_empty()).then(|| Span::styled(text, view.palette.style(span.role)))
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|spans| !spans.is_empty())
+        .collect()
+}
+
 /// What the surface is doing, in the sticky row directly above the prompt.
 ///
 /// A mark that only turned on a running command left a model that was thinking, or
@@ -1225,19 +1318,29 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 /// from the word beside it, so it does not restart every time the model stops
 /// thinking and starts running something. That is the number a person is waiting
 /// on — how long this has been going on — and the per-command and per-thought
-/// clocks over the transcript are the ones that say what the time went to.
+/// clocks over the transcript are the ones that say what the time went to. Prompt
+/// adornments sit before it, and the clock gives way first when the row runs out
+/// of room.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let waiting = view.question.is_some();
-    if !waiting && view.status.activity().is_none() && view.background_jobs == 0 {
+    let activity = view.status.activity();
+    let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
+    let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
+    if !waiting
+        && activity.is_none()
+        && above_left.is_empty()
+        && above_right.is_empty()
+        && (view.turn_ms.is_none() || view.hide_timers)
+    {
         return;
     }
     let palette = view.palette;
     let mut left = Vec::new();
-    if waiting || view.status.activity().is_some() {
+    if waiting || activity.is_some() {
         let word = if waiting {
             "Waiting for user input...".to_owned()
         } else {
-            view.status.activity().unwrap_or_default()
+            activity.unwrap_or_default()
         };
         let tone = if waiting {
             Role::Dim
@@ -1260,24 +1363,29 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             Span::styled(word, palette.style(tone)),
         ]);
     }
-    let mut right = Vec::new();
+    left.extend(above_left);
+    let mut right: Vec<RightPiece> = above_right.into_iter().map(RightPiece::durable).collect();
     if let Some(turn) = view.turn_ms
         && !view.hide_timers
     {
-        right.push(vec![Span::styled(elapsed(turn), palette.style(Role::Dim))]);
+        right.push(RightPiece::sheds_first(vec![Span::styled(
+            elapsed(turn),
+            palette.style(Role::Dim),
+        )]));
     }
-    if view.background_jobs > 0 {
-        right.push(vec![
-            Span::styled(
-                spinner((view.ticks / WEDGE) as u8).to_string(),
-                palette.style(Role::Accent),
-            ),
-            Span::raw(" "),
-            Span::styled(
-                format!("Background Job(s): {}", view.background_jobs),
-                palette.style(Role::Dim),
-            ),
-        ]);
+    draw_row_inner(frame, area, GAP, left, right);
+}
+
+/// Prompt adornments in the row under the field, hidden while `/keybinds` owns
+/// the band above the status row.
+fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    if view.keybinds.is_some() {
+        return;
+    }
+    let left = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowLeft);
+    let right = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowRight);
+    if left.is_empty() && right.is_empty() {
+        return;
     }
     draw_row(frame, area, GAP, left, right);
 }
@@ -4025,6 +4133,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::style::Color;
     use servo_agent_sdk::PickItem;
+    use servo_agent_sdk::PromptAdornmentSpan;
 
     use super::*;
     use crate::keymap::ALT;
@@ -4201,6 +4310,7 @@ mod tests {
             keys: Keymap::standard(),
             keybinds: None,
             turn_ms: None,
+            adornments: crate::adornments::builtin_slice(),
             background_jobs: 0,
             force_stop: false,
             commands: CommandLevel::Command,
@@ -7768,11 +7878,11 @@ mod tests {
         assert!(!frame.row(23).contains("1m 05s"), "{}", frame.row(23));
     }
 
-    /// Background jobs keep a count beside the turn clock, to its right, with a
-    /// spinner of their own that turns with the surface's ticks. With no turn
-    /// running the pane still shows the count above the field.
+    /// Background jobs keep a count before the turn clock, which always ends the
+    /// readout, with a spinner of their own that turns with the surface's ticks.
+    /// With no turn running the pane still shows the count above the field.
     #[test]
-    fn background_jobs_show_beside_the_turn_clock_and_while_idle() {
+    fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         let blocks = vec![turn("run the tests")];
         let thinking = Status::Thinking;
         let mut running = view(&blocks, &thinking);
@@ -7792,14 +7902,11 @@ mod tests {
         let jobs = readout
             .find("Background Job(s): 2")
             .expect("the count is on the row");
-        assert!(
-            clock < jobs,
-            "the count sits to the right of the clock: {readout}"
-        );
+        assert!(jobs < clock, "the count sits before the clock: {readout}");
         assert_eq!(
             cells(readout),
             80,
-            "the count ends the row at the right edge: {readout}"
+            "the clock ends the row at the right edge: {readout}"
         );
         let mark = spinner(0);
         assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
@@ -7814,7 +7921,7 @@ mod tests {
         assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
 
         // The job count stays when the clock is shed to fit a narrow screen.
-        let narrow = probe_at(&running, 42, 24);
+        let narrow = probe_at(&running, 36, 24);
         let readout = (1..23)
             .map(|y| narrow.row(y))
             .find(|row| row.contains("Background Job(s): 2"))
@@ -7835,6 +7942,319 @@ mod tests {
         assert!(!readout.contains("Thinking"), "{readout}");
         assert_eq!(cells(readout), 80, "{readout}");
         assert!(readout.contains(&format!("{} Background Job(s): 3", spinner(0))));
+    }
+
+    struct TestAdornment<F> {
+        id: &'static str,
+        slot: PromptAdornmentSlot,
+        order: i32,
+        draw: F,
+    }
+
+    impl<F> PromptAdornment for TestAdornment<F>
+    where
+        F: Fn(&PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> + Send + Sync,
+    {
+        fn id(&self) -> &str {
+            self.id
+        }
+
+        fn slot(&self) -> PromptAdornmentSlot {
+            self.slot
+        }
+
+        fn order(&self) -> i32 {
+            self.order
+        }
+
+        fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
+            (self.draw)(env)
+        }
+    }
+
+    fn test_adornment<F>(
+        id: &'static str,
+        slot: PromptAdornmentSlot,
+        order: i32,
+        draw: F,
+    ) -> Arc<dyn PromptAdornment>
+    where
+        F: Fn(&PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> + Send + Sync + 'static,
+    {
+        Arc::new(TestAdornment {
+            id,
+            slot,
+            order,
+            draw,
+        })
+    }
+
+    fn text_adornment(
+        id: &'static str,
+        slot: PromptAdornmentSlot,
+        order: i32,
+        text: &'static str,
+        role: Role,
+    ) -> Arc<dyn PromptAdornment> {
+        test_adornment(id, slot, order, move |_| {
+            Some(vec![PromptAdornmentSpan::new(text, role)])
+        })
+    }
+
+    /// Every prompt slot draws on its own edge and row, with lower orders first
+    /// and registration order breaking ties. The clock and status stay last.
+    #[test]
+    fn prompt_adornments_fill_all_four_slots_in_order() {
+        let blocks = vec![turn("run the tests")];
+        let thinking = Status::Thinking;
+        let mut running = view(&blocks, &thinking);
+        running.turn_ms = Some(65_000);
+        let list = vec![
+            text_adornment("al-b", PromptAdornmentSlot::AboveLeft, 0, "AL-b", Role::Dim),
+            text_adornment(
+                "al-z",
+                PromptAdornmentSlot::AboveLeft,
+                -1,
+                "AL-z",
+                Role::Faint,
+            ),
+            text_adornment(
+                "al-a",
+                PromptAdornmentSlot::AboveLeft,
+                0,
+                "AL-a",
+                Role::Accent,
+            ),
+            text_adornment(
+                "ar-b",
+                PromptAdornmentSlot::AboveRight,
+                0,
+                "AR-b",
+                Role::Dim,
+            ),
+            text_adornment(
+                "ar-z",
+                PromptAdornmentSlot::AboveRight,
+                -1,
+                "AR-z",
+                Role::Faint,
+            ),
+            text_adornment(
+                "ar-a",
+                PromptAdornmentSlot::AboveRight,
+                0,
+                "AR-a",
+                Role::Accent,
+            ),
+            text_adornment("bl-b", PromptAdornmentSlot::BelowLeft, 0, "BL-b", Role::Dim),
+            text_adornment(
+                "bl-a",
+                PromptAdornmentSlot::BelowLeft,
+                0,
+                "BL-a",
+                Role::Accent,
+            ),
+            text_adornment(
+                "br-b",
+                PromptAdornmentSlot::BelowRight,
+                0,
+                "BR-b",
+                Role::Dim,
+            ),
+            text_adornment(
+                "br-z",
+                PromptAdornmentSlot::BelowRight,
+                -1,
+                "BR-z",
+                Role::Faint,
+            ),
+        ];
+        running.adornments = &list;
+        let frame = probe_at(&running, 100, 24);
+        let (above_y, above) = (0..23)
+            .map(|y| (y, frame.row(y)))
+            .find(|(_, row)| row.contains("Thinking"))
+            .expect("the activity row is drawn");
+        let positions: Vec<usize> = [
+            "Thinking", "AL-z", "AL-b", "AL-a", "AR-z", "AR-b", "AR-a", "1m 05s",
+        ]
+        .into_iter()
+        .map(|label| {
+            above
+                .find(label)
+                .unwrap_or_else(|| panic!("{label} is on the activity row: {above}"))
+        })
+        .collect();
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "the activity row is ordered: {above}"
+        );
+        assert_eq!(
+            cells(above),
+            100,
+            "the clock ends the row at the right edge"
+        );
+        let style_at = |y: usize, x: usize| frame.styles[y * frame.width + x].fg;
+        assert_eq!(
+            style_at(above_y, positions[1]),
+            palette().style(Role::Faint).fg
+        );
+        assert_eq!(
+            style_at(above_y, positions[3]),
+            palette().style(Role::Accent).fg
+        );
+
+        let (below_y, below) = (0..23)
+            .map(|y| (y, frame.row(y)))
+            .find(|(_, row)| row.contains("BL-a"))
+            .expect("the below row is drawn");
+        assert_eq!(below_y, 22, "the below row sits between prompt and status");
+        for label in ["AL-z", "AR-z", "Thinking"] {
+            assert!(!below.contains(label), "{label} stays above: {below}");
+        }
+        for label in ["BL-b", "BL-a", "BR-z", "BR-b"] {
+            assert!(!above.contains(label), "{label} stays below: {above}");
+        }
+        let below_positions: Vec<usize> = ["BL-b", "BL-a", "BR-z", "BR-b"]
+            .into_iter()
+            .map(|label| {
+                below
+                    .find(label)
+                    .unwrap_or_else(|| panic!("{label} is on the below row: {below}"))
+            })
+            .collect();
+        assert!(
+            below_positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "the below row is ordered: {below}"
+        );
+        assert_eq!(cells(below), 100, "the right adornment ends at the edge");
+    }
+
+    /// Adornments render from the live environment, and empty renders, empty
+    /// spans, and control characters never leak onto the surface as layout.
+    #[test]
+    fn prompt_adornments_read_the_environment_and_sanitize_text() {
+        let blocks = vec![turn("run the tests")];
+        let idle = Status::Idle;
+        let mut resting = view(&blocks, &idle);
+        resting.effort = Some("high");
+        resting.background_jobs = 4;
+        let dynamic = test_adornment("env", PromptAdornmentSlot::AboveLeft, 0, |env| {
+            (env.cwd == "~/src/servo"
+                && env.model == "claude-sonnet-5"
+                && env.effort == Some("high")
+                && env.busy
+                && env.turn_ms == Some(1_500)
+                && env.background_jobs == 4
+                && env.tick == 7)
+                .then(|| vec![PromptAdornmentSpan::new("ENV-OK", Role::Accent)])
+        });
+        let never = test_adornment("never", PromptAdornmentSlot::AboveLeft, 1, |_| None);
+        let empty_vec = test_adornment("empty-vec", PromptAdornmentSlot::AboveLeft, 2, |_| {
+            Some(Vec::new())
+        });
+        let blank = test_adornment("blank", PromptAdornmentSlot::AboveLeft, 3, |_| {
+            Some(vec![PromptAdornmentSpan::new("", Role::Dim)])
+        });
+        let control = test_adornment("control", PromptAdornmentSlot::AboveLeft, 4, |_| {
+            Some(vec![
+                PromptAdornmentSpan::new("", Role::Dim),
+                PromptAdornmentSpan::new("A\nB\tC", Role::Warn),
+                PromptAdornmentSpan::new("", Role::Dim),
+            ])
+        });
+        let list = vec![dynamic, never, empty_vec, blank, control];
+        resting.adornments = &list;
+
+        let resting_pieces = prompt_adornment_pieces(&resting, PromptAdornmentSlot::AboveLeft);
+        assert_eq!(
+            resting_pieces.len(),
+            1,
+            "only the non-empty render becomes a piece: {resting_pieces:?}"
+        );
+        let text: String = resting_pieces[0]
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(text, "A B C");
+        assert_eq!(
+            resting_pieces[0][0].style.fg,
+            palette().style(Role::Warn).fg
+        );
+
+        let thinking = Status::Thinking;
+        let mut running = view(&blocks, &thinking);
+        running.effort = Some("high");
+        running.background_jobs = 4;
+        running.turn_ms = Some(1_500);
+        running.ticks = 7;
+        running.adornments = &list;
+        let pieces = prompt_adornment_pieces(&running, PromptAdornmentSlot::AboveLeft);
+        assert_eq!(pieces.len(), 2);
+        let env_text: String = pieces[0].iter().map(|span| span.content.as_ref()).collect();
+        assert_eq!(env_text, "ENV-OK");
+        assert_eq!(pieces[0][0].style.fg, palette().style(Role::Accent).fg);
+    }
+
+    /// Right-edge adornments give way after the clock and from the front, then
+    /// the left row clips rather than vanishing.
+    #[test]
+    fn prompt_adornments_shed_after_the_clock_and_keep_the_left_row() {
+        let blocks = vec![turn("run the tests")];
+        let thinking = Status::Thinking;
+        let mut running = view(&blocks, &thinking);
+        running.turn_ms = Some(65_000);
+        let list = vec![
+            text_adornment(
+                "jobs",
+                PromptAdornmentSlot::AboveRight,
+                0,
+                "JOB=2",
+                Role::Dim,
+            ),
+            text_adornment(
+                "branch",
+                PromptAdornmentSlot::AboveRight,
+                1,
+                "branch",
+                Role::Accent,
+            ),
+        ];
+        running.adornments = &list;
+
+        let row = |width| {
+            drawn_at(&running, width, 24)
+                .lines()
+                .find(|line| {
+                    line.contains("Thinking")
+                        || line.contains("Think")
+                        || line.contains("branch")
+                        || line.contains("JOB=2")
+                })
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned()
+        };
+        let roomy = row(80);
+        assert!(
+            roomy.contains("JOB=2") && roomy.contains("branch") && roomy.ends_with("1m 05s"),
+            "{roomy}"
+        );
+        let without_clock = row(33);
+        assert!(
+            without_clock.contains("JOB=2") && without_clock.contains("branch"),
+            "{without_clock}"
+        );
+        assert!(!without_clock.contains("1m 05s"), "{without_clock}");
+        let front_shed = row(25);
+        assert!(front_shed.contains("branch"), "{front_shed}");
+        assert!(!front_shed.contains("JOB=2"), "{front_shed}");
+        let right_gone = row(18);
+        assert!(right_gone.contains("Thinking"), "{right_gone}");
+        assert!(!right_gone.contains("branch"), "{right_gone}");
+        let clipped = row(10);
+        assert!(clipped.contains("Thinkin"), "{clipped}");
+        assert!(!clipped.contains("Thinking"), "{clipped}");
     }
 
     /// The force-stop pop-up is a box over the transcript that asks the question
@@ -9540,6 +9960,29 @@ mod tests {
             rows[rows.len() - 3].starts_with('╰'),
             "the box ends above the blank row: {drawn}"
         );
+    }
+
+    /// Below-prompt adornments stay hidden while `/keybinds` takes the band;
+    /// their row is the blank line the keybinds box leaves above the status.
+    #[test]
+    fn below_prompt_adornments_are_hidden_under_keybinds() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let list = vec![text_adornment(
+            "below",
+            PromptAdornmentSlot::BelowLeft,
+            0,
+            "BELOW-ADORNMENT",
+            Role::Dim,
+        )];
+        let mut view = view(&blocks, &status);
+        view.adornments = &list;
+        assert!(drawn_at(&view, 80, 24).contains("BELOW-ADORNMENT"));
+        let editor = screen("", 24);
+        view.keybinds = Some(&editor);
+        let drawn = drawn_at(&view, 80, 24);
+        assert!(!drawn.contains("BELOW-ADORNMENT"), "{drawn}");
+        assert!(drawn.lines().nth(22).is_some_and(str::is_empty), "{drawn}");
     }
 
     #[test]

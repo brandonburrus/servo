@@ -91,9 +91,20 @@ in `spec/ROADMAP.md`.
   reports a failure in the transcript, refreshes the count, and redraws.
   `set_background_jobs(0)` closes the question. `background_jobs` is refreshed on
   open, switch, after force-stop, and every tick via `active_ids().len()`, and
-  `draw_activity` keeps the readout row while jobs run so the idle wedge spinner can
-  turn; the indicator sits in `DIM` to the right of the turn clock and sheds the
-  clock first when narrow.
+  `draw_activity` keeps the readout row while jobs or prompt adornments show so the
+  idle wedge spinner can turn; the built-in `BackgroundJobs` adornment draws the
+  indicator in `DIM` in the above-right slot before the turn clock, so the clock
+  stays visually last and sheds first when narrow. Prompt adornments are modular
+  (`adornments.rs`): plugins contribute them through the SDK in `above-left`
+  (after the activity word), `above-right` (before the clock), `below-left`, and
+  `below-right` (in the reserved blank row, hidden while `/keybinds` is open).
+  `adornments.rs` merges the built-in `BackgroundJobs` first regardless of the
+  jobs plugin, and `view.rs` sorts each slot by `(order, registration index)`,
+  draws each adornment's spans contiguously with at least one cell between
+  adornments, flattens control characters to spaces, right-aligns right-edge
+  pieces, and sheds the non-durable clock first, then right-edge whole pieces
+  from the front, then trailing left pieces while more than one remains, clipping
+  the last left piece to the row.
 - **One `EventStream` for the life of the process.** The startup question's
   stream is handed to the surface that follows (`Shared::into_terminal`,
   `KeptTerminal::keys`) and never dropped while keys are still read. Dropping a

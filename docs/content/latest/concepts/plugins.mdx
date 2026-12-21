@@ -22,6 +22,7 @@ A plugin registers one or more contributions into a single registry:
 | Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
 | Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
 | Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
+| Prompt adornment | Draws styled spans above or below the prompt input in one of four slots: `above-left`, `above-right`, `below-left`, or `below-right`. Lower order draws first within a slot. | A plugin-supplied badge around the prompt |
 | Executor | Registers an executor factory for one `sandbox.mode` id. | `none` from core, `macos` from the `sandbox` plugin |
 | Provider factory | Registers an encoder for one `providers.*.api` id. | `chat_completions` from core |
 | Context policy | Registers a transcript view selected internally by the host: the highest plugin priority wins, and `identity` applies when none is registered. | `identity` from core, `core.edits` from `context` |
@@ -109,9 +110,9 @@ servo plugin enable secrets
 
 The list follows load order and includes plugins that settings left disabled.
 Each row shows the ID, version, state, every contribution kind (commands, hooks,
-prompts, slash commands, frontends, secret stores, redactors, providers,
-executors, context policies, external commands), and the description. `--json`
-prints one JSON object per line. `enable` and `disable` write `<id>.disabled` in
+prompts, slash commands, prompt adornments, frontends, secret stores, redactors,
+providers, executors, context policies, external commands), and the description.
+`--json` prints one JSON object per line. `enable` and `disable` write `<id>.disabled` in
 user config with a surgical JSONC edit that preserves comments and formatting,
 validate the result before writing, and report whether the change applies
 `after /reload` or in the `next session`. Required plugins, the active frontend

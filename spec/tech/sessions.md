@@ -21,7 +21,7 @@ The `SessionHandle` trait is the only way to drive a session. The TUI, the headl
 The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
 frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
 `resolve_approval`, `resolve_question`). `resolve_question` drives the separate question
-plane ([ADR-0036](../adr/0035-owner-questions.md)): it resolves the named pending
+plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
 and every other handle refuses by default, just as for approvals. The snapshot carries
 the redacted question records and outcomes, never an answer.
@@ -179,7 +179,7 @@ How later features map onto the API (validation of "zero loop changes"):
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
 
-   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. A question the command was waiting on is closed `cancelled` first, an approval it was waiting on is denied first with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0030](../adr/0030-person-run-shell-commands.md), [ADR-0036](../adr/0035-owner-questions.md)). A resume also closes any `question.requested` an earlier turn or a log with no turn left open as `cancelled`, so no resumed session resurrects a question nobody can answer.
+   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. A question the command was waiting on is closed `cancelled` first, an approval it was waiting on is denied first with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0030](../adr/0030-person-run-shell-commands.md), [ADR-0035](../adr/0035-owner-questions.md)). A resume also closes any `question.requested` an earlier turn or a log with no turn left open as `cancelled`, so no resumed session resurrects a question nobody can answer.
 
    Step 2 answers the one question this repair cannot: what became of the command. When it stopped a group, left one alone, or found one already gone, the result of the call the log says was running — the last `tool.started` with no `tool.finished` after it, and the first unanswered occurrence of that id when a reply announced it more than once — says so in its `output_inline` instead of claiming nothing happened. When no verdict is available at all, the same result says its outcome is unknown and that the command should be checked rather than run again, because the record is deleted as the last thing a finished call does and a `kill -9` before that deletion leaves a started call nobody can settle. A verdict always wins over that note. A call that never started keeps an empty result, and the note survives the renderer: an interrupted result keeps whatever output it had, so `interrupted by user` no longer drops the sentence explaining it. When more than one record survives, the records cannot be told apart by turn, so the weakest verdict is used and a stopped group is never claimed beside an unverified one ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). A record step 2 could not settle produces no verdict at all and is likewise unattributable, so it is ranked before every verdict: it leaves the outcome unknown while it might still be running.
 
@@ -236,7 +236,7 @@ a resume resolves one.
   Question history is copied as records, and a question the copied prefix left
   pending gets a `question.resolved{outcome: "cancelled"}` in the fork's log after the
   copied records, so a fork never reopens a question its source was still waiting on;
-  the source is left untouched ([ADR-0036](../adr/0035-owner-questions.md)).
+  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)).
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the

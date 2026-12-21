@@ -23,8 +23,8 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
-    Placed, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand, StartupQuestion,
-    StreamItem, TurnOutcome,
+    Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand,
+    StartupQuestion, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -58,12 +58,14 @@ const QUIET: Duration = Duration::from_millis(250);
 pub(crate) struct Interactive {
     /// The commands the build registered, set once before the surface runs.
     commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
+    adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
 }
 
 impl fmt::Debug for Interactive {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Interactive")
             .field("commands", &self.commands.get().map(Vec::len))
+            .field("adornments", &self.adornments.get().map(Vec::len))
             .finish()
     }
 }
@@ -80,12 +82,17 @@ impl Frontend for Interactive {
         let _ = self.commands.set(commands);
     }
 
+    fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
+        let _ = self.adornments.set(adornments);
+    }
+
     async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
         // Read before anything is drawn: the startup question is answered with these
         // keys too. What is wrong with the file is said once the surface is up.
         let (keymap, key_warnings) = keymap_file::load(history::home().as_deref());
         let keymap = Arc::new(keymap);
         let mut refreshed = None;
+        let mut refreshed_adornments = None;
         let mut startup_warnings = Vec::new();
         let mut kept_terminal = None;
         if let Some(question) = manager.startup_question() {
@@ -108,9 +115,13 @@ impl Frontend for Interactive {
                 start.submit_while_running = mode;
             }
             refreshed = answer.commands;
+            refreshed_adornments = answer.prompt_adornments;
         }
         let commands =
             refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
+        let prompt_adornments = refreshed_adornments
+            .or_else(|| self.adornments.get().cloned())
+            .unwrap_or_default();
         let here = here()?;
         let Opened {
             session: opened,
@@ -130,6 +141,7 @@ impl Frontend for Interactive {
                 &mut kept,
                 Handoff {
                     commands,
+                    prompt_adornments,
                     terminal: kept_terminal,
                     keymap,
                 },
@@ -230,6 +242,7 @@ struct KeptTerminal {
 /// What the startup question leaves for the session surface.
 struct Handoff {
     commands: Vec<Arc<dyn SlashCommand>>,
+    prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     terminal: Option<KeptTerminal>,
     keymap: Arc<Keymap>,
 }
@@ -251,7 +264,7 @@ impl Interactive {
         app.keymap = Arc::clone(keymap);
         app.set_theme(start.theme.clone());
         app.asking(question);
-        let shared = Shared::new(app, screen, terminal, None, Vec::new(), manager);
+        let shared = Shared::new(app, screen, terminal, None, Vec::new(), Vec::new(), manager);
         let accept = shared.startup().await?;
         let (screen, terminal, keys) = shared.into_terminal();
         Ok((
@@ -331,6 +344,7 @@ impl Interactive {
             terminal,
             keys,
             handoff.commands,
+            handoff.prompt_adornments,
             Arc::clone(&manager),
         );
         // The replay was folded before the surface existed, so the first frame
@@ -1183,6 +1197,7 @@ async fn switch(
     if let Some(commands) = manager.slash_commands(&next) {
         shared.replace_slash_commands(commands);
     }
+    shared.replace_prompt_adornments(manager.prompt_adornments(&next).unwrap_or_default());
     let old = std::mem::replace(session, next);
     shared.replace(app);
     // Drawn before the old session is closed: closing it runs its `session.end`

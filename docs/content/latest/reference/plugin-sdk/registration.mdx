@@ -120,6 +120,7 @@ impl Registry {
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>);
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
+    pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>);
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
     pub fn secrets(&self) -> SecretsHandle;
     pub fn with_secrets(self, secrets: SecretsHandle) -> Self;
@@ -137,9 +138,11 @@ impl Registry {
 every contribution this plugin adds. Duplicate command names, slash command
 names and aliases, frontend ids, secret stores, redactors, executor ids, provider
 `api` ids, context-policy ids, and external-command names across plugins are
-refused when the set is frozen, naming both plugins. `Plugin::register` is called
-again on an explicit `/reload`, so it must be safe to repeat and must not rely on
-being called once per process.
+refused when the set is frozen, naming both plugins. `prompt_adornment` adds a
+prompt adornment; its slot, ordering, and rendering are described in
+[Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments).
+`Plugin::register` is called again on an explicit `/reload`, so it must be safe
+to repeat and must not rely on being called once per process.
 
 `warning` reports something about this plugin's contributions without failing
 startup, such as a configured item it skipped. The host prints it with the other

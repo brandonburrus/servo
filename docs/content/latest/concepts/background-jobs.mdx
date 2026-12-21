@@ -58,11 +58,12 @@ unverified is reported as unverified in the wake rather than left pending, and
 closing the session clears the wake listener.
 
 In the terminal, while any background job is running the readout shows a spinner
-and `Background Job(s): N` to the right of the turn clock, and stays visible with
-its spinner turning even while the session is idle. Pressing `Esc` on an idle
-session with running jobs asks `Stop background jobs?`; `Enter` force-stops every
-running job, and `Esc`, `Ctrl+C`, or any other key closes the question without
-stopping them.
+and `Background Job(s): N` in the prompt's above-right slot, just before the turn
+clock so the total session clock stays visually last at the right edge. It stays
+visible with its spinner turning even while the session is idle. Pressing `Esc`
+on an idle session with running jobs asks `Stop background jobs?`; `Enter`
+force-stops every running job, and `Esc`, `Ctrl+C`, or any other key closes the
+question without stopping them.
 
 `job` is reached through the model's `bash` tool. Bad arguments print its usage
 to standard error with exit code 2; an unknown id or refused action is an

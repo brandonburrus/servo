@@ -16,8 +16,8 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand,
-    RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
+    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, PromptAdornment, Provider, Reaped,
+    RegisteredCommand, RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
@@ -170,6 +170,8 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// Rebuilt prompt adornments for the active surface.
+    pub prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -1648,6 +1650,7 @@ impl Session {
             system_prompt_blob: prompt_blob.clone(),
             plugins: refresh.plugins.clone(),
             slash_commands: refresh.slash_commands.clone(),
+            prompt_adornments: refresh.prompt_adornments.clone(),
             warnings: std::mem::take(&mut refresh.warnings),
         };
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
@@ -10630,6 +10633,7 @@ mod tests {
             commands: Vec::new(),
             dispatcher: None,
             slash_commands: Vec::new(),
+            prompt_adornments: Vec::new(),
             approval: None,
             warnings: Vec::new(),
             on_commit: None,

@@ -48,9 +48,9 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 
 pub use admin::{
-    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginApply, PluginContributionsListing,
-    PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
-    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
+    PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
+    PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 pub use background::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
@@ -66,8 +66,9 @@ pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
-    SubmitWhileRunning, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
@@ -82,7 +83,8 @@ pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
     BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
     PluginWarning, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
-    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredProvider,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
+    RegisteredProvider,
     RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};

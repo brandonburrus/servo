@@ -126,7 +126,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
 - Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a top-level `<id>` config object. A plugin is enabled unless `<id>.disabled` is `true`; a project layer may set plugin/built-in entries only when the canonical project root is trusted in `$SERVO_HOME/trust.json` (untrusted projects are refused headlessly or asked about in the TUI's startup question box, per [ADR-0017](adr/0017-project-trust-store.md)), while TUI presentation keys remain project-settable and security-owned keys stay user-only even for a trusted project. A build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
-- Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executor factories, context policies, frontends.
+- Registry contributions: commands, hooks, slash commands, prompt contributions, prompt adornments, providers, executor factories, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.

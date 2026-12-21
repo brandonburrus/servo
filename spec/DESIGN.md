@@ -341,16 +341,24 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
 dock               0+      steered and queued lines, while there are any
-readout            1       sticky above the field: spinner, Doing word, turn clock,
-                           then background job indicator to the right
-                           (blank while idle unless background jobs run, so
-                           transcript height never changes)
+readout            1       sticky above the field: the activity spinner and Doing
+                           word, modular prompt adornments above the field, and
+                           background job indicator before the turn clock (blank
+                           while idle unless background jobs or an adornment draw)
 completion list    0+      rows the field opens upward into
 field              2-5+    rounded frame, caret, send control
-blank              1       the field's frame needs air under it, not air over it
+blank              1       air under the field; below-field prompt adornments draw
+                           here (hidden while `/keybinds` owns the band)
 status row         1       the model, then the keys
 ```
 
+- **Prompt adornments are modular.** Plugins contribute `PromptAdornment`s
+  through the SDK in four slots around the field: above-left (after the activity
+  word), above-right (before the turn clock), below-left, and below-right. Within
+  a slot lower `order()` draws first, ties keep registration order, and the
+  total session work clock always renders last at the right edge when both show.
+  The TUI's built-in `BackgroundJobs` adornment is merged before plugin
+  adornments; below-field adornments are hidden while `/keybinds` opens.
 - **The readout sits above the field, not in the transcript.** It is fixed chrome
   in the row between the dock and the field (above the completion list while the
   list is open), so it stays on screen whatever row the transcript is scrolled or
@@ -1162,10 +1170,14 @@ the turn's ordinary status.
   spent saying nothing and removing the row would move the transcript whenever a
   turn started — and it remains fixed above the field whatever row the reader has
   scrolled to, because a transcript scrolled away from a live reply looks exactly
-  like a surface doing nothing. While any background job runs, the row also shows
-  an `ACCENT` wedge spinner and `Background Job(s): N` in `DIM` to the right of the
-  turn clock, and it stays visible with its spinner turning even while the session
-  is idle. On a narrow terminal the clock gives way before the job count. The word
+  like a surface doing nothing. While any background job runs, the built-in
+  `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
+  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock,
+  so the total session work clock stays visually last at the right edge; the row
+  stays visible with its spinner turning even while the session is idle. On a
+  narrow terminal the turn clock sheds first, then whole right-edge adornments
+  from the front, then trailing left-row pieces while more than one remains, and
+  the last left piece clips rather than vanishing. The word
   stays as coarse as the stream: it
   carries deltas and command outcomes, so anything finer would be invented. It
   sits above the completion list and field with no blank row between them: the
