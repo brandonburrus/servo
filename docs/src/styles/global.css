@@ -83,6 +83,7 @@
   --radius: 14px;
   --radius-lg: 22px;
   --header-h: 68px;
+  --footer-gap: 28px;
   --landing-header-offset: var(--header-h);
 }
 
@@ -164,6 +165,14 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
+}
+
+body:not(.has-no-chrome) {
+  padding-top: var(--header-h);
+}
+
+body.has-footer-docked {
+  padding-bottom: var(--footer-dock-space, 0px);
 }
 
 /* ---------- Page transitions ---------- */
@@ -1217,19 +1226,6 @@ body.has-no-chrome {
   gap: 14px;
   margin-top: 28px;
   text-align: left;
-}
-
-.landing-version {
-  position: fixed;
-  right: 24px;
-  bottom: 20px;
-  z-index: 2;
-  margin: 0;
-  color: var(--dim);
-  opacity: 0.45;
-  font-size: 0.72rem;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Icon tiles ---------- */
@@ -3504,15 +3500,24 @@ details[open] > summary .ft-icon--open {
 }
 
 .liquid-root--header {
-  position: sticky;
-  top: 0;
+  position: fixed;
+  inset: 0 0 auto;
   z-index: 30;
 }
 
 .liquid-root--footer {
   position: relative;
   z-index: 1;
-  margin-top: 28px;
+  margin-top: var(--footer-gap);
+}
+
+.liquid-root--footer[data-docked='true'] {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  margin-top: 0;
 }
 
 .liquid-root--search {
@@ -4351,13 +4356,8 @@ html.has-liquid-glass .area-card {
 }
 
 .has-landing-entrance .landing-areas .area-card {
-  animation: sheet-rise 760ms var(--ease-entrance) backwards;
-  animation-delay: calc(1020ms + var(--card-index, 0) * 90ms);
-}
-
-
-.has-landing-entrance .landing-version {
-  animation: reveal-fade 760ms var(--ease-entrance) 1680ms backwards;
+  animation: sheet-rise 540ms var(--ease-entrance) backwards;
+  animation-delay: calc(1280ms + var(--card-index, 0) * 560ms);
 }
 
 @keyframes reveal-fade {
@@ -4450,6 +4450,10 @@ html.has-liquid-glass .area-card {
 }
 
 @media (max-width: 720px) {
+  :root {
+    --header-h: 54px;
+  }
+
   .header-inner {
     min-height: 53px;
     padding: 0 14px;
@@ -4467,13 +4471,6 @@ html.has-liquid-glass .area-card {
     min-height: clamp(440px, 68svh, 560px);
     min-height: clamp(440px, 68dvh, 560px);
     margin-block: 12px;
-  }
-
-  .landing-version {
-    position: static;
-    align-self: center;
-    margin-top: 18px;
-    opacity: 0.6;
   }
 
   .landing-areas {
@@ -4714,8 +4711,7 @@ html.has-liquid-glass .area-card {
 
   .has-landing-entrance .landing-tagline,
   .has-landing-entrance .landing-actions,
-  .has-landing-entrance .landing-areas .area-card,
-  .has-landing-entrance .landing-version {
+  .has-landing-entrance .landing-areas .area-card {
     animation: none;
   }
 

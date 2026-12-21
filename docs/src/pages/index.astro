@@ -2,7 +2,6 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
 import { docsAreaLinks } from '../lib/nav';
-import { manifest } from '../lib/site';
 
 const areas = await docsAreaLinks();
 const docsHref = areas.find((area) => area.key === 'docs')?.href ?? '/docs/';
@@ -65,7 +64,5 @@ const installCommand = 'cargo install servo-agent';
         </a>
       ))}
     </section>
-
-    <p class="landing-version">v{manifest.current}</p>
   </div>
 </BaseLayout>

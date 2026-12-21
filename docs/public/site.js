@@ -46,6 +46,51 @@ function initPage() {
     window.addEventListener('scroll', onHeaderScroll, { passive: true, signal });
   }
 
+  /* ---------- Footer docking ---------- */
+  const footer = document.querySelector('.liquid-root--footer');
+  if (footer) {
+    let footerTicking = false;
+    let footerObserver = null;
+    const updateFooter = () => {
+      footerTicking = false;
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const atBottom = window.scrollY >= maxScroll - 1;
+      if (atBottom) {
+        const gap = parseFloat(getComputedStyle(root).getPropertyValue('--footer-gap')) || 0;
+        const height = Math.ceil(footer.getBoundingClientRect().height);
+        document.body.style.setProperty('--footer-dock-space', `${height + gap}px`);
+        document.body.classList.add('has-footer-docked');
+        footer.dataset.docked = 'true';
+      } else if (footer.dataset.docked === 'true') {
+        document.body.classList.remove('has-footer-docked');
+        document.body.style.removeProperty('--footer-dock-space');
+        delete footer.dataset.docked;
+      }
+    };
+    const onFooterScroll = () => {
+      if (!footerTicking) {
+        footerTicking = true;
+        requestAnimationFrame(updateFooter);
+      }
+    };
+    updateFooter();
+    footerObserver = new ResizeObserver(onFooterScroll);
+    footerObserver.observe(footer);
+    const main = document.querySelector('main');
+    if (main) footerObserver.observe(main);
+    window.addEventListener('scroll', onFooterScroll, { passive: true, signal });
+    window.addEventListener('resize', onFooterScroll, { passive: true, signal });
+    signal.addEventListener(
+      'abort',
+      () => {
+        footerObserver?.disconnect();
+        document.body.classList.remove('has-footer-docked');
+        document.body.style.removeProperty('--footer-dock-space');
+      },
+      { once: true },
+    );
+  }
+
   reflectTheme(currentTheme());
 
   for (const button of themeButtons) {
