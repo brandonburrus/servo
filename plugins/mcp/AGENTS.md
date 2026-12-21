@@ -28,6 +28,14 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   `oauth.rs` is the login flow and the credential store.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
   generated from the tool's input schema, and result printing with exit codes.
+- `escape.rs` renders all server-originated text for output. Human prose keeps
+  newline and tab and spells other controls, DEL/C1, and bidi formatting as
+  `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid
+  and parses to the original values. One-line fields and table cells flatten
+  first, Markdown fences outrun any backtick run, and the OAuth prompt escapes
+  its announcement but opens the real URL. Do not add a display path that
+  formats a server name, description, schema, result, stderr line, or error
+  without these helpers.
 - `admin.rs` and `slash.rs` back `servo mcp` (in `cli/src/mcp.rs`) and `/mcp`.
   Unapproved servers are `needs approval` (`needs_approval` in JSON), are not probed
   or started, and `tools`/`login` fail with the terminal-only `servo mcp approve`

@@ -6,6 +6,7 @@ use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 use serde_json::{Value, json};
 
 use crate::args;
+use crate::escape::{escape, escape_json, escape_line};
 
 /// The longest description a listing line carries.
 const LISTING_WIDTH: usize = 100;
@@ -15,11 +16,13 @@ fn one_line(description: Option<&str>) -> String {
     let first = description
         .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
         .unwrap_or("");
-    if first.chars().count() <= LISTING_WIDTH {
-        return first.to_owned();
-    }
-    let cut: String = first.chars().take(LISTING_WIDTH - 3).collect();
-    format!("{}...", cut.trim_end())
+    let shown = if first.chars().count() <= LISTING_WIDTH {
+        first.to_owned()
+    } else {
+        let cut: String = first.chars().take(LISTING_WIDTH - 3).collect();
+        format!("{}...", cut.trim_end())
+    };
+    escape(&shown).into_owned()
 }
 
 /// One line per tool, `(name, description)`: sorted by name, the descriptions aligned
@@ -31,14 +34,17 @@ pub(crate) fn tool_lines<'a>(
 ) -> String {
     let mut sorted: Vec<(&str, Option<&str>)> = tools.into_iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
-    let width = sorted
+    let lines: Vec<(String, String)> = sorted
+        .into_iter()
+        .map(|(name, description)| (escape_line(name), one_line(description)))
+        .collect();
+    let width = lines
         .iter()
         .map(|(name, _)| name.chars().count())
         .max()
         .unwrap_or(0);
     let mut out = String::new();
-    for (name, description) in sorted {
-        let description = one_line(description);
+    for (name, description) in lines {
         if description.is_empty() {
             let _ = writeln!(out, "{name}");
         } else {
@@ -52,6 +58,8 @@ pub(crate) fn tool_lines<'a>(
 ///
 /// `with_usage` adds the usage block `--help` shows.
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
+    let server = escape_line(server);
+    let transport = escape_line(transport);
     let mut out = String::new();
     let count = match tools.len() {
         1 => "1 tool".to_owned(),
@@ -83,31 +91,42 @@ pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usag
 /// The help `mcp-<server> <tool> --help` prints.
 pub(crate) fn tool_help(server: &str, tool: &Tool) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "mcp-{server} {}", tool.name);
+    let _ = writeln!(
+        out,
+        "mcp-{} {}",
+        escape_line(server),
+        escape_line(&tool.name)
+    );
     if let Some(title) = tool.title.as_deref().filter(|title| !title.is_empty()) {
-        let _ = writeln!(out, "{title}");
+        let _ = writeln!(out, "{}", escape_line(title));
     }
     if let Some(description) = tool
         .description
         .as_deref()
         .filter(|text| !text.trim().is_empty())
     {
-        let _ = write!(out, "\n{}\n", description.trim_end());
+        let _ = write!(out, "\n{}\n", escape(description.trim_end()));
     }
     let flags = args::flags(&tool.input_schema);
     if !flags.is_empty() {
         out.push_str("\nFlags:\n");
-        let width = flags
+        let heads: Vec<String> = flags
             .iter()
             .map(|flag| {
-                format!("--{} {}", flag.name, flag.placeholder())
-                    .chars()
-                    .count()
+                let placeholder = flag.placeholder();
+                format!(
+                    "--{} {}",
+                    escape_line(&flag.name),
+                    escape_line(&placeholder)
+                )
             })
+            .collect();
+        let width = heads
+            .iter()
+            .map(|head| head.chars().count())
             .max()
             .unwrap_or(0);
-        for flag in &flags {
-            let head = format!("--{} {}", flag.name, flag.placeholder());
+        for (flag, head) in flags.iter().zip(heads) {
             let mut line = format!("  {head:<width$}");
             if flag.required {
                 line.push_str("  (required)");
@@ -123,7 +142,7 @@ pub(crate) fn tool_help(server: &str, tool: &Tool) -> String {
     }
     let schema = serde_json::to_string_pretty(&Value::Object((*tool.input_schema).clone()))
         .expect("a JSON object serializes");
-    let _ = write!(out, "\nInput schema:\n{schema}\n");
+    let _ = write!(out, "\nInput schema:\n{}\n", escape_json(&schema));
     out
 }
 
@@ -144,24 +163,26 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
     for block in &result.content {
         match block {
             ContentBlock::Text(text) => {
-                push_line(&mut body, &text.text);
+                push_line(&mut body, &escape(&text.text));
                 printed_text = true;
             }
             ContentBlock::Resource(embedded) => match &embedded.resource {
                 ResourceContents::TextResourceContents { text, .. } => {
-                    push_line(&mut body, text);
+                    push_line(&mut body, &escape(text));
                     printed_text = true;
                 }
                 ResourceContents::BlobResourceContents { uri, mime_type, blob, .. } => {
                     push_line(
                         &mut body,
-                        &json!({
-                            "type": "resource",
-                            "uri": uri,
-                            "mimeType": mime_type,
-                            "blob": elided(blob),
-                        })
-                        .to_string(),
+                        &escape_json(
+                            &json!({
+                                "type": "resource",
+                                "uri": uri,
+                                "mimeType": mime_type,
+                                "blob": elided(blob),
+                            })
+                            .to_string(),
+                        ),
                     );
                 }
                 #[allow(unreachable_patterns)]
@@ -169,20 +190,24 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
             },
             ContentBlock::Image(image) => push_line(
                 &mut body,
-                &json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) })
-                    .to_string(),
+                &escape_json(
+                    &json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) })
+                        .to_string(),
+                ),
             ),
             ContentBlock::Audio(audio) => push_line(
                 &mut body,
-                &json!({ "type": "audio", "mimeType": audio.mime_type, "data": elided(&audio.data) })
-                    .to_string(),
+                &escape_json(
+                    &json!({ "type": "audio", "mimeType": audio.mime_type, "data": elided(&audio.data) })
+                        .to_string(),
+                ),
             ),
             other => push_line(&mut body, &json_of(other)),
         }
     }
     if !printed_text && let Some(structured) = &result.structured_content {
         let pretty = serde_json::to_string_pretty(structured).expect("a JSON value serializes");
-        push_line(&mut body, &pretty);
+        push_line(&mut body, &escape_json(&pretty));
     }
     if result.is_error == Some(true) {
         let stderr = if body.is_empty() {
@@ -211,7 +236,7 @@ fn push_line(out: &mut String, text: &str) {
 }
 
 fn json_of(block: &ContentBlock) -> String {
-    serde_json::to_string(block).unwrap_or_else(|_| "{}".to_owned())
+    escape_json(&serde_json::to_string(block).unwrap_or_else(|_| "{}".to_owned())).into_owned()
 }
 
 /// A base64 payload as the note that stands in for it.
@@ -396,6 +421,83 @@ mod tests {
         let out = result(&call(vec![link]));
         let line: Value = serde_json::from_str(out.stdout.trim()).expect("one JSON line");
         assert_eq!(line["uri"], "file:///x");
+    }
+
+    #[test]
+    fn server_controls_in_listings_are_spelled_and_one_line() {
+        let tools = [tool(
+            "bad\nname\u{1b}[31m",
+            Some("first\u{202e} line\nsecond"),
+            json!({}),
+        )];
+        let text = tool_list("srv\u{9b}", "stdio", &tools, false);
+        assert!(text.contains("srv\\u{9b}: stdio server"), "{text:?}");
+        assert!(text.contains("bad name\\u{1b}[31m"), "{text:?}");
+        assert!(text.contains("first\\u{202e} line"), "{text:?}");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(!text.contains('\u{202e}'), "{text:?}");
+        assert!(!text.contains('\u{9b}'), "{text:?}");
+    }
+
+    #[test]
+    fn tool_help_keeps_paragraphs_and_tabs_but_spells_unsafe_text() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["a\nb", "c\u{1b}d", "e\u{202e}f"],
+                    "description": "line one\nline two"
+                }
+            }
+        });
+        let mut t = tool(
+            "tool\nname",
+            Some("Paragraph\u{1b}[2J one.\n\tIndented\u{202e} two."),
+            schema,
+        );
+        t.title = Some("Title\nseparate\u{9b}".into());
+        let text = tool_help("srv\u{7}", &t);
+        assert!(
+            text.starts_with("mcp-srv\\u{7} tool name\nTitle separate\\u{9b}\n"),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("Paragraph\\u{1b}[2J one.\n\tIndented\\u{202e} two."),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("--mode <a b|c\\u{1b}d|e\\u{202e}f>"),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("\"description\": \"line one\\nline two\""),
+            "{text:?}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(!text.contains('\u{202e}'), "{text:?}");
+    }
+
+    #[test]
+    fn text_results_keep_newline_and_tab_and_spell_unsafe_text() {
+        let out = result(&call(vec![
+            ContentBlock::text("a\u{1b}[31mb\u{202e}\n\tc"),
+            ContentBlock::embedded_text("file:///a", "x\u{7}\n\ty"),
+        ]));
+        assert_eq!(out.stdout, "a\\u{1b}[31mb\\u{202e}\n\tc\nx\\u{7}\n\ty\n");
+        assert!(!out.stdout.contains('\u{1b}'));
+        assert!(!out.stdout.contains('\u{202e}'));
+    }
+
+    #[test]
+    fn bidi_in_a_resource_link_is_spelled_with_the_other_server_text() {
+        let mut link = rmcp::model::Resource::new("file:///x\u{202e}", "x");
+        link.name = "n\u{202e}".into();
+        let out = result(&call(vec![ContentBlock::resource_link(link)]));
+        assert!(out.stdout.contains("\\u202e"), "{:?}", out.stdout);
+        assert!(!out.stdout.contains('\u{202e}'), "{:?}", out.stdout);
+        let parsed: Value = serde_json::from_str(out.stdout.trim()).expect("still valid JSON");
+        assert_eq!(parsed["uri"], "file:///x\u{202e}");
     }
 
     #[test]

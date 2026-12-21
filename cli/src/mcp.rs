@@ -15,7 +15,7 @@ use servo_agent_core::{
     edit_plugin_setting, load_prompt_config_report, plugin_config,
 };
 use servo_agent_plugin_mcp::{
-    self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit,
+    self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
     forget_removed_login, login_report, remove_edit, resolve, status_text, tool_listing,
 };
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
@@ -371,12 +371,14 @@ fn write_json(out: &mut dyn Write, value: &Value) -> Result<(), Fail> {
 }
 
 fn pretty(value: &Value) -> Result<String, Fail> {
-    serde_json::to_string_pretty(value).map_err(|error| {
-        Fail::new(
-            format!("the listing could not be serialized: {error}"),
-            "this is a bug in servo",
-        )
-    })
+    serde_json::to_string_pretty(value)
+        .map(|text| escape_json(&text).into_owned())
+        .map_err(|error| {
+            Fail::new(
+                format!("the listing could not be serialized: {error}"),
+                "this is a bug in servo",
+            )
+        })
 }
 
 fn write_error(error: io::Error) -> Fail {
@@ -1275,5 +1277,17 @@ mod tests {
         );
 
         assert!(!problem_of(ran).is_empty());
+    }
+    #[test]
+    fn json_output_spells_controls_and_bidi_and_still_parses() {
+        let value = json!({ "text": "a\u{1b}\u{85}b\u{202e}c" });
+        let mut out = Vec::new();
+        write_json(&mut out, &value).expect("json writes");
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(!text.contains('\u{1b}'));
+        assert!(!text.contains('\u{85}'));
+        assert!(!text.contains('\u{202e}'));
+        let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert_eq!(parsed, value);
     }
 }

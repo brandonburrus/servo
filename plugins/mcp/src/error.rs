@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::escape::{escape, flatten};
+
 /// A failure the plugin reports, as a problem and the hint that fixes it.
 ///
 /// Surfaces print these in the standard `error:`/`hint:` shape, and a command
@@ -34,10 +36,12 @@ pub enum Kind {
 
 impl McpError {
     pub(crate) fn new(kind: Kind, problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        let problem = problem.into();
+        let hint = hint.into();
         Self {
             kind,
-            problem: problem.into(),
-            hint: hint.into(),
+            problem: escape(&problem).into_owned(),
+            hint: escape(&hint).into_owned(),
         }
     }
 
@@ -46,7 +50,7 @@ impl McpError {
     }
 
     pub(crate) fn usage(problem: impl Into<String>, hint: impl Into<String>) -> Self {
-        Self::new(Kind::Usage, problem, hint)
+        Self::new(Kind::Usage, flatten(&problem.into()), flatten(&hint.into()))
     }
 
     pub(crate) fn connect(server: &str, detail: impl fmt::Display) -> Self {
@@ -170,6 +174,25 @@ mod tests {
             error.to_string(),
             "mcp server `github` could not be reached: no such file"
         );
+    }
+
+    #[test]
+    fn a_general_error_spells_controls_and_bidi_without_losing_newlines() {
+        let error = McpError::new(
+            Kind::Request,
+            "first\u{1b}[31m\nsecond\u{202e}",
+            "use\tthis\u{9b}",
+        );
+        assert_eq!(error.problem(), "first\\u{1b}[31m\nsecond\\u{202e}");
+        assert_eq!(error.hint(), "use\tthis\\u{9b}");
+        assert!(error.to_string().contains('\n'));
+    }
+
+    #[test]
+    fn a_usage_error_is_folded_to_one_line_and_escaped() {
+        let error = McpError::usage("flag\n--mode <a\tb\u{1b}c>", "try\u{202e} again");
+        assert_eq!(error.problem(), "flag --mode <a b\\u{1b}c>");
+        assert_eq!(error.hint(), "try\\u{202e} again");
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::admin::{self, Row, RowStatus, ToolInfo};
 use crate::config::{Resolved, ServerDef, Transport, parse_server};
 use crate::connection::Connections;
 use crate::error::McpError;
+use crate::escape::{escape, escape_line, flatten};
 
 /// Every flag `add` takes, for the message that refuses one it does not.
 const ADD_FLAGS: &str = "--scope, --description, --type, --url, --insecure, --env, --env-secret, \
@@ -585,9 +586,82 @@ fn info(tool: &Tool) -> ToolInfo {
 /// The text `/mcp tools` prints for a server's tools.
 fn tools_block(name: &str, tools: &[ToolInfo]) -> String {
     if tools.is_empty() {
-        return format!("`{name}` offers no tools");
+        return format!("`{}` offers no tools", escape_line(name));
     }
-    format!("```text\n{}```", tool_listing(tools))
+    let listing = tool_listing(tools);
+    let fence_len = (longest_backtick_run(&listing) + 1).max(3);
+    let fence = "`".repeat(fence_len);
+    format!("{fence}text\n{listing}{fence}")
+}
+
+/// A cell's text on one line with controls escaped and pipes that cannot end it.
+fn markdown_cell(text: &str) -> String {
+    let escaped = escape_line(text);
+    let chars: Vec<char> = escaped.chars().collect();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '|' => {
+                out.push_str("\\|");
+                index += 1;
+            }
+            '\\' => {
+                let start = index;
+                while index < chars.len() && chars[index] == '\\' {
+                    index += 1;
+                }
+                let slashes = index - start;
+                if index < chars.len() && chars[index] == '|' {
+                    // Each original backslash needs a pair to stay literal, and the
+                    // pipe needs its own escape after them.
+                    for _ in 0..slashes {
+                        out.push_str("\\\\");
+                    }
+                    out.push_str("\\|");
+                    index += 1;
+                } else {
+                    for _ in 0..slashes {
+                        out.push('\\');
+                    }
+                }
+            }
+            ch => {
+                out.push(ch);
+                index += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The longest consecutive run of backticks in `text`.
+fn longest_backtick_run(text: &str) -> usize {
+    let mut longest = 0;
+    let mut run = 0;
+    for ch in text.chars() {
+        if ch == '`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    longest
+}
+
+/// An inline code span that no backtick or edge in `text` can end early.
+fn inline_code(text: &str) -> String {
+    let content = markdown_cell(text);
+    let fence = "`".repeat(longest_backtick_run(&content) + 1);
+    let spaces =
+        content.starts_with(' ') && content.ends_with(' ') && content.chars().any(|ch| ch != ' ');
+    let pad = content.starts_with('`') || content.ends_with('`') || spaces;
+    if pad {
+        format!("{fence} {content} {fence}")
+    } else {
+        format!("{fence}{content}{fence}")
+    }
 }
 
 /// A form that takes nothing is refused when it is given something, rather than
@@ -620,15 +694,15 @@ fn table(rows: &[Row]) -> String {
         let source = if row.file.as_os_str().is_empty() {
             "-".to_owned()
         } else {
-            format!("`{}`", row.file.display())
+            inline_code(&row.file.display().to_string())
         };
+        let status = status_text(&row.status);
         text.push_str(&format!(
-            "| `{}` | {} | {} | {} | {tools} | {source} |\n",
-            row.name,
-            row.transport,
-            row.scope.as_str(),
-            // A reason can hold a pipe, which would end the cell it is in.
-            status_text(&row.status).replace('|', "\\|"),
+            "| {} | {} | {} | {} | {tools} | {source} |\n",
+            inline_code(&row.name),
+            markdown_cell(row.transport),
+            markdown_cell(row.scope.as_str()),
+            markdown_cell(&status),
         ));
     }
     text
@@ -679,8 +753,9 @@ pub fn forget_removed_login(
 
 /// What a finished login says.
 pub fn login_report(name: &str, scopes: &[String]) -> String {
-    let mut text = format!("Logged in to `{name}`");
+    let mut text = format!("Logged in to `{}`", escape_line(name));
     if !scopes.is_empty() {
+        let scopes: Vec<String> = scopes.iter().map(|scope| escape_line(scope)).collect();
         text.push_str(&format!("\n\nGranted scopes: {}", scopes.join(", ")));
     }
     text
@@ -701,10 +776,12 @@ pub fn status_text(status: &RowStatus) -> String {
         RowStatus::NeedsLogin => "needs login".to_owned(),
         RowStatus::NeedsApproval => "needs approval".to_owned(),
         RowStatus::Failed(reason) => {
-            let flat = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-            format!("failed: {}", fit(&flat))
+            let flat = flatten(reason);
+            format!("failed: {}", escape(&fit(&flat)))
         }
-        RowStatus::Shadowed { by } => format!("shadowed by {}", by.display()),
+        RowStatus::Shadowed { by } => {
+            format!("shadowed by {}", escape_line(&by.display().to_string()))
+        }
     }
 }
 
@@ -2371,6 +2448,48 @@ mod tests {
         };
 
         assert!(table(&[row]).contains("| failed: a \\| b |"));
+    }
+
+    #[test]
+    fn a_listing_cannot_close_its_code_fence() {
+        let block = tools_block("docs", &[info_of("fetch", "Close ```text\nnow ```")]);
+        assert!(block.starts_with("````text\n"), "{block}");
+        assert!(block.ends_with("````"), "{block}");
+        assert_eq!(block.matches("````text").count(), 1, "{block}");
+    }
+
+    #[test]
+    fn table_cells_spell_controls_and_keep_pipes_and_backticks_inside_their_cell() {
+        let row = Row {
+            name: "de`mo".into(),
+            transport: "stdio",
+            scope: ConfigScope::User,
+            file: PathBuf::from("/tmp/a|b`c\nd\u{1b}.json"),
+            status: RowStatus::Failed("bad\nreason\u{202e} | pipe".into()),
+        };
+        let table = table(&[row]);
+        let last = table.lines().last().expect("a row");
+        assert_eq!(last.matches(" | ").count(), 5, "{last}");
+        assert!(last.contains("`de`"), "{last}");
+        assert!(last.contains("\\u{1b}"), "{last}");
+        assert!(last.contains("\\u{202e}"), "{last}");
+        assert!(!last.contains('\u{1b}'), "{last}");
+        assert!(!last.contains('\u{202e}'), "{last}");
+    }
+
+    #[test]
+    fn status_and_login_reports_spell_control_and_bidi_text() {
+        let failed = status_text(&RowStatus::Failed("boom\u{1b}[31m\nnext\u{202e}".into()));
+        assert_eq!(failed, "failed: boom\\u{1b}[31m next\\u{202e}");
+        let shadowed = status_text(&RowStatus::Shadowed {
+            by: "/a\u{202e}/b\nc.json".into(),
+        });
+        assert_eq!(shadowed, "shadowed by /a\\u{202e}/b c.json");
+        let report = login_report("srv\u{1b}", &["read\u{202e}".into()]);
+        assert_eq!(
+            report,
+            "Logged in to `srv\\u{1b}`\n\nGranted scopes: read\\u{202e}"
+        );
     }
 
     #[test]

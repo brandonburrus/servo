@@ -168,14 +168,28 @@ pretty-printed.
 
 | Block | Printed as |
 |---|---|
-| `text` | The text, unchanged. |
-| embedded text resource | Its text, unchanged. |
+| `text` | The text with unsafe characters spelled, keeping newline and tab. |
+| embedded text resource | Its text with unsafe characters spelled, keeping newline and tab. |
 | `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. A binary payload is no use through a shell and would spend the context. |
 | `resource_link` | One compact JSON line with the block's fields. |
 
 `structuredContent` prints as pretty JSON, but only when no `text` block was
 printed: servers are asked to mirror structured results as text, and printing
 both would spend the context twice.
+
+**Rendering server text.** Names, titles, descriptions, schema labels, results,
+stderr tails, error details, scopes, and authorization URLs are server data and
+reach a terminal only through `escape.rs`. Human text spells controls other than
+newline and tab, DEL and C1 controls, and bidirectional formatting characters
+(U+202A–U+202E, U+2066–U+2069) as `\u{...}`: newline and tab survive inside
+multi-line prose and are folded with other whitespace in one-line fields,
+statuses, table cells, and errors. Serialized JSON, including result blocks,
+`structuredContent`, `--help` schemas, and `ls`/`tools --json`, instead spells
+those characters with JSON `\uXXXX` escapes so the document stays valid JSON and
+parses to the original values. A Markdown fence around `/mcp tools` output is
+longer than every backtick run in it, and table cells escape pipes and wrap
+server names and source paths in dynamically sized inline code spans. The OAuth
+login prompt escapes the announcement while opening the real URL in the browser.
 
 **Exit codes.**
 
@@ -315,7 +329,8 @@ servo mcp approve <name>
   `{name, type, scope, source, status, error?, tools?, shadowed_by?}` with
   `status` one of `ready`, `failed`, `needs_login`, `needs_approval`, `shadowed`.
 - **`tools <name>`** lists the server's tools as `mcp-<name>` does; `--json`
-  prints `[{name, title?, description?, input_schema}]`.
+  prints `[{name, title?, description?, input_schema}]`. Both forms apply the
+  server-text rendering above.
 - **`add`** writes `mcp.servers.<name>` with a JSONC-preserving edit. `--type`
   defaults to `stdio`, or `http` when `--url` is given. `--insecure` is a
   boolean opt-in that allows a plain `http` URL; absent it, remote URLs must use

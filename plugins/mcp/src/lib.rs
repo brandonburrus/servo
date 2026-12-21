@@ -7,6 +7,8 @@ mod command;
 mod config;
 mod connection;
 mod error;
+pub use escape::escape_json;
+mod escape;
 mod http;
 mod oauth;
 mod plugin;

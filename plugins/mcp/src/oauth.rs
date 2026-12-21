@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::config::OAuthConfig;
 use crate::error::{Kind, McpError};
+use crate::escape::{escape, escape_line, flatten};
 
 /// The name of the secret holding a server's OAuth credentials.
 pub(crate) fn credential_name(server: &str) -> String {
@@ -514,9 +515,7 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
     // The URL is announced whether or not a browser opened: it is the only way to
     // finish the login when none did.
     open_browser(&authorization_url);
-    announce(&format!(
-        "Open this URL in a browser to log in to `{server}`:\n{authorization_url}"
-    ));
+    announce(&login_prompt(server, &authorization_url));
 
     let callback =
         await_callback(listener, &state, timeout)
@@ -596,18 +595,20 @@ async fn bind_callback(server: &str, oauth: Option<&OAuthConfig>) -> Result<TcpL
         })
 }
 
-/// Text from a server, made safe to print.
-///
-/// Control characters are dropped because a terminal reads them as commands, and
-/// the rest is cut to a line a person will read.
+/// The authorization URL announcement, with server text made safe for a terminal.
+fn login_prompt(server: &str, authorization_url: &str) -> String {
+    format!(
+        "Open this URL in a browser to log in to `{}`:\n{}",
+        escape_line(server),
+        escape(authorization_url)
+    )
+}
+
+/// Text from a server, flattened to one line, cut to 200 characters, and escaped.
 fn printable(text: &str) -> String {
-    let line = text
-        .split(char::is_control)
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    line.chars().take(200).collect()
+    let flat = flatten(text);
+    let line: String = flat.chars().take(200).collect();
+    escape(&line).into_owned()
 }
 
 /// A login failure in the standard problem and hint shape.
@@ -2424,5 +2425,29 @@ mod tests {
 
         let error = run.result.expect_err("the server reported an error");
         assert!(error.problem().ends_with("(server_error)"), "{error}");
+    }
+
+    #[test]
+    fn printable_folds_to_one_line_cuts_first_and_spells_controls() {
+        let text = format!("  one\ntwo{}  {}", '\u{1b}', "x".repeat(250));
+        let printed = printable(&text);
+        assert!(printed.starts_with("one two\\u{1b} "), "{printed}");
+        assert!(printed.ends_with('x'), "{printed}");
+        assert_eq!(printable(&"x".repeat(250)).chars().count(), 200);
+        assert!(!printed.contains('\u{1b}'));
+        assert_eq!(printable("short\u{202e}"), "short\\u{202e}");
+    }
+
+    #[test]
+    fn login_prompt_spells_server_text_without_changing_the_clean_url() {
+        assert_eq!(
+            login_prompt("demo", "https://auth.example/authorize?state=1"),
+            "Open this URL in a browser to log in to `demo`:\nhttps://auth.example/authorize?state=1"
+        );
+        let hostile = login_prompt("srv\u{1b}", "https://auth.example/\u{202e}?state=1");
+        assert_eq!(
+            hostile,
+            "Open this URL in a browser to log in to `srv\\u{1b}`:\nhttps://auth.example/\\u{202e}?state=1"
+        );
     }
 }
