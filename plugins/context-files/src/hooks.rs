@@ -73,23 +73,24 @@ impl Hook for Resync {
 ///
 /// Each block ends with a manifest line naming what it carried, after every file
 /// body, and a body cannot contain the block's closing tag (it is escaped when
-/// written), so only the last manifest of a block that closes the output counts.
-/// A label is believed only when it names a file that exists.
+/// written). The last complete block counts wherever it sits, so a meter or a
+/// later hook appending text after it does not make the model forget it. A label
+/// is believed only when it names a file that exists.
 fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
     let mut shown = HashSet::new();
     for message in messages {
         let Message::Tool { content, .. } = message else {
             continue;
         };
-        let body = content.trim_end();
-        let Some(body) = body.strip_suffix(CLOSE) else {
+        let lines: Vec<&str> = content.lines().collect();
+        let Some(close) = lines.iter().rposition(|line| *line == CLOSE) else {
             continue;
         };
-        let Some(block) = body.rsplit_once(OPEN).map(|(_, block)| block) else {
+        let Some(open) = lines[..close].iter().rposition(|line| *line == OPEN) else {
             continue;
         };
-        let manifest = block
-            .lines()
+        let manifest = lines[open + 1..close]
+            .iter()
             .rev()
             .find_map(|line| line.strip_prefix(MANIFEST));
         let labels: Vec<String> = manifest
@@ -502,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_manifest_of_a_block_that_ends_the_output_counts() {
+    fn the_last_complete_block_counts_wherever_it_sits() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("a.md"), "a").unwrap();
         fs::write(dir.path().join("b.md"), "b").unwrap();
@@ -511,10 +512,35 @@ mod tests {
             attached_in(&[tool_message(real)], dir.path()),
             HashSet::from([dir.path().join("a.md")])
         );
-        // Output that only talks about a block, or whose block is not last, is not one.
+        // A meter or another hook appending text after the block does not hide it.
+        for trailing in [
+            "\n[context 50%]\n",
+            "\nand then more output\n",
+            "\n<context_files>\nunclosed\n",
+        ] {
+            let text = format!("{real}{trailing}");
+            assert_eq!(
+                attached_in(&[tool_message(&text)], dir.path()),
+                HashSet::from([dir.path().join("a.md")]),
+                "{text}"
+            );
+        }
+        // Only the last complete block's manifest is believed.
+        let later =
+            "later\n\n<context_files>\n[b.md]\nbody\n\nattached: [\"b.md\"]\n</context_files>\n";
+        let both = format!("{real}\n{later}");
+        assert_eq!(
+            attached_in(&[tool_message(&both)], dir.path()),
+            HashSet::from([dir.path().join("b.md")])
+        );
+        // Output that only talks about a block, or that never closes the tag
+        // exactly, is not one.
         for text in [
             "attached: [\"b.md\"]\n",
-            "<context_files>\nattached: [\"b.md\"]\n</context_files>\nand then more output",
+            "<context_files>\nattached: [\"b.md\"]\n</context_file>\n",
+            "<context_files>\nattached: [\"b.md\"]\n</context_files>>\n",
+            "<context_files>\nattached: [\"b.md\"]\n</context_files> trailing\n",
+            "<context_files>\nattached: [\"b.md\"]\n",
             "[b.md]\nbody",
         ] {
             assert!(
