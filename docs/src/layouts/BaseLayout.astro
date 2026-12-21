@@ -22,6 +22,7 @@ interface Props {
   canonicalPath?: string;
   backdrop?: boolean;
   landingEntrance?: boolean;
+  chrome?: boolean;
 }
 
 const {
@@ -37,6 +38,7 @@ const {
   canonicalPath,
   backdrop = true,
   landingEntrance = false,
+  chrome = true,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://getservo.dev');
@@ -81,20 +83,22 @@ const ogImage = new URL('/og/default.png', site).toString();
     </script>
     <ClientRouter />
   </head>
-  <body class:list={[backdrop && 'has-backdrop', landingEntrance && 'has-landing-entrance']}>
+  <body class:list={[backdrop && 'has-backdrop', landingEntrance && 'has-landing-entrance', !chrome && 'has-no-chrome']}>
     {backdrop && (
       <div class="ambient" aria-hidden="true">
         <TopographyBackdrop sweep={landingEntrance} />
       </div>
     )}
-    <a class="skip-link" href="#main">Skip to content</a>
-    <SiteHeader
-      activeArea={activeArea}
-      navGroups={navGroups}
-      activeSlug={activeSlug}
-      version={version}
-      options={options}
-    />
+    {chrome && <a class="skip-link" href="#main">Skip to content</a>}
+    {chrome && (
+      <SiteHeader
+        activeArea={activeArea}
+        navGroups={navGroups}
+        activeSlug={activeSlug}
+        version={version}
+        options={options}
+      />
+    )}
     <main
       id="main"
       tabindex="-1"
@@ -104,7 +108,7 @@ const ogImage = new URL('/og/default.png', site).toString();
     >
       <slot />
     </main>
-    <SiteFooter version={version} options={options} />
+    {chrome && <SiteFooter version={version} options={options} />}
     <div id="page-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     <SearchDialog />
     <script>

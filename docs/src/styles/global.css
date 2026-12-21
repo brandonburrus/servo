@@ -83,6 +83,7 @@
   --radius: 14px;
   --radius-lg: 22px;
   --header-h: 68px;
+  --landing-header-offset: var(--header-h);
 }
 
 [data-theme='dark'] {
@@ -1111,14 +1112,18 @@ html.menu-open body {
   flex-direction: column;
 }
 
+body.has-no-chrome {
+  --landing-header-offset: 0px;
+}
+
 .landing-page {
   --landing-bottom-space: 64px;
   position: relative;
   z-index: 1;
   width: 100%;
   max-width: 1080px;
-  min-height: calc(100svh - var(--header-h));
-  min-height: calc(100dvh - var(--header-h));
+  min-height: calc(100svh - var(--landing-header-offset));
+  min-height: calc(100dvh - var(--landing-header-offset));
   flex: 1;
   margin: 0 auto;
   padding: 32px 32px var(--landing-bottom-space);
@@ -3526,20 +3531,26 @@ details[open] > summary .ft-icon--open {
   pointer-events: auto;
 }
 
-.liquid-ground {
-  position: fixed;
-  top: 0;
-  left: 0;
-  opacity: 0;
+.liquid-canvas {
+  position: absolute;
+  z-index: -1;
+  display: block;
   pointer-events: none;
 }
 
 html.has-liquid-glass .site-header,
 html.has-liquid-glass .site-footer,
-html.has-liquid-glass .search-dialog {
+html.has-liquid-glass .search-dialog,
+html.has-liquid-glass .area-card {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  transition: none;
+}
+
+html.has-liquid-glass .area-card {
+  position: relative;
+  isolation: isolate;
 }
 
 html.has-liquid-glass .site-header,
@@ -3549,67 +3560,24 @@ html.has-liquid-glass .site-footer {
 }
 
 html.has-liquid-glass .search-dialog {
-  overflow: clip !important;
+  overflow: visible !important;
 }
 
-.liquid-surface {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-html.has-liquid-glass .liquid-surface {
-  background: transparent;
-}
-
-html.has-liquid-glass .liquid-surface::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--surface-strong) 62%, transparent);
-  pointer-events: none;
-}
-
-html.has-liquid-glass .area-card {
-  isolation: isolate;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-
-html.has-liquid-glass .area-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--surface-strong) 50%, transparent);
-  pointer-events: none;
-  transition: background var(--dur-fast) ease;
-}
-
-html.has-liquid-glass .area-card:hover::after {
-  background: color-mix(in srgb, var(--surface-strong) 64%, transparent);
-}
-
+html.has-liquid-glass .site-header,
+html.has-liquid-glass .site-footer,
+html.has-liquid-glass .search-dialog,
 html.has-liquid-glass .area-card,
 html.has-liquid-glass .area-card:hover {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  corner-shape: round;
 }
 
 html.has-liquid-glass .site-header,
 html.has-liquid-glass .site-header[data-scrolled='true'],
 html.has-liquid-glass .site-footer,
-html.has-liquid-glass .search-dialog {
-  background: transparent;
+html.has-liquid-glass .search-dialog,
+html.has-liquid-glass .area-card {
   border-color: transparent;
   box-shadow: none;
-}
-
-html.has-liquid-glass .search-dialog {
-  box-shadow: 0 28px 70px -28px rgba(0, 0, 0, 0.5);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
@@ -4387,9 +4355,6 @@ html.has-liquid-glass .search-dialog {
   animation-delay: calc(1020ms + var(--card-index, 0) * 90ms);
 }
 
-.has-landing-entrance .site-header {
-  animation: titlebar-in 820ms var(--ease-entrance) 1680ms backwards;
-}
 
 .has-landing-entrance .landing-version {
   animation: reveal-fade 760ms var(--ease-entrance) 1680ms backwards;
@@ -4412,16 +4377,6 @@ html.has-liquid-glass .search-dialog {
   }
 }
 
-@keyframes titlebar-in {
-  from {
-    opacity: 0;
-    transform: translateY(-100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
 /* ---------- Responsive ---------- */
 
@@ -4503,8 +4458,8 @@ html.has-liquid-glass .search-dialog {
 
   .landing-page {
     --landing-bottom-space: 36px;
-    min-height: max(calc(100svh - var(--header-h)), 680px);
-    min-height: max(calc(100dvh - var(--header-h)), 680px);
+    min-height: max(calc(100svh - var(--landing-header-offset)), 680px);
+    min-height: max(calc(100dvh - var(--landing-header-offset)), 680px);
     padding: 24px 18px var(--landing-bottom-space);
   }
 
@@ -4760,7 +4715,6 @@ html.has-liquid-glass .search-dialog {
   .has-landing-entrance .landing-tagline,
   .has-landing-entrance .landing-actions,
   .has-landing-entrance .landing-areas .area-card,
-  .has-landing-entrance .site-header,
   .has-landing-entrance .landing-version {
     animation: none;
   }
