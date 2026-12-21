@@ -211,6 +211,12 @@ main {
   flex: 1 0 auto;
 }
 
+/* Focused after navigation; a full-width landmark outline reads as a stray line. */
+main:focus,
+main:focus-visible {
+  outline: none;
+}
+
 h1,
 h2,
 h3,
