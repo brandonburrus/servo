@@ -3798,40 +3798,71 @@ details[open] > summary .ft-icon--open {
 .changelog-jump {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px 10px;
   margin: 0 0 30px;
 }
 
-.changelog-jump a {
+.changelog-picker-label {
+  color: var(--dim);
+  font-size: 0.78rem;
+  font-weight: 520;
+  letter-spacing: 0.01em;
+}
+
+.changelog-picker-control {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--rule) 78%, transparent);
-  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--rule) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
   color: var(--dim);
-  font-family: var(--mono);
-  font-size: 0.71rem;
-  letter-spacing: -0.01em;
-  text-decoration: none;
   transition:
-    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
     background var(--dur-fast) ease,
-    border-color var(--dur-fast) ease;
+    box-shadow var(--dur-fast) ease;
 }
 
-.changelog-jump a:hover {
-  color: var(--prose);
-  background: var(--hover-bg);
+.changelog-picker-control:hover {
   border-color: var(--rule-strong);
+  background: color-mix(in srgb, var(--surface-strong) 84%, transparent);
 }
 
-.changelog-jump a[aria-current='true'] {
+.changelog-picker-control:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--rule));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.changelog-picker-control > svg {
+  flex: none;
+  pointer-events: none;
+}
+
+.changelog-picker-control > svg:first-child {
+  color: var(--faint);
+}
+
+.changelog-picker-control .chev {
+  color: var(--dim);
+}
+
+.changelog-picker-control select {
+  appearance: none;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
   color: var(--prose);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--rule));
-  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
-  font-weight: 600;
+  font-family: var(--mono);
+  font-size: 0.79rem;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  cursor: pointer;
 }
 
 .changelog-entry {

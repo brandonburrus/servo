@@ -35,11 +35,21 @@ const rendered = await Promise.all(
       <p>Release notes for every Servo release, newest first. Jump to a release below, or open the docs for that version.</p>
     </div>
     <nav class="changelog-jump" aria-label="Releases">
-      {rendered.map(({ entry, anchor }) => (
-        <a href={`#${anchor}`} aria-current={entry.data.version === manifest.current ? 'true' : undefined}>
-          v{entry.data.version}
-        </a>
-      ))}
+      <label class="changelog-picker-label" for="changelog-release">Jump to release</label>
+      <div class="changelog-picker-control">
+        <Icon name="history" size={15} />
+        <select id="changelog-release">
+          {rendered.map(({ entry, anchor }) => {
+            const latest = entry.data.version === manifest.current;
+            return (
+              <option value={anchor} selected={latest}>
+                v{entry.data.version}{latest ? ' (latest)' : ''}
+              </option>
+            );
+          })}
+        </select>
+        <Icon name="chevron-down" size={15} class="chev" />
+      </div>
     </nav>
     {rendered.map(({ entry, anchor, Content }) => {
       const latest = entry.data.version === manifest.current;

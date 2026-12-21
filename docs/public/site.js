@@ -256,6 +256,30 @@ function initPage() {
     { signal },
   );
 
+  /* ---------- Changelog release picker ---------- */
+  const releasePicker = document.getElementById('changelog-release');
+  if (releasePicker instanceof HTMLSelectElement) {
+    const syncReleasePicker = () => {
+      let anchor = window.location.hash.slice(1);
+      try {
+        anchor = decodeURIComponent(anchor);
+      } catch (error) {}
+      if (!anchor) return;
+      if (Array.from(releasePicker.options).some((option) => option.value === anchor)) {
+        releasePicker.value = anchor;
+      }
+    };
+    syncReleasePicker();
+    releasePicker.addEventListener(
+      'change',
+      () => {
+        if (releasePicker.value) window.location.hash = releasePicker.value;
+      },
+      { signal },
+    );
+    window.addEventListener('hashchange', syncReleasePicker, { signal });
+  }
+
   /* ---------- Copy buttons ---------- */
 
   async function writeClipboard(text) {
