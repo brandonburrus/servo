@@ -111,7 +111,9 @@ fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Track;
+pub(crate) struct Track {
+    pub(crate) home: Option<PathBuf>,
+}
 
 #[async_trait]
 impl Hook for Track {
@@ -129,7 +131,12 @@ impl Hook for Track {
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
         if let HookEvent::ToolBefore { call } = event {
-            let touched = paths::touched(&call.args.command, call.args.dir.as_deref(), ctx.cwd());
+            let touched = paths::touched(
+                &call.args.command,
+                call.args.dir.as_deref(),
+                ctx.cwd(),
+                self.home.as_deref(),
+            );
             let id = call.call_id.clone();
             // Replace or drop the entry on every call: a call that failed before its
             // output left one behind, and a provider may reuse an id.
@@ -339,7 +346,7 @@ mod tests {
             Self {
                 dir,
                 ctx,
-                track: Track,
+                track: Track { home: None },
                 attach: Attach(config),
                 next: 0,
             }
@@ -734,9 +741,21 @@ mod tests {
         assert_eq!(result.text, "x");
     }
 
+    #[tokio::test]
+    async fn tracking_resolves_a_tilde_against_the_host_home() {
+        let mut fixture = Fixture::new(serde_json::json!({}));
+        let root = fixture.ctx.cwd().to_path_buf();
+        fixture.track = Track { home: Some(root) };
+        let text = fixture.run("ls ~/sub/deep", "out").await;
+        assert!(
+            text.contains("<context_files>\n[sub/AGENTS.md]\nsub rules"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn bookkeeping_hooks_fail_open() {
         assert_eq!(Resync.fault_policy(), FaultPolicy::FailOpen);
-        assert_eq!(Track.fault_policy(), FaultPolicy::FailOpen);
+        assert_eq!(Track { home: None }.fault_policy(), FaultPolicy::FailOpen);
     }
 }

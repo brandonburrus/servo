@@ -49,8 +49,8 @@ impl Plugin for Worktree {
         let root = host
             .servo_home()
             .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
-        registry.slash_command(Arc::new(WorktreeCommand { root }));
-        registry.slash_command(Arc::new(BranchCommand));
+        registry.slash_command(Arc::new(WorktreeCommand::from_host(root, host)));
+        registry.slash_command(Arc::new(BranchCommand::from_host(host)));
         Ok(())
     }
 }

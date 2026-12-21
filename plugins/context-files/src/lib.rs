@@ -56,6 +56,16 @@ impl Plugin for ContextFiles {
     }
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        for key in ["rule_files", "instruction_files"] {
+            if let Some(value) = config.settings().get(key)
+                && !value.is_object()
+            {
+                return Err(Error::Invalid(format!(
+                    "context_files.{key} is {value}, which is not an object of settings"
+                )));
+            }
+        }
+        let host = config.host();
         let config = Arc::new(Config::resolve(config.parse::<Settings>()?)?);
         registry.prompt(Arc::new(prompt::RootFiles(Arc::clone(&config))));
         if config.has_rules() {
@@ -63,7 +73,9 @@ impl Plugin for ContextFiles {
         }
         if config.read_nested || config.has_rules() {
             registry.hook(Arc::new(hooks::Resync));
-            registry.hook(Arc::new(hooks::Track));
+            registry.hook(Arc::new(hooks::Track {
+                home: host.home().map(Path::to_path_buf),
+            }));
             registry.hook(Arc::new(hooks::Attach(config)));
         }
         Ok(())
@@ -319,6 +331,17 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("plugin settings"), "{error}");
+    }
+
+    #[test]
+    fn directory_settings_must_be_objects() {
+        for bad in [
+            json!({ "rule_files": [false] }),
+            json!({ "instruction_files": [{ "enabled": false }] }),
+        ] {
+            let error = registered(bad).unwrap_err().to_string();
+            assert!(error.contains("is not an object"), "{error}");
+        }
     }
 
     #[test]

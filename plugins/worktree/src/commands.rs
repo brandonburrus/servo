@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, SessionHandle,
+    CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem, Result, SessionHandle,
     SessionManager, SlashCommand,
 };
 
@@ -25,11 +25,39 @@ const LISTED: usize = 20;
 pub(crate) struct WorktreeCommand {
     /// Where Servo creates worktrees; a worktree under it is one Servo made.
     pub(crate) root: Option<PathBuf>,
+    /// The host's home, for showing paths under `~`.
+    pub(crate) home: Option<PathBuf>,
+    /// The host's working directory, for a session that has not sent a turn yet.
+    pub(crate) cwd: Option<PathBuf>,
+}
+
+impl WorktreeCommand {
+    pub(crate) fn from_host(root: Option<PathBuf>, host: &HostContext) -> Self {
+        Self {
+            root,
+            home: host.home().map(Path::to_path_buf),
+            cwd: host.cwd().map(Path::to_path_buf),
+        }
+    }
 }
 
 /// `/branch`: report or switch the session's branch in place.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BranchCommand;
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BranchCommand {
+    /// The host's home, for showing paths under `~`.
+    pub(crate) home: Option<PathBuf>,
+    /// The host's working directory, for a session that has not sent a turn yet.
+    pub(crate) cwd: Option<PathBuf>,
+}
+
+impl BranchCommand {
+    pub(crate) fn from_host(host: &HostContext) -> Self {
+        Self {
+            home: host.home().map(Path::to_path_buf),
+            cwd: host.cwd().map(Path::to_path_buf),
+        }
+    }
+}
 
 #[async_trait]
 impl SlashCommand for WorktreeCommand {
@@ -66,7 +94,15 @@ impl SlashCommand for WorktreeCommand {
         let (verb, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
         let rest = rest.trim();
         match verb {
-            "" => status(services, &session).await,
+            "" => {
+                status(
+                    services,
+                    &session,
+                    self.home.as_deref(),
+                    self.cwd.as_deref(),
+                )
+                .await
+            }
             "new" => self.create(services, &session, rest).await,
             "ls" | "list" if rest.is_empty() => self.list(services, &session).await,
             "rm" | "remove" | "delete" => self.remove(services, &session, rest).await,
@@ -97,7 +133,7 @@ impl WorktreeCommand {
             say(services, &refusal);
             return Ok(());
         }
-        let dir = directory(&**session).await?;
+        let dir = directory(&**session, self.cwd.as_deref()).await?;
         let opened = services
             .manager()
             .create(CreateOpts::none().with_cwd(dir).with_worktree(name))
@@ -113,8 +149,8 @@ impl WorktreeCommand {
                 })
                 .await?;
                 match branch {
-                    Some(branch) => format!("`{}` on `{branch}`", shown(&path)),
-                    None => format!("`{}`", shown(&path)),
+                    Some(branch) => format!("`{}` on `{branch}`", self.shown(&path)),
+                    None => format!("`{}`", self.shown(&path)),
                 }
             }
             None => "a new worktree".to_owned(),
@@ -128,7 +164,7 @@ impl WorktreeCommand {
         services: &dyn FrontendServices,
         session: &Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let dir = directory(&**session).await?;
+        let dir = directory(&**session, self.cwd.as_deref()).await?;
         let entries = match blocking(move || git::list(&dir)).await? {
             Ok(entries) => entries,
             Err(refusal) => {
@@ -155,7 +191,7 @@ impl WorktreeCommand {
             .await?;
             rows.push(format!(
                 "| `{}`{} | {} | {} | {} | {dirty} | {unmerged} |",
-                shown(&entry.path),
+                self.shown(&entry.path),
                 if entry.main { " (main)" } else { "" },
                 entry
                     .branch
@@ -182,7 +218,7 @@ impl WorktreeCommand {
         session: &Arc<dyn SessionHandle>,
         name: &str,
     ) -> Result<()> {
-        let dir = directory(&**session).await?;
+        let dir = directory(&**session, self.cwd.as_deref()).await?;
         let entries = match blocking({
             let dir = dir.clone();
             move || git::list(&dir)
@@ -226,7 +262,7 @@ impl WorktreeCommand {
             let items = free
                 .iter()
                 .map(|(entry, _)| {
-                    PickItem::new(shown(&entry.path)).with_detail(
+                    PickItem::new(self.shown(&entry.path)).with_detail(
                         entry
                             .branch
                             .clone()
@@ -255,14 +291,14 @@ impl WorktreeCommand {
         if dir.starts_with(&entry.path) {
             services.print(&format!(
                 "This session works in `{}`, so it cannot remove it\n\nHint: switch to another session first, with `/new` or `/resume`",
-                shown(&entry.path)
+                self.shown(&entry.path)
             ));
             return Ok(());
         }
         if let Some((id, pid)) = held.first() {
             services.print(&format!(
                 "Session `{id}` (process {pid}) is open in `{}`, so it is not removed",
-                shown(&entry.path)
+                self.shown(&entry.path)
             ));
             return Ok(());
         }
@@ -294,14 +330,14 @@ impl WorktreeCommand {
                 return Ok(());
             }
         };
-        if let Some(message) = removal_blocker(&shown(&entry.path), &changes) {
+        if let Some(message) = removal_blocker(&self.shown(&entry.path), &changes) {
             services.print(&message);
             return Ok(());
         }
         if entry.branch.is_none() && !unmerged.is_empty() {
             services.print(&format!(
                 "`{}` is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, `/branch <name>` keeps them before you remove it",
-                shown(&entry.path),
+                self.shown(&entry.path),
                 unmerged.len(),
                 listed(&unmerged)
             ));
@@ -315,14 +351,14 @@ impl WorktreeCommand {
         let question = if unmerged.is_empty() {
             format!(
                 "Remove `{}` (branch `{branch}`)?{ignored}\n\nType `yes` to remove it",
-                shown(&entry.path)
+                self.shown(&entry.path)
             )
         } else {
             format!(
                 "Branch `{branch}` has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove `{}`?{ignored}\n\nType `yes` to remove it",
                 unmerged.len(),
                 listed(&unmerged),
-                shown(&entry.path)
+                self.shown(&entry.path)
             )
         };
         let answer = services.ask(&question).await?;
@@ -331,7 +367,7 @@ impl WorktreeCommand {
             return Ok(());
         }
         let removed = manager.remove_worktree(&entry.path).await?;
-        let mut said = format!("Removed `{}`", shown(&removed.path));
+        let mut said = format!("Removed `{}`", self.shown(&removed.path));
         match (
             &removed.branch,
             removed.branch_deleted,
@@ -352,6 +388,10 @@ impl WorktreeCommand {
         self.root
             .as_ref()
             .is_some_and(|root| path.starts_with(canonicalize(root)))
+    }
+
+    fn shown(&self, path: &Path) -> String {
+        shown(path, self.home.as_deref())
     }
 }
 
@@ -384,9 +424,9 @@ impl SlashCommand for BranchCommand {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let name = args.trim();
-        let dir = directory(&*session).await?;
+        let dir = directory(&*session, self.cwd.as_deref()).await?;
         if name.is_empty() {
-            return branch_status(services, &dir).await;
+            return branch_status(services, &dir, self.home.as_deref()).await;
         }
         if running(&*session).await {
             services.print("A turn is running; switch branches after it ends");
@@ -410,7 +450,7 @@ impl SlashCommand for BranchCommand {
                 .unwrap_or_default();
             services.print(&format!(
                 "`{name}` is checked out in `{}`{by}, so this checkout cannot switch to it\n\nHint: a branch can be checked out in one worktree at a time",
-                shown(&other.path)
+                self.shown(&other.path)
             ));
             return Ok(());
         }
@@ -435,7 +475,7 @@ impl SlashCommand for BranchCommand {
                 services.print(&format!(
                     "{what} `{}` in `{}`, {tracking}",
                     switched.branch,
-                    shown(&dir)
+                    self.shown(&dir)
                 ));
             }
             Err(refusal) => say(services, &refusal),
@@ -444,9 +484,20 @@ impl SlashCommand for BranchCommand {
     }
 }
 
+impl BranchCommand {
+    fn shown(&self, path: &Path) -> String {
+        shown(path, self.home.as_deref())
+    }
+}
+
 /// `/worktree` with no argument: the checkout, its branch, and who else is in it.
-async fn status(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle>) -> Result<()> {
-    let dir = directory(&**session).await?;
+async fn status(
+    services: &dyn FrontendServices,
+    session: &Arc<dyn SessionHandle>,
+    home: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Result<()> {
+    let dir = directory(&**session, cwd).await?;
     let found = blocking({
         let dir = dir.clone();
         move || {
@@ -458,19 +509,22 @@ async fn status(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
     })
     .await?;
     let Some((checkout, upstream)) = found else {
-        services.print(&format!("`{}` is not in a git checkout", shown(&dir)));
+        services.print(&format!("`{}` is not in a git checkout", shown(&dir, home)));
         return Ok(());
     };
     let mut lines = vec![match (checkout.is_linked(), checkout.main()) {
-        (false, _) => format!("Working in `{}`, the main checkout", shown(&checkout.root)),
+        (false, _) => format!(
+            "Working in `{}`, the main checkout",
+            shown(&checkout.root, home)
+        ),
         (true, Some(main)) => format!(
             "Working in `{}`, a worktree of `{}`",
-            shown(&checkout.root),
-            shown(&main)
+            shown(&checkout.root, home),
+            shown(&main, home)
         ),
         (true, None) => format!(
             "Working in `{}`, a worktree of a bare repository",
-            shown(&checkout.root)
+            shown(&checkout.root, home)
         ),
     }];
     lines.push(head_line(&checkout, upstream.as_deref()));
@@ -496,7 +550,11 @@ async fn status(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
 }
 
 /// `/branch` with no argument.
-async fn branch_status(services: &dyn FrontendServices, dir: &Path) -> Result<()> {
+async fn branch_status(
+    services: &dyn FrontendServices,
+    dir: &Path,
+    home: Option<&Path>,
+) -> Result<()> {
     let found = blocking({
         let dir = dir.to_path_buf();
         move || {
@@ -508,11 +566,11 @@ async fn branch_status(services: &dyn FrontendServices, dir: &Path) -> Result<()
     })
     .await?;
     match found {
-        None => services.print(&format!("`{}` is not in a git checkout", shown(dir))),
+        None => services.print(&format!("`{}` is not in a git checkout", shown(dir, home))),
         Some((checkout, upstream)) => services.print(&format!(
             "{} in `{}`",
             head_line(&checkout, upstream.as_deref()),
-            shown(&checkout.root)
+            shown(&checkout.root, home)
         )),
     }
     Ok(())
@@ -585,9 +643,9 @@ fn counts(
 /// The directory a session works in.
 ///
 /// The session's own answer first: one that has not sent a turn has no
-/// `session.created` to read it from. The process's directory is the last
+/// `session.created` to read it from. The host's working directory is the last
 /// resort, for a handle that cannot say at all.
-async fn directory(session: &dyn SessionHandle) -> Result<PathBuf> {
+async fn directory(session: &dyn SessionHandle, cwd: Option<&Path>) -> Result<PathBuf> {
     if let Some(cwd) = session.cwd() {
         return Ok(cwd);
     }
@@ -599,8 +657,12 @@ async fn directory(session: &dyn SessionHandle) -> Result<PathBuf> {
     {
         return Ok(PathBuf::from(info.cwd));
     }
-    std::env::current_dir()
-        .map_err(|error| Error::Invalid(format!("cannot tell which directory to look in: {error}")))
+    cwd.map(Path::to_path_buf).ok_or_else(|| {
+        Error::Invalid(
+            "cannot tell which directory to look in: the host supplied no working directory"
+                .to_owned(),
+        )
+    })
 }
 
 /// Whether a turn is in flight, asked of the session rather than of a screen:
@@ -696,13 +758,9 @@ fn listed_total(lines: &[String], total: usize, truncated: bool) -> String {
     out.join("\n")
 }
 
-/// A path as a person reads it: under the home directory, written from `~`.
-fn shown(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home
-        .as_deref()
-        .and_then(|home| path.strip_prefix(home).ok())
-    {
+/// A path as a person reads it: under the host's home directory, written from `~`.
+fn shown(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
@@ -958,6 +1016,8 @@ mod tests {
     fn worktree(root: &Path) -> WorktreeCommand {
         WorktreeCommand {
             root: Some(root.to_path_buf()),
+            home: None,
+            cwd: None,
         }
     }
 
@@ -1392,7 +1452,7 @@ mod tests {
     async fn branch_alone_names_the_branch_checkout_and_upstream() {
         let (_temp, repo, root) = tree();
         let said = Said::new(Manager::new(&root));
-        BranchCommand
+        BranchCommand::default()
             .run("", &said, Session::at("me", &repo))
             .await
             .unwrap();
@@ -1405,7 +1465,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let said = Said::new(Manager::new(&root));
-        BranchCommand
+        BranchCommand::default()
             .run("", &said, Session::at("me", temp.path()))
             .await
             .unwrap();
@@ -1416,7 +1476,7 @@ mod tests {
     async fn branch_switches_or_creates_in_place() {
         let (_temp, repo, root) = tree();
         let said = Said::new(Manager::new(&root));
-        BranchCommand
+        BranchCommand::default()
             .run("feature", &said, Session::at("me", &repo))
             .await
             .unwrap();
@@ -1428,7 +1488,7 @@ mod tests {
         assert_eq!(git::branch_at(&repo).as_deref(), Some("feature"));
 
         let said = Said::new(Manager::new(&root));
-        BranchCommand
+        BranchCommand::default()
             .run("main", &said, Session::at("me", &repo))
             .await
             .unwrap();
@@ -1448,7 +1508,10 @@ mod tests {
             cwd: Some(repo.clone()),
             busy: true,
         });
-        BranchCommand.run("feature", &said, busy).await.unwrap();
+        BranchCommand::default()
+            .run("feature", &said, busy)
+            .await
+            .unwrap();
         assert!(said.text().contains("A turn is running"), "{}", said.text());
         assert_eq!(git::branch_at(&repo).as_deref(), Some("main"));
     }
@@ -1458,7 +1521,7 @@ mod tests {
         let (_temp, repo, root) = tree();
         let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root).holding("main-session", &repo, 5));
-        BranchCommand
+        BranchCommand::default()
             .run("main", &said, Session::at("me", &created.path))
             .await
             .unwrap();
@@ -1476,7 +1539,7 @@ mod tests {
         let (_temp, repo, root) = tree();
         fs::write(repo.join("README"), "edited\n").unwrap();
         let said = Said::new(Manager::new(&root));
-        BranchCommand
+        BranchCommand::default()
             .run("other", &said, Session::at("me", &repo))
             .await
             .unwrap();
@@ -1489,16 +1552,66 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_that_cannot_name_its_directory_falls_back_to_the_process() {
+    async fn a_session_that_cannot_name_its_directory_uses_the_host_directory() {
         let session = Session {
             id: SessionId::new("me"),
             cwd: None,
             busy: false,
         };
+        let host = tempfile::tempdir().unwrap();
+        let fallback = fs::canonicalize(host.path()).unwrap();
         assert_eq!(
-            directory(&session).await.unwrap(),
-            std::env::current_dir().unwrap()
+            directory(&session, Some(&fallback)).await.unwrap(),
+            fallback
         );
+        assert!(directory(&session, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn commands_use_the_host_working_directory_for_an_unstarted_session() {
+        let (_temp, repo, root) = tree();
+        let said = Said::new(Manager::new(&root));
+        let session = Arc::new(Session {
+            id: SessionId::new("me"),
+            cwd: None,
+            busy: false,
+        });
+        WorktreeCommand {
+            root: Some(root),
+            home: None,
+            cwd: Some(repo.clone()),
+        }
+        .run("", &said, session)
+        .await
+        .unwrap();
+        assert!(
+            said.text()
+                .contains(&format!("Working in `{}`", repo.display())),
+            "{}",
+            said.text()
+        );
+    }
+
+    #[tokio::test]
+    async fn commands_show_paths_under_the_host_home() {
+        let (temp, repo, root) = tree();
+        let home = fs::canonicalize(temp.path()).unwrap();
+        let host = HostContext::new()
+            .with_home(home.clone())
+            .with_cwd(repo.clone());
+        let said = Said::new(Manager::new(&root));
+        WorktreeCommand::from_host(Some(root.clone()), &host)
+            .run("", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(said.text().contains("`~/proj`"), "{}", said.text());
+
+        let said = Said::new(Manager::new(&root));
+        BranchCommand::from_host(&host)
+            .run("", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(said.text().contains("`~/proj`"), "{}", said.text());
     }
 
     #[test]
@@ -1509,12 +1622,11 @@ mod tests {
         assert!(text.ends_with("- and 5 more"));
         assert_eq!(capitalised("git said"), "Git said");
         assert_eq!(capitalised(""), "");
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = PathBuf::from(home);
-            assert_eq!(shown(&home), "~");
-            assert_eq!(shown(&home.join("a/b")), "~/a/b");
-        }
-        assert_eq!(shown(Path::new("/elsewhere")), "/elsewhere");
+        let home = Path::new("/host-home");
+        assert_eq!(shown(home, Some(home)), "~");
+        assert_eq!(shown(&home.join("a/b"), Some(home)), "~/a/b");
+        assert_eq!(shown(Path::new("/elsewhere"), Some(home)), "/elsewhere");
+        assert_eq!(shown(&home.join("a/b"), None), "/host-home/a/b");
     }
 
     #[test]

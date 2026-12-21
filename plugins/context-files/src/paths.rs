@@ -39,10 +39,13 @@ const DIRECTORY_FLAGS: [&str; 7] = [
 /// when it exists, or when it could be created: its parent exists and it looks
 /// like a file or a nested path. Anything that resolves outside `root` is dropped:
 /// a context file from outside the workspace is not this repository's.
-pub(crate) fn touched(command: &str, dir: Option<&str>, root: &Path) -> Vec<PathBuf> {
-    // The shell reads `~` from its own environment, and so does this process.
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    touched_with_home(command, dir, root, home)
+pub(crate) fn touched(
+    command: &str,
+    dir: Option<&str>,
+    root: &Path,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    touched_with_home(command, dir, root, home.map(Path::to_path_buf))
 }
 
 fn touched_with_home(
@@ -802,7 +805,7 @@ mod tests {
         }
 
         fn touched_in(&self, command: &str, dir: Option<&str>) -> Vec<String> {
-            touched(command, dir, &self.root)
+            touched(command, dir, &self.root, None)
                 .iter()
                 .map(|path| {
                     path.strip_prefix(&self.root)
@@ -992,7 +995,20 @@ mod tests {
             relative("ls", Some("~/crates/x"), home.clone()),
             ["crates/x"]
         );
-        assert_eq!(relative("cat ~/src/lib.rs", None, home), ["src/lib.rs"]);
+        assert_eq!(
+            relative("cat ~/src/lib.rs", None, home.clone()),
+            ["src/lib.rs"]
+        );
+        let found: Vec<String> = touched("cat ~/src/lib.rs", None, &ws.root, Some(&ws.root))
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&ws.root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(found, ["src/lib.rs"]);
         assert!(
             relative("cat ~/src/lib.rs", None, None).is_empty(),
             "no home, no guess"
@@ -1064,6 +1080,7 @@ mod tests {
             &format!("cat {}/src/lib.rs", ws.root.display()),
             None,
             &link,
+            None,
         );
         assert_eq!(found, [link.join("src/lib.rs")]);
     }
