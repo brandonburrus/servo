@@ -29,10 +29,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
   - [ ] **S339** — Provide `servo automation list|add|remove|enable|disable|run` and `/automation [ls|add|remove|enable|disable|run]`, and record every run as an ordinary session event so it can be reviewed and stopped.
   - [ ] **S340** — Bound execution: an automation cannot widen permissions, cannot exceed the limits the owner configured, including those the budgeting plugin (`F12`) enforces when it is installed, and reports a missed run (host asleep, `servo` not running) instead of skipping silently. Requires an ADR, because waking sessions on a timer borders the excluded always-on service.
-- [ ] **F91 — Headless run contract extensions** (M9) (P1) (after `F18`)
-  - [ ] **S290** — `servo run --max-turns <n>` overrides `budgeting.limits.requests` for the run. A headless run is one Servo turn, so the flag counts model requests, the unit the plugin's `requests` limit already counts: the budgeting plugin (`F12`) stops at it through its own hook, records the budget reason, and returns exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
-  - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
-  - [ ] **S292** — Return a structured final result validated against a supplied schema, failing with a distinct exit code when the answer does not satisfy it.
+- [ ] **F91 — Headless run contract extensions** (M9) (P1) (after `F18`) ([spec](../../tech/visibility.md#headless-runs))
+  - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
+  - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
+  - [ ] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
 - [ ] **F86 — Surface entry points** (M13) (P3) (after `F46`)
   - [ ] **S269** — Bare `servo` opens the TUI, `servo app` the desktop app, and `servo web` the web app locally (`S359`); `servo session resume` stays on `tui`. A surface the build does not link, or a plugin the configuration turned off, is reported with that reason and its fix instead of starting a different surface, and an unknown surface is a parse error rather than a runtime refusal.
   - [ ] **S358** — `servo app` launches the desktop app against the current workspace and reuses the session store the CLI uses; a build without the desktop surface or a missing OS runtime dependency is reported with its fix rather than failing obscurely.

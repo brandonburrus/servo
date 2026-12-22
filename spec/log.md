@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- Designed agent visibility (`F125`, `F91`): the planned [agent visibility](tech/visibility.md)
+  spec. Rewrote both features' slices and the `M9` gate, adding `S551` and `S552`. The planned
+  `--max-turns` is `--max-requests`, as on `agent start`.
 - The owner approved the permissions design (`F38`): the planned [permissions](tech/permissions.md) spec, with file
   rules added to [ADR-0054](adr/0054-command-permissions.md), and answers that belong to the
   session and survive a resume. Rewrote the `F38` slices and the `M8` gate, adding `S546` to

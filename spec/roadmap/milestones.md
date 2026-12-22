@@ -72,10 +72,12 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Answer a child's question at the parent's surface.
   - [ ] Refuse a project file that loosens a permission.
 - [ ] **M9 — Agent visibility.** Show what running agents cost, changed, and need. **Requires:** `F91`, `F125`.
+  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test.
   **Exit gate:**
-  - [ ] Read a session's cost and its workspace diff in the TUI.
+  - [ ] See what the last turn changed, comment on it, and send the comments.
+  - [ ] Read what a session and its agents cost, with no total when a price is unknown.
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
-  - [ ] Extend the headless run contract.
+  - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M10 — Providers.** Set up any provider with little typing, over four APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
   The APIs are `chat_completions`, `messages`, `responses`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass in the review remediation should land before the new encoders.
   **Exit gate:**

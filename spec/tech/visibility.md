@@ -1,0 +1,377 @@
+---
+type: Technical Spec
+title: Agent visibility
+description: "The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+tags: [spec, tech, tui, cli, notifications]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# Agent visibility
+
+**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
+
+Once several agents run at once, the owner needs to see what changed, what it cost, and when
+something needs them, without watching the terminal. This spec covers that, and the flags
+that let a script do the same.
+
+Every command, flag, config key, key binding, and SDK name below is a proposal until the
+owner approves this spec.
+
+## `/diff`
+
+`/diff` opens a screen over the transcript that shows changed files. It never changes one.
+
+| Command | View | Compares |
+|---|---|---|
+| `/diff` | Last turn | The files when the last turn started, with when it ended, or with now while it runs |
+| `/diff uncommitted` | Uncommitted | `HEAD` with the files now, new files included |
+| `/diff session` | Session | The files when the session first ran a command, with now |
+| `/diff branch` | Branch | Where this branch left the default branch, with the files now |
+
+`Tab` and `Shift+Tab` move between the views from inside.
+
+- **"Last turn" is the last turn that ended or is running.** If it changed no files, the
+  screen says so and names the key for the uncommitted view.
+- **It shows what changed while the turn ran, whoever changed it.** That includes the owner's
+  own edits, jobs, and agents working in the same checkout. The screen's first line says so.
+- **An agent's own worktree is not included** until its work is taken into this one.
+- **The turn and session views need checkpoints.** With `checkpoints` off they are not
+  offered, and `/diff` opens on uncommitted changes and says why. The other two need the
+  `worktree` plugin in the same way. Outside a git checkout, or with neither plugin, there is
+  nothing to show, and `/diff` says that.
+- **The branch view needs a default branch**: what `origin/HEAD` names, else `main`, else
+  `master`. Without one it is not offered. In a repository with no commits, only the
+  uncommitted view is, and every file is new.
+- Ignored files are left out, as `git status` leaves them out.
+
+### The screen
+
+The first level lists files with their status and line counts. Enter opens one, as a unified
+diff with syntax colors and line numbers.
+
+| Key | In a file |
+|---|---|
+| `Up`, `Down`, `PageUp`, `PageDown` | Move |
+| `n`, `p` | Next and previous file |
+| `]`, `[` | Next and previous change |
+| `Space` | Start or end a selection of lines |
+| `c` | Comment on the line or selection |
+| `s` | Send the comments to the prompt field |
+| `e` | Open the file at this line in the editor |
+| `r` | Take the view again |
+| `Esc` | Back, then close |
+
+- A binary file shows its size before and after. Binary is decided from the file's contents. A
+  `.gitattributes` that marks a file as not to be compared is ignored, since the model could
+  write one to hide a change.
+- A file that a git filter handles, such as one in Git LFS, shows its size only. The filter is
+  a program, and is not run.
+- A file over 1 MiB or 20,000 changed lines shows its counts and says to open it in the
+  editor.
+- The view is taken when the screen opens. If files change after that, the first line says so
+  and `r` takes it again.
+- Control characters and invisible or direction-changing characters in file contents and names
+  are spelled out, as `/inspect` spells them, and never sent to the terminal.
+- **A question that arrives while the screen is open** shows as a notice on its first line.
+  `Esc` leads back to it. The screen holds every key, so nothing typed here can answer it.
+
+### Comments
+
+A comment is a note on one or more lines. Comments stay with the session until they are sent
+or deleted, in memory only, and the file list shows how many each file has.
+
+`s` closes the screen and puts them in the prompt field as pasted text. Pasted text is never
+read for `@` mentions, `!`, or `/`, so a line of code or a file name cannot attach a file or
+run a command. Nothing is sent until the owner presses Enter:
+
+```
+src/parser.rs:90
+> +    let t = lex(input).expect("lex");
+Return the error instead of panicking.
+```
+
+Each quotes at most 20 lines. If a commented line has changed since, the comment keeps the
+text it was written about and says it may be out of date.
+
+### The editor
+
+`e` runs `$VISUAL`, else `$EDITOR`, as `Ctrl+E` does today, with the same rule that it opens
+between turns. The line is passed in the form the editor takes:
+
+| Editor | Arguments |
+|---|---|
+| `vi`, `vim`, `nvim`, `nano`, `emacs` | `+<line> <file>` |
+| `hx`, `zed` | `<file>:<line>` |
+| `code`, `cursor` | `--goto <file>:<line>` |
+| Any other | `<file>` |
+
+The file is always an absolute path in an argument of its own, so a name such as `+q` is not
+read as an option. A deleted file cannot be opened.
+
+### Where changes come from
+
+The screen belongs to the `tui` plugin, which knows nothing about git. Plugins contribute
+views:
+
+- **`checkpoints`** contributes the turn and session views, from the shadow repository it
+  already keeps for `/undo`. Its restore points are taken around commands, so they miss edits
+  made before a turn's first command and after its last. It therefore also takes a snapshot
+  when a turn starts and when it ends, and one before the session's first turn. These have
+  their own refs, which `max_history` does not drop: the session's start, and the start and
+  end of the latest turn. A turn that Servo did not see end, after a crash, is compared with
+  the files at the next start, and the first line says so.
+- **`worktree`** contributes the uncommitted and branch views, since it is the plugin that
+  runs git.
+
+**The checkout's configuration is not trusted to run anything.** Every git command for these
+views turns off external diff programs, text conversion, hooks, the file-system monitor, and
+every configured filter, fetches nothing, ignores what is inside submodules, and never writes
+the owner's index.
+
+## `/cost`
+
+`/cost` opens a screen with what this session and everything below it has spent.
+
+```
+Cost                                              $1.84 of $5.00
+
+ this session   anthropic/claude-opus-5-6   41 requests   $1.12
+ 1 callers      openai/gpt-5-mini            6 requests   $0.0418
+ 2 parser       anthropic/claude-opus-5-6   14 requests   $0.6782
+
+ requests   61 of 200        tokens   1.9M
+ cache      82% of input read from cache, $3.10 saved
+```
+
+- **One row for each session and model.** Agents are indented under the one that started them.
+- **Limits** show what is used of each one that is set, and whose it is when it is an agent's.
+- **Cache savings** are what the cached input would have cost at the plain input price, less
+  what it did cost, writes included. A negative figure is shown as such.
+- The figures come from the `budgeting` plugin and match `servo usage --session` for each
+  session. With it disabled, `/cost` says that the plugin is needed.
+- The screen updates while it is open.
+
+**A model with no known price makes the total unknown.** A partial sum would look like the
+real cost, so none is given:
+
+```
+Cost                                                    Unknown
+
+ this session   anthropic/claude-opus-5-6   41 requests   $1.12
+ 1 callers      local/team-finetune          6 requests   Unknown
+
+ local/team-finetune has no known price. Set one:
+ https://getservo.dev/reference/configuration/config-json/#pricing
+```
+
+Priced rows still show their cost. Requests, tokens, and the cache rate are still given, and
+savings are not. Every model without a price is named. A price of `0` is a known price.
+
+## The title row
+
+The right side of the title row gains two figures, with cost last, at the edge:
+
+```
+~/servo ⤷ servo-parser           +142 -31 · 820 in · 1.2k out · $1.84
+```
+
+- **Cost** is the tree's, as `/cost` totals it. It is left out before the first priced reply,
+  when any model used has no known price, and with `budgeting` disabled. It takes the warning
+  tone at 80% of a cost limit.
+- **Line counts** are the session view's added and removed lines. They are left out when they
+  are zero or when that view is not available. They are counted again after each command.
+- **When the row is narrow**, line counts go first, then the token counts, then cost.
+- Money is written as `servo usage` writes it: four places under a dollar, two from there up.
+
+## Notifications
+
+Servo can tell the owner that something happened while they are in another window.
+
+```jsonc
+"tui": {
+  "notifications": {
+    "method": "auto",                                   // "auto", "bell", or "off"
+    "on": ["needs_you", "error", "finished"],
+    "min_work_s": 30
+  }
+}
+```
+
+The keys are user-only.
+
+| Event | Fires when |
+|---|---|
+| `needs_you` | A question, a permission request, or a sandbox rerun waits for an answer, from this session or an agent |
+| `error` | A turn fails, or a limit stops it |
+| `finished` | The session is idle, no agent is live, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
+
+- **`finished` is one event for turns and agents.** A turn that ends while agents still run is
+  not the end of the work, and neither is the last agent ending, because its result starts
+  another turn. Waiting for all of it gives one notification, at the end.
+- **Only when the terminal is not in front.** Servo asks the terminal to report when it gains
+  and loses focus. Terminals report only changes, so in one known to support this (Ghostty,
+  kitty, WezTerm, and iTerm2) the owner counts as present until the first report. Anywhere
+  else, the owner counts as away after 30 seconds without a key, until a report arrives.
+- Focus reports are turned off again on exit, after a panic, and while an editor is open.
+- **One at a time.** The first event is sent at once. Others within the next five seconds wait
+  and become one, which names a question if there is one. A question already notified is not
+  repeated.
+- **Nothing for what the owner did**: an interrupted turn, a stopped agent, or a command typed
+  with `!`.
+- **What it says:** the session's title, and one fixed line: `Needs you: permission`,
+  `Needs you: question`, `Stopped: error`, or `Finished in 4m 12s`. It can show on a locked
+  screen, so it never holds a command, a question, or an answer. The title is redacted, has
+  control and invisible characters removed, and is cut to 80 characters.
+- Headless runs send none. The `turn_end` and `permission_request` hooks already let a script
+  pass the news on, to a phone for example.
+
+### How it is sent
+
+With `auto`, Servo uses the first that applies:
+
+| Terminal | Sequence |
+|---|---|
+| kitty | OSC 99, with title and body |
+| Ghostty, WezTerm | OSC 777, with title and body |
+| iTerm2 | OSC 9, one line |
+| tmux, or anything else | The bell |
+
+A terminal is recognized by `TERM_PROGRAM` or `TERM`, and `TERM` also arrives over SSH. It is
+never asked, because the reply would arrive as typed characters. tmux
+drops these sequences unless it is set to pass them through, and it shows a bell in its own
+way, so the bell is used there. An OSC 9 message never starts with a digit and a semicolon,
+which terminals read as a progress report.
+
+Native macOS notifications wait for the desktop app. A command-line program cannot send them
+under its own name.
+
+## Headless runs
+
+### Limits
+
+`servo run` takes `--max-requests <n>`, `--max-tokens <n>`, and `--max-cost <usd>`, with the
+meaning they have on [`agent start`](subagents.md#the-agent-command).
+
+- They cover what **this run** spends, its agents included. On a resumed session, what came
+  before does not count.
+- Limits from config still apply, and the first one reached stops the run, with exit code `4`.
+- They need the `budgeting` plugin, and are refused without it. `--max-cost` is refused when
+  the run's model has no known price, with the same link as `/cost`. If an agent then uses
+  such a model, that request is stopped, as a configured cost limit does today.
+
+### Structured answers
+
+`--output-schema <file>` makes the answer JSON that fits a JSON Schema. `-` reads the schema
+from standard input, when the task does not come from there.
+
+- **Only where the provider enforces it.** The schema goes with every request in the
+  provider's own form, in strict mode. The run is refused before anything is sent when the
+  model is known not to support it, and also when nothing says whether it does. That message
+  names `capabilities.request_params`, where the owner can declare `response_format`.
+- **The last turn's answer is the result.** A run can hold several turns, because an agent's
+  result or a job's wake starts one. The schema goes with every request, so earlier answers fit
+  it too, but only the last one is checked and printed, once the run is over.
+- **Servo checks the answer anyway**, since a gateway can accept a schema and ignore it. An
+  answer that does not fit, or a refusal, ends the run with exit code `6` and the reasons on
+  stderr. There is no second try.
+- **Standard output holds only the JSON.** With `--json`, the last line is
+  `{"type":"run.result","valid":true,"value":...}`, or `"valid":false` with `"errors"`, a list
+  of a path and a message. It is not part of the session's log.
+- It replaces a `response_format` from config for this run. It does not apply to agents.
+- A schema that is not valid, or uses a feature Servo's checker does not know, exits `2`. A
+  provider's strict mode can accept less than JSON Schema does, such as requiring every
+  property. When it rejects the schema, the run exits `2` with the provider's message.
+
+### Runs that are not saved
+
+`servo run --no-session` leaves nothing behind.
+
+- While it runs, the session is an ordinary one in the session store, marked as unsaved. The
+  sandbox protects it, its limits read it, and its lock shows that it is live, all as today.
+  It is deleted when the run ends.
+- One left by a crash is marked and has no lock. The next `servo` that starts stops what it was
+  running, as a resume would, and deletes it.
+- It is in no list, cannot be resumed, and does not count in `servo usage`.
+- It cannot be combined with `--resume`. Its agents are not saved either. A worktree it made
+  stays, with its branch, because that is the owner's work.
+
+## SDK additions
+
+```rust
+pub trait ChangeSource: Send + Sync {
+    fn views(&self) -> Vec<ChangeView>;                  // Turn, Session, Uncommitted, Branch
+    async fn files(&self, view: ChangeView) -> Result<ChangeSet>;
+    async fn hunks(&self, set: &ChangeSet, file: usize) -> Result<FileDiff>;
+}
+pub struct ChangeSet { pub files: Vec<ChangedFile>, pub notes: Vec<String> }
+pub struct ChangedFile {
+    pub path: PathBuf, pub renamed_from: Option<PathBuf>,
+    pub status: ChangeStatus,                            // Added, Modified, Deleted, Renamed
+    pub counts: Option<LineCounts>,                      // None: binary, filtered
+    pub sizes: (Option<u64>, Option<u64>),
+}
+pub enum FileDiff { Hunks(Vec<Hunk>), Binary, Filtered, TooLarge }
+
+pub trait SpendingSource: Send + Sync {
+    async fn report(&self) -> Result<SpendingReport>;    // rows, limits, unpriced models
+}
+```
+
+- A source that cannot give a view returns an error with a reason the screen shows. `notes`
+  carries what the first line says, such as a turn whose end was not seen.
+- A run takes three new options: its limits, an output schema, and unsaved.
+
+Each is additive, and every struct and enum is open to new fields and variants.
+
+## Performance targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| `/diff` opens on 200 changed files | At most 300 ms | End-to-end test on a generated repository |
+| Counting lines after a command | Never delays the next request; at most 100 ms of background work on this repository | In-process test |
+| `/cost` opens with 50 agents | At most 100 ms | In-process test |
+
+## Failure modes
+
+| Failure | What happens |
+|---|---|
+| git is missing or fails | The view says why. Title counts are left out |
+| A restore point is damaged | The turn and session views say so. The others work |
+| The editor cannot start | The screen stays, with the reason and the file's path |
+| A log in the tree cannot be read | `/cost` names the session and shows the total as unknown |
+| The terminal ignores the sequence | Nothing is shown. `method: "bell"` is the way out, and the docs say so |
+
+## Testing
+
+End-to-end tests must cover every row. They are the acceptance test for `M9`.
+
+| Area | Cases |
+|---|---|
+| `/diff` | Each view; a turn with no changes; a running turn; edits between turns, before a turn's first command, and after its last; a turn with more changes than `max_history`; new, deleted, renamed, binary, filtered, and large files; each plugin off; no commits; outside a checkout; a question that arrives |
+| Hostile repository | A configured filter, external diff, and text conversion never run; `* -diff` hides nothing; escape sequences and direction overrides in contents and names are spelled out |
+| Diff actions | Comments on one line and several; a quoted `@path` attaches nothing and a file named `!x` runs nothing; nothing sent without Enter; a line that changed since; the editor's line forms; a file named `+q`; the editor during a turn |
+| `/cost` | Agents and models; limits; savings; an unpriced model anywhere in the tree gives `Unknown` and the link; a price of zero; `budgeting` off |
+| Title row | Each figure alone and together; narrow rows; an unpriced model; near a limit |
+| Notifications | Each event; one `finished` after agents, and none while one runs; in front, away, and before any focus report; several at once; each terminal's sequence; tmux; nothing from a command or an answer in the text; focus reports off after a panic |
+| Headless | Each limit, on a new and a resumed session and with agents; an unpriced model |
+| Structured | A fit, a misfit, a refusal; a run with several turns; unsupported and unknown models; a bad schema; one the provider rejects; `--json` |
+| Unsaved | Nothing left after success, failure, and a crash; a live one is not deleted by another `servo`; not listed; agents; the worktree stays |
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| `/diff` opens on the last turn | It answers what the model just did |
+| An unknown price gives no total | A partial total reads as the real one |
+| Notifications go through the terminal | They work over SSH and return the owner to the right tab |
+| Structured answers need provider support | A guarantee, not a request |
+| The same limit flags as agents | "Turn" already means the owner's whole prompt and answer |
+
+## Out of scope
+
+- **A diff of one agent's worktree.** `git diff` shows it.
+- **Changing files from `/diff`.** Accept and reject come with `F115`.
+- **Built-in alerts to a phone or chat.** A hook runs the owner's script.
+- **Totals across sessions.** `S330` adds them to the terminal. `servo usage` has them now.

@@ -34,11 +34,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S300** — Offer vim-style modal editing in the prompt field.
 - [ ] **F30 — Read-only terminal viewing (proposed)** (M13) (P3) (after `F70`)
   - [ ] **S83** — View a locked session without opening a second writer or permitting input to its turn loop.
-- [ ] **F125 — Agent visibility** (M9) (P1) (after `F54`)
-  - [ ] **S74** — Expose session cost and limits with `/cost`, including the cache hit rate and the discounted cost of the cache reads and writes `S349` records (after `F12` and `S468`).
-  - [ ] **S80** — `/diff` shows the workspace diff in the terminal, file by file, without changing anything.
-  - [ ] **S522** — Notify the owner outside the terminal when a turn or a background child finishes.
-  - [ ] **S523** — Notify the owner when a session is waiting for an approval or an answer.
+- [ ] **F125 — Agent visibility** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md))
+  - [ ] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, file by file, without changing anything.
+  - [ ] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.
+  - [ ] **S74** — Show what each session and model in the tree has spent with `/cost`, with limits and cache savings, giving no total and a link to the pricing docs when a model has no known price (after `F12` and `S468`).
+  - [ ] **S552** — Show the tree's cost at the right edge of the title row, and the session's added and removed lines beside it, leaving out what is not known.
+  - [ ] **S523** — Notify the owner through the terminal, or the bell, when a session or an agent needs an answer or a turn fails, only while the terminal is not in front.
+  - [ ] **S522** — Notify the owner when a long turn or the last running agent ends, under the same rule.
 - [ ] **F128 — Voice input** (M11) (P2) ([ADR-0055](../../adr/0055-local-voice-input.md), [spec](../../tech/voice.md))
   - [ ] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
   - [ ] **S189** — Transcribe voice into editable input without silently sending it.
