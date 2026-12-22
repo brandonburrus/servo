@@ -550,24 +550,7 @@ impl HookSpan {
         let Some(mut span) = self.span.take() else {
             return;
         };
-        let mut attrs = vec![opentelemetry::KeyValue::new("hook.outcome", outcome)];
-        if failed {
-            attrs.push(opentelemetry::KeyValue::new("servo.outcome", "error"));
-        }
-        if self.content
-            && let Some(reason) = reason
-        {
-            attrs.push(opentelemetry::KeyValue::new(
-                "servo.content.hook_reason",
-                reason.to_owned(),
-            ));
-        }
-        let status = if failed {
-            opentelemetry::trace::Status::error(outcome)
-        } else {
-            opentelemetry::trace::Status::Ok
-        };
-        span.finish(status, attrs);
+        span.finish_hook(outcome, failed, reason, self.content);
     }
 }
 

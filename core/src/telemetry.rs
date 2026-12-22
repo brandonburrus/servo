@@ -26,11 +26,13 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{
     SdkTracer, SdkTracerProvider, SpanData, SpanExporter as SdkSpanExporter, SpanProcessor,
 };
-use servo_agent_sdk::{EventPayload, HookPoint, SessionId, TurnReason, Usage};
+use servo_agent_sdk::{EventPayload, HookPoint, SessionId};
 
+use crate::config::LogLevel;
 use crate::config::OtlpConfig;
 #[cfg(any(feature = "otlp", test))]
 use crate::config::OtlpProtocol;
+use crate::observation::{FieldValue, Observation};
 use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
 
@@ -765,6 +767,23 @@ impl SpanNode {
         span.end();
     }
 
+    /// Close a hook's span with how it ended.
+    pub(crate) fn finish_hook(
+        &mut self,
+        outcome: &'static str,
+        failed: bool,
+        reason: Option<&str>,
+        include_content: bool,
+    ) {
+        let observed = Observation::hook_finished(None, outcome, failed, reason, include_content);
+        let status = if failed {
+            Status::error(outcome)
+        } else {
+            Status::Ok
+        };
+        self.finish(status, attributes(&observed));
+    }
+
     fn parent_context(&self) -> &Context {
         &self.context
     }
@@ -881,8 +900,8 @@ pub struct SessionTrace {
     failed_models: HashMap<String, FailedModel>,
     tools: HashMap<String, Active>,
     commands: HashMap<String, Active>,
-    pending_user: Vec<String>,
-    pending_developer: Vec<String>,
+    pending_user: Vec<KeyValue>,
+    pending_developer: Vec<KeyValue>,
     order: u64,
 }
 
@@ -1011,97 +1030,31 @@ impl SessionTrace {
         best
     }
 
+    /// Advance the spans for one committed event. Every value recorded here
+    /// comes from the [`Observation`], which holds content only when this
+    /// process asked for it; the payload is read for ids and flags alone.
     pub(crate) fn observe(&mut self, payload: &EventPayload) {
-        self.observe_inner(payload);
-    }
-
-    fn observe_inner(&mut self, payload: &EventPayload) {
-        let content = self.content();
+        let Some(observed) = Observation::of(payload, self.content()) else {
+            return;
+        };
+        let mut attrs = attributes(&observed);
+        let failed = observed.level == LogLevel::Error;
         match payload {
-            EventPayload::SessionCreated {
-                session_id,
-                parent_id,
-                depth,
-                provider,
-                api,
-                executor,
-                servo_version,
-                schema_version,
-                reasoning_effort,
-                ..
-            } => {
-                let mut attrs = vec![
-                    KeyValue::new("session.id", session_id.to_string()),
-                    KeyValue::new("session.trigger", "created"),
-                    KeyValue::new("session.depth", i64::from(*depth)),
-                    KeyValue::new("servo.schema_version", i64::from(*schema_version)),
-                    KeyValue::new("servo.version", servo_version.clone()),
-                    KeyValue::new("servo.provider", provider.clone()),
-                    KeyValue::new("servo.api", api.clone()),
-                    KeyValue::new("servo.executor", executor.clone()),
-                ];
-                if let Some(parent) = parent_id {
-                    attrs.push(KeyValue::new("session.parent_id", parent.to_string()));
-                }
-                if let Some(effort) = reasoning_effort {
-                    attrs.push(KeyValue::new(
-                        "servo.reasoning_effort",
-                        effort.as_str().to_owned(),
-                    ));
-                }
+            EventPayload::SessionCreated { session_id, .. } => {
                 self.start_session(session_id.clone(), attrs);
             }
-            EventPayload::SessionResumed {
-                recovered_events,
-                dropped_bytes,
-                servo_version,
-                model,
-                provider,
-                reasoning_effort,
-                ..
-            } => {
+            EventPayload::SessionResumed { .. } => {
                 let session_id = self.session_label();
-                let mut attrs = vec![
-                    KeyValue::new("session.id", session_id.to_string()),
-                    KeyValue::new("session.trigger", "resumed"),
-                    KeyValue::new("servo.version", servo_version.clone()),
-                    KeyValue::new(
-                        "servo.recovered_events",
-                        i64::try_from(*recovered_events).unwrap_or(i64::MAX),
-                    ),
-                    KeyValue::new(
-                        "servo.dropped_bytes",
-                        i64::try_from(*dropped_bytes).unwrap_or(i64::MAX),
-                    ),
-                ];
-                if let Some(model) = model {
-                    attrs.push(KeyValue::new("servo.model", model.clone()));
-                }
-                if let Some(provider) = provider {
-                    attrs.push(KeyValue::new("servo.provider", provider.clone()));
-                }
-                if let Some(effort) = reasoning_effort {
-                    attrs.push(KeyValue::new(
-                        "servo.reasoning_effort",
-                        effort.as_str().to_owned(),
-                    ));
-                }
+                attrs.push(KeyValue::new("session.id", session_id.clone()));
                 self.start_session_label(session_id, attrs);
             }
             EventPayload::SessionReloaded {
-                plugins,
                 reasoning_effort_cleared,
                 ..
             } => {
-                let session_id = self.session_label();
+                attrs.push(KeyValue::new("session.id", self.session_label()));
                 if let Some(session) = &self.session {
-                    session.span.add_event(
-                        "session.reloaded",
-                        vec![
-                            KeyValue::new("session.id", session_id),
-                            KeyValue::new("servo.plugins", plugins.len() as i64),
-                        ],
-                    );
+                    session.span.add_event(observed.name, attrs);
                     // The withdrawal has no event of its own here: traced as
                     // the change it is, like one made any other way.
                     if *reasoning_effort_cleared {
@@ -1109,59 +1062,36 @@ impl SessionTrace {
                     }
                 }
             }
-            EventPayload::UserMessage {
-                content: parts,
-                steered,
-                ..
-            } => {
-                if content {
-                    let text: Vec<&str> = parts
-                        .iter()
-                        .filter_map(|part| match part {
-                            servo_agent_sdk::ContentPart::Text { text } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect();
-                    if !text.is_empty() {
-                        let text = text.join("\n");
-                        match &self.turn {
-                            // Steered into a turn that is already running: its span
-                            // exists, and the next turn's is not where these words
-                            // belong. A message that opens a turn is written before
-                            // that turn's start, so it waits for its span.
-                            Some(turn) if *steered => turn.active.span.add_event(
-                                "user.message",
-                                vec![KeyValue::new("servo.content.user", text)],
-                            ),
-                            _ => self.pending_user.push(text),
+            EventPayload::ReasoningChanged { .. } => {
+                if let Some(session) = &self.session {
+                    session.span.add_event(observed.name, attrs);
+                }
+            }
+            EventPayload::UserMessage { steered, .. } => {
+                if let Some(words) = words(attrs) {
+                    match &self.turn {
+                        // Steered into a turn that is already running: its span
+                        // exists, and the next turn's is not where these words
+                        // belong. A message that opens a turn is written before
+                        // that turn's start, so it waits for its span.
+                        Some(turn) if *steered => {
+                            turn.active.span.add_event(observed.name, vec![words]);
                         }
+                        _ => self.pending_user.push(words),
                     }
                 }
             }
-            EventPayload::DeveloperMessage { content: text, .. } => {
-                // Developer input is always the message that opens its turn, so
-                // it waits for that turn's span like a user message does.
-                if content && !text.is_empty() {
-                    self.pending_developer.push(text.clone());
-                }
+            // Developer input is always the message that opens its turn, so
+            // it waits for that turn's span like a user message does.
+            EventPayload::DeveloperMessage { .. } => {
+                self.pending_developer.extend(words(attrs));
             }
             EventPayload::TurnStarted { turn_id } => {
-                let id = turn_id.to_string();
                 let parent = self.session.as_ref().map_or_else(
                     || self.root_parent(),
                     |session| session.span.parent_context().clone(),
                 );
-                let mut attrs = vec![
-                    KeyValue::new("session.id", self.session_label()),
-                    KeyValue::new("turn.id", id.clone()),
-                ];
-                if let Some(index) = id
-                    .rsplit('-')
-                    .next()
-                    .and_then(|part| part.parse::<i64>().ok())
-                {
-                    attrs.push(KeyValue::new("turn.index", index));
-                }
+                attrs.push(KeyValue::new("session.id", self.session_label()));
                 let span = SpanNode::start(
                     self.tracer(),
                     "servo.turn",
@@ -1170,46 +1100,19 @@ impl SessionTrace {
                     &parent,
                     self.redactions(),
                 );
-                for text in self.pending_user.drain(..) {
-                    span.add_event(
-                        "user.message",
-                        vec![KeyValue::new("servo.content.user", text)],
-                    );
+                for words in self.pending_user.drain(..) {
+                    span.add_event("user.message", vec![words]);
                 }
-                for text in self.pending_developer.drain(..) {
-                    span.add_event(
-                        "developer.message",
-                        vec![KeyValue::new("servo.content.developer", text)],
-                    );
+                for words in self.pending_developer.drain(..) {
+                    span.add_event("developer.message", vec![words]);
                 }
                 let order = self.next_order();
                 self.turn = Some(TurnActive {
-                    id,
+                    id: turn_id.to_string(),
                     active: Active { span, order },
                 });
             }
-            EventPayload::TurnFinished {
-                turn_id,
-                reason,
-                stopped_by,
-            } => {
-                let mut attrs = vec![
-                    KeyValue::new("turn.id", turn_id.to_string()),
-                    KeyValue::new("turn.reason", turn_reason(*reason)),
-                ];
-                if let Some(stopped_by) = stopped_by {
-                    attrs.push(KeyValue::new(
-                        "servo.stopped_by_plugin",
-                        stopped_by.plugin.clone(),
-                    ));
-                    if content {
-                        attrs.push(KeyValue::new(
-                            "servo.content.stop_reason",
-                            stopped_by.reason.clone(),
-                        ));
-                    }
-                }
-                let failed = matches!(reason, TurnReason::Error);
+            EventPayload::TurnFinished { .. } => {
                 let status = if failed {
                     Status::error("turn failed")
                 } else {
@@ -1220,40 +1123,9 @@ impl SessionTrace {
                     turn.active.span.finish(status, attrs);
                 }
             }
-            EventPayload::ModelRequest {
-                req_id,
-                attempt,
-                provider,
-                api,
-                model,
-                encoder_version,
-                body_len,
-                turn_id,
-                reasoning_effort,
-                ..
-            } => {
+            EventPayload::ModelRequest { req_id, .. } => {
                 let parent = self.turn_parent();
-                let mut attrs = vec![
-                    KeyValue::new("gen_ai.system", provider.clone()),
-                    KeyValue::new("gen_ai.request.model", model.clone()),
-                    KeyValue::new("gen_ai.request.attempt", i64::from(*attempt)),
-                    KeyValue::new("servo.provider", provider.clone()),
-                    KeyValue::new("servo.api", api.clone()),
-                    KeyValue::new("servo.encoder_version", i64::from(*encoder_version)),
-                    KeyValue::new(
-                        "servo.body_len",
-                        i64::try_from(*body_len).unwrap_or(i64::MAX),
-                    ),
-                    KeyValue::new("request.id", req_id.to_string()),
-                    KeyValue::new("turn.id", turn_id.to_string()),
-                    KeyValue::new("session.id", self.session_label()),
-                ];
-                if let Some(effort) = reasoning_effort {
-                    attrs.push(KeyValue::new(
-                        "servo.reasoning_effort",
-                        effort.as_str().to_owned(),
-                    ));
-                }
+                attrs.push(KeyValue::new("session.id", self.session_label()));
                 let span = SpanNode::start(
                     self.tracer(),
                     "gen_ai.chat",
@@ -1266,53 +1138,12 @@ impl SessionTrace {
                 self.models
                     .insert(req_id.to_string(), Active { span, order });
             }
-            EventPayload::ModelResponse {
-                req_id,
-                blocks,
-                finish_reason,
-                usage,
-                latency_ms,
-                interrupted,
-                thought_ms,
-                ..
-            } => {
-                let mut attrs = [
-                    usage_attributes(*usage),
-                    vec![
-                        KeyValue::new(
-                            "gen_ai.response.finish_reasons",
-                            Value::Array(Array::String(vec![StringValue::from(
-                                finish_reason.as_str().to_owned(),
-                            )])),
-                        ),
-                        KeyValue::new(
-                            "servo.latency_ms",
-                            i64::try_from(*latency_ms).unwrap_or(i64::MAX),
-                        ),
-                        KeyValue::new("servo.interrupted", *interrupted),
-                    ],
-                ]
-                .concat();
-                if let Some(thought_ms) = thought_ms {
-                    attrs.push(KeyValue::new(
-                        "servo.thought_ms",
-                        i64::try_from(*thought_ms).unwrap_or(i64::MAX),
-                    ));
-                }
-                if content {
-                    let message = servo_agent_sdk::Message::assistant_blocks(blocks.clone());
-                    attrs.push(KeyValue::new("servo.content.assistant", message.text()));
-                    if let Some(reasoning) = message.reasoning() {
-                        attrs.push(KeyValue::new("servo.content.reasoning", reasoning));
-                    }
-                    if let Ok(calls) = serde_json::to_string(&message.tool_calls()) {
-                        attrs.push(KeyValue::new("servo.content.tool_calls", calls));
-                    }
-                }
-                let status = if *interrupted || finish_reason.as_str() == "error" {
-                    Status::error("model response interrupted")
-                } else {
+            EventPayload::ModelResponse { req_id, .. } => {
+                // Above `Info` is a response that errored or was cut short.
+                let status = if observed.level == LogLevel::Info {
                     Status::Ok
+                } else {
+                    Status::error("model response interrupted")
                 };
                 if let Some(mut span) = self.models.remove(req_id.as_str()) {
                     span.span.finish(status, attrs);
@@ -1325,28 +1156,7 @@ impl SessionTrace {
                         .finish(Status::error(failed.reason), combined);
                 }
             }
-            EventPayload::ModelError {
-                req_id,
-                error_kind,
-                status: http_status,
-                message,
-            } => {
-                let mut attrs = vec![
-                    KeyValue::new("error.kind", error_kind.as_str().to_owned()),
-                    KeyValue::new("servo.outcome", "error"),
-                ];
-                if let Some(status) = http_status {
-                    attrs.push(KeyValue::new(
-                        "http.response.status_code",
-                        i64::from(*status),
-                    ));
-                }
-                if content {
-                    attrs.push(KeyValue::new(
-                        "servo.content.error_message",
-                        message.clone(),
-                    ));
-                }
+            EventPayload::ModelError { req_id, .. } => {
                 if let Some(active) = self.models.remove(req_id.as_str()) {
                     self.failed_models.insert(
                         req_id.to_string(),
@@ -1358,56 +1168,17 @@ impl SessionTrace {
                     );
                 }
             }
-            EventPayload::ModelRetry {
-                req_id,
-                error_kind,
-                status: http_status,
-                ..
-            } => {
+            EventPayload::ModelRetry { req_id, .. } => {
                 if let Some(mut span) = self.models.remove(req_id.as_str()) {
-                    let mut attrs = vec![
-                        KeyValue::new("error.kind", error_kind.as_str().to_owned()),
-                        KeyValue::new("servo.outcome", "retry"),
-                    ];
-                    if let Some(status) = http_status {
-                        attrs.push(KeyValue::new(
-                            "http.response.status_code",
-                            i64::from(*status),
-                        ));
-                    }
-                    span.span.add_event("model.retry", attrs.clone());
+                    span.span.add_event(observed.name, attrs.clone());
                     span.span
                         .finish(Status::error("model request failed"), attrs);
                 }
             }
-            EventPayload::ToolStarted {
-                call_id,
-                description,
-                command,
-                timeout_s,
-                shell,
-            } => {
+            EventPayload::ToolStarted { call_id, .. } => {
                 let parent = self.turn_parent();
-                let mut attrs = vec![
-                    KeyValue::new("tool.name", "bash"),
-                    KeyValue::new("tool.call.id", call_id.to_string()),
-                    KeyValue::new("turn.id", self.turn_label()),
-                    KeyValue::new("session.id", self.session_label()),
-                    KeyValue::new(
-                        "servo.timeout_s",
-                        i64::try_from(*timeout_s).unwrap_or(i64::MAX),
-                    ),
-                ];
-                if let Some(shell) = shell {
-                    attrs.push(KeyValue::new("servo.shell", shell.clone()));
-                }
-                if content {
-                    attrs.push(KeyValue::new(
-                        "servo.content.tool_description",
-                        description.clone(),
-                    ));
-                    attrs.push(KeyValue::new("servo.content.tool_command", command.clone()));
-                }
+                attrs.push(KeyValue::new("turn.id", self.turn_label()));
+                attrs.push(KeyValue::new("session.id", self.session_label()));
                 let span = SpanNode::start(
                     self.tracer(),
                     "servo.tool.bash",
@@ -1421,59 +1192,9 @@ impl SessionTrace {
                     .insert(call_id.to_string(), Active { span, order });
             }
             EventPayload::ToolFinished {
-                call_id,
-                shell_reset,
-                outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
-                        exit_code,
-                        signal,
-                        timed_out,
-                        interrupted,
-                        duration_ms,
-                        output_inline,
-                        output_bytes,
-                        output_lines,
-                        binary,
-                        ..
-                    },
-                ..
+                call_id, outcome, ..
             } => {
-                let mut attrs = vec![
-                    KeyValue::new("tool.call.id", call_id.to_string()),
-                    KeyValue::new("servo.timed_out", *timed_out),
-                    KeyValue::new("servo.interrupted", *interrupted),
-                    KeyValue::new("servo.shell_reset", *shell_reset),
-                    KeyValue::new(
-                        "servo.duration_ms",
-                        i64::try_from(*duration_ms).unwrap_or(i64::MAX),
-                    ),
-                    KeyValue::new(
-                        "servo.output_bytes",
-                        i64::try_from(*output_bytes).unwrap_or(i64::MAX),
-                    ),
-                    KeyValue::new(
-                        "servo.output_lines",
-                        i64::try_from(*output_lines).unwrap_or(i64::MAX),
-                    ),
-                    KeyValue::new("servo.binary", *binary),
-                ];
-                if let Some(exit_code) = exit_code {
-                    attrs.push(KeyValue::new("tool.exit_code", i64::from(*exit_code)));
-                }
-                if let Some(signal) = signal {
-                    attrs.push(KeyValue::new("tool.signal", i64::from(*signal)));
-                }
-                if content {
-                    attrs.push(KeyValue::new(
-                        "servo.content.tool_output",
-                        output_inline.clone(),
-                    ));
-                }
-                let failed = *timed_out
-                    || *interrupted
-                    || exit_code.is_none_or(|code| code != 0)
-                    || signal.is_some();
-                let failure_reason = if *timed_out {
+                let failure_reason = if outcome.timed_out {
                     Some("tool timed out")
                 } else if failed {
                     Some("tool failed")
@@ -1504,24 +1225,11 @@ impl SessionTrace {
                     );
                 }
             }
-            EventPayload::ToolVetoed {
-                call_id,
-                plugin,
-                reason,
-            } => {
+            EventPayload::ToolVetoed { .. } => {
                 let parent = self.turn_parent();
-                let mut attrs = vec![
-                    KeyValue::new("tool.name", "bash"),
-                    KeyValue::new("tool.call.id", call_id.to_string()),
-                    KeyValue::new("servo.outcome", "vetoed"),
-                    KeyValue::new("servo.plugin", plugin.clone()),
-                    KeyValue::new("session.id", self.session_label()),
-                ];
+                attrs.push(KeyValue::new("session.id", self.session_label()));
                 if let Some(turn) = &self.turn {
                     attrs.push(KeyValue::new("turn.id", turn.id.clone()));
-                }
-                if content {
-                    attrs.push(KeyValue::new("servo.content.veto_reason", reason.clone()));
                 }
                 let mut span = SpanNode::start(
                     self.tracer(),
@@ -1536,8 +1244,7 @@ impl SessionTrace {
             EventPayload::CommandInvoked {
                 call_id,
                 invocation_id,
-                name,
-                argv,
+                ..
             } => {
                 let parent = call_id
                     .as_ref()
@@ -1546,19 +1253,9 @@ impl SessionTrace {
                         || self.turn_parent(),
                         |tool| tool.span.parent_context().clone(),
                     );
-                let mut attrs = vec![
-                    KeyValue::new("servo.command.name", name.clone()),
-                    KeyValue::new("command.invocation.id", invocation_id.to_string()),
-                    KeyValue::new("session.id", self.session_label()),
-                ];
-                if let Some(call_id) = call_id {
-                    attrs.push(KeyValue::new("tool.call.id", call_id.to_string()));
-                }
+                attrs.push(KeyValue::new("session.id", self.session_label()));
                 if let Some(turn) = &self.turn {
                     attrs.push(KeyValue::new("turn.id", turn.id.clone()));
-                }
-                if content && let Ok(argv) = serde_json::to_string(argv) {
-                    attrs.push(KeyValue::new("servo.content.command.argv", argv));
                 }
                 let span = SpanNode::start(
                     self.tracer(),
@@ -1572,62 +1269,22 @@ impl SessionTrace {
                 self.commands
                     .insert(invocation_id.to_string(), Active { span, order });
             }
-            EventPayload::CommandFinished {
-                invocation_id,
-                exit_code,
-                duration_ms,
-            } => {
-                let attrs = vec![
-                    KeyValue::new("command.invocation.id", invocation_id.to_string()),
-                    KeyValue::new("command.exit_code", i64::from(*exit_code)),
-                    KeyValue::new(
-                        "servo.duration_ms",
-                        i64::try_from(*duration_ms).unwrap_or(i64::MAX),
-                    ),
-                ];
-                let status = if *exit_code == 0 {
-                    Status::Ok
-                } else {
+            EventPayload::CommandFinished { invocation_id, .. } => {
+                let status = if failed {
                     Status::error("command failed")
+                } else {
+                    Status::Ok
                 };
                 if let Some(mut span) = self.commands.remove(invocation_id.as_str()) {
                     span.span.finish(status, attrs);
                 }
             }
-            EventPayload::ReasoningChanged { reasoning_effort } => {
-                if let Some(session) = &self.session {
-                    let mut attrs = Vec::new();
-                    if let Some(effort) = reasoning_effort {
-                        attrs.push(KeyValue::new(
-                            "servo.reasoning_effort",
-                            effort.as_str().to_owned(),
-                        ));
-                    }
-                    session.span.add_event("reasoning.changed", attrs);
-                }
-            }
-            EventPayload::Warning { message, .. } if content => {
+            // Both are only their words: without content there is nothing to add.
+            EventPayload::Warning { .. } | EventPayload::PluginError { .. }
+                if observed.has_content() =>
+            {
                 if let Some(span) = self.deepest_active() {
-                    span.span.add_event(
-                        "warning",
-                        vec![KeyValue::new("servo.content.message", message.clone())],
-                    );
-                }
-            }
-            EventPayload::PluginError {
-                plugin,
-                point,
-                message,
-            } if content => {
-                if let Some(span) = self.deepest_active() {
-                    span.span.add_event(
-                        "plugin.error",
-                        vec![
-                            KeyValue::new("servo.plugin", plugin.clone()),
-                            KeyValue::new("hook.point", point.as_str()),
-                            KeyValue::new("servo.content.error_message", message.clone()),
-                        ],
-                    );
+                    span.span.add_event(observed.name, attrs);
                 }
             }
             _ => {}
@@ -1735,40 +1392,38 @@ impl SessionTrace {
     }
 }
 
-fn turn_reason(reason: TurnReason) -> &'static str {
-    match reason {
-        TurnReason::Completed => "completed",
-        TurnReason::Interrupted => "interrupted",
-        TurnReason::Error => "error",
-        TurnReason::Stopped => "stopped",
-        _ => "unknown",
-    }
+/// The span attributes an observation carries.
+fn attributes(observed: &Observation<'_>) -> Vec<KeyValue> {
+    let signed = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+    observed
+        .fields()
+        .filter_map(|field| {
+            let key = field.trace?;
+            let value: Value = match &field.value {
+                FieldValue::Text(text) => StringValue::from(text.to_string()).into(),
+                FieldValue::List(text) => {
+                    Value::Array(Array::String(vec![StringValue::from((*text).to_owned())]))
+                }
+                FieldValue::Uint(number) => signed(*number).into(),
+                FieldValue::Int(number) => (*number).into(),
+                FieldValue::Bool(flag) => (*flag).into(),
+                FieldValue::Argv(argv) => {
+                    StringValue::from(serde_json::to_string(argv).ok()?).into()
+                }
+                FieldValue::ToolCalls(calls) => {
+                    StringValue::from(serde_json::to_string(calls).ok()?).into()
+                }
+            };
+            Some(KeyValue::new(key, value))
+        })
+        .collect()
 }
 
-fn usage_attributes(usage: Usage) -> Vec<KeyValue> {
-    let mut attrs = vec![
-        KeyValue::new(
-            "gen_ai.usage.input_tokens",
-            i64::try_from(usage.input_tokens).unwrap_or(i64::MAX),
-        ),
-        KeyValue::new(
-            "gen_ai.usage.output_tokens",
-            i64::try_from(usage.output_tokens).unwrap_or(i64::MAX),
-        ),
-    ];
-    if let Some(cached) = usage.cached_tokens {
-        attrs.push(KeyValue::new(
-            "gen_ai.usage.cached_tokens",
-            i64::try_from(cached).unwrap_or(i64::MAX),
-        ));
-    }
-    if let Some(reasoning) = usage.reasoning_tokens {
-        attrs.push(KeyValue::new(
-            "gen_ai.usage.reasoning_tokens",
-            i64::try_from(reasoning).unwrap_or(i64::MAX),
-        ));
-    }
+/// A message's words, when it has any and content was asked for.
+fn words(attrs: Vec<KeyValue>) -> Option<KeyValue> {
     attrs
+        .into_iter()
+        .find(|attr| !attr.value.as_str().is_empty())
 }
 
 #[cfg(test)]

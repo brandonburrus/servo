@@ -32,6 +32,7 @@ mod hooks;
 mod id;
 mod inspect;
 mod logging;
+mod observation;
 mod plugins;
 mod prompt;
 mod provider;

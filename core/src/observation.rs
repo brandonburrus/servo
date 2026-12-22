@@ -1,0 +1,720 @@
+//! What one committed event, or one hook boundary, says to an observer.
+//!
+//! The diagnostic log and the trace both read this and neither decides what is
+//! content. A value goes in through [`Observation::content`] or it is safe to
+//! record at any setting, so a sink that did not ask for content is never
+//! handed any.
+
+use std::borrow::Cow;
+use std::cell::LazyCell;
+
+use servo_agent_sdk::{
+    AssistantBlock, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
+    ReapOutcome, SessionId, ToolCall, TurnReason,
+};
+
+use crate::config::LogLevel;
+
+/// One thing that happened: what to call it, how much it matters, and the
+/// values it carries.
+pub(crate) struct Observation<'a> {
+    pub(crate) name: &'static str,
+    pub(crate) level: LogLevel,
+    include_content: bool,
+    safe: Vec<Field<'a>>,
+    content: Vec<Field<'a>>,
+}
+
+/// One value and the key each sink records it under. A sink with no key for it
+/// leaves it out.
+pub(crate) struct Field<'a> {
+    pub(crate) log: Option<&'static str>,
+    pub(crate) trace: Option<&'static str>,
+    pub(crate) value: FieldValue<'a>,
+}
+
+/// A value before either sink has written it, so each redacts and encodes it
+/// its own way.
+pub(crate) enum FieldValue<'a> {
+    Text(Cow<'a, str>),
+    /// Text that a span records as a list of one.
+    List(&'a str),
+    Uint(u64),
+    Int(i64),
+    Bool(bool),
+    Argv(&'a [String]),
+    ToolCalls(Vec<ToolCall>),
+}
+
+/// What a field can be made from. `None` records nothing.
+trait IntoField<'a> {
+    fn into_field(self) -> Option<FieldValue<'a>>;
+}
+
+impl<'a> IntoField<'a> for FieldValue<'a> {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        Some(self)
+    }
+}
+
+impl<'a> IntoField<'a> for &'a str {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        Some(FieldValue::Text(Cow::Borrowed(self)))
+    }
+}
+
+impl<'a> IntoField<'a> for String {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        Some(FieldValue::Text(Cow::Owned(self)))
+    }
+}
+
+impl<'a> IntoField<'a> for u64 {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        Some(FieldValue::Uint(self))
+    }
+}
+
+impl<'a> IntoField<'a> for i64 {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        Some(FieldValue::Int(self))
+    }
+}
+
+impl<'a> IntoField<'a> for bool {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        Some(FieldValue::Bool(self))
+    }
+}
+
+impl<'a, T: IntoField<'a>> IntoField<'a> for Option<T> {
+    fn into_field(self) -> Option<FieldValue<'a>> {
+        self.and_then(IntoField::into_field)
+    }
+}
+
+impl<'a> Observation<'a> {
+    fn new(name: &'static str, level: LogLevel, include_content: bool) -> Self {
+        Self {
+            name,
+            level,
+            include_content,
+            safe: Vec::new(),
+            content: Vec::new(),
+        }
+    }
+
+    /// Every value this observation holds, content last.
+    pub(crate) fn fields(&self) -> impl Iterator<Item = &Field<'a>> {
+        self.safe.iter().chain(&self.content)
+    }
+
+    pub(crate) fn has_content(&self) -> bool {
+        !self.content.is_empty()
+    }
+
+    fn safe(
+        mut self,
+        log: Option<&'static str>,
+        trace: Option<&'static str>,
+        value: impl IntoField<'a>,
+    ) -> Self {
+        if let Some(value) = value.into_field() {
+            self.safe.push(Field { log, trace, value });
+        }
+        self
+    }
+
+    fn log(self, key: &'static str, value: impl IntoField<'a>) -> Self {
+        self.safe(Some(key), None, value)
+    }
+
+    fn trace(self, key: &'static str, value: impl IntoField<'a>) -> Self {
+        self.safe(None, Some(key), value)
+    }
+
+    fn both(self, log: &'static str, trace: &'static str, value: impl IntoField<'a>) -> Self {
+        self.safe(Some(log), Some(trace), value)
+    }
+
+    /// Words a person, a model, a tool, or a plugin wrote. The only gate: the
+    /// value is not even built unless this observation was asked for content.
+    fn content<V: IntoField<'a>>(
+        mut self,
+        log: Option<&'static str>,
+        trace: Option<&'static str>,
+        value: impl FnOnce() -> V,
+    ) -> Self {
+        if self.include_content
+            && let Some(value) = value().into_field()
+        {
+            self.content.push(Field { log, trace, value });
+        }
+        self
+    }
+
+    pub(crate) fn hook_started(point: HookPoint, plugin: &'a str) -> Self {
+        Self::new("hook.started", LogLevel::Debug, false)
+            .log("hook.point", point.as_str())
+            .log("plugin", plugin)
+    }
+
+    /// `boundary` is the hook point and plugin, which only the log repeats at
+    /// the end of a hook: the span has carried both since it started.
+    pub(crate) fn hook_finished(
+        boundary: Option<(HookPoint, &'a str)>,
+        outcome: &'a str,
+        failed: bool,
+        reason: Option<&'a str>,
+        include_content: bool,
+    ) -> Self {
+        let level = if failed {
+            LogLevel::Error
+        } else {
+            LogLevel::Debug
+        };
+        Self::new("hook.finished", level, include_content)
+            .log("hook.point", boundary.map(|(point, _)| point.as_str()))
+            .log("plugin", boundary.map(|(_, plugin)| plugin))
+            .both("outcome", "hook.outcome", outcome)
+            .log("failed", failed.then_some(true))
+            .trace("servo.outcome", failed.then_some("error"))
+            .content(Some("reason"), Some("servo.content.hook_reason"), || reason)
+    }
+
+    /// The observation of one committed event, or `None` for one that nothing
+    /// records.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn of(payload: &'a EventPayload, include_content: bool) -> Option<Self> {
+        let new = |name, level| Self::new(name, level, include_content);
+        let observation = match payload {
+            EventPayload::SessionCreated {
+                schema_version,
+                session_id,
+                parent_id,
+                depth,
+                model,
+                provider,
+                api,
+                executor,
+                servo_version,
+                reasoning_effort,
+                ..
+            } => new("session.created", LogLevel::Info)
+                .both("session_id", "session.id", session_id.as_str())
+                .trace("session.trigger", "created")
+                .both(
+                    "parent_id",
+                    "session.parent_id",
+                    parent_id.as_ref().map(SessionId::as_str),
+                )
+                .both("depth", "session.depth", u64::from(*depth))
+                .trace("servo.schema_version", u64::from(*schema_version))
+                .log("model", model.as_str())
+                .both("provider", "servo.provider", provider.as_str())
+                .both("api", "servo.api", api.as_str())
+                .both("executor", "servo.executor", executor.as_str())
+                .both("version", "servo.version", servo_version.as_str())
+                .both(
+                    "reasoning_effort",
+                    "servo.reasoning_effort",
+                    reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                ),
+            EventPayload::SessionResumed {
+                recovered_events,
+                dropped_bytes,
+                servo_version,
+                model,
+                provider,
+                reasoning_effort,
+                ..
+            } => new("session.resumed", LogLevel::Info)
+                .trace("session.trigger", "resumed")
+                .trace("servo.version", servo_version.as_str())
+                .both(
+                    "recovered_events",
+                    "servo.recovered_events",
+                    *recovered_events,
+                )
+                .both("dropped_bytes", "servo.dropped_bytes", *dropped_bytes)
+                .both("model", "servo.model", model.as_deref())
+                .both("provider", "servo.provider", provider.as_deref())
+                .both(
+                    "reasoning_effort",
+                    "servo.reasoning_effort",
+                    reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                ),
+            EventPayload::SessionReloaded {
+                system_prompt_sha256,
+                plugins,
+                reasoning_effort_cleared,
+                ..
+            } => new("session.reloaded", LogLevel::Info)
+                .log("system_prompt_sha256", system_prompt_sha256.as_str())
+                .both("plugins", "servo.plugins", plugins.len() as u64)
+                .log(
+                    "reasoning_effort_cleared",
+                    reasoning_effort_cleared.then_some(true),
+                ),
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } => new("model.changed", LogLevel::Info)
+                .log("provider", provider.as_str())
+                .log("model", model.as_str())
+                .log("api", api.as_str()),
+            EventPayload::ReasoningChanged { reasoning_effort } => {
+                new("reasoning.changed", LogLevel::Info).both(
+                    "reasoning_effort",
+                    "servo.reasoning_effort",
+                    reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                )
+            }
+            EventPayload::UserMessage {
+                msg_id, content, ..
+            } => new("user.message", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("parts", content.len() as u64)
+                .content(Some("content"), Some("servo.content.user"), || {
+                    content
+                        .iter()
+                        .filter_map(|part| match part {
+                            ContentPart::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }),
+            EventPayload::DeveloperMessage {
+                msg_id, content, ..
+            } => new("developer.message", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("chars", content.chars().count() as u64)
+                .content(Some("content"), Some("servo.content.developer"), || {
+                    content.as_str()
+                }),
+            // A name is something a person typed, so it is a count unless content
+            // is allowed, as a user message is.
+            EventPayload::SessionRenamed { title, .. } => new("session.renamed", LogLevel::Info)
+                .log("chars", title.chars().count() as u64)
+                .content(Some("title"), None, || title.as_str()),
+            EventPayload::ContextEdit {
+                edit: ContextEdit { op, msg_ids, .. },
+                ..
+            } => new("context.edit", LogLevel::Info)
+                .log("op", op.as_str())
+                .log("message_count", msg_ids.len() as u64),
+            EventPayload::TurnStarted { turn_id } => new("turn.started", LogLevel::Info)
+                .both("turn_id", "turn.id", turn_id.as_str())
+                .trace(
+                    "turn.index",
+                    turn_id
+                        .as_str()
+                        .rsplit('-')
+                        .next()
+                        .and_then(|part| part.parse::<i64>().ok()),
+                ),
+            EventPayload::TurnFinished {
+                turn_id,
+                reason,
+                stopped_by,
+            } => {
+                let (level, outcome) = match reason {
+                    TurnReason::Completed => (LogLevel::Info, "completed"),
+                    TurnReason::Interrupted => (LogLevel::Warn, "interrupted"),
+                    TurnReason::Stopped => (LogLevel::Warn, "stopped"),
+                    TurnReason::Error => (LogLevel::Error, "error"),
+                    _ => (LogLevel::Warn, "unknown"),
+                };
+                new("turn.finished", level)
+                    .both("turn_id", "turn.id", turn_id.as_str())
+                    .both("outcome", "turn.reason", outcome)
+                    .both(
+                        "plugin",
+                        "servo.stopped_by_plugin",
+                        stopped_by.as_ref().map(|stopped| stopped.plugin.as_str()),
+                    )
+                    .content(Some("reason"), Some("servo.content.stop_reason"), || {
+                        stopped_by.as_ref().map(|stopped| stopped.reason.as_str())
+                    })
+            }
+            EventPayload::ModelRequest {
+                turn_id,
+                req_id,
+                attempt,
+                provider,
+                api,
+                encoder_version,
+                model,
+                reasoning_effort,
+                message_ids,
+                body_len,
+                ..
+            } => new("model.request", LogLevel::Info)
+                .both("turn_id", "turn.id", turn_id.as_str())
+                .both("req_id", "request.id", req_id.as_str())
+                .both("attempt", "gen_ai.request.attempt", u64::from(*attempt))
+                .trace("gen_ai.system", provider.as_str())
+                .both("provider", "servo.provider", provider.as_str())
+                .both("api", "servo.api", api.as_str())
+                .both("model", "gen_ai.request.model", model.as_str())
+                .both(
+                    "encoder_version",
+                    "servo.encoder_version",
+                    u64::from(*encoder_version),
+                )
+                .both(
+                    "reasoning_effort",
+                    "servo.reasoning_effort",
+                    reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                )
+                .log("message_count", message_ids.len() as u64)
+                .both("body_len", "servo.body_len", *body_len),
+            EventPayload::ModelResponse {
+                req_id,
+                msg_id,
+                blocks,
+                finish_reason,
+                usage,
+                latency_ms,
+                interrupted,
+                thought_ms,
+                ..
+            } => {
+                let level = if finish_reason.as_str() == "error" {
+                    LogLevel::Error
+                } else if *interrupted {
+                    LogLevel::Warn
+                } else {
+                    LogLevel::Info
+                };
+                let tool_calls = blocks
+                    .iter()
+                    .filter(|block| matches!(block, AssistantBlock::ToolCall(_)))
+                    .count();
+                // Copied only if some content is asked for.
+                let message = LazyCell::new(|| Message::assistant_blocks(blocks.clone()));
+                new("model.response", level)
+                    .log("req_id", req_id.as_str())
+                    .log("msg_id", msg_id.as_str())
+                    .safe(
+                        Some("finish_reason"),
+                        Some("gen_ai.response.finish_reasons"),
+                        FieldValue::List(finish_reason.as_str()),
+                    )
+                    .both(
+                        "input_tokens",
+                        "gen_ai.usage.input_tokens",
+                        usage.input_tokens,
+                    )
+                    .both(
+                        "output_tokens",
+                        "gen_ai.usage.output_tokens",
+                        usage.output_tokens,
+                    )
+                    .both("latency_ms", "servo.latency_ms", *latency_ms)
+                    .both("interrupted", "servo.interrupted", *interrupted)
+                    .log("tool_call_count", tool_calls as u64)
+                    .both(
+                        "cached_tokens",
+                        "gen_ai.usage.cached_tokens",
+                        usage.cached_tokens,
+                    )
+                    .both(
+                        "reasoning_tokens",
+                        "gen_ai.usage.reasoning_tokens",
+                        usage.reasoning_tokens,
+                    )
+                    .both("thought_ms", "servo.thought_ms", *thought_ms)
+                    .content(Some("text"), Some("servo.content.assistant"), || {
+                        message.text()
+                    })
+                    .content(Some("reasoning"), Some("servo.content.reasoning"), || {
+                        message.reasoning()
+                    })
+                    .content(Some("calls"), Some("servo.content.tool_calls"), || {
+                        FieldValue::ToolCalls(message.tool_calls())
+                    })
+            }
+            EventPayload::ModelError {
+                req_id,
+                error_kind,
+                status,
+                message,
+            } => new("model.error", LogLevel::Error)
+                .log("req_id", req_id.as_str())
+                .both("error_kind", "error.kind", error_kind.as_str())
+                .trace("servo.outcome", "error")
+                .both("status", "http.response.status_code", status.map(u64::from))
+                .content(Some("message"), Some("servo.content.error_message"), || {
+                    message.as_str()
+                }),
+            EventPayload::ModelRetry {
+                req_id,
+                attempt,
+                error_kind,
+                status,
+                retry_in_ms,
+            } => new("model.retry", LogLevel::Warn)
+                .log("req_id", req_id.as_str())
+                .log("attempt", u64::from(*attempt))
+                .both("error_kind", "error.kind", error_kind.as_str())
+                .trace("servo.outcome", "retry")
+                .log("retry_in_ms", *retry_in_ms)
+                .both("status", "http.response.status_code", status.map(u64::from)),
+            EventPayload::ToolStarted {
+                call_id,
+                description,
+                command,
+                timeout_s,
+                shell,
+            } => new("tool.started", LogLevel::Info)
+                .trace("tool.name", "bash")
+                .both("call_id", "tool.call.id", call_id.as_str())
+                .both("timeout_s", "servo.timeout_s", *timeout_s)
+                .both("shell", "servo.shell", shell.as_deref())
+                .content(
+                    Some("description"),
+                    Some("servo.content.tool_description"),
+                    || description.as_str(),
+                )
+                .content(Some("command"), Some("servo.content.tool_command"), || {
+                    command.as_str()
+                }),
+            EventPayload::ToolFinished {
+                call_id,
+                shell_reset,
+                outcome,
+                ..
+            } => new("tool.finished", exit_level(outcome.is_error()))
+                .both("call_id", "tool.call.id", call_id.as_str())
+                .both(
+                    "exit_code",
+                    "tool.exit_code",
+                    outcome.exit_code.map(i64::from),
+                )
+                .both("signal", "tool.signal", outcome.signal.map(i64::from))
+                .both("timed_out", "servo.timed_out", outcome.timed_out)
+                .both("interrupted", "servo.interrupted", outcome.interrupted)
+                .both("shell_reset", "servo.shell_reset", *shell_reset)
+                .both("duration_ms", "servo.duration_ms", outcome.duration_ms)
+                .both("output_bytes", "servo.output_bytes", outcome.output_bytes)
+                .both("output_lines", "servo.output_lines", outcome.output_lines)
+                .both("binary", "servo.binary", outcome.binary)
+                .content(Some("output"), Some("servo.content.tool_output"), || {
+                    outcome.output_inline.as_str()
+                }),
+            EventPayload::ShellStarted {
+                shell_id,
+                command,
+                timeout_s,
+            } => new("shell.started", LogLevel::Info)
+                .log("shell_id", shell_id.as_str())
+                .log("timeout_s", *timeout_s)
+                .content(Some("command"), None, || command.as_str()),
+            EventPayload::ShellFinished {
+                shell_id,
+                command,
+                outcome,
+                ..
+            } => new("shell.finished", exit_level(outcome.is_error()))
+                .log("shell_id", shell_id.as_str())
+                .log("exit_code", outcome.exit_code.map(i64::from))
+                .log("signal", outcome.signal.map(i64::from))
+                .log("timed_out", outcome.timed_out)
+                .log("interrupted", outcome.interrupted)
+                .log("duration_ms", outcome.duration_ms)
+                .log("output_bytes", outcome.output_bytes)
+                .log("output_lines", outcome.output_lines)
+                .log("binary", outcome.binary)
+                .content(Some("command"), None, || command.as_str())
+                .content(Some("output"), None, || outcome.output_inline.as_str()),
+            EventPayload::ToolVetoed {
+                call_id,
+                plugin,
+                reason,
+            } => new("tool.vetoed", LogLevel::Warn)
+                .trace("tool.name", "bash")
+                .both("call_id", "tool.call.id", call_id.as_str())
+                .trace("servo.outcome", "vetoed")
+                .both("plugin", "servo.plugin", plugin.as_str())
+                .content(Some("reason"), Some("servo.content.veto_reason"), || {
+                    reason.as_str()
+                }),
+            EventPayload::PluginError {
+                plugin,
+                point,
+                message,
+            } => new("plugin.error", LogLevel::Error)
+                .both("plugin", "servo.plugin", plugin.as_str())
+                .both("point", "hook.point", point.as_str())
+                .content(Some("message"), Some("servo.content.error_message"), || {
+                    message.as_str()
+                }),
+            EventPayload::ChildSpawned { child_id, kind, .. } => {
+                let kind = match kind {
+                    ChildKind::Child => "child",
+                    ChildKind::Fork => "fork",
+                    _ => "unknown",
+                };
+                new("child.spawned", LogLevel::Info)
+                    .log("child_id", child_id.as_str())
+                    .log("kind", kind)
+            }
+            EventPayload::CommandInvoked {
+                call_id,
+                invocation_id,
+                name,
+                argv,
+            } => new("command.invoked", LogLevel::Info)
+                .both(
+                    "call_id",
+                    "tool.call.id",
+                    call_id.as_ref().map(|id| id.as_str()),
+                )
+                .both(
+                    "invocation_id",
+                    "command.invocation.id",
+                    invocation_id.as_str(),
+                )
+                .both("name", "servo.command.name", name.as_str())
+                .content(Some("argv"), Some("servo.content.command.argv"), || {
+                    FieldValue::Argv(argv)
+                }),
+            EventPayload::CommandFinished {
+                invocation_id,
+                exit_code,
+                duration_ms,
+            } => new("command.finished", exit_level(*exit_code != 0))
+                .both(
+                    "invocation_id",
+                    "command.invocation.id",
+                    invocation_id.as_str(),
+                )
+                .both("exit_code", "command.exit_code", i64::from(*exit_code))
+                .both("duration_ms", "servo.duration_ms", *duration_ms),
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+                session_id,
+            } => {
+                let (level, outcome) = match outcome {
+                    ReapOutcome::Stopped => (LogLevel::Debug, "stopped"),
+                    ReapOutcome::Unverified => (LogLevel::Warn, "unverified"),
+                    _ => (LogLevel::Warn, "unknown"),
+                };
+                new("command.reaped", level)
+                    .log("pid", i64::from(*pid))
+                    .log("outcome", outcome)
+                    // Not `session_id`: that key on every line is the session
+                    // that wrote it, and a field of the same name would stand in
+                    // for it.
+                    .log("descendant_id", session_id.as_ref().map(SessionId::as_str))
+                    .content(Some("reason"), None, || reason.as_deref())
+            }
+            EventPayload::PluginEvent { plugin, kind, .. } => new("plugin.event", LogLevel::Info)
+                .log("plugin", plugin.as_str())
+                .log("kind", kind.as_str()),
+            EventPayload::ApprovalRequested {
+                approval_id,
+                call_id,
+                detail,
+            } => new("approval.requested", LogLevel::Info)
+                .log("approval_id", approval_id.as_str())
+                .log("call_id", call_id.as_str())
+                .log("kind", servo_agent_sdk::ESCALATION_KIND)
+                .content(Some("detail"), None, || serde_json::to_string(detail).ok()),
+            EventPayload::ApprovalResolved {
+                approval_id,
+                decision,
+                by,
+            } => new("approval.resolved", LogLevel::Info)
+                .log("approval_id", approval_id.as_str())
+                .log("decision", decision.as_str())
+                .log("by", by.as_str()),
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+                ..
+            } => new("question.requested", LogLevel::Info)
+                .log("question_id", question_id.as_str())
+                .log("call_id", call_id.as_str())
+                .log("multiple", multiple.then_some(true))
+                .content(Some("question"), None, || question.as_str())
+                .content(Some("title"), None, || title.as_deref())
+                .content(Some("choices"), None, || {
+                    (!choices.is_empty()).then(|| choices.join("\n"))
+                }),
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome,
+            } => new("question.resolved", LogLevel::Info)
+                .log("question_id", question_id.as_str())
+                .log("outcome", outcome.as_str()),
+            EventPayload::SteerRefused { turn_id } => {
+                new("steer.refused", LogLevel::Info).log("turn_id", turn_id.as_str())
+            }
+            EventPayload::HookCompleted {
+                event,
+                handler,
+                outcome,
+                duration_ms,
+                reason,
+            } => new("hook.completed", LogLevel::Info)
+                .log("event", event.as_str())
+                .log("handler", handler.as_str())
+                .log("outcome", outcome.as_str())
+                .log("duration_ms", *duration_ms)
+                .content(Some("reason"), None, || reason.as_deref()),
+            EventPayload::McpElicitationRequested {
+                server,
+                request_id,
+                mode,
+                message,
+            } => new("mcp.elicitation.requested", LogLevel::Info)
+                .log("server", server.as_str())
+                .log("request_id", request_id.as_str())
+                .log("mode", mode.as_str())
+                .content(Some("message"), None, || message.as_str()),
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action,
+                source,
+                reason,
+            } => new("mcp.elicitation.resolved", LogLevel::Info)
+                .log("server", server.as_str())
+                .log("request_id", request_id.as_str())
+                .log("mode", mode.as_str())
+                .log("action", action.as_str())
+                .log("source", source.as_str())
+                .content(Some("reason"), None, || reason.as_deref()),
+            EventPayload::Warning { code, message } => new("warning", LogLevel::Warn)
+                .log("code", code.as_str())
+                .content(Some("message"), Some("servo.content.message"), || {
+                    message.as_str()
+                }),
+            _ => return None,
+        };
+        Some(observation)
+    }
+}
+
+/// An exit that did not succeed is an error.
+fn exit_level(failed: bool) -> LogLevel {
+    if failed {
+        LogLevel::Error
+    } else {
+        LogLevel::Info
+    }
+}
+
+#[cfg(test)]
+mod tests;
