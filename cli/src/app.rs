@@ -14,10 +14,10 @@ use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
-    Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy,
-    ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell, ShellSettings, Sources,
-    TrustStore, TuiConfig, load_prompt_config, load_tui_config, load_with, render, render_with,
-    today,
+    Emitter, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
+    ProjectConfigPolicy, ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell,
+    ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config, load_tui_config, render,
+    render_with, today,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
@@ -90,44 +90,18 @@ pub(crate) fn prepare_with_policy(
     policy: ProjectConfigPolicy,
     overrides: &[ConfigOverride],
 ) -> Result<Prepared, Fail> {
-    let sources = sources_at(cwd, policy, overrides)?;
-    let mut prepared = prepare_from(sources, model, inherited, None)?;
-    prepared.policy = policy;
-    Ok(prepared)
+    prepare_from(&read_at(cwd, policy, overrides)?, model, inherited, None)
 }
 
-/// [`prepare_with_policy`] reusing the plugin set already registered for the
-/// same workspace and policy, for a second model selection such as a child's
-/// role model.
-pub(crate) fn prepare_with_policy_reusing_plugins(
-    model: Option<&str>,
+/// A workspace's config read once, for an operation that takes more than one
+/// thing from it, such as a child and its role's model. It goes with the
+/// operation: the next one reads the files again.
+pub(crate) fn read_at(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     overrides: &[ConfigOverride],
-    drop_default_overrides: bool,
-    plugins: PluginSet,
-) -> Result<Prepared, Fail> {
-    let sources = sources_at(cwd, policy, overrides)?;
-    let sources = if drop_default_overrides {
-        without_default_overrides(sources)
-    } else {
-        sources
-    };
-    let mut prepared = prepare_from(sources, model, None, Some(plugins))?;
-    prepared.policy = policy;
-    Ok(prepared)
-}
-
-/// `sources` with the overrides that belong to the default provider removed.
-///
-/// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` replace the endpoint and key of
-/// whichever provider the *default* model resolves to. A role on another
-/// provider keeps its own, as `Config::endpoint_for_role` resolves it, so a
-/// config built to give a role its own model drops them first.
-pub(crate) fn without_default_overrides(mut sources: Sources) -> Sources {
-    sources.env.remove("SERVO_BASE_URL");
-    sources.env.remove("SERVO_API_KEY_ENV");
-    sources
+) -> Result<LoadedConfig, Fail> {
+    LoadedConfig::read(&sources_at(cwd, policy, overrides)?).map_err(fail_from)
 }
 
 /// Point the project layers at `cwd`, leaving the user layer and environment
@@ -223,21 +197,22 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     host
 }
 
-fn prepare_from(
-    sources: Sources,
+pub(crate) fn prepare_from(
+    loaded: &LoadedConfig,
     model: Option<&str>,
     inherited: Option<&str>,
     reused_plugins: Option<PluginSet>,
 ) -> Result<Prepared, Fail> {
+    let sources = loaded.sources();
     // The spec's own model first, then the one the parent asked: a child that names
     // none runs on the model the session that started it resolved to.
     let selected = model
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
-    let config = load_with(&sources, selected).map_err(fail_from)?;
+    let config = loaded.config(selected).map_err(fail_from)?;
     let plugins = match reused_plugins {
         Some(plugins) => plugins,
-        None => plugins::register(&config.plugins, &config.price_table(), &sources, Load::Full)
+        None => plugins::register(&config.plugins, &config.price_table(), sources, Load::Full)
             .map_err(fail_plugin)?,
     };
     plugins.validate_config(&config).map_err(fail_plugin)?;
@@ -269,15 +244,15 @@ fn prepare_from(
         })?;
     Ok(Prepared {
         config,
-        cwd: sources.cwd,
+        cwd: sources.cwd.clone(),
         plugins,
-        env: sources.env,
+        env: sources.env.clone(),
         store,
         redaction,
         home,
         user_config,
-        policy: ProjectConfigPolicy::RequireTrust,
-        overrides: sources.overrides,
+        policy: sources.project_config,
+        overrides: sources.overrides.clone(),
     })
 }
 

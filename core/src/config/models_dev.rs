@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -46,7 +47,8 @@ pub struct ModelCatalog {
     fetched_at: u64,
     /// When a refresh was last tried, which a failed one still records.
     attempted_at: u64,
-    windows: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Shared by clones, as the prices are: every config holds the catalog.
+    windows: Arc<BTreeMap<String, BTreeMap<String, u64>>>,
     prices: PriceCatalog,
 }
 
@@ -114,7 +116,7 @@ impl ModelCatalog {
         Ok(Self {
             fetched_at,
             attempted_at: fetched_at,
-            windows,
+            windows: Arc::new(windows),
             prices: PriceCatalog::new(prices),
         })
     }
@@ -132,7 +134,7 @@ impl ModelCatalog {
         Self {
             fetched_at: cache.fetched_at.0.unwrap_or(0),
             attempted_at: cache.attempted_at.0.unwrap_or(0),
-            windows,
+            windows: Arc::new(windows),
             prices: cache.prices.0,
         }
     }
@@ -151,7 +153,7 @@ impl ModelCatalog {
         cache.insert("attempted_at".to_owned(), Value::from(self.attempted_at));
         cache.insert(
             "windows".to_owned(),
-            serde_json::to_value(&self.windows).unwrap_or_default(),
+            serde_json::to_value(self.windows.as_ref()).unwrap_or_default(),
         );
         cache.insert("prices".to_owned(), saved_prices_value(&self.prices));
         // Every save writes a file of its own, so sessions saving at once cannot

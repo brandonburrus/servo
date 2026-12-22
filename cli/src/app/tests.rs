@@ -15,7 +15,8 @@ fn prepare_from(
     model: Option<&str>,
     inherited: Option<&str>,
 ) -> Result<Prepared, Fail> {
-    super::prepare_from(sources, model, inherited, None)
+    let loaded = LoadedConfig::read(&sources).map_err(fail_from)?;
+    super::prepare_from(&loaded, model, inherited, None)
 }
 
 const USER_CONFIG: &str = r#"{
@@ -614,9 +615,11 @@ fn a_roles_provider_keeps_its_own_endpoint_and_key_when_the_default_has_override
         "as a default model it would take the default's override"
     );
 
-    let role = prepare_from(
-        without_default_overrides(overridden()),
+    let loaded = LoadedConfig::read(&overridden()).expect("reads");
+    let role = super::prepare_from(
+        &loaded.without_default_overrides(),
         Some("other/small"),
+        None,
         None,
     )
     .expect("loads");
@@ -1552,4 +1555,20 @@ fn a_verbs_sources_carry_its_trust_policy_and_the_overrides() {
 
     assert_eq!(sources.project_config, ProjectConfigPolicy::IgnoreUntrusted);
     assert_eq!(sources.overrides, overrides);
+}
+
+/// A child picking its role's model takes it from the read its first selection
+/// came from, so the two agree and the files are read once.
+#[test]
+fn a_second_model_selection_comes_from_the_read_of_the_first() {
+    let dir = tree(&[("home/config.json", USER_CONFIG)]);
+    let loaded = LoadedConfig::read(&sources_in(dir.path(), ".")).expect("reads");
+    let first = super::prepare_from(&loaded, None, None, None).expect("loads");
+    fs::write(dir.path().join("home/config.json"), "{ not a config").expect("overwrite");
+
+    let second = super::prepare_from(&loaded, Some("openai/mini"), None, Some(first.plugins))
+        .expect("the files are not read again");
+
+    assert_eq!(second.config.model.id, "mini");
+    assert_eq!(second.config.providers, first.config.providers);
 }

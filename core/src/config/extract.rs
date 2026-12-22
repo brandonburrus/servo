@@ -27,6 +27,7 @@ use super::{
 };
 
 /// Everything except model selection, shared by every config loader.
+#[derive(Clone)]
 pub(super) struct Settings {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub sandbox: SandboxConfig,

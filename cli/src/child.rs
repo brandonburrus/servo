@@ -139,16 +139,16 @@ impl ChildSessions {
         // The child's own config layers: its directory is its workspace, and a
         // model override is resolved the way `run -m` resolves one. A child that
         // names no model asks the one its parent asked.
-        let mut prepared = app::prepare_with_policy(
+        let loaded = app::read_at(Some(&dir), self.policy, &self.overrides)?;
+        let mut prepared = app::prepare_from(
+            &loaded,
             spec.model.as_deref(),
             Some(request.parent_model),
-            Some(&dir),
-            self.policy,
-            &self.overrides,
+            None,
         )?;
-        // A spec that names a role and no model asks that role's model, read from
-        // the child's own config. A role that resolves to the model it already
-        // has needs no second load.
+        // A spec that names a role and no model asks that role's model, from the
+        // child's own config. A role that resolves to the model it already has
+        // needs no second selection.
         if spec.model.is_none() {
             let role = prepared.config.role_selector(spec.model_role);
             if role != prepared.config.model_selector() {
@@ -157,15 +157,12 @@ impl ChildSessions {
                 // overrides are not its own, and neither is the parent's key.
                 let same_provider = role.split_once('/').map(|(provider, _)| provider)
                     == Some(prepared.config.model.provider.as_str());
-                let plugins = prepared.plugins;
-                prepared = app::prepare_with_policy_reusing_plugins(
-                    Some(&role),
-                    Some(&dir),
-                    self.policy,
-                    &self.overrides,
-                    !same_provider,
-                    plugins,
-                )?;
+                let loaded = if same_provider {
+                    loaded
+                } else {
+                    loaded.without_default_overrides()
+                };
+                prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
             }
         }
         let mut warnings: Vec<(&str, String)> = prepared

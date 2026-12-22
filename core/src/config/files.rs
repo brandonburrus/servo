@@ -181,6 +181,7 @@ pub(super) fn read_layer(
 
 /// One config file the effective configuration was merged from, kept whole so a
 /// plugin can be told what each file said on its own.
+#[derive(Clone)]
 pub(super) struct LayerSource {
     pub(super) scope: servo_agent_sdk::ConfigScope,
     pub(super) path: PathBuf,

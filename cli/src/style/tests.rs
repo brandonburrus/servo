@@ -96,3 +96,11 @@ fn words_follow_the_terminal_until_a_theme_is_configured() {
     let light = Theme::builtin("light").expect("a built-in theme");
     assert_eq!(theme_of_words(Some(&light)).name(), "light");
 }
+
+/// A process speaks for one workspace, so a later config does not repaint it.
+#[test]
+fn the_first_adopted_theme_is_kept() {
+    adopt(&Theme::builtin("light").expect("a built-in theme"));
+    adopt(&Theme::dark());
+    assert_eq!(theme_of_words(THEME.get()).name(), "light");
+}

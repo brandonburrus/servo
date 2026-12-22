@@ -22,6 +22,7 @@ mod error;
 mod extract;
 mod files;
 mod keys;
+mod loaded;
 mod model;
 mod models_dev;
 mod schema;
@@ -54,6 +55,7 @@ pub use diagnose::{
 };
 pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
+pub use loaded::LoadedConfig;
 pub use model::ResolvedModel;
 pub use models_dev::{
     DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
@@ -1401,7 +1403,17 @@ pub fn check_user_settings(
         path: source.to_path_buf(),
         value: settings.clone(),
     }];
-    prompt_setup(settings, &origins, &env, &only)
+    let candidate = Sources {
+        env,
+        ..sources.clone()
+    };
+    let layers = Layers {
+        value: settings.clone(),
+        origins,
+        sources: only.to_vec(),
+        skipped: Vec::new(),
+    };
+    Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
 }
 
 /// Whether the `-c` layer is what set `key`.
@@ -1627,144 +1639,9 @@ pub fn load_with_report(
     sources: &Sources,
     model_flag: Option<(&str, &str)>,
 ) -> Result<(Config, Vec<ProjectTrustGate>), ConfigError> {
-    let layers = read_layers(sources)?;
-    let (merged, origins) = (&layers.value, &layers.origins);
-    let mut settings = extract::extract(merged, origins, &sources.env, &layers.sources)?;
-
-    // `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` can define an endpoint no file
-    // mentions, so the resolver must not reject a provider name they supply.
-    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
-        sources
-            .env
-            .get(*name)
-            .is_some_and(|value| !value.is_empty())
-    });
-
-    // Precedence for the default role: user/project file, then SERVO_MODEL, then
-    // the flag (or the inherited parent selector passed to load_with).
-    let default = if let Some((value, source)) = model_flag {
-        model::resolve(value, &settings.providers, env_provides, source)?
-    } else if let Some(value) = env_model(&sources.env, origins) {
-        model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
-            .map_err(|error| error.with_source("$SERVO_MODEL"))?
-    } else {
-        let Some(value) = merged
-            .get("model")
-            .and_then(|model| model.get("default"))
-            .and_then(Value::as_str)
-        else {
-            return Err(ConfigError::global(
-                "model is not set",
-                "set model.default in ~/.servo/config.json or a .servo.json, set $SERVO_MODEL, \
-                 or pass -m <provider>/<model-id>",
-            ));
-        };
-        resolve_file_role(
-            "default",
-            value,
-            origins,
-            &settings.providers,
-            env_provides,
-            None,
-        )?
-    };
-
-    let summarizer_explicit = merged
-        .get("model")
-        .and_then(|model| model.get("summarizer"))
-        .and_then(Value::as_str);
-    let decision_explicit = merged
-        .get("model")
-        .and_then(|model| model.get("decision"))
-        .and_then(Value::as_str);
-
-    let summarizer = match summarizer_explicit {
-        Some(value) => resolve_file_role(
-            "summarizer",
-            value,
-            origins,
-            &settings.providers,
-            env_provides,
-            Some(&default.provider),
-        )?,
-        None => default.clone(),
-    };
-    let decision = match decision_explicit {
-        Some(value) => resolve_file_role(
-            "decision",
-            value,
-            origins,
-            &settings.providers,
-            env_provides,
-            Some(&default.provider),
-        )?,
-        None => default.clone(),
-    };
-    let roles = ModelRoles {
-        default: default.clone(),
-        summarizer,
-        decision,
-    };
-
-    // Completeness and credential checks cover the default plus every role whose
-    // provider was explicitly selected, deduplicated by provider.
-    let mut checked = std::collections::BTreeSet::new();
-    checked.insert(default.provider.clone());
-    let overridden = overridden_keys(origins);
-    let endpoint = extract::endpoint_for(
-        &default.provider,
-        &mut settings.providers,
-        &sources.env,
-        true,
-        &overridden,
-    )?;
-    for (role_name, explicit, role) in [
-        (
-            "summarizer",
-            summarizer_explicit.is_some(),
-            &roles.summarizer,
-        ),
-        ("decision", decision_explicit.is_some(), &roles.decision),
-    ] {
-        if explicit && checked.insert(role.provider.clone()) {
-            let origin = origins.get(&vec!["model".to_owned(), role_name.to_owned()]);
-            extract::endpoint_for(
-                &role.provider,
-                &mut settings.providers,
-                &sources.env,
-                false,
-                &overridden,
-            )
-            .map_err(|error| role_error(error, role_name, origin.map(PathBuf::as_path)))?;
-        }
-    }
-
-    Ok((
-        Config {
-            model: default,
-            model_roles: roles,
-            endpoint,
-            providers: settings.providers,
-            sandbox: settings.sandbox,
-            bash: settings.bash,
-            budgets: settings.budgets,
-            tui: settings.tui,
-            plugins: settings.plugins,
-            telemetry: settings.telemetry,
-            logging: settings.logging,
-            session: settings.session,
-            trust: settings.trust,
-            catalog: read_catalog(&sources.env),
-            permissions: settings.permissions,
-            overridden,
-            key_env_named: sources
-                .env
-                .get("SERVO_API_KEY_ENV")
-                .filter(|name| !name.is_empty())
-                .cloned(),
-        },
-        layers.skipped,
-    ))
+    let loaded = LoadedConfig::read(sources)?;
+    let config = loaded.config(model_flag)?;
+    Ok((config, loaded.skipped().to_vec()))
 }
 
 /// Resolve a role value from config, attaching the file that supplied it.
@@ -1980,17 +1857,7 @@ pub struct SandboxSetup {
 
 /// Read and validate every setting needed to describe the sandbox, without a model.
 pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigError> {
-    let layers = read_layers(sources)?;
-    let settings = extract::extract(
-        &layers.value,
-        &layers.origins,
-        &sources.env,
-        &layers.sources,
-    )?;
-    Ok(SandboxSetup {
-        sandbox: settings.sandbox,
-        plugins: settings.plugins,
-    })
+    Ok(LoadedConfig::read(sources)?.sandbox_setup())
 }
 
 /// Read and validate every non-model setting without resolving a model.
@@ -2019,14 +1886,8 @@ pub fn project_config_files(cwd: &Path) -> Vec<PathBuf> {
 pub fn load_prompt_config_report(
     sources: &Sources,
 ) -> Result<(PromptSetup, Vec<ProjectTrustGate>), ConfigError> {
-    let layers = read_layers(sources)?;
-    let setup = prompt_setup(
-        &layers.value,
-        &layers.origins,
-        &sources.env,
-        &layers.sources,
-    )?;
-    Ok((setup, layers.skipped))
+    let loaded = LoadedConfig::read(sources)?;
+    Ok((loaded.prompt_setup(), loaded.skipped().to_vec()))
 }
 
 /// Every price and cache rate the providers state, at the provider and at the
@@ -2060,104 +1921,13 @@ fn read_catalog(env: &BTreeMap<String, String>) -> ModelCatalog {
         .unwrap_or_default()
 }
 
-/// The non-model settings of a merged config, validated.
-fn prompt_setup(
-    merged: &Value,
-    origins: &Origins,
-    env: &BTreeMap<String, String>,
-    layer_sources: &[files::LayerSource],
-) -> Result<PromptSetup, ConfigError> {
-    let settings = extract::extract(merged, origins, env, layer_sources)?;
-    let mut sensitive_values = Vec::new();
-    let push = |values: &mut Vec<String>, value: &str| {
-        if !value.is_empty() {
-            values.push(value.to_owned());
-        }
-    };
-    for provider in settings.providers.values() {
-        for value in provider.headers.values() {
-            push(&mut sensitive_values, value);
-        }
-        let secrets = EndpointSecrets::derive(
-            provider.base_url.as_deref(),
-            None,
-            provider.headers.values().map(String::as_str),
-            &provider.extra_body,
-        );
-        for value in secrets.values() {
-            push(&mut sensitive_values, value);
-        }
-        if let Some(name) = &provider.api_key_env
-            && let Some(value) = env.get(name)
-        {
-            push(&mut sensitive_values, value);
-        }
-    }
-    if let Some(name) = env.get("SERVO_API_KEY_ENV")
-        && let Some(value) = env.get(name)
-    {
-        push(&mut sensitive_values, value);
-    }
-    sensitive_values.sort();
-    sensitive_values.dedup();
-    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"]
-        .iter()
-        .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
-    let default_provider = if let Some(value) = env_model(env, origins) {
-        model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
-            .ok()
-            .map(|resolved| resolved.provider)
-    } else if let Some(value) = merged.pointer("/model/default").and_then(Value::as_str) {
-        model::resolve(value, &settings.providers, env_provides, "model.default")
-            .ok()
-            .map(|resolved| resolved.provider)
-    } else {
-        None
-    };
-    let role_providers = ["/model/summarizer", "/model/decision"]
-        .iter()
-        .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
-        .filter_map(|spec| {
-            model::resolve_role(spec, &settings.providers, env_provides, "model").ok()
-        })
-        .map(|resolved| resolved.provider)
-        .collect();
-    let env_key = env
-        .get("SERVO_API_KEY_ENV")
-        .is_some_and(|value| !value.is_empty());
-    let pricing = price_table(&settings.providers, read_catalog(env).price_catalog());
-    let runtime = RuntimeSelection {
-        providers: settings.providers,
-        default_provider,
-        env_provides,
-        env_key,
-        role_providers,
-        sandbox_mode: settings.sandbox.mode,
-    };
-    Ok(PromptSetup {
-        budgets: settings.budgets,
-        plugins: settings.plugins,
-        sensitive_values,
-        trust: settings.trust,
-        runtime,
-        pricing,
-        tui: settings.tui,
-    })
-}
-
 /// Read the TUI settings after validating the rest of the config, without
 /// resolving a model or endpoint.
 pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
-    let layers = read_layers(sources)?;
-    Ok(extract::extract(
-        &layers.value,
-        &layers.origins,
-        &sources.env,
-        &layers.sources,
-    )?
-    .tui)
+    Ok(LoadedConfig::read(sources)?.tui())
 }
 
+#[derive(Clone)]
 struct Layers {
     value: Value,
     origins: Origins,

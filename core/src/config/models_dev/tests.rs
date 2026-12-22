@@ -776,3 +776,15 @@ fn many_sessions_saving_at_once_all_succeed_and_leave_a_whole_cache() {
     }
     assert_eq!(ModelCatalog::load(&path), windows());
 }
+
+/// Every config and provider table holds the catalogue, so a clone shares it
+/// rather than copying the table of models.
+#[test]
+fn a_cloned_catalog_shares_its_windows() {
+    let catalog = ModelCatalog::from_catalog(CATALOG, 1).expect("a catalog");
+    let clone = catalog.clone();
+    assert!(std::ptr::eq(
+        catalog.windows.get("openai").expect("openai"),
+        clone.windows.get("openai").expect("openai"),
+    ));
+}
