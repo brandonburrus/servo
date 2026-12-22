@@ -13,6 +13,8 @@ interface RangeMatch {
   kind: TokenKind;
   /** Text to render for this match. Defaults to the original slice. */
   text?: string;
+  /** File syntax that is unambiguous even when buried in prose, like an @ mention. */
+  explicitFile?: boolean;
 }
 
 const FILE_EXTENSIONS = [
@@ -149,7 +151,7 @@ function findCodeRanges(text: string): RangeMatch[] {
     }
 
     if (groups.quotedFile) {
-      addRange(matches, [], { start, end: start + raw.length, kind: 'file' });
+      addRange(matches, [], { start, end: start + raw.length, kind: 'file', explicitFile: true });
       continue;
     }
 
@@ -159,7 +161,7 @@ function findCodeRanges(text: string): RangeMatch[] {
     }
 
     if (groups.standaloneAt) {
-      addRange(matches, [], { start, end: start + raw.length, kind: 'file' });
+      addRange(matches, [], { start, end: start + raw.length, kind: 'file', explicitFile: true });
       continue;
     }
 
@@ -201,7 +203,8 @@ function findCodeRanges(text: string): RangeMatch[] {
                     : null;
       if (!cleanedKind) continue;
     }
-    addRange(matches, [], { start, end: start + cleaned.length, kind: 'file' });
+    const explicitFile = groups.relativePath !== undefined && raw.startsWith('@');
+    addRange(matches, [], { start, end: start + cleaned.length, kind: 'file', explicitFile });
   }
   return matches;
 }
@@ -267,7 +270,13 @@ function mergePromptRanges(text: string, codeRanges: RangeMatch[]): Token[] {
  * segments. Shortcuts are converted to KBD elements by the markdown pipeline.
  */
 export function tokenizeInlineCode(text: string): Token[] {
-  return mergeRanges(text, findCodeRanges(text));
+  const ranges = findCodeRanges(text).filter((range) => {
+    if (range.kind !== 'file' || range.explicitFile) return true;
+    // Bare paths only count as files when the whole code span names one. This
+    // keeps output rows, error strings, and JSON from lighting up as mentions.
+    return text.slice(0, range.start).trim() === '' && text.slice(range.end).trim() === '';
+  });
+  return mergeRanges(text, ranges);
 }
 
 /**

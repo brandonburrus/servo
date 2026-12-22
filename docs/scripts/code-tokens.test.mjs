@@ -23,10 +23,31 @@ test('inline code colors prompt syntax symbols and pasted placeholders', () => {
   assert.deepEqual(kinds('[Pasted 42 lines]'), [['pasted', '[Pasted 42 lines]']]);
   assert.deepEqual(kinds('[Pasted 1001 characters]'), [['pasted', '[Pasted 1001 characters]']]);
   assert.deepEqual(kinds('!git status'), [['shell', '!'], ['plain', 'git status']]);
-  assert.deepEqual(kinds('File · src/main.rs, 120 lines'), [
-    ['plain', 'File · '],
-    ['file', 'src/main.rs'],
-    ['plain', ', 120 lines'],
+});
+
+test('inline code leaves output examples and prose paths plain', () => {
+  const kinds = (text) => tokenizeInlineCode(text).map((token) => token.kind);
+
+  assert.deepEqual(kinds('File · src/main.rs, 120 lines'), ['plain']);
+  assert.deepEqual(kinds('Image · shot.png'), ['plain']);
+  assert.deepEqual(kinds('Trusted /path/to/project.'), ['plain']);
+  assert.deepEqual(kinds('keybinds.json is not valid JSONC'), ['plain']);
+  assert.deepEqual(kinds('your edit is kept in <dir>/config.edit-<pid>.json'), ['plain']);
+  assert.deepEqual(tokenizeInlineCode('File · src/main.rs, 120 lines'), [
+    { kind: 'plain', text: 'File · src/main.rs, 120 lines' },
+  ]);
+});
+
+test('inline code still colors whole paths and explicit @ mentions', () => {
+  const kinds = (text) => tokenizeInlineCode(text).map((token) => [token.kind, token.text]);
+
+  assert.deepEqual(kinds('src/main.rs'), [['file', 'src/main.rs']]);
+  assert.deepEqual(kinds('plugins/jobs/'), [['file', 'plugins/jobs/']]);
+  assert.deepEqual(kinds('~/.servo/config.json'), [['file', '~/.servo/config.json']]);
+  assert.deepEqual(kinds('read @src/main.rs next'), [
+    ['plain', 'read '],
+    ['file', '@src/main.rs'],
+    ['plain', ' next'],
   ]);
 });
 
