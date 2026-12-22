@@ -802,8 +802,8 @@ impl Events {
             } = delta;
             // Thought comes before words, and only thinking-mode endpoints send
             // it at all: an endpoint that does not reason leaves the field absent.
-            // Fragments of `reasoning_details` go out as they came; the reply folds
-            // them together, the same way for a stream and a whole body.
+            // Fragments of `reasoning_details` go out as they came; the reply joins
+            // each to the entry it continues.
             if let Some(thought) = reasoning_delta(
                 thought(reasoning_content, reasoning),
                 details_of(reasoning_details),
@@ -1443,16 +1443,9 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         return Err(Error::Decode("the reply carried no choices".to_owned()));
     };
     let mut deltas = Vec::new();
-    // The whole body's entries are assembled by the same function the reply uses
-    // for streamed fragments, so a thought is recorded the same way in both modes.
-    let details = details_of(choice.message.reasoning_details).map(|entries| {
-        let mut assembled = Vec::new();
-        crate::reasoning_details::append(&mut assembled, entries);
-        assembled
-    });
     deltas.extend(reasoning_delta(
         thought(choice.message.reasoning_content, choice.message.reasoning),
-        details,
+        details_of(choice.message.reasoning_details),
     ));
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
         deltas.push(ModelDelta::Text { text });
