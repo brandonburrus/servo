@@ -27,6 +27,7 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
+    fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() }
     fn cancellable(&self) -> bool { false }
     fn echoed(&self) -> bool { true }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
@@ -87,6 +88,12 @@ A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
 frontend may mark it with the word where commands are completed, and list that
 kind's commands in a table of their own. Return a singular, capitalised noun. The
 default is `None`, an ordinary command.
+
+`subcommands` lists the command's nested forms as `CommandDoc` entries, built the
+same way with `CommandDoc::new` and `with_*`, including `with_usage`,
+`with_aliases`, `with_details`, and `with_subcommands`. `/help <command>` lists
+them, and `/help <command> <subcommand>` resolves a path through them by name or
+alias. The default is empty.
 
 A command that returns `true` from `yields` gives way when another plugin's
 command holds one of its names: it is dropped with a startup warning instead of

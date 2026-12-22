@@ -1031,11 +1031,24 @@ at the size of the band, so the two read as one kind of object.
   <name>` still names it). An argument hint over thirty cells is shown as `[cmd]`
   in the listing; `/help <name>` still spells the command's full usage. A terminal
   with nothing to cut to leaves the table to wrap, as it does for any table.
-- **`/help` takes a name.** `/help resume` answers for that command alone: the
-  spelling it is typed by as a heading, its summary, then the sentences a row has
-  no room for — what the arguments do, what it refuses — and the other spellings
-  it answers to. A name nothing answers to is reported as a name this build does
-  not have, and the table is one keystroke away.
+- **`/help` takes a name or a path.** `/help resume` answers for that command
+  alone: the spelling it is typed by as a heading, its summary, then the sentences
+  a row has no room for — what the arguments do, what it refuses — and the other
+  spellings it answers to. A path reaches a subcommand directly, with or without
+  its slashes (`/help jobs list`, `/help /jobs list`), and each word resolves
+  through the command before it, aliases included under that parent. A command
+  with subcommands lists them under **Subcommands** after its own details: one
+  row per subcommand with the parent path in its spelling (`/jobs list`), alias
+  notes carrying that path (`/jobs list`), the same grid and width fallback as
+  the listing, and the same `[cmd]` cap on a hint over thirty cells. An unknown
+  subcommand is reported under its parent path and points at `/help <parent>`; a
+  name nothing answers to is reported as a name this build does not have, and
+  the table is one keystroke away.
+- **A skill's own help is its metadata and files.** `/help <skill>` heads with
+  the skill's spelling and description once, then its scope, path, full argument
+  hint, and who may invoke it, and then its reference files (`./…`, the files a
+  load would name, bounded and sorted). It does not repeat the description as
+  detail.
 - **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
   `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
   `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered

@@ -428,6 +428,9 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn yields(&self) -> bool { false }     // give way to another plugin's spelling
     fn kind(&self) -> Option<&str> { None } // `Skill`: listed in a table of its own
     fn summary(&self) -> &str;             // shown in /help
+    fn usage(&self) -> &str { "" }         // arguments shown after the name
+    fn details(&self) -> &str { "" }       // what /help <name> says beyond the summary
+    fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() } // nested /help targets
     fn cancellable(&self) -> bool { false } // a person may cancel it while it runs
     fn echoed(&self) -> bool { true }       // its line is shown in the conversation
     async fn run(&self, args: &str, services: &dyn FrontendServices,
