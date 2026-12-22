@@ -904,6 +904,8 @@ async fn starting_the_session_starts_an_eager_server_before_any_command_runs() {
 
     harness.start_session(dir.path()).await;
 
+    let ran = harness.run(&["cwd"]).await;
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
     eventually(
         "the server was started in the background",
         Duration::from_secs(10),

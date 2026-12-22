@@ -578,6 +578,7 @@ impl Transcript {
                 title,
                 choices,
                 multiple,
+                ..
             } => {
                 self.questions.push(QuestionRecord::new(
                     question_id.clone(),

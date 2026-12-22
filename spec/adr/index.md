@@ -24,11 +24,11 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Accepted, amended by 0013, 0041, 0046 | 2026-12-13 |
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Accepted, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0042 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
-| 0013 | [Publish the secrets plugin](0013-publish-the-secrets-plugin.md) | Accepted, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0041 | 2026-12-16 |
+| 0013 | [Publish the secrets plugin](0013-publish-the-secrets-plugin.md) | Accepted, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0040, 0041 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0041 | 2026-12-17 |
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Accepted, amended by 0025, 0034 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin](0016-publish-the-sandbox-plugin.md) | Accepted, amended by 0020, 0024, 0026, 0029, 0041 | 2026-12-17 |
-| 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0042 | 2026-12-17 |
+| 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0040, 0042 | 2026-12-17 |
 | 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Accepted, amends 0007, 0015, amended by 0030 | 2026-12-17 |
 | 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Accepted, amended by 0045 | 2026-12-17 |
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Accepted, amends 0013, amended by 0026, 0028, 0029, 0041, 0045 | 2026-12-17 |
@@ -49,7 +49,9 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Accepted | 2026-12-19 |
 | 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Accepted, amends 0008, 0027 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
-| 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013 | 2026-12-21 |
+| 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013, amended by 0040 | 2026-12-21 |
+| 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Proposed | 2026-12-21 |
+| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Proposed, amends 0013, 0017, 0038 | 2026-12-21 |
 | 0041 | [The workspace manifests define the published crate set](0041-published-set-from-manifests.md) | Accepted | 2026-12-20 |
 | 0042 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0042-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029 | 2026-12-21 |
 | 0043 | [Hooks stage changes on a scratch copy, and gating points fail closed](0043-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0045 | 2026-12-21 |

@@ -1,19 +1,32 @@
 ---
 import Icon from './Icon.astro';
 import SidebarGroups from './SidebarGroups.astro';
-import { docsAreaLinks } from '../lib/nav';
+import VersionSwitcher from './VersionSwitcher.astro';
+import ThemeToggle from './ThemeToggle.astro';
+import { docsAreaLinks, versionOptions, type VersionOption } from '../lib/nav';
+import { manifest } from '../lib/site';
 import type { NavGroup } from '../lib/versioning';
 
 interface Props {
   activeArea?: string;
   navGroups?: NavGroup[];
   activeSlug?: string;
+  version?: string;
+  options?: VersionOption[];
 }
 
-const { activeArea, navGroups = [], activeSlug = '' } = Astro.props;
+const {
+  activeArea,
+  navGroups = [],
+  activeSlug = '',
+  version = manifest.current,
+  options,
+} = Astro.props;
 const areas = await docsAreaLinks();
+const switcherOptions = options ?? versionOptions(manifest, version, 'home', new Map());
 ---
 
+<div class="liquid-root liquid-root--header">
 <header class="site-header" data-pagefind-ignore="all">
   <div class="header-inner">
     <a class="wordmark" href="/" aria-label="Servo home">
@@ -41,6 +54,12 @@ const areas = await docsAreaLinks();
         <span class="search-trigger-label">Search</span>
         <kbd>/</kbd>
       </button>
+      <div class="header-version">
+        <VersionSwitcher options={switcherOptions} activeVersion={version} variant="header" idPrefix="header-version" />
+      </div>
+      <div class="header-theme">
+        <ThemeToggle variant="header" />
+      </div>
       <a class="icon-button header-github" href="https://github.com/brandonburrus/servo" aria-label="Servo on GitHub">
         <Icon name="brand-github" size={18} />
       </a>
@@ -66,6 +85,10 @@ const areas = await docsAreaLinks();
         </a>
       ))}
     </nav>
+    <div class="mobile-nav-controls">
+      <VersionSwitcher options={switcherOptions} activeVersion={version} variant="inline" idPrefix="mobile-version" />
+      <ThemeToggle variant="mobile" />
+    </div>
     {navGroups.length > 0 && (
       <>
         <div class="mobile-nav-divider" aria-hidden="true"></div>
@@ -76,3 +99,5 @@ const areas = await docsAreaLinks();
     )}
   </div>
 </header>
+</div>
+<div class="mobile-nav-backdrop" aria-hidden="true"></div>

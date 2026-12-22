@@ -341,6 +341,22 @@
     {
       "type": "object",
       "properties": {
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "steer.refused"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "content": {
           "type": "string"
         },
@@ -948,6 +964,108 @@
     {
       "type": "object",
       "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "event": {
+          "$ref": "#/$defs/HookPoint"
+        },
+        "handler": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "hook.completed"
+        }
+      },
+      "required": [
+        "type",
+        "event",
+        "handler",
+        "outcome",
+        "duration_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "mcp.elicitation.requested"
+        }
+      },
+      "required": [
+        "type",
+        "server",
+        "request_id",
+        "mode",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "mcp.elicitation.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "server",
+        "request_id",
+        "mode",
+        "action",
+        "source"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "child_id": {
           "$ref": "#/$defs/SessionId"
         },
@@ -1188,6 +1306,10 @@
     {
       "type": "object",
       "properties": {
+        "allow_blank": {
+          "description": "Whether a free-form answer may be empty or whitespace-only.",
+          "type": "boolean"
+        },
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
@@ -1408,7 +1530,8 @@
       "type": "string",
       "enum": [
         "user",
-        "policy"
+        "policy",
+        "hook"
       ]
     },
     "ApprovalDecision": {
@@ -1831,7 +1954,7 @@
       ]
     },
     "HookPoint": {
-      "description": "The eight points a session offers a plugin a hook at.\n\nThe order is the order the loop reaches them in within one turn, which is what\nmakes it useful in a log. `SessionStart` and `SessionEnd` happen once; every\nother point happens once per turn, or once per tool call.",
+      "description": "The points a session offers a plugin a hook at.\n\nThe order is the order a session reaches them in: session boundaries first\nand last, turn and tool points inside a turn, and the operation points where\nthe operation happens. `SessionStart` and `SessionEnd` happen once per\nsession; every other point happens when its operation does, which can be once\nper session, once per turn, or once per call.",
       "oneOf": [
         {
           "description": "Before the session's first turn.",
@@ -1872,6 +1995,71 @@
           "description": "The output of a `bash` call that ran.",
           "type": "string",
           "const": "tool_after"
+        },
+        {
+          "description": "A headless session is starting without a person to ask.",
+          "type": "string",
+          "const": "headless"
+        },
+        {
+          "description": "Instructions were loaded for the model.",
+          "type": "string",
+          "const": "instructions_loaded"
+        },
+        {
+          "description": "A turn ended, however it ended.",
+          "type": "string",
+          "const": "turn_end"
+        },
+        {
+          "description": "A running turn was interrupted.",
+          "type": "string",
+          "const": "interrupt"
+        },
+        {
+          "description": "A compaction is about to summarize the transcript.",
+          "type": "string",
+          "const": "pre_compaction"
+        },
+        {
+          "description": "A compaction committed.",
+          "type": "string",
+          "const": "post_compaction"
+        },
+        {
+          "description": "An approval request is about to be offered.",
+          "type": "string",
+          "const": "permission_request"
+        },
+        {
+          "description": "A worktree is about to be created.",
+          "type": "string",
+          "const": "worktree_create"
+        },
+        {
+          "description": "A worktree is about to be removed.",
+          "type": "string",
+          "const": "worktree_remove"
+        },
+        {
+          "description": "A model switch is about to commit.",
+          "type": "string",
+          "const": "pre_model_switch"
+        },
+        {
+          "description": "A model switch committed.",
+          "type": "string",
+          "const": "post_model_switch"
+        },
+        {
+          "description": "An MCP server asked for elicitation.",
+          "type": "string",
+          "const": "mcp_elicitation"
+        },
+        {
+          "description": "An MCP elicitation was resolved.",
+          "type": "string",
+          "const": "mcp_elicitation_result"
         }
       ]
     },

@@ -71,6 +71,8 @@ mod secrets;
 mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
+#[cfg(feature = "plugin")]
+mod status;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "plugin")]
@@ -92,7 +94,8 @@ pub use tokio_util::sync::CancellationToken;
 pub use admin::{
     ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
     PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
-    PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+    PluginStatusListing, PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry,
+    ThemeList,
 };
 #[cfg(feature = "plugin")]
 pub use attachment::{
@@ -130,7 +133,8 @@ pub use frontend::{
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
 pub use hooks::{
-    BashCall, BashOutput, EndReason, FaultPolicy, HookPhase, ModelRef, ModelRequestAnswer,
+    BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
+    FaultPolicy, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRef, ModelRequestAnswer,
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
     ModelResponseInput, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, SessionView,
@@ -166,14 +170,14 @@ pub use plugin::{
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
     RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
     RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
-    RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
+    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]
-pub use prompt::PromptContribution;
+pub use prompt::{InstructionSource, PromptContribution};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]
@@ -198,6 +202,8 @@ pub use session::{
     ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned, StreamItem,
     TurnOutcome,
 };
+#[cfg(feature = "plugin")]
+pub use status::StatusContribution;
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]

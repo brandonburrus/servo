@@ -193,6 +193,64 @@ fn a_handle_prints_the_store_id_and_never_a_value() {
 }
 
 #[test]
+fn an_empty_or_default_store_is_not_waiting_for_the_user() {
+    assert!(!SecretsHandle::default().waiting_for_user());
+    let slot = SecretsSlot::new();
+    let handle = slot.handle();
+    slot.provide(store("memory"));
+    assert!(!handle.waiting_for_user(), "the trait default is false");
+}
+
+/// The wait is in-process state a surface may poll on every frame; observing
+/// it must not read a backend or prompt for a value.
+#[test]
+fn a_handle_delegates_the_wait_to_the_store_it_was_filled_with() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Waiting(Arc<AtomicBool>);
+
+    impl SecretStore for Waiting {
+        fn id(&self) -> &str {
+            "waiting"
+        }
+
+        fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+            panic!("observing a wait must not read a value");
+        }
+
+        fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+            panic!("observing a wait must not write a value");
+        }
+
+        fn remove(&self, _: &str) -> Result<bool> {
+            panic!("observing a wait must not remove a value");
+        }
+
+        fn list(&self) -> Result<Vec<SecretEntry>> {
+            panic!("observing a wait must not list entries");
+        }
+
+        fn waiting_for_user(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    let blocked = Arc::new(AtomicBool::new(false));
+    let slot = SecretsSlot::new();
+    let kept = slot.handle();
+    slot.provide(Some(Arc::new(Waiting(Arc::clone(&blocked)))));
+
+    assert!(!kept.waiting_for_user());
+    blocked.store(true, Ordering::SeqCst);
+    assert!(
+        kept.waiting_for_user(),
+        "every clone sees the shared wait state"
+    );
+    blocked.store(false, Ordering::SeqCst);
+    assert!(!kept.waiting_for_user());
+}
+
+#[test]
 fn a_redactor_without_streaming_holds_every_fragment() {
     struct Buffered;
 

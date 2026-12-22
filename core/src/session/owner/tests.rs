@@ -149,6 +149,7 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
             CallId::from("call_1"),
             vec!["Lint".to_owned(), "Tests".to_owned()],
             false,
+            false,
             Emitter::new(std::sync::Arc::new(recorded.clone())),
             None,
         )
@@ -196,6 +197,7 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
             CallId::from("call_1"),
             vec!["Lint".to_owned(), "Tests".to_owned()],
             true,
+            false,
             Emitter::new(std::sync::Arc::new(recorded)),
             None,
         )
@@ -221,6 +223,7 @@ fn a_multi_choice_question_requires_a_unique_nonempty_selection() {
             CallId::from("call_1"),
             vec!["Lint".to_owned(), "Tests".to_owned()],
             true,
+            false,
             Emitter::new(std::sync::Arc::new(recorded)),
             None,
         )

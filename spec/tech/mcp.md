@@ -229,12 +229,14 @@ The plugin keeps one connection per effective server for a session. A child sess
 registers its own plugin set, so it starts its own servers rather than sharing the
 parent's ([ADR-0005](../adr/0005-process-per-session.md)).
 
-- **Start.** A server is lazy by default: it connects the first time a command,
-  listing, or status check needs it. A server with `start: "eager"` connects in
-  the background from the `SessionStart` hook, which returns at once. A command
-  whose server is connecting waits for it. A connection that does not finish
-  its handshake within 30 seconds fails. Commands registered after a `/reload`
-  connect on first use.
+- **Start.** A server is lazy by default: no server is connected and no stored
+  credential is read at session start, and the first command, listing, or status
+  check connects it. A server with `start: "eager"` connects in the background
+  from the `SessionStart` hook, which returns at once. A command whose server is
+  connecting waits for it. A connection that does not finish its handshake within
+  30 seconds fails. Commands registered after a `/reload` connect on first use.
+  The `SessionStart` hook records the session directory, and `SessionEnd` shuts
+  connections down.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), as rmcp's `ClientLifecycleMode::Auto` does.

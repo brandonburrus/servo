@@ -941,6 +941,7 @@ pub(crate) struct Question {
     pub(crate) title: Option<String>,
     pub(crate) choices: Vec<String>,
     pub(crate) multiple: bool,
+    pub(crate) allow_blank: bool,
     pub(crate) answer: Input,
     pub(crate) context: Input,
     /// Whether a choice question's optional context field has the keyboard.
@@ -958,6 +959,7 @@ impl Question {
         title: Option<String>,
         choices: Vec<String>,
         multiple: bool,
+        allow_blank: bool,
     ) -> Self {
         let selected = vec![false; choices.len()];
         Self {
@@ -966,6 +968,7 @@ impl Question {
             title,
             choices,
             multiple,
+            allow_blank,
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
@@ -987,6 +990,7 @@ pub(crate) struct WaitingQuestion {
     title: Option<String>,
     choices: Vec<String>,
     multiple: bool,
+    allow_blank: bool,
 }
 
 /// A surface's state for one session.
@@ -1007,6 +1011,11 @@ pub(crate) struct App {
     checkout: Option<PathBuf>,
     /// The tones every mark is drawn from.
     pub(crate) palette: Palette,
+    /// The live status a plugin reports, ready to show above the prompt.
+    ///
+    /// Sampled from the installed statuses on every draw rather than held by the
+    /// loop: a status can begin and end inside a command the loop is awaiting.
+    pub(crate) plugin_status: Option<String>,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1143,6 +1152,7 @@ impl App {
             branch: branch(),
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
+            plugin_status: None,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1348,6 +1358,11 @@ impl App {
             changed = true;
         }
         if !self.status.busy() {
+            // A plugin's live status spins on an idle surface too.
+            if self.plugin_status.is_some() {
+                self.ticks = self.ticks.wrapping_add(1);
+                changed = true;
+            }
             return changed;
         }
         changed = true;
@@ -2031,7 +2046,7 @@ impl App {
             return Action::None;
         };
         if !question.is_choice() {
-            if question.answer.text().trim().is_empty() {
+            if !question.allow_blank && question.answer.text().trim().is_empty() {
                 if let Some(question) = &mut self.question {
                     question.blank = true;
                 }

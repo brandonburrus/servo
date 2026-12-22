@@ -200,10 +200,12 @@ impl SessionPlan {
             .unwrap_or_else(|| effective_approval(asks, approve, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
-        let redaction = prepared.redaction();
+        // Every provider built from this plan seeds the one boundary as it
+        // resolves its key, so nothing reads a credential to set the session up.
+        let providers = prepared.providers();
+        let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
-            parent.add_known_values_from(&redaction);
         }
         let executor = prepared.create_executor_with_redaction(
             Path::new(&workspace),
@@ -226,7 +228,7 @@ impl SessionPlan {
         warnings.extend(app::budget_warning(&prompt));
         warnings.extend(ignored_effort_warnings(&prepared.config.providers));
         store_prompt(&open, prompt.text())?;
-        let provider = prepared.provider()?;
+        let provider = prepared.lazy_provider(&providers)?;
         if let Some(effort) = &effort {
             provider.accepts_reasoning_effort(effort).map_err(|error| {
                 Fail::new(
@@ -295,7 +297,7 @@ impl SessionPlan {
             params,
             reasoning,
             reasoning_effort: effort,
-            providers: Some(Arc::new(prepared.providers())),
+            providers: Some(Arc::new(providers)),
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
@@ -379,6 +381,7 @@ impl SessionPlan {
             session.disable_tools();
         }
         session.set_session_handle(self.handle.clone());
+        self.hosting.set_hook_runner(session.hook_runner());
         session.share_faults(&self.hosting.faults());
         session.share_identity(&self.identity);
         session.set_auto_title(self.auto_title);
@@ -416,6 +419,7 @@ pub(crate) struct Wired {
     pub(crate) shell: Shell,
     pub(crate) reasoning: servo_agent_core::ReasoningProfile,
     pub(crate) approval: ApprovalReport,
+    pub(crate) providers: servo_agent_core::ConfiguredProviders,
 }
 
 /// What a reload recomputes a session's wiring from.
@@ -446,7 +450,8 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         approve,
         headless,
     } = input;
-    let redaction = prepared.redaction();
+    let providers = prepared.providers();
+    let redaction = providers.redaction();
     let executor = prepared
         .create_executor_with_redaction(Path::new(workspace), Some(open), Some(emitter), &redaction)
         .map_err(|fail| Error::Other(fail.message()))?;
@@ -465,7 +470,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     warnings.extend(app::budget_warning(&prompt));
     warnings.extend(ignored_effort_warnings(&prepared.config.providers));
     let provider = prepared
-        .provider()
+        .lazy_provider(&providers)
         .map_err(|fail| Error::Other(fail.message()))?;
     let dispatcher = if existing.is_some() {
         existing
@@ -508,6 +513,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         shell,
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),
         approval,
+        providers,
     })
 }
 

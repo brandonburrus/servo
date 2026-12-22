@@ -69,18 +69,32 @@ impl TelemetryCell {
     /// session's config even after the process exporter exists. The exporter,
     /// queue, and failure latch stay shared; deriving a handle only changes
     /// which spans carry content and what is redacted from it.
+    #[cfg(test)]
     pub(crate) fn resolve(
         &self,
         config: &TelemetryConfig,
         sensitive_values: &[String],
     ) -> (Option<Telemetry>, Option<String>) {
+        self.resolve_with_boundary(config, sensitive_values, None)
+    }
+
+    pub(crate) fn resolve_with_boundary(
+        &self,
+        config: &TelemetryConfig,
+        sensitive_values: &[String],
+        boundary: Option<&servo_agent_core::RedactionBoundary>,
+    ) -> (Option<Telemetry>, Option<String>) {
         let Some(otlp) = config.otlp.as_ref() else {
             return (None, None);
         };
         let policy = |telemetry: &Telemetry| {
-            telemetry
+            let telemetry = telemetry
                 .with_include_content(otlp.include_content)
-                .with_sensitive_values(sensitive_values.iter().cloned())
+                .with_sensitive_values(sensitive_values.iter().cloned());
+            match boundary {
+                Some(boundary) => telemetry.with_redaction_boundary(boundary),
+                None => telemetry,
+            }
         };
         let mut state = self
             .inner

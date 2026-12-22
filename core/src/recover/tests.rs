@@ -132,6 +132,7 @@ fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
         title: None,
         choices: Vec::new(),
         multiple: false,
+        allow_blank: false,
     }
 }
 
@@ -228,6 +229,90 @@ fn an_answered_question_is_not_closed_again_on_recovery() {
             .iter()
             .any(|payload| matches!(payload, CommittedPayload::QuestionResolved { .. })),
         "{repair:?}"
+    );
+}
+
+fn elicitation_requested(server: &str, request_id: &str, mode: &str) -> CommittedPayload {
+    CommittedPayload::McpElicitationRequested {
+        server: server.to_owned(),
+        request_id: request_id.to_owned(),
+        mode: mode.to_owned(),
+        message: "Please answer".to_owned(),
+    }
+}
+
+fn elicitation_resolved(server: &str, request_id: &str, mode: &str) -> CommittedPayload {
+    CommittedPayload::McpElicitationResolved {
+        server: server.to_owned(),
+        request_id: request_id.to_owned(),
+        mode: mode.to_owned(),
+        action: "accept".to_owned(),
+        source: "user".to_owned(),
+        reason: None,
+    }
+}
+
+#[test]
+fn an_elicitation_left_open_is_closed_as_cancelled() {
+    let events = vec![
+        committed(1, created()),
+        committed(2, elicitation_requested("fixture", "7", "form")),
+    ];
+
+    let repair = recovery(&events).repair;
+
+    assert_eq!(
+        repair,
+        [CommittedPayload::McpElicitationResolved {
+            server: "fixture".to_owned(),
+            request_id: "7".to_owned(),
+            mode: "form".to_owned(),
+            action: "cancel".to_owned(),
+            source: "cancel".to_owned(),
+            reason: Some("cancelled".to_owned()),
+        }]
+    );
+}
+
+#[test]
+fn an_answered_elicitation_is_not_closed_again_on_recovery() {
+    let events = vec![
+        committed(1, started("turn_1")),
+        committed(2, elicitation_requested("fixture", "7", "form")),
+        committed(3, elicitation_resolved("fixture", "7", "form")),
+        committed(4, finished("turn_1", TurnReason::Completed)),
+    ];
+
+    let repair = recovery(&events).repair;
+
+    assert!(
+        !repair
+            .iter()
+            .any(|payload| matches!(payload, CommittedPayload::McpElicitationResolved { .. })),
+        "{repair:?}"
+    );
+}
+
+#[test]
+fn the_same_request_id_from_another_server_stays_open() {
+    let events = vec![
+        committed(1, elicitation_requested("alpha", "7", "form")),
+        committed(2, elicitation_requested("beta", "7", "url")),
+        committed(3, elicitation_resolved("alpha", "7", "form")),
+    ];
+
+    let repair = recovery(&events).repair;
+
+    assert_eq!(
+        repair,
+        [CommittedPayload::McpElicitationResolved {
+            server: "beta".to_owned(),
+            request_id: "7".to_owned(),
+            mode: "url".to_owned(),
+            action: "cancel".to_owned(),
+            source: "cancel".to_owned(),
+            reason: Some("cancelled".to_owned()),
+        }]
     );
 }
 

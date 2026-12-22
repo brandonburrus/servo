@@ -540,6 +540,168 @@ fn known_values_degrades_when_the_backend_denies_access() {
     );
 }
 
+/// A backend that says when it has entered an operation and waits until the
+/// test lets it return.
+struct BlockingBackend {
+    inner: MemoryBackend,
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl std::fmt::Debug for BlockingBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BlockingBackend")
+    }
+}
+
+impl SecretBackend for BlockingBackend {
+    fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+        self.entered.send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        self.inner.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+        self.inner.set(account, value)
+    }
+
+    fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+        self.inner.remove(account)
+    }
+}
+
+#[test]
+fn a_blocked_backend_read_is_visible_until_it_returns() {
+    let dir = tempdir().unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let backend = Arc::new(BlockingBackend {
+        inner: MemoryBackend::new(),
+        entered: entered_tx,
+        release: std::sync::Mutex::new(release_rx),
+    });
+    let store = KeychainStore::new(backend, dir.path().join("secrets-index.json"));
+    assert!(!store.waiting_for_user());
+    let reading = {
+        let reader = KeychainStore {
+            inner: Arc::clone(&store.inner),
+        };
+        std::thread::spawn(move || reader.get("provider/openai"))
+    };
+    entered_rx.recv().unwrap();
+    assert!(store.waiting_for_user(), "the blocked read is announced");
+    assert!(
+        store.known_values().is_empty(),
+        "resolved values are read from memory, not the backend"
+    );
+    release_tx.send(()).unwrap();
+    assert_eq!(reading.join().unwrap().unwrap(), None);
+    assert!(
+        !store.waiting_for_user(),
+        "the wait clears when the read returns"
+    );
+    assert_eq!(names(&store), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_or_panicking_backend_operation_clears_the_wait() {
+    struct Failing;
+    impl std::fmt::Debug for Failing {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Failing")
+        }
+    }
+    impl SecretBackend for Failing {
+        fn get(&self, _: &str) -> keyring_core::Result<Option<String>> {
+            Err(keyring_core::Error::NoStorageAccess(Box::new(
+                std::io::Error::other("the keychain is locked"),
+            )))
+        }
+
+        fn set(&self, _: &str, _: &str) -> keyring_core::Result<()> {
+            panic!("the test only reads")
+        }
+
+        fn remove(&self, _: &str) -> keyring_core::Result<bool> {
+            panic!("the test only reads")
+        }
+    }
+    let dir = tempdir().unwrap();
+    let store = KeychainStore::new(Arc::new(Failing), dir.path().join("secrets-index.json"));
+    assert!(store.get("provider/openai").is_err());
+    assert!(!store.waiting_for_user(), "an error releases the wait");
+
+    let lazy = KeychainStore::lazy(
+        || -> Result<Arc<dyn SecretBackend>> { panic!("the factory fell over") },
+        Some(dir.path().join("secrets-index.json")),
+    );
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = lazy.get("provider/openai");
+    }));
+    assert!(failed.is_err(), "the panic propagated");
+    assert!(
+        !lazy.waiting_for_user(),
+        "a panic releases the wait through the guard"
+    );
+}
+
+#[test]
+fn a_wait_in_one_store_is_visible_from_another_with_the_same_tracker() {
+    let dir = tempdir().unwrap();
+    let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let backend: Arc<dyn SecretBackend> = Arc::new(BlockingBackend {
+        inner: MemoryBackend::new(),
+        entered: entered_tx,
+        release: std::sync::Mutex::new(release_rx),
+    });
+    let supplied = Arc::clone(&backend);
+    let blocked = KeychainStore::lazy_with_waiting(
+        move || Ok(Arc::clone(&supplied)),
+        Some(dir.path().join("secrets-index.json")),
+        Arc::clone(&waiting),
+    );
+    let ui = KeychainStore::lazy_with_waiting(
+        || {
+            Err(Error::Invalid(
+                "the UI store never opens a backend".to_owned(),
+            ))
+        },
+        Some(dir.path().join("ui-index.json")),
+        waiting,
+    );
+    assert!(!ui.waiting_for_user());
+    let reading = std::thread::spawn(move || blocked.get("provider/openai"));
+    entered_rx.recv().unwrap();
+    assert!(
+        ui.waiting_for_user(),
+        "a session store's read is announced on the frontend's store"
+    );
+    release_tx.send(()).unwrap();
+    assert_eq!(reading.join().unwrap().unwrap(), None);
+    assert!(!ui.waiting_for_user());
+}
+
+#[test]
+fn overlapping_backend_waits_clear_only_when_the_last_finishes() {
+    let dir = tempdir().unwrap();
+    let store = KeychainStore::new(
+        Arc::new(MemoryBackend::new()),
+        dir.path().join("secrets-index.json"),
+    );
+    assert!(!store.waiting_for_user());
+    {
+        let first = store.inner.begin_wait();
+        let second = store.inner.begin_wait();
+        assert!(store.waiting_for_user());
+        drop(first);
+        assert!(store.waiting_for_user(), "one operation is still waiting");
+        drop(second);
+    }
+    assert!(!store.waiting_for_user(), "the last one released it");
+}
+
 #[test]
 fn known_values_and_list_do_not_open_the_backend_for_an_indexed_secret() {
     let dir = tempdir().unwrap();

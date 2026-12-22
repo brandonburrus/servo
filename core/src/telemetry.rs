@@ -31,6 +31,7 @@ use servo_agent_sdk::{EventPayload, HookPoint, SessionId, TurnReason, Usage};
 use crate::config::OtlpConfig;
 #[cfg(any(feature = "otlp", test))]
 use crate::config::OtlpProtocol;
+use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
 
 /// The one warning a process emits when trace export fails.
@@ -303,6 +304,17 @@ impl Telemetry {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
+        self.with_redactions(self.inner.redactions.with_values(values))
+    }
+
+    /// The same shared exporter redacting values a live boundary learns later,
+    /// such as a provider key resolved on first use.
+    #[must_use]
+    pub fn with_redaction_boundary(&self, boundary: &RedactionBoundary) -> Self {
+        self.with_redactions((*self.inner.redactions).clone().with_boundary(boundary))
+    }
+
+    fn with_redactions(&self, redactions: Redactions) -> Self {
         Self {
             inner: Arc::new(TelemetryInner {
                 tracer: self.inner.tracer.clone(),
@@ -310,7 +322,7 @@ impl Telemetry {
                 sender: self.inner.sender.clone(),
                 include_content: self.inner.include_content,
                 latch: Arc::clone(&self.inner.latch),
-                redactions: Arc::new(self.inner.redactions.with_values(values)),
+                redactions: Arc::new(redactions),
             }),
         }
     }

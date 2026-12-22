@@ -1271,6 +1271,56 @@ async fn removing_needs_one_name_and_only_the_scope_flag() {
     assert!(said.manager.recorded().is_empty());
 }
 
+/// A store whose delete takes long enough to notice if it blocks the runtime.
+struct SlowDelete;
+
+impl servo_agent_sdk::SecretStore for SlowDelete {
+    fn id(&self) -> &str {
+        "slow"
+    }
+
+    fn get(&self, _: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
+        Ok(None)
+    }
+
+    fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<bool> {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        Ok(true)
+    }
+
+    fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
+        Ok(Vec::new())
+    }
+}
+
+/// A locked keychain blocks only its own call, not the surface drawing around it.
+#[tokio::test(flavor = "current_thread")]
+async fn removing_a_login_does_not_block_the_async_runtime() {
+    let slot = servo_agent_sdk::host::SecretsSlot::new();
+    slot.provide(Some(Arc::new(SlowDelete)));
+    let slash = command(remote(&["demo"]), Fake::serving(), slot.handle());
+    let said = Said::new();
+    let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counting = Arc::clone(&ticks);
+    let ticker = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+
+    typed(&slash, &said, "rm demo").await.expect("removes");
+
+    assert_eq!(
+        ticks.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the runtime kept ticking while the store delete ran"
+    );
+    ticker.await.expect("the ticker finished");
+}
+
 #[tokio::test]
 async fn removing_the_last_definition_deletes_the_stored_login_and_says_so() {
     let (secrets, store) = secrets_holding(&["mcp/demo", "mcp/other"]);

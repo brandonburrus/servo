@@ -1,9 +1,11 @@
 use servo_agent_sdk::EventPayload;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{BashArgs, CallId, Event, SessionId};
 use servo_agent_sdk::{BashCall, BashOutput, Error, ModelRequest, Result as PluginResult, TurnId};
+use servo_agent_sdk::{ConfiguredHook, HookOutcome, HookPayload};
 
 use super::*;
 use crate::events::EventSink;
@@ -1184,4 +1186,389 @@ fn a_chain_describes_the_points_it_holds() {
     let printed = format!("{chain:?}");
     assert!(printed.contains("TurnStart"), "{printed}");
     assert!(printed.contains("off: 0"), "{printed}");
+}
+
+/// A configured handler answers a read-only payload with its own identity and
+/// timeout. Its plugin is always `hooks`, so identity is what the log names.
+struct Handler {
+    point: HookPoint,
+    id: String,
+    answer: Reply,
+    timeout: Duration,
+    asked: Arc<AtomicU32>,
+    payloads: Arc<Mutex<Vec<HookPayload>>>,
+}
+
+#[derive(Clone)]
+enum Reply {
+    Outcome(HookOutcome),
+    Raise,
+    Panic,
+    Sleep(Duration),
+}
+
+impl Handler {
+    fn new(point: HookPoint, id: &str, answer: Reply) -> Arc<Self> {
+        Arc::new(Self {
+            point,
+            id: id.to_owned(),
+            answer,
+            timeout: DEFAULT_HOOK_TIMEOUT,
+            asked: Arc::new(AtomicU32::new(0)),
+            payloads: Arc::new(Mutex::new(Vec::new())),
+        })
+    }
+
+    fn with_timeout(self: Arc<Self>, timeout: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            point: self.point,
+            id: self.id.clone(),
+            answer: self.answer.clone(),
+            timeout,
+            asked: Arc::clone(&self.asked),
+            payloads: Arc::clone(&self.payloads),
+        })
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.load(Ordering::Relaxed)
+    }
+
+    fn registered(self: &Arc<Self>) -> RegisteredHook {
+        RegisteredHook::configured("hooks", Arc::clone(self) as Arc<dyn ConfiguredHook>)
+    }
+}
+
+#[async_trait]
+impl ConfiguredHook for Handler {
+    fn point(&self) -> HookPoint {
+        self.point
+    }
+
+    fn handler_id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    async fn call(&self, payload: HookPayload, _: &SessionCtx) -> PluginResult<HookOutcome> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.payloads.lock().unwrap().push(payload);
+        match &self.answer {
+            Reply::Outcome(outcome) => Ok(outcome.clone()),
+            Reply::Raise => Err(Error::Other("the handler raised on purpose".to_owned())),
+            Reply::Panic => panic!("the handler panicked on purpose"),
+            Reply::Sleep(how_long) => {
+                tokio::time::sleep(*how_long).await;
+                Ok(HookOutcome::Continue)
+            }
+        }
+    }
+}
+
+/// The handlers of one point, asked the way the session asks them.
+async fn observed(chain: &HookChain, point: HookPoint) -> Verdict {
+    chain.observe(HookPayload::new(point), None).await
+}
+
+struct Redactor;
+
+impl servo_agent_sdk::Redactor for Redactor {
+    fn id(&self) -> &str {
+        "hooks-test-redactor"
+    }
+
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+        let mut output = text.to_owned();
+        let mut count = 0;
+        for needle in known.iter().map(String::as_str).chain(["secret"]) {
+            if needle.is_empty() {
+                continue;
+            }
+            let hits = output.matches(needle).count();
+            if hits > 0 {
+                count += hits;
+                output = output.replace(needle, "[redacted]");
+            }
+        }
+        servo_agent_sdk::Redaction {
+            text: output,
+            count,
+        }
+    }
+}
+
+fn completed(log: &Log) -> Vec<(String, String, String, Option<String>)> {
+    log.0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|payload| match payload {
+            EventPayload::HookCompleted {
+                event,
+                handler,
+                outcome,
+                reason,
+                ..
+            } => Some((
+                format!("{event:?}"),
+                handler.clone(),
+                outcome.clone(),
+                reason.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn configured_chain(
+    handlers: Vec<Arc<Handler>>,
+    timeouts: BTreeMap<String, Duration>,
+) -> (HookChain, Log) {
+    let log = Log::default();
+    let registered: Vec<RegisteredHook> = handlers
+        .into_iter()
+        .map(|handler| handler.registered())
+        .collect();
+    let chain = HookChain::new(
+        &registered,
+        &timeouts,
+        SessionId::from("sess_1"),
+        PathBuf::from("/work"),
+        Emitter::new(Arc::new(log.clone())),
+    );
+    (chain, log)
+}
+
+#[tokio::test]
+async fn configured_handlers_report_once_in_order_and_short_circuit_on_block() {
+    let first = Handler::new(
+        HookPoint::ToolBefore,
+        "command#0",
+        Reply::Outcome(HookOutcome::Continue),
+    );
+    let blocker = Handler::new(
+        HookPoint::ToolBefore,
+        "http#1",
+        Reply::Outcome(HookOutcome::Block {
+            reason: "not this command".to_owned(),
+        }),
+    );
+    let after = Handler::new(
+        HookPoint::ToolBefore,
+        "command#2",
+        Reply::Outcome(HookOutcome::Continue),
+    );
+    let internal = Probe::new(HookPoint::ToolBefore, 0, Answer::Continue);
+    let log = Log::default();
+    let registered_hooks = vec![
+        first.registered(),
+        blocker.registered(),
+        after.registered(),
+        registered("internal", internal),
+    ];
+    let chain = HookChain::new(
+        &registered_hooks,
+        &BTreeMap::new(),
+        SessionId::from("sess_1"),
+        PathBuf::from("/work"),
+        Emitter::new(Arc::new(log.clone())),
+    );
+    let (_, verdict) = chain
+        .run_tool_before(ToolBeforeInput::new(bash_call("rm -rf /")), None)
+        .await;
+    assert_eq!(verdict, Verdict::Continue, "a plugin hook lets it go on");
+    let verdict = observed(&chain, HookPoint::ToolBefore).await;
+    assert_eq!(
+        verdict,
+        Verdict::Block {
+            plugin: "http#1".to_owned(),
+            reason: "not this command".to_owned(),
+        }
+    );
+    assert_eq!(first.asked(), 1);
+    assert_eq!(blocker.asked(), 1);
+    assert_eq!(after.asked(), 0, "a block ends the point");
+    assert_eq!(
+        completed(&log)
+            .into_iter()
+            .map(|(_, handler, outcome, _)| (handler, outcome))
+            .collect::<Vec<_>>(),
+        vec![
+            ("command#0".to_owned(), "continued".to_owned()),
+            ("http#1".to_owned(), "denied".to_owned())
+        ],
+        "only configured handlers are reported, in run order"
+    );
+    assert!(log.faults().is_empty(), "a block is not a fault");
+    assert_eq!(
+        first.payloads.lock().unwrap()[0].session_id.as_deref(),
+        Some("sess_1")
+    );
+    assert_eq!(
+        first.payloads.lock().unwrap()[0].cwd.as_deref(),
+        Some("/work")
+    );
+}
+
+#[tokio::test]
+async fn a_raising_configured_handler_stays_on_but_panic_and_timeout_turn_off_until_reload() {
+    let raiser = Handler::new(HookPoint::UserMessage, "command#0", Reply::Raise);
+    let panicker = Handler::new(HookPoint::UserMessage, "http#1", Reply::Panic);
+    let slow = Handler::new(
+        HookPoint::UserMessage,
+        "command#2",
+        Reply::Sleep(Duration::from_secs(30)),
+    )
+    .with_timeout(Duration::from_millis(10));
+    let handlers = vec![
+        raiser.registered(),
+        panicker.registered(),
+        slow.registered(),
+    ];
+    let log = Log::default();
+    let timeouts = BTreeMap::new();
+    let mut chain = HookChain::new(
+        &handlers,
+        &timeouts,
+        SessionId::from("sess_1"),
+        PathBuf::from("/work"),
+        Emitter::new(Arc::new(log.clone())),
+    );
+
+    for _ in 0..2 {
+        assert_eq!(
+            observed(&chain, HookPoint::UserMessage).await,
+            Verdict::Continue
+        );
+    }
+    assert_eq!(raiser.asked(), 2, "a handler error leaves it enabled");
+    assert_eq!(panicker.asked(), 1, "a panic disables only that handler");
+    assert_eq!(slow.asked(), 1, "a timeout disables only that handler");
+    assert!(chain.faults().is_off("http#1"));
+    assert!(chain.faults().is_off("command#2"));
+    assert!(!chain.faults().is_off("command#0"));
+    assert!(
+        log.faults().is_empty(),
+        "configured handlers do not fault their plugin"
+    );
+    let outcomes: Vec<(String, String)> = completed(&log)
+        .into_iter()
+        .map(|(_, handler, outcome, _)| (handler, outcome))
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![
+            ("command#0".to_owned(), "error".to_owned()),
+            ("http#1".to_owned(), "error".to_owned()),
+            ("command#2".to_owned(), "timeout".to_owned()),
+            ("command#0".to_owned(), "error".to_owned()),
+        ]
+    );
+
+    chain.replace(&handlers, &timeouts);
+    assert!(
+        !chain.faults().is_off("http#1"),
+        "reload re-enables a handler"
+    );
+    assert!(!chain.faults().is_off("command#2"));
+    observed(&chain, HookPoint::UserMessage).await;
+    assert_eq!(raiser.asked(), 3);
+    assert_eq!(panicker.asked(), 2);
+    assert_eq!(slow.asked(), 2);
+}
+
+#[tokio::test]
+async fn configured_handler_completion_redacts_its_reason() {
+    let blocker = Handler::new(
+        HookPoint::ToolBefore,
+        "command#0",
+        Reply::Outcome(HookOutcome::Block {
+            reason: "the secret is out".to_owned(),
+        }),
+    );
+    let (chain, log) = configured_chain(vec![blocker], BTreeMap::new());
+    let boundary = crate::RedactionBoundary::new(Some(Arc::new(Redactor)), None);
+    chain.set_redaction(&boundary);
+    let verdict = observed(&chain, HookPoint::ToolBefore).await;
+    assert!(matches!(verdict, Verdict::Block { .. }));
+    let entries = completed(&log);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].3.as_deref(), Some("the [redacted] is out"));
+}
+
+#[tokio::test]
+async fn a_cancelled_configured_handler_is_not_reported_or_disabled() {
+    let slow = Handler::new(
+        HookPoint::ToolBefore,
+        "command#0",
+        Reply::Sleep(Duration::from_secs(30)),
+    );
+    let (chain, log) = configured_chain(vec![Arc::clone(&slow)], BTreeMap::new());
+    let cancel = CancellationToken::new();
+    tokio::spawn({
+        let cancel = cancel.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            cancel.cancel();
+        }
+    });
+    let verdict = tokio::time::timeout(
+        Duration::from_secs(2),
+        chain.observe(HookPayload::new(HookPoint::ToolBefore), Some(&cancel)),
+    )
+    .await
+    .expect("cancellation ends the wait");
+    assert_eq!(verdict, Verdict::Continue);
+    assert_eq!(slow.asked(), 1);
+    assert!(completed(&log).is_empty());
+    assert!(!chain.faults().is_off("command#0"));
+}
+
+#[tokio::test]
+async fn a_removed_plugin_keeps_its_old_timeout_for_session_end() {
+    let slow = Handler::new(
+        HookPoint::SessionEnd,
+        "command#0",
+        Reply::Sleep(Duration::from_secs(30)),
+    )
+    .with_timeout(Duration::from_secs(30));
+    let (mut chain, log) = configured_chain(
+        vec![Arc::clone(&slow)],
+        BTreeMap::from([("hooks".to_owned(), Duration::from_millis(10))]),
+    );
+    let (removed, _added) = chain.replace(
+        &[],
+        &BTreeMap::from([("hooks".to_owned(), Duration::from_secs(5))]),
+    );
+    let started = Instant::now();
+    observed(&removed, HookPoint::SessionEnd).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the removed chain used the reload's timeout"
+    );
+    assert_eq!(completed(&log)[0].2, "timeout");
+    assert!(removed.faults().is_off("command#0"));
+}
+
+#[tokio::test]
+async fn configured_handler_timeout_is_capped_by_the_plugin_timeout() {
+    let slow = Handler::new(
+        HookPoint::ToolBefore,
+        "command#0",
+        Reply::Sleep(Duration::from_secs(30)),
+    )
+    .with_timeout(Duration::from_secs(50));
+    let (chain, log) = configured_chain(
+        vec![Arc::clone(&slow)],
+        BTreeMap::from([("hooks".to_owned(), Duration::from_millis(10))]),
+    );
+    let started = Instant::now();
+    let verdict = observed(&chain, HookPoint::ToolBefore).await;
+    assert_eq!(verdict, Verdict::Continue);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(completed(&log)[0].2, "timeout");
+    assert!(chain.faults().is_off("command#0"));
 }

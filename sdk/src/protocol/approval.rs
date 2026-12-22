@@ -138,6 +138,7 @@ impl ApprovalDecision {
 pub enum ApprovalBy {
     User,
     Policy,
+    Hook,
 }
 
 impl ApprovalBy {
@@ -146,6 +147,7 @@ impl ApprovalBy {
         match self {
             Self::User => "user",
             Self::Policy => "policy",
+            Self::Hook => "hook",
         }
     }
 }

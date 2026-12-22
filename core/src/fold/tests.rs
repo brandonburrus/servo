@@ -84,6 +84,7 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
         title: Some("Environment".to_owned()),
         choices: vec!["Staging".to_owned(), "Production".to_owned()],
         multiple: true,
+        allow_blank: false,
     };
     let resolved = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_1"),

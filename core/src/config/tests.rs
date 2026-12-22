@@ -2209,23 +2209,33 @@ fn env_overrides_do_not_reach_an_explicit_role_provider() {
 }
 
 #[test]
-fn a_key_variable_that_is_unset_or_empty_is_an_error_at_startup() {
+fn a_key_variable_that_is_unset_or_empty_loads_and_is_checked_on_first_use() {
     let (_dir, mut sources) = ready();
     sources.env.remove("OPENAI_API_KEY");
-    let unset = error(&sources, None);
+    let unset = load(&sources, None).expect("an unset key does not block startup");
     assert_eq!(
-        unset.problem(),
-        "is not set, but providers.openai.api_key_env names it"
+        unset.endpoint.key,
+        KeySource::Env("OPENAI_API_KEY".to_owned())
     );
-    assert_eq!(unset.source(), Some("$OPENAI_API_KEY"));
+    assert!(
+        unset
+            .secret_env_names()
+            .contains(&"OPENAI_API_KEY".to_owned())
+    );
+    let fail = crate::provider::resolve_key(&unset.endpoint, &sources.env, None)
+        .expect_err("the missing key fails on first use");
+    assert!(
+        fail.to_string()
+            .contains("the environment variable `OPENAI_API_KEY` is not set"),
+        "{fail}"
+    );
 
     sources.env.insert("OPENAI_API_KEY".into(), String::new());
-    let empty = error(&sources, None);
-    assert_eq!(
-        empty.problem(),
-        "is empty, but providers.openai.api_key_env names it"
-    );
-    assert!(empty.hint().contains("export OPENAI_API_KEY"));
+    let empty = load(&sources, None).expect("an empty key does not block startup");
+    assert!(empty.credential_values_from_env(&sources.env).is_empty());
+    let fail = crate::provider::resolve_key(&empty.endpoint, &sources.env, None)
+        .expect_err("the empty key fails on first use");
+    assert!(fail.to_string().contains("`OPENAI_API_KEY` is not set"));
 }
 
 #[test]
@@ -3158,7 +3168,7 @@ fn a_syntax_error_in_a_project_file_is_reported_before_anything_else() {
 }
 
 /// A model named after the session started resolves as the flag would, and its
-/// endpoint is checked now rather than on the first request of the next turn.
+/// endpoint keeps its env key source even when unset.
 #[test]
 fn a_model_named_later_is_resolved_against_the_same_config() {
     let dir = tree(&[(
@@ -3191,12 +3201,15 @@ fn a_model_named_later_is_resolved_against_the_same_config() {
     assert_eq!(endpoint.base_url, "https://other.example/v1");
     assert_eq!(endpoint.key.env_var(), Some("OTHER_API_KEY"));
 
-    let error = config
+    let (_, unset) = config
         .resolve_again(
             "other/gpt-9",
             &Sources::new(dir.path()).env,
             "the model you asked for",
         )
+        .expect("an unset key does not block selecting the model");
+    assert_eq!(unset.key, KeySource::Env("OTHER_API_KEY".to_owned()));
+    let error = crate::provider::resolve_key(&unset, &Sources::new(dir.path()).env, None)
         .expect_err("the key is not exported");
     assert!(error.to_string().contains("OTHER_API_KEY"), "{error}");
 }
@@ -3621,7 +3634,7 @@ fn a_distinct_role_provider_missing_a_field_does_not_suggest_default_env_overrid
 }
 
 #[test]
-fn a_distinct_role_credential_failure_names_the_role_and_file_and_keeps_the_env_source() {
+fn a_distinct_role_with_an_unset_key_variable_loads_and_keeps_the_env_source() {
     let dir = tree(&[
         (
             "home/config.json",
@@ -3632,26 +3645,18 @@ fn a_distinct_role_credential_failure_names_the_role_and_file_and_keeps_the_env_
     let sources = Sources::new(dir.path())
         .with_user_config(dir.path().join("home/config.json"))
         .with_env("K", "v");
-    let missing = error(&sources, None);
-    assert_eq!(missing.source(), Some("$OTHER_KEY"));
+    let config = load(&sources, None).expect("an unused role's missing key does not block startup");
+    let endpoint = config
+        .endpoint_for_role(&config.model_roles.decision, &sources.env)
+        .expect("the role endpoint keeps its env source");
+    assert_eq!(endpoint.key, KeySource::Env("OTHER_KEY".to_owned()));
+    let missing = crate::provider::resolve_key(&endpoint, &sources.env, None)
+        .expect_err("the role's key fails on first use");
     assert!(
         missing
-            .problem()
-            .contains("is not set, but providers.other.api_key_env names it"),
-        "{}",
-        missing.problem()
-    );
-    assert!(
-        missing.problem().contains("model.decision"),
-        "{}",
-        missing.problem()
-    );
-    assert!(
-        missing
-            .problem()
-            .contains(&dir.path().join(".servo.json").to_string_lossy().to_string()),
-        "{}",
-        missing.problem()
+            .to_string()
+            .contains("the environment variable `OTHER_KEY` is not set"),
+        "{missing}"
     );
 }
 

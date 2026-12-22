@@ -375,6 +375,12 @@ impl Worktrees {
         }
     }
 
+    /// The resolved root when the plugin is enabled and its root is known,
+    /// for hooks that report it alongside the operation they guard.
+    pub(crate) fn resolved_root(&self) -> Option<PathBuf> {
+        self.root().ok()
+    }
+
     /// The directory worktrees are created under.
     fn root(&self) -> Result<PathBuf, Fail> {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;

@@ -266,6 +266,14 @@ impl Surface {
         }
     }
 
+    /// Read until no turn is running. A reply on screen is not the end of its
+    /// turn: the finish is written to the log after it, and until then ctrl-c
+    /// stops the turn instead of leaving. The surface has no word for idle, so
+    /// this is the absence of the key it names only while a turn runs.
+    fn wait_until_idle(&mut self) {
+        self.wait_until_gone(&alternate_key());
+    }
+
     /// Read until `unwanted` has disappeared, or fail saying what is still
     /// there. The other half of `wait_for`: a surface that shows a hint while it
     /// is busy is one a test can wait on for being finished.
@@ -493,7 +501,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
     surface.wait_for(SETTLED);
     surface.type_at("say hello\r");
     surface.wait_for("Hello from the scripted model.");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     surface.type_at("\u{3}");
@@ -892,6 +900,7 @@ fn a_keybinds_file_moves_a_key_and_the_status_row_teaches_the_new_one() {
     surface.type_at("first\u{1b}jsecond\r");
     surface.wait_for("both lines arrived");
     surface.wait_for(&format!("{}+J Newline", alt()));
+    finished(&mut surface);
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
@@ -929,6 +938,7 @@ fn a_keybinds_conflict_is_said_on_opening_and_the_surface_still_works() {
 
     surface.type_at("say hello\r");
     surface.wait_for("still here");
+    surface.wait_until_idle();
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
@@ -953,6 +963,7 @@ fn a_keybinds_file_that_cannot_be_read_leaves_the_default_keys() {
 
     surface.type_at("say hello\r");
     surface.wait_for("the defaults held");
+    surface.wait_until_idle();
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
@@ -998,6 +1009,7 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     // The key works now, in the session that moved it.
     surface.type_at("first\u{1b}jsecond\r");
     surface.wait_for("both lines arrived");
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
         last_message(&mock.requests()[0]),
@@ -1054,6 +1066,7 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
     // Ctrl+B moves the cursor now: the X lands between the two letters.
     surface.type_at("ab\u{2}X\r");
     surface.wait_for("moved");
+    finished(&mut surface);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
         last_message(&mock.requests()[0]),
@@ -1401,7 +1414,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.follow_newest();
     surface.type_at("/demo fix the bug\r");
     surface.wait_for("The demo ran.");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     // The model was given the whole skill; the person is shown one line saying
     // a skill was loaded, and what they typed.
@@ -1555,7 +1568,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
 
     surface.type_at("/deploy now\r");
     surface.wait_for("Deployed.");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     let requests = mock.requests();
     assert_eq!(requests.len(), 1);
     let sent = requests[0].to_string();
@@ -1622,7 +1635,7 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
         "the first line sent took it away:\n{}",
         surface.screen.text()
     );
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -1904,6 +1917,100 @@ fn a_command_line_override_holds_once_the_trust_question_is_answered() {
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "a refused slash command asks nothing");
+}
+
+/// A configured hook handler runs at startup, again on `/reload` without a
+/// `session_end` between, and its `session_end` fires once when the surface quits.
+#[test]
+fn hook_handlers_follow_the_surface_through_reload_and_quit() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let payloads = scratch.path().join("hook-payloads.jsonl");
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("the config directory"))
+        .expect("a config directory");
+    let script = "cat >> \"$1\"; printf '\\n' >> \"$1\"";
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "hooks": { "handlers": [
+                {
+                    "event": "session_start",
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": ["-c", script, "sh", payloads.to_string_lossy()],
+                },
+                {
+                    "event": "session_end",
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": ["-c", script, "sh", payloads.to_string_lossy()],
+                },
+            ]}
+        })
+        .to_string(),
+    )
+    .expect("the user config");
+
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("hello from the model".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    let written = || {
+        std::fs::read_to_string(&payloads)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+
+    surface.type_at("hello\r");
+    surface.wait_for("hello from the model");
+    surface.wait_until_idle();
+    let deadline = Instant::now() + PATIENCE;
+    while written().is_empty() {
+        assert!(Instant::now() < deadline, "startup hook never wrote");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    let deadline = Instant::now() + PATIENCE;
+    while written().len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "reload hook never wrote: {:?}",
+            written()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let lines = written();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[0].contains(r#""hook_event_name":"session_start""#)
+            && lines[0].contains(r#""source":"startup""#),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].contains(r#""hook_event_name":"session_start""#)
+            && lines[1].contains(r#""source":"reload""#),
+        "{lines:?}"
+    );
+    assert!(
+        lines[2].contains(r#""hook_event_name":"session_end""#),
+        "{lines:?}"
+    );
+    assert_eq!(mock.received(), 1, "only the first turn reached the model");
 }
 
 /// `/config` reads and writes the user config from the surface: a set is written
@@ -2431,7 +2538,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     surface.wait_for("High");
     surface.type_at("say hello\r");
     surface.wait_for("first reply");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     drop(surface);
@@ -2442,7 +2549,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     resumed.wait_for("High");
     resumed.type_at("again\r");
     resumed.wait_for("second reply");
-    resumed.wait_for(SETTLED);
+    finished(&mut resumed);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(mock.received(), 2, "slash commands are not turns");
     resumed.type_at("\u{3}");
@@ -2497,7 +2604,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
     surface.wait_for("currently set to high");
     surface.type_at("say hello\r");
     surface.wait_for("first reply");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     declare(r#""low", "medium""#);
     surface.type_at("/reload\r");
@@ -2506,7 +2613,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
     surface.wait_for("currently set to medium");
     surface.type_at("again\r");
     surface.wait_for("second reply");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -2661,6 +2768,7 @@ fn turn(surface: &mut Surface, line: &str, answer: &str) {
     surface.type_at(&format!("{line}\r"));
     surface.wait_for(answer);
     surface.wait_for(SETTLED);
+    finished(surface);
 }
 
 /// With `compaction.auto` on, the turn after the last reply nears the window starts
@@ -3283,14 +3391,14 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_for("first done");
     assert_eq!(std::fs::read_to_string(target).expect("written"), "ok\n");
     std::fs::remove_file(target).expect("removed");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("refuse\r");
     surface.wait_for("Run once without the sandbox");
     surface.type_at("\u{1b}");
     surface.wait_for("second done");
     assert!(!Path::new(target).exists(), "a denied command does not run");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("unsandboxed\r");
     surface.wait_for("Run once without the sandbox");
@@ -3299,7 +3407,7 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_for("third done");
     assert!(Path::new(target).exists());
     std::fs::remove_file(target).expect("removed");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("/permissions\r");
     surface.wait_for("Granted by you, one run");
@@ -3471,6 +3579,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.wait_for(SETTLED);
     surface.type_at("hello\r");
     surface.wait_for("answered in the worktree");
+    surface.wait_until_idle();
     let made = worktrees_of(&home);
     assert_eq!(made.len(), 1, "{made:?}");
     let first = made[0]
@@ -3617,12 +3726,12 @@ fn mcp_ls_and_tools_in_the_surface_report_the_configured_server() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp ls\r");
-    surface.wait_for("│ fixture │ stdio │ user  │ ready  │ 12");
+    surface.wait_for("│ fixture │ stdio │ user  │ ready  │ 13");
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp tools fixture\r");
     surface.wait_for("Return the text it is given.");
-    surface.wait_for("Add two integers.");
+    surface.wait_for("Return structured content and no text.");
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp tools nope\r");
@@ -3662,7 +3771,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     surface.wait_for("contributions, commands, provider");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
-    surface.wait_for("│ added │ stdio │ user  │ ready  │ 12");
+    surface.wait_for("│ added │ stdio │ user  │ ready  │ 13");
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp rm added\r");
@@ -4212,7 +4321,7 @@ fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
 
     surface.type_at("\r");
     surface.wait_for("got the written prompt");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
         last_message(&mock.requests()[0]),
@@ -4307,6 +4416,7 @@ fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
 
     surface.type_at("what did it print\r");
     surface.wait_for("answered after the command");
+    surface.wait_until_idle();
     assert_eq!(worktrees_of(&home).len(), 1, "one session, one worktree");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

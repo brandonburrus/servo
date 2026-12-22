@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    CommittedPayload, Denial, Escalation, Grant, HostPort, NetworkGrant,
+    CommittedPayload, Denial, ESCALATION_KIND, Escalation, Grant, HostPort, NetworkGrant,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -131,43 +131,73 @@ impl Session {
         let offer = self.shell.grant_for(&outcome.denials);
         let approval_id = ApprovalId::new(self.mint("apr"));
         let report = self.approvals.report();
+        let detail = self.redacted(Escalation::new(
+            outcome.status.code,
+            outcome.denials.clone(),
+            offer.clone(),
+        ));
+        let mut verdict = crate::hooks::Verdict::Continue;
+        if self
+            .hooks
+            .has(servo_agent_sdk::HookPoint::PermissionRequest)
+        {
+            let mut payload = self.hook_payload(servo_agent_sdk::HookPoint::PermissionRequest);
+            payload.approval_id = Some(approval_id.to_string());
+            payload.call_id = Some(call.call_id.to_owned());
+            payload.kind = Some(ESCALATION_KIND.to_owned());
+            payload.detail = serde_json::to_value(&detail).ok();
+            payload.offer = offer
+                .as_ref()
+                .and_then(|offer| serde_json::to_value(offer).ok());
+            verdict = self.hooks.observe(payload, Some(cancel)).await;
+        }
+        let decided_by_hook = match verdict {
+            crate::hooks::Verdict::Allow { .. } if offer.is_some() => {
+                Some((ApprovalDecision::AllowOnce, ApprovalBy::Hook))
+            }
+            crate::hooks::Verdict::Deny { .. } | crate::hooks::Verdict::Block { .. } => {
+                Some((ApprovalDecision::Deny, ApprovalBy::Hook))
+            }
+            _ => None,
+        };
         // Registered before the request is recorded: whoever reads the record
-        // can answer it at once.
-        let answer = report.asks.then(|| {
+        // can answer it at once. A hook decision is already made, so there is
+        // no owner question to register.
+        let answer = (decided_by_hook.is_none() && report.asks).then(|| {
             self.approvals
                 .wait_for(approval_id.clone(), offer.is_some())
         });
         self.emitter.commit(CommittedPayload::ApprovalRequested {
             approval_id: approval_id.clone(),
             call_id: CallId::from(call.call_id),
-            detail: self.redacted(Escalation::new(
-                outcome.status.code,
-                outcome.denials.clone(),
-                offer.clone(),
-            )),
+            detail,
         });
         // A request the log could not take is never shown, so nobody will
         // answer it: waiting would hold the turn for good.
         let unrecorded = self.emitter.failure().is_some();
-        let (decision, by) = match answer.filter(|_| !unrecorded) {
-            Some(answer) => {
-                let decision = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => None,
-                    decision = answer => decision.ok(),
-                };
-                (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
-            }
-            None => {
-                let allowed = offer
-                    .as_ref()
-                    .is_some_and(|offer| headless_allows(&report, offer));
-                let decision = if allowed {
-                    ApprovalDecision::AllowOnce
-                } else {
-                    ApprovalDecision::Deny
-                };
-                (decision, ApprovalBy::Policy)
+        let (decision, by) = if let Some(decided) = decided_by_hook {
+            decided
+        } else {
+            match answer.filter(|_| !unrecorded) {
+                Some(answer) => {
+                    let decision = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => None,
+                        decision = answer => decision.ok(),
+                    };
+                    (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
+                }
+                None => {
+                    let allowed = offer
+                        .as_ref()
+                        .is_some_and(|offer| headless_allows(&report, offer));
+                    let decision = if allowed {
+                        ApprovalDecision::AllowOnce
+                    } else {
+                        ApprovalDecision::Deny
+                    };
+                    (decision, ApprovalBy::Policy)
+                }
             }
         };
         self.approvals.forget_approval(&approval_id);
@@ -186,6 +216,7 @@ impl Session {
         let refusal = match by {
             ApprovalBy::User => "refused by the user",
             ApprovalBy::Policy => "refused by policy",
+            ApprovalBy::Hook => "refused by hook",
             _ => "refused by an unknown approver",
         };
         // Nothing runs on an approval the log does not hold.

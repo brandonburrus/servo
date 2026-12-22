@@ -41,6 +41,15 @@ pub struct PluginAdornmentListing {
     pub order: i32,
 }
 
+/// One live status contribution: its id and plugin priority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginStatusListing {
+    /// The status id inside its plugin.
+    pub id: String,
+    /// The plugin's manifest priority; lower wins.
+    pub priority: i32,
+}
+
 /// Every kind of contribution one plugin made, in registration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginContributionsListing {
@@ -56,6 +65,8 @@ pub struct PluginContributionsListing {
     pub slash_commands: Vec<String>,
     /// Prompt adornments with their slot and order.
     pub prompt_adornments: Vec<PluginAdornmentListing>,
+    /// Live statuses with their id and priority.
+    pub statuses: Vec<PluginStatusListing>,
     /// Secret-store ids.
     pub secret_stores: Vec<String>,
     /// Redactor ids.

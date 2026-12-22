@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_agent_sdk::PromptContribution;
 use servo_agent_sdk::protocol::PromptEnv;
+use servo_agent_sdk::{InstructionSource, PromptContribution};
 
 use crate::Config;
 use crate::files::{self, Excerpt};
@@ -29,6 +29,24 @@ impl PromptContribution for RootFiles {
     }
 
     fn render(&self, env: &PromptEnv) -> Option<String> {
+        self.render_with(env, &mut |_| {})
+    }
+
+    fn render_reporting(
+        &self,
+        env: &PromptEnv,
+        report: &mut dyn FnMut(InstructionSource),
+    ) -> Option<String> {
+        self.render_with(env, report)
+    }
+}
+
+impl RootFiles {
+    fn render_with(
+        &self,
+        env: &PromptEnv,
+        report: &mut dyn FnMut(InstructionSource),
+    ) -> Option<String> {
         let root = Path::new(&env.workspace_root);
         let found = files::root_files(root, &self.0.files, self.0.limits);
         let nested = files::has_nested(root, &self.0.nested_names);
@@ -37,6 +55,13 @@ impl PromptContribution for RootFiles {
         }
         let mut out = String::from("# Repository context files\n");
         for (label, excerpt) in &found {
+            report(InstructionSource {
+                path: label.clone(),
+                contribution: "files".to_owned(),
+                kind: "context_file".to_owned(),
+                bytes: excerpt.total,
+                truncated: (excerpt.text.len() as u64) < excerpt.total,
+            });
             out.push_str(&section(label, excerpt));
         }
         if nested {
@@ -68,6 +93,24 @@ impl PromptContribution for Rules {
     }
 
     fn render(&self, env: &PromptEnv) -> Option<String> {
+        self.render_with(env, &mut |_| {})
+    }
+
+    fn render_reporting(
+        &self,
+        env: &PromptEnv,
+        report: &mut dyn FnMut(InstructionSource),
+    ) -> Option<String> {
+        self.render_with(env, report)
+    }
+}
+
+impl Rules {
+    fn render_with(
+        &self,
+        env: &PromptEnv,
+        report: &mut dyn FnMut(InstructionSource),
+    ) -> Option<String> {
         let loaded = load_all(Path::new(&env.workspace_root), &self.0);
         let (rules, problems) = (&loaded.rules, &loaded.problems);
         if rules.is_empty() && problems.is_empty() {
@@ -78,10 +121,15 @@ impl PromptContribution for Rules {
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
-            out.push_str(&section(
-                &rule.path,
-                &files::cap_of(&rule.body, self.0.limits, rule.body_total),
-            ));
+            let excerpt = files::cap_of(&rule.body, self.0.limits, rule.body_total);
+            report(InstructionSource {
+                path: rule.path.clone(),
+                contribution: "rules".to_owned(),
+                kind: "rule".to_owned(),
+                bytes: rule.body_total,
+                truncated: (excerpt.text.len() as u64) < excerpt.total,
+            });
+            out.push_str(&section(&rule.path, &excerpt));
         }
         let listed: Vec<String> = rules
             .iter()

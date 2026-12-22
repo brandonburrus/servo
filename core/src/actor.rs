@@ -354,6 +354,20 @@ impl Driven {
 
 #[async_trait]
 impl SessionOps for Driven {
+    async fn fire_hook(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+    ) -> servo_agent_sdk::HookOutcome {
+        self.hosted.fire_hook(payload).await
+    }
+
+    async fn elicit(
+        &self,
+        request: servo_agent_sdk::ElicitationRequest,
+    ) -> servo_agent_sdk::ElicitationOutcome {
+        self.hosted.elicit(request).await
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
     }
@@ -868,7 +882,7 @@ async fn drive(
             // of why it ended -- a panic is not a person stopping the session --
             // and gives the calls it announced the results a resume would
             // otherwise have to invent.
-            session.abandon_turn();
+            session.abandon_turn().await;
             Closing {
                 reason: EndReason::Error,
                 // The close that was waiting for the turn went with the unwind,
@@ -1073,6 +1087,8 @@ async fn run(
         });
     }
     let cancel = CancellationToken::new();
+    let cancel_source = session.cancel_source();
+    cancel_source.store(0, std::sync::atomic::Ordering::Relaxed);
     let before = session.messages().len();
     // Open before the turn is first polled: a steer that is already in the mailbox
     // when this turn is picked up is answered by the select below, possibly ahead of
@@ -1139,7 +1155,15 @@ async fn run(
                         // model switch mid-turn would change the model under the
                         // request already sent.
                         if let Some(waiting) =
-                            serve_while_running(call, &cancel, ids, queue, steering, idle)
+                            serve_while_running(
+                                call,
+                                &cancel,
+                                &cancel_source,
+                                ids,
+                                queue,
+                                steering,
+                                idle,
+                            )
                         {
                             mailbox.deferred.push_back(waiting);
                         }
@@ -1149,6 +1173,7 @@ async fn run(
                     // completion for no one.
                     None => {
                         left = true;
+                        cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
                         cancel.cancel();
                     }
                 },
@@ -1161,7 +1186,7 @@ async fn run(
             // A turn that unwound is stopped where it is: the log is told the turn
             // is abandoned and the session ends on an error, while the caller that
             // asked still hears the panic rather than waiting on a closed session.
-            session.abandon_turn();
+            session.abandon_turn().await;
             let error = Error::Other(format!("session {} panicked during its turn", session.id()));
             if let Some(reply) = answer {
                 let _ = reply.send(Err(error.clone()));
@@ -1300,9 +1325,11 @@ fn closing(mailbox: &mut Mailbox<'_>) -> bool {
 
 /// Answer a call that arrived while a turn was running, or hand it back to be
 /// answered once the turn is over.
+#[allow(clippy::too_many_arguments)]
 fn serve_while_running(
     call: Call,
     cancel: &CancellationToken,
+    cancel_source: &std::sync::atomic::AtomicU8,
     ids: &Ids,
     queue: &mut VecDeque<Pending>,
     steering: &Steering,
@@ -1311,6 +1338,7 @@ fn serve_while_running(
     match call {
         Call::Interrupt { reply } => {
             // Interrupting an idle turn is not an error, and this one is running.
+            cancel_source.store(1, std::sync::atomic::Ordering::Relaxed);
             cancel.cancel();
             let _ = reply.send(Ok(()));
             None
@@ -1343,6 +1371,7 @@ fn serve_while_running(
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         Call::End { .. } => {
+            cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
             cancel.cancel();
             Some(call)
         }
@@ -1425,67 +1454,134 @@ async fn serve_idle(
     idle: &Idle,
     steering: &Steering,
 ) -> Served {
-    let Call::Shell { command, reply } = call else {
-        return serve(call, session, ids, queue).await;
-    };
-    // A turn that is queued has been promised the session next.
-    if !queue.is_empty() {
-        let _ = reply.send(Err(busy()));
-        return Served::Continue;
-    }
+    match call {
+        Call::Shell { command, reply } => {
+            // A turn that is queued has been promised the session next.
+            if !queue.is_empty() {
+                let _ = reply.send(Err(busy()));
+                return Served::Continue;
+            }
 
-    let shell_id = CallId::from(ids.next("shell"));
-    idle.begin();
-    let cancel = CancellationToken::new();
-    let mut reply = Some(reply);
+            let shell_id = CallId::from(ids.next("shell"));
+            idle.begin();
+            let cancel = CancellationToken::new();
+            let mut reply = Some(reply);
+            // Told once the command is in the log, which is what "started" means to
+            // the person waiting: the same call answers a log that took nothing.
+            let started = || {
+                if let Some(reply) = reply.take() {
+                    let _ = reply.send(Ok(shell_id.clone()));
+                }
+            };
+            let (outcome, left) = hold(
+                session.run_shell(&shell_id, &command, &cancel, started),
+                &cancel,
+                ids,
+                mailbox,
+                queue,
+                idle,
+                steering,
+            )
+            .await;
+            // A log that failed after the start was told to the caller took the
+            // command's `shell.finished` with it, and nothing is broadcast that the
+            // log did not take first, so no event will say the command is over: a
+            // frontend would wait on it for good. Nothing more can be recorded
+            // either, so the session ends, which is what a frontend reading its
+            // stream does see.
+            let unlogged = reply.is_none() && outcome.is_err();
+            // A command that never started is the only one whose caller is still
+            // waiting.
+            if let (Some(reply), Err(error)) = (reply, outcome) {
+                let _ = reply.send(Err(error));
+            }
+            finish_idle(mailbox, session, ids, queue, idle, steering, left, unlogged).await
+        }
+        Call::SetModel { spec, reply } => {
+            idle.begin();
+            let cancel = CancellationToken::new();
+            let (result, left) = hold(
+                session.set_model_with_cancel(&spec, Some(&cancel)),
+                &cancel,
+                ids,
+                mailbox,
+                queue,
+                idle,
+                steering,
+            )
+            .await;
+            let _ = reply.send(result.map(|choice| ModelInfo {
+                provider: choice.provider,
+                model: choice.model,
+                api: choice.api,
+            }));
+            finish_idle(mailbox, session, ids, queue, idle, steering, left, false).await
+        }
+        call => serve(call, session, ids, queue).await,
+    }
+}
+
+/// Hold the session idle while a call of its own runs, answering the calls that
+/// arrive meanwhile the way a running turn would.
+#[allow(clippy::too_many_arguments)]
+async fn hold<T>(
+    running: impl std::future::Future<Output = T>,
+    cancel: &CancellationToken,
+    ids: &Ids,
+    mailbox: &mut Mailbox<'_>,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+    steering: &Steering,
+) -> (T, bool) {
+    futures::pin_mut!(running);
     let mut left = false;
-    let outcome = {
-        // Told once the command is in the log, which is what "started" means to
-        // the person waiting: the same call answers a log that took nothing.
-        let started = || {
-            if let Some(reply) = reply.take() {
-                let _ = reply.send(Ok(shell_id.clone()));
-            }
-        };
-        let running = session.run_shell(&shell_id, &command, &cancel, started);
-        futures::pin_mut!(running);
-        loop {
-            if left {
-                break running.await;
-            }
-            tokio::select! {
-                done = &mut running => break done,
-                call = mailbox.calls.recv() => match call {
-                    // The same few calls a turn answers while it runs: an interrupt
-                    // stops the command, a send queues behind it, and the rest is
-                    // refused or waits for it to end.
-                    Some(call) => {
-                        if let Some(waiting) =
-                            serve_while_running(call, &cancel, ids, queue, steering, idle)
-                        {
-                            mailbox.deferred.push_back(waiting);
-                        }
+    let outcome = loop {
+        if left {
+            break running.await;
+        }
+        tokio::select! {
+            done = &mut running => break done,
+            call = mailbox.calls.recv() => match call {
+                // The same few calls a turn answers while it runs: an interrupt
+                // stops it, a send queues behind it, and the rest is refused or
+                // waits for it to end.
+                Some(call) => {
+                    let source = std::sync::atomic::AtomicU8::new(1);
+                    if let Some(waiting) = serve_while_running(
+                        call,
+                        cancel,
+                        &source,
+                        ids,
+                        queue,
+                        steering,
+                        idle,
+                    ) {
+                        mailbox.deferred.push_back(waiting);
                     }
-                    // Nobody will read the answer or end the session, so the
-                    // command is stopped rather than run for no one.
-                    None => {
-                        left = true;
-                        cancel.cancel();
-                    }
-                },
-            }
+                }
+                // Nobody will read the answer or end the session, so the call is
+                // stopped rather than run for no one.
+                None => {
+                    left = true;
+                    cancel.cancel();
+                }
+            },
         }
     };
-    // A log that failed after the start was told to the caller took the command's
-    // `shell.finished` with it, and nothing is broadcast that the log did not take
-    // first, so no event will say the command is over: a frontend would wait on it
-    // for good. Nothing more can be recorded either, so the session ends, which is
-    // what a frontend reading its stream does see.
-    let unlogged = reply.is_none() && outcome.is_err();
-    // A command that never started is the only one whose caller is still waiting.
-    if let (Some(reply), Err(error)) = (reply, outcome) {
-        let _ = reply.send(Err(error));
-    }
+    (outcome, left)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_idle(
+    mailbox: &mut Mailbox<'_>,
+    session: &mut Session,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+    steering: &Steering,
+    left: bool,
+    unlogged: bool,
+) -> Served {
     // A close that arrived while it ran ends the session instead of running the
     // turn that follows, and a frontend waiting on it has to hear that, as for a
     // turn.
@@ -1504,9 +1600,9 @@ async fn serve_idle(
         });
     }
     // The calls that had to wait are answered in the order they arrived. One of
-    // them can be a command, swept in with the rest as this one ended, so they are
-    // served as an idle session would. That is a call to this function, which an
-    // `async fn` cannot make without boxing the future.
+    // them can be an idle call, swept in with the rest as this one ended, so they
+    // are served as an idle session would. That is a call to this function, which
+    // an `async fn` cannot make without boxing the future.
     while let Some(call) = mailbox.deferred.pop_front() {
         match Box::pin(serve_idle(
             call, session, ids, mailbox, queue, idle, steering,
@@ -1552,11 +1648,12 @@ async fn serve(
             Served::Continue
         }
         Call::SetModel { spec, reply } => {
-            let _ = reply.send(session.set_model(&spec).map(|choice| ModelInfo {
+            let result = session.set_model(&spec).await.map(|choice| ModelInfo {
                 provider: choice.provider,
                 model: choice.model,
                 api: choice.api,
-            }));
+            });
+            let _ = reply.send(result);
             Served::Continue
         }
         Call::Reload { reply } => {

@@ -9,7 +9,7 @@ use servo_agent_sdk::{
     TurnStartHook, TurnStartInput,
 };
 
-use crate::compact::{Outcome, compact};
+use crate::compact::{Outcome, Trigger, compact};
 
 /// The automatic compaction hook asks the host for a bounded timeout, leaving time
 /// to report the failure before the hook chain's own timeout disables the hook.
@@ -151,17 +151,21 @@ impl TurnStartHook for AutoCompact {
         if !retry {
             return Ok(TurnStartAnswer::Continue);
         }
-        let attempt = match tokio::time::timeout(ATTEMPT_TIMEOUT, compact(&*session)).await {
-            Ok(result) => result,
-            Err(_) => Err(format!(
-                "the summarizer did not finish within {} seconds",
-                ATTEMPT_TIMEOUT.as_secs()
-            )),
-        };
+        let attempt =
+            match tokio::time::timeout(ATTEMPT_TIMEOUT, compact(&*session, Trigger::Auto)).await {
+                Ok(result) => result,
+                Err(_) => Err(format!(
+                    "the summarizer did not finish within {} seconds",
+                    ATTEMPT_TIMEOUT.as_secs()
+                )),
+            };
         match attempt {
             Ok(Outcome::Nothing) => {
                 ctx.with_state(|reading: &mut Reading| reading.failure = None);
             }
+            // A hook declined before anything was read or committed: the context
+            // is exactly as it was, so the reading still describes it.
+            Ok(Outcome::Blocked { .. }) => {}
             Ok(compacted) => {
                 // The count described the context before it was replaced; the next
                 // reply measures the new one.

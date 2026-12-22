@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem, Result, SessionControl,
-    SessionHandle, Sessions, SlashCommand,
+    CreateOpts, Error, FrontendServices, HookOutcome, HookPayload, HookPoint, HostContext,
+    ListFilter, PickItem, Result, SessionControl, SessionHandle, Sessions, SlashCommand,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -134,6 +134,18 @@ impl WorktreeCommand {
             return Ok(());
         }
         let dir = directory(&**session, self.cwd.as_deref()).await?;
+        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
+        payload.source = Some("manual".to_owned());
+        payload.name = name.clone();
+        payload.cwd = Some(dir.display().to_string());
+        payload.root = self.root.as_ref().map(|root| root.display().to_string());
+        payload.branch = name
+            .as_ref()
+            .map(|name| format!("{}{name}", git::BRANCH_PREFIX));
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            services.print(&format!("Worktree creation was blocked: {reason}"));
+            return Ok(());
+        }
         let opened = services
             .sessions()
             .create(CreateOpts::none().with_cwd(dir).with_worktree(name))
@@ -369,6 +381,15 @@ impl WorktreeCommand {
         let answer = services.ask(&question).await?;
         if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
             services.print("Nothing was removed");
+            return Ok(());
+        }
+        let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
+        payload.path = Some(entry.path.display().to_string());
+        payload.root = self.root.as_ref().map(|root| root.display().to_string());
+        payload.branch = entry.branch.clone();
+        payload.cwd = Some(dir.display().to_string());
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            services.print(&format!("Worktree removal was blocked: {reason}"));
             return Ok(());
         }
         let removed = worktrees.remove_worktree(&entry.path).await?;
@@ -744,6 +765,19 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| Error::Process(format!("the git task stopped: {error}")))
+}
+
+/// Why a hook did not let an operation continue, if it did not.
+fn hook_refusal(outcome: HookOutcome) -> Option<String> {
+    match outcome {
+        HookOutcome::Continue => None,
+        HookOutcome::Block { reason }
+        | HookOutcome::Deny { reason }
+        | HookOutcome::Stop { reason }
+        | HookOutcome::Allow { reason }
+        | HookOutcome::Ask { reason } => Some(reason),
+        _ => Some("blocked by a hook".to_owned()),
+    }
 }
 
 fn say(services: &dyn FrontendServices, refusal: &Refusal) {

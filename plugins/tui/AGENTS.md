@@ -105,6 +105,13 @@ in `spec/ROADMAP.md`.
   pieces, and sheds the non-durable clock first, then right-edge whole pieces
   from the front, then trailing left pieces while more than one remains, clipping
   the last left piece to the row.
+- **The surface and the session run on different threads.** The CLI's runtime
+  is multi-thread so a blocking keychain read cannot freeze the frame, so frames
+  go up between any two steps of the actor. `turn.finished` is broadcast only
+  after its durable write, which can take tens of milliseconds: a finished reply
+  is on screen while the turn is still running. The session counts itself idle
+  later still, after what follows the turn, which is why leaving with nothing in
+  flight on screen gives it `QUIET` to agree (`outcome_on_leaving`).
 - **One `EventStream` for the life of the process.** The startup question's
   stream is handed to the surface that follows (`Shared::into_terminal`,
   `KeptTerminal::keys`) and never dropped while keys are still read. Dropping a
@@ -267,6 +274,9 @@ in `spec/ROADMAP.md`.
 - Unit tests sit beside the code and `insta` snapshots in `src/snapshots`. The
   E2E tests in `testing/e2e/tests/tui.rs` drive the real binary in a pty against a
   scripted model.
+- An E2E test waits with `wait_until_idle` before it quits or types a line that a
+  running turn would refuse or steer. The reply text and `SETTLED` (the surface
+  is up) are both on screen while the turn is still closing.
 - Rebuild before running one E2E test on its own: `cargo build -p servo-agent
   --bin servo` and `cargo build -p servo-agent-e2e --bin servo-fixture`. Selecting
   one package builds no other package's binary, so a stale `servo` tests old

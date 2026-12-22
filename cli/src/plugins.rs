@@ -18,7 +18,7 @@ use servo_agent_core::{ConfigOverride, CorePlugin, PluginError, PluginSet, Sourc
 use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
     PromptAdornment, PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand,
-    Registry, Result, SlashCommandEntry,
+    RegisteredStatus, Registry, Result, SlashCommandEntry, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -98,6 +98,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_skills::plugin());
     plugins.push(servo_agent_plugin_mcp::plugin());
     plugins.push(servo_agent_plugin_budgeting::plugin());
+    plugins.push(servo_agent_plugin_hooks::plugin());
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {
@@ -162,6 +163,8 @@ pub(crate) struct Surface {
     pub(crate) commands: Vec<Arc<SlashCommandEntry>>,
     /// Every prompt adornment the build's plugins registered, in load order.
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    /// Every live status the build's plugins registered, in load order.
+    pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
 }
 
 /// The surface this build has under `id`, when it linked one.
@@ -180,6 +183,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let contributions = plugins.contributions();
     let commands = commands(plugins);
     let prompt_adornments = adornments(plugins);
+    let statuses = statuses(plugins);
     contributions
         .frontends()
         .iter()
@@ -190,6 +194,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             frontend: registered.into_item(),
             commands,
             prompt_adornments,
+            statuses,
         })
 }
 
@@ -212,6 +217,16 @@ pub(crate) fn adornments(plugins: &PluginSet) -> Vec<Arc<dyn PromptAdornment>> {
         .iter()
         .cloned()
         .map(RegisteredPromptAdornment::into_item)
+        .collect()
+}
+
+/// Every live status the loaded plugins registered, in load order.
+pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> {
+    let mut registered = plugins.contributions().statuses().to_vec();
+    registered.sort_by_key(RegisteredStatus::priority);
+    registered
+        .into_iter()
+        .map(RegisteredStatus::into_item)
         .collect()
 }
 
@@ -254,6 +269,8 @@ struct Row {
     slash_commands: Vec<String>,
     /// Prompt-adornment id, slot and order, in registration order.
     prompt_adornments: Vec<(String, PromptAdornmentSlot, i32)>,
+    /// Status ids and owner priority, in registration order.
+    statuses: Vec<(String, i32)>,
     /// Frontend ids.
     frontends: Vec<String>,
     /// Secret-store ids.
@@ -295,6 +312,11 @@ impl From<PluginListing> for Row {
                 .prompt_adornments
                 .into_iter()
                 .map(|adornment| (adornment.id, adornment.slot, adornment.order))
+                .collect(),
+            statuses: contributions
+                .statuses
+                .into_iter()
+                .map(|status| (status.id, status.priority))
                 .collect(),
             frontends: contributions.frontends,
             secret_stores: contributions.secret_stores,
@@ -564,6 +586,7 @@ fn render_table(rows: &[Row]) -> String {
         "PROMPTS",
         "SLASH",
         "ADORNMENTS",
+        "STATUSES",
         "FRONTENDS",
         "STORES",
         "REDACTORS",
@@ -600,6 +623,12 @@ fn render_table(rows: &[Row]) -> String {
                     &row.prompt_adornments
                         .iter()
                         .map(|(id, slot, order)| format!("{id}@{slot}:{order}"))
+                        .collect::<Vec<_>>(),
+                ),
+                column(
+                    &row.statuses
+                        .iter()
+                        .map(|(id, priority)| format!("{id}@{priority}"))
                         .collect::<Vec<_>>(),
                 ),
                 column(&row.frontends),
@@ -654,6 +683,11 @@ impl Row {
                 serde_json::json!({ "id": id, "slot": slot.as_str(), "order": order })
             })
             .collect();
+        let statuses: Vec<serde_json::Value> = self
+            .statuses
+            .iter()
+            .map(|(id, priority)| serde_json::json!({ "id": id, "priority": priority }))
+            .collect();
         serde_json::json!({
             "id": self.id,
             "version": self.version,
@@ -665,6 +699,7 @@ impl Row {
             "prompts": prompts,
             "slash_commands": self.slash_commands,
             "prompt_adornments": prompt_adornments,
+            "statuses": statuses,
             "frontends": self.frontends,
             "secret_stores": self.secret_stores,
             "redactors": self.redactors,

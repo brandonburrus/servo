@@ -248,7 +248,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - Config is reloaded for each session create or resume, so level, content
     permission, and redaction values follow that session's config while the file
     writer and failure latch stay shared by the process.
-- **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
+- **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a credential source for every explicitly configured role. With `api_key_env`, the named variable is read and must be set and non-empty the first time the provider is used. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin on first use; a missing secret, missing variable, or disabled/missing plugin fails that use with an error that names what is missing. Startup validates provider entries, role/provider names, endpoint structure, and the exclusivity of the key sources without reading keychain entries or requiring a configured environment variable to be set, so it never opens or unlocks the keychain for a key. A configured environment credential value that is present only seeds session redaction and withheld names; an unset or empty variable is not an error until first use. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), `providers.*.pricing`, `providers.*.caching` (the mode and the cache rates), or a provider model's `capabilities` / `default_reasoning_effort` / `context_window` / `pricing` / `caching`
   - `sandbox` keys other than the narrowing rules described under **Sandbox** (which a project may only tighten)
@@ -379,7 +379,20 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   applies (the plugin declares 30 seconds, and the key overrides it), and
   `checkpoints.disabled: true` removes the hooks and `/undo`. A project layer sets
   the entry only with a trust grant, like any plugin entry.
-- **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. The local diagnostic log, telemetry, and provider error scrubbing continue through the same SDK pattern engine seeded with configured endpoint and environment credentials; the host boundary itself remains inert without a contributed redactor.
+- **Hook settings** (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)) are
+  the `hooks` plugin's entry: `hooks.handlers`, default `[]`, is a list of command or
+  HTTP handlers. Each entry names an `event` (one of the 18 configurable lifecycle
+  events), `type` (`command` or `http`), and its transport fields: `command` (an
+  absolute path run directly with no shell) plus `args`; or `url` (`https`, or
+  loopback `http`) plus optional `headers` values that are literal strings or
+  `{"secret": "<name>"}` resolved through the secret store. An optional `matcher`
+  is a regular expression over the event subject, and `timeout_s` is 1–600 seconds
+  (default 30). Unknown keys and invalid entries are errors naming the file and
+  key for active layers; the host-owned `hooks.hook_timeout_s` caps every handler
+  and is refused in project config. An untrusted project's `hooks` block is skipped
+  whole; active layers append user handlers then project handlers, read from
+  the per-file `SettingsLayer`s. Handler ids are `command#<index>` and `http#<index>`.
+- **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (first use of a provider that needs one fails with an error naming the plugin), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. The local diagnostic log, telemetry, and provider error scrubbing continue through the same SDK pattern engine seeded with configured endpoint and environment credentials; the host boundary itself remains inert without a contributed redactor.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
@@ -637,7 +650,7 @@ owning roadmap item; they are not accepted early.
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "checkpoints": { "max_history": 50, "exclude": [] }, // shipped (F52): integer 1 to 1000, gitignore patterns; and `hook_timeout_s`, default 30
-  "hooks": { "handlers": [] },
+  "hooks": { "handlers": [] }, // shipped (F51): command and HTTP lifecycle handlers; `hook_timeout_s`, default 600 cap
   "context_files": {
     // Replaces the default list when set; paths are relative to the workspace root.
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],

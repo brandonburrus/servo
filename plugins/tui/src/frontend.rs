@@ -24,8 +24,8 @@ use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion, StreamItem,
-    TurnOutcome,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion,
+    StatusContribution, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -65,6 +65,8 @@ pub(crate) struct Interactive {
     /// The commands the build registered, set once before the surface runs.
     commands: OnceLock<Vec<Arc<SlashCommandEntry>>>,
     adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
+    /// The build's live statuses, set once before the surface runs.
+    statuses: OnceLock<Vec<Arc<dyn StatusContribution>>>,
 }
 
 impl fmt::Debug for Interactive {
@@ -72,6 +74,7 @@ impl fmt::Debug for Interactive {
         f.debug_struct("Interactive")
             .field("commands", &self.commands.get().map(Vec::len))
             .field("adornments", &self.adornments.get().map(Vec::len))
+            .field("statuses", &self.statuses.get().map(Vec::len))
             .finish()
     }
 }
@@ -92,6 +95,10 @@ impl Frontend for Interactive {
         let _ = self.adornments.set(adornments);
     }
 
+    fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        let _ = self.statuses.set(statuses);
+    }
+
     async fn run(&self, host: FrontendHost, mut start: FrontendStart) -> Result<u8> {
         let caps = Capabilities::of(&host);
         // Build the syntax set off the UI task while the session opens, so the
@@ -103,6 +110,7 @@ impl Frontend for Interactive {
         let keymap = Arc::new(keymap);
         let mut refreshed = None;
         let mut refreshed_adornments = None;
+        let mut refreshed_statuses = None;
         let mut startup_warnings = Vec::new();
         let signals = Signals::install();
         let mut kept_terminal = None;
@@ -141,12 +149,15 @@ impl Frontend for Interactive {
             }
             refreshed = answer.commands;
             refreshed_adornments = answer.prompt_adornments;
+            refreshed_statuses = answer.statuses;
         }
         let commands =
             refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
         let prompt_adornments = refreshed_adornments
             .or_else(|| self.adornments.get().cloned())
             .unwrap_or_default();
+        let statuses =
+            refreshed_statuses.unwrap_or_else(|| self.statuses.get().cloned().unwrap_or_default());
         let here = here()?;
         let Opened {
             session: opened,
@@ -170,6 +181,7 @@ impl Frontend for Interactive {
                 Handoff {
                     commands,
                     prompt_adornments,
+                    statuses,
                     terminal: kept_terminal,
                     keymap,
                 },
@@ -220,8 +232,37 @@ struct KeptTerminal {
 struct Handoff {
     commands: Vec<Arc<SlashCommandEntry>>,
     prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
     terminal: Option<KeptTerminal>,
     keymap: Arc<Keymap>,
+}
+
+/// Prefer what the opened session's host reports over the bootstrap handoff,
+/// keeping the handoff for a host that cannot say.
+fn adopt(
+    handoff: Handoff,
+    surfaces: Option<&dyn SessionSurfaces>,
+    session: &Arc<dyn SessionHandle>,
+) -> Handoff {
+    let Some(surfaces) = surfaces else {
+        return handoff;
+    };
+    let Handoff {
+        commands,
+        prompt_adornments,
+        statuses,
+        terminal,
+        keymap,
+    } = handoff;
+    Handoff {
+        commands: surfaces.slash_commands(session).unwrap_or(commands),
+        prompt_adornments: surfaces
+            .prompt_adornments(session)
+            .unwrap_or(prompt_adornments),
+        statuses: surfaces.statuses(session).unwrap_or(statuses),
+        terminal,
+        keymap,
+    }
 }
 
 impl Interactive {
@@ -252,6 +293,7 @@ impl Interactive {
             host,
             Arc::clone(&signals),
         );
+        shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         let Some(accept) = shared.startup().await? else {
             return Ok(None);
         };
@@ -278,6 +320,10 @@ impl Interactive {
         signals: Arc<Signals>,
     ) -> Result<u8> {
         let caps = Capabilities::of(&host);
+        // The bootstrap handoff was built before the session opened; the opened
+        // session's own plugins are what its first frame must show.
+        let handoff = adopt(handoff, caps.surfaces.as_deref(), session);
+
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
         // needs: the title belongs to the session, not to the directory `servo`
@@ -340,6 +386,7 @@ impl Interactive {
             host,
             Arc::clone(&signals),
         );
+        shared.set_statuses(handoff.statuses);
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
@@ -531,7 +578,7 @@ impl Interactive {
                                 let ran = if slash_is_cancellable(&shared, &line) {
                                     slash_cancellable(&shared, session, &line, &signals).await
                                 } else {
-                                    slash(&shared, session, &line).await
+                                    slash_while_running(&shared, session, &line).await
                                 };
                                 if signals.shutdown_requested() {
                                     shared.app().quit = true;
@@ -672,6 +719,7 @@ impl Interactive {
                             || spinned
                             || resized
                             || shared.plugin_adornments()
+                            || shared.plugin_status_changed()
                         {
                             arrived = false;
                             resized = false;
@@ -696,8 +744,8 @@ impl Interactive {
 
         // Only a turn still running has an outcome to wait for; waiting on an idle
         // session would wait for a turn that nobody is going to start. Leaving on
-        // `/quit` waits for nothing either: closing the session cancels the turn, so
-        // waiting here would hold the screen for as long as the reply takes.
+        // `/quit` mid-turn waits for nothing either: closing the session cancels the
+        // turn, so waiting here would hold the screen for as long as the reply takes.
         //
         // A session that cannot be asked leaves the turn unreported rather than
         // reading as one that went well: the surface is about to exit on that answer.
@@ -713,8 +761,9 @@ impl Interactive {
         // that fails has nothing to report rather than something bad to report —
         // a session that has run no turn is the ordinary case — so the turn the
         // surface saw folded stands.
+        let drawn_busy = shared.app().status.busy();
         let busy = failure.is_none()
-            && match session.wait_idle().now_or_never() {
+            && match outcome_on_leaving(&**session, drawn_busy).await {
                 Some(Ok(outcome)) => {
                     shared.app().finished(&outcome);
                     false
@@ -772,6 +821,24 @@ impl Interactive {
         }
         Ok(finish(&id, committed, reason, closed.as_ref()))
     }
+}
+
+/// How the session's last turn ended as the surface leaves it, or `None` while it
+/// still has one going.
+///
+/// A turn's finish is on the stream before the session counts itself idle, and the
+/// surface runs on another thread than the session, so it can fold the finish and
+/// leave inside that gap, reporting a completed turn as interrupted. With nothing
+/// in flight on screen the session is given [`QUIET`] to agree. With a turn in
+/// flight it is asked once: the person is leaving mid-turn.
+async fn outcome_on_leaving(
+    session: &dyn SessionHandle,
+    drawn_busy: bool,
+) -> Option<Result<TurnOutcome>> {
+    if drawn_busy {
+        return session.wait_idle().now_or_never();
+    }
+    tokio::time::timeout(QUIET, session.wait_idle()).await.ok()
 }
 
 /// What a surface that has stopped drawing reports, and what the build exits with.
@@ -1090,6 +1157,30 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
     }
 }
 
+/// [`slash`] for a command that cannot be cancelled.
+///
+/// The screen keeps its clock and redraws while the command runs, so a command
+/// blocked on the keychain shows that wait and keeps its mark turning. Keys are
+/// left alone: a command that asks may read them through the surface itself.
+async fn slash_while_running(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    line: &str,
+) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
+    let ticking = async {
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            shared.app().spin();
+            let _ = shared.draw();
+        }
+    };
+    race(slash(shared, session, line), ticking)
+        .await
+        .expect("the tick loop never ends")
+}
+
 /// [`slash`] for a command that says it can be cancelled.
 ///
 /// The command is not the only thing the surface waits on any more: the loop that
@@ -1125,7 +1216,11 @@ async fn slash_cancellable(
                 },
                 _ = signals.shutdown() => return,
                 _ = tick.tick() => {
-                    if shared.app().spin() || resized || shared.plugin_adornments() {
+                    if shared.app().spin()
+                        || resized
+                        || shared.plugin_adornments()
+                        || shared.plugin_status_changed()
+                    {
                         resized = false;
                         let _ = shared.draw();
                     }
@@ -1226,6 +1321,9 @@ async fn switch(
         }
         if let Some(adornments) = surfaces.prompt_adornments(&next) {
             shared.replace_prompt_adornments(adornments);
+        }
+        if let Some(statuses) = surfaces.statuses(&next) {
+            shared.replace_statuses(statuses);
         }
     }
     let old = std::mem::replace(session, next);

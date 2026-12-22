@@ -2326,6 +2326,22 @@ fn a_steered_message_does_not_clear_a_line_another_turn_took() {
 }
 
 #[test]
+fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    app.sent("queued before".to_owned());
+    app.steered("refused".to_owned(), turn_id("t1"));
+    app.steered("after".to_owned(), turn_id("t1"));
+    app.apply(event(CommittedPayload::SteerRefused {
+        turn_id: turn_id("t1"),
+    }));
+    assert_eq!(waiting(&app), ["after"]);
+    finished_turn(&mut app, "t1", TurnReason::Stopped);
+    assert_eq!(app.queued, ["after", "queued before"]);
+    assert!(matches!(app.status, Status::Working));
+}
+
+#[test]
 fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
     let mut app = app();
     started_turn(&mut app, "t1");
@@ -6059,6 +6075,26 @@ fn the_force_stop_popup_closes_when_the_last_job_settles() {
     assert!(!app.force_stop);
 }
 
+#[test]
+fn an_idle_spinner_turns_while_the_keychain_waits_only() {
+    let mut app = app();
+    let before = app.ticks;
+    app.spin();
+    assert_eq!(app.ticks, before, "an idle surface is still");
+
+    app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+    app.spin();
+    assert_eq!(
+        app.ticks,
+        before.wrapping_add(1),
+        "a plugin status turns the mark without a busy turn"
+    );
+
+    app.plugin_status = None;
+    app.spin();
+    assert_eq!(app.ticks, before.wrapping_add(1), "it settles when done");
+}
+
 /// What a frame drew of the answer reaches the box, so the keys scroll through
 /// the rows that were really there.
 #[test]
@@ -6145,6 +6181,17 @@ fn owner_question_with(
     choices: &[&str],
     multiple: bool,
 ) -> StreamItem {
+    owner_question_full(id, text, title, choices, multiple, false)
+}
+
+fn owner_question_full(
+    id: &str,
+    text: &str,
+    title: Option<&str>,
+    choices: &[&str],
+    multiple: bool,
+    allow_blank: bool,
+) -> StreamItem {
     event(CommittedPayload::QuestionRequested {
         question_id: QuestionId::from(id.to_owned()),
         call_id: "call_q".into(),
@@ -6152,6 +6199,7 @@ fn owner_question_with(
         title: title.map(str::to_owned),
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
+        allow_blank,
     })
 }
 
@@ -6442,6 +6490,26 @@ fn a_blank_question_submit_is_refused_and_keeps_the_prompt_draft() {
     app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert!(!app.question.as_ref().expect("open").blank);
     assert_eq!(question_answer(&app), " \tx");
+}
+
+#[test]
+fn a_question_that_allows_blank_submits_an_empty_answer() {
+    let mut app = app();
+    app.apply(owner_question_full(
+        "q1",
+        "Optional note?",
+        None,
+        &[],
+        false,
+        true,
+    ));
+    let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(
+        action,
+        Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+            if id == QuestionId::from("q1".to_owned()) && answer.is_empty()
+    ));
+    assert!(app.question.is_none());
 }
 
 /// Esc declines the front question and the next queued one takes its place

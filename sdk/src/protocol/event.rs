@@ -1016,6 +1016,12 @@ event_payload! {
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         steered: bool,
     },
+    /// A steered input was refused by a `user_message` hook before it was
+    /// committed. The surface drops that input from its steering dock; what was
+    /// queued behind it remains for the task that drives the session to queue.
+    SteerRefused("steer.refused") {
+        turn_id: TurnId,
+    },
     /// Instruction text the harness delivered to the model on its own, such as
     /// a background job's wake-up. It is conversation, but not words a person
     /// typed: it runs no `UserMessage` hooks and names no session title.
@@ -1192,6 +1198,32 @@ event_payload! {
         point: HookPoint,
         message: String,
     },
+    /// One configured hook handler finished its invocation.
+    HookCompleted("hook.completed") {
+        event: HookPoint,
+        handler: String,
+        outcome: String,
+        duration_ms: u64,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reason: Option<String>,
+    },
+    /// An MCP server asked the session to elicit input.
+    McpElicitationRequested("mcp.elicitation.requested") {
+        server: String,
+        request_id: String,
+        mode: String,
+        message: String,
+    },
+    /// An MCP elicitation was resolved.
+    McpElicitationResolved("mcp.elicitation.resolved") {
+        server: String,
+        request_id: String,
+        mode: String,
+        action: String,
+        source: String,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reason: Option<String>,
+    },
     /// A plugin started a child session. Not a transcript event: the child has its
     /// own log, and the parent records only that it exists.
     ChildSpawned("child.spawned") {
@@ -1275,6 +1307,9 @@ event_payload! {
         choices: Vec<String>,
         @serde(default)
         multiple: bool,
+        /// Whether a free-form answer may be empty or whitespace-only.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        allow_blank: bool,
     },
     /// The pending question was answered, declined, or cancelled.
     QuestionResolved("question.resolved") {

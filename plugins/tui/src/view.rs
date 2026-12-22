@@ -88,6 +88,8 @@ pub(crate) struct View<'a> {
     /// The last reply's counts, until the title row can report context and cost.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: &'a Status,
+    /// The live status a plugin reports, shown above the prompt.
+    pub(crate) plugin_status: Option<&'a str>,
     /// The first row of the transcript to show, once it is scrolled up.
     /// While following, it is also the highest row the view has reached, so a
     /// streaming block that grows and then folds does not move the rows above it
@@ -197,6 +199,7 @@ impl<'a> From<&'a App> for View<'a> {
             branch: app.branch.as_deref(),
             usage: app.usage,
             status: &app.status,
+            plugin_status: app.plugin_status.as_deref(),
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
@@ -229,7 +232,8 @@ impl<'a> From<&'a App> for View<'a> {
                 .question
                 .as_ref()
                 .filter(|_| app.approval.is_none() && app.startup.is_none()),
-            hide_timers: app.question.is_some() && app.approval.is_none() && app.startup.is_none(),
+            hide_timers: app.plugin_status.is_some()
+                || (app.question.is_some() && app.approval.is_none() && app.startup.is_none()),
             shown: app.approval.as_ref().map(|approval| &approval.shown),
             approval: app.approval.as_ref(),
             ticks: app.ticks,
@@ -1454,11 +1458,13 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// adornments sit before it, and the clock gives way first when the row runs out
 /// of room.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let waiting = view.question.is_some();
+    let plugin = view.plugin_status;
+    let waiting = plugin.is_none() && view.question.is_some();
     let activity = view.status.activity();
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
-    if !waiting
+    if plugin.is_none()
+        && !waiting
         && activity.is_none()
         && above_left.is_empty()
         && above_right.is_empty()
@@ -1468,13 +1474,15 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let palette = view.palette;
     let mut left = Vec::new();
-    if waiting || activity.is_some() {
-        let word = if waiting {
+    if plugin.is_some() || waiting || activity.is_some() {
+        let word = if let Some(label) = plugin {
+            label.to_owned()
+        } else if waiting {
             "Waiting for user input...".to_owned()
         } else {
             activity.unwrap_or_default()
         };
-        let tone = if waiting {
+        let tone = if plugin.is_some() || waiting {
             Role::Dim
         } else {
             match view.status {

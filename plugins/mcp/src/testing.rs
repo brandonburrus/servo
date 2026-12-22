@@ -17,7 +17,7 @@ use servo_agent_sdk::ConfigScope;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::client::{self, Client, StartError};
+use crate::client::{self, Client, ElicitationBridge, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource};
 use crate::connection::{StartContext, StartFailure, Starter, resolve};
 use crate::error::McpError;
@@ -146,6 +146,7 @@ impl Fake {
         &self,
         name: &str,
         stale: Arc<AtomicBool>,
+        elicitation: Arc<ElicitationBridge>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);
         let hangup = CancellationToken::new();
@@ -168,7 +169,7 @@ impl Fake {
             }
             open.fetch_sub(1, Ordering::SeqCst);
         });
-        match client::serve(client_io, stale, None).await {
+        match client::serve(client_io, name, stale, None, elicitation).await {
             Ok(client) => Ok((client, None)),
             Err(StartError::AuthRequired) => Err(StartFailure {
                 error: McpError::needs_login(name),
@@ -198,6 +199,7 @@ impl Starter for Fake {
             pid_dir: _,
             secrets,
             stale,
+            elicitation,
         }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
@@ -227,7 +229,7 @@ impl Starter for Fake {
                         })?;
                     lock(&self.resolved).push(env);
                 }
-                self.serve(name, stale).await
+                self.serve(name, stale, elicitation).await
             }
         }
     }

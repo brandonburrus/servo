@@ -4,7 +4,6 @@ import { archivesEnabled } from './build-mode';
 import {
   archivedReleases,
   CHANGELOG_AREA,
-  compareVersions,
   DOC_GROUP_LABELS,
   DOC_GROUP_ORDER,
   groupNav,
@@ -20,13 +19,14 @@ import {
   sectionHref,
   sectionLandingHref,
   sectionOfKey,
-  switchVersionTarget,
+  versionOptions as allVersionOptions,
   type DocGroup,
   type IconTone,
   type Manifest,
   type NavEntry,
   type NavGroup,
   type Section,
+  type VersionOption,
 } from './versioning';
 
 export type DocEntry = CollectionEntry<'latest'> | CollectionEntry<'versioned'>;
@@ -112,32 +112,19 @@ export async function slugsByVersion(): Promise<Map<string, Set<string>>> {
   return map;
 }
 
-export interface VersionOption {
-  version: string;
-  label: string;
-  href: string;
-  current: boolean;
-}
+export type { VersionOption };
 
+/** The version switcher's options, offering archives only in a build that renders them. */
 export function versionOptions(
   manifest: Manifest,
   activeVersion: string,
   docKey: string,
   slugs: Map<string, Set<string>>,
 ): VersionOption[] {
-  const releases = [...manifest.releases].sort((a, b) => {
-    if (a.version === manifest.current) return -1;
-    if (b.version === manifest.current) return 1;
-    return compareVersions(b.version, a.version);
-  });
-  return releases
-    .filter((release) => release.version === manifest.current || (archivesEnabled && release.archived))
-    .map((release) => ({
-      version: release.version,
-      label: release.version === manifest.current ? `${release.version} (latest)` : release.version,
-      href: switchVersionTarget(manifest, release.version, docKey, slugs.get(release.version) ?? []),
-      current: release.version === activeVersion,
-    }));
+  const releases = manifest.releases.filter(
+    (release) => release.version === manifest.current || archivesEnabled,
+  );
+  return allVersionOptions({ ...manifest, releases }, activeVersion, docKey, slugs);
 }
 
 export type AreaKey = Section | typeof CHANGELOG_AREA.key;

@@ -25,6 +25,7 @@ use servo_agent_sdk::{
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;
+use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
 
 /// The fixed text used for the one warning a failed local log reports.
@@ -164,11 +165,37 @@ impl LocalLog {
         include_content: bool,
         sensitive_values: Vec<String>,
     ) -> LocalLogHandle {
+        self.session_with_redactions(level, include_content, Redactions::new(sensitive_values))
+    }
+
+    /// Build a per-session view whose redaction also observes values a live
+    /// boundary learns later, such as a provider key resolved on first use.
+    #[must_use]
+    pub fn session_with_boundary(
+        &self,
+        level: LogLevel,
+        include_content: bool,
+        sensitive_values: Vec<String>,
+        boundary: &RedactionBoundary,
+    ) -> LocalLogHandle {
+        self.session_with_redactions(
+            level,
+            include_content,
+            Redactions::new(sensitive_values).with_boundary(boundary),
+        )
+    }
+
+    fn session_with_redactions(
+        &self,
+        level: LogLevel,
+        include_content: bool,
+        redactions: Redactions,
+    ) -> LocalLogHandle {
         LocalLogHandle {
             log: self.clone(),
             level,
             include_content,
-            redactions: Arc::new(Redactions::new(sensitive_values)),
+            redactions: Arc::new(redactions),
         }
     }
 
@@ -1018,6 +1045,7 @@ impl LocalLogHandle {
                 title,
                 choices,
                 multiple,
+                ..
             } => {
                 let mut fields = fields()
                     .string("question_id", question_id.as_str())
@@ -1046,6 +1074,66 @@ impl LocalLogHandle {
                     .string("question_id", question_id.as_str())
                     .string("outcome", outcome.as_str()),
             ),
+            EventPayload::SteerRefused { turn_id } => (
+                LogLevel::Info,
+                "steer.refused",
+                fields().string("turn_id", turn_id.as_str()),
+            ),
+            EventPayload::HookCompleted {
+                event,
+                handler,
+                outcome,
+                duration_ms,
+                reason,
+            } => {
+                let mut fields = fields()
+                    .string("event", event.as_str())
+                    .string("handler", handler)
+                    .string("outcome", outcome)
+                    .uint("duration_ms", *duration_ms);
+                if self.include_content
+                    && let Some(reason) = reason
+                {
+                    fields = fields.string("reason", reason);
+                }
+                (LogLevel::Info, "hook.completed", fields)
+            }
+            EventPayload::McpElicitationRequested {
+                server,
+                request_id,
+                mode,
+                message,
+            } => {
+                let mut fields = fields()
+                    .string("server", server)
+                    .string("request_id", request_id)
+                    .string("mode", mode);
+                if self.include_content {
+                    fields = fields.string("message", message);
+                }
+                (LogLevel::Info, "mcp.elicitation.requested", fields)
+            }
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action,
+                source,
+                reason,
+            } => {
+                let mut fields = fields()
+                    .string("server", server)
+                    .string("request_id", request_id)
+                    .string("mode", mode)
+                    .string("action", action)
+                    .string("source", source);
+                if self.include_content
+                    && let Some(reason) = reason
+                {
+                    fields = fields.string("reason", reason);
+                }
+                (LogLevel::Info, "mcp.elicitation.resolved", fields)
+            }
             EventPayload::Warning { code, message } => {
                 let mut fields = fields().string("code", code);
                 if self.include_content {

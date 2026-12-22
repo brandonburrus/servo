@@ -6,6 +6,37 @@ use crate::history::History;
 use crate::keymap::Key;
 use servo_agent_sdk::{SessionSurfaces, Sessions};
 
+struct Status(Option<&'static str>);
+
+impl StatusContribution for Status {
+    fn id(&self) -> &'static str {
+        "test"
+    }
+
+    fn status(&self) -> Option<String> {
+        self.0.map(str::to_owned)
+    }
+}
+
+#[test]
+fn the_first_status_with_a_label_wins_and_reads_as_one_clean_line() {
+    let statuses: Vec<Arc<dyn StatusContribution>> = vec![
+        Arc::new(Status(None)),
+        Arc::new(Status(Some(" \n  Waiting for OS Keychain...\nmore\n"))),
+        Arc::new(Status(Some("Later"))),
+    ];
+    assert_eq!(
+        first_status(&statuses).as_deref(),
+        Some("Waiting for OS Keychain...")
+    );
+    assert_eq!(first_status(&[]), None);
+    assert_eq!(first_status(&[Arc::new(Status(Some(" \n\t ")))]), None);
+    assert_eq!(
+        first_status(&[Arc::new(Status(Some("Wait\u{7}ing")))]).as_deref(),
+        Some("Waiting")
+    );
+}
+
 #[test]
 fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
     let submitted = Submitted::default();

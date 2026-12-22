@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::context::ContextInfo;
+use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, DEFAULT_MAX_DEPTH,
     Event, ModelRole, QuestionId, QuestionReply, SessionId, SessionSnapshot, StoppedBy, TurnId,
@@ -228,6 +229,7 @@ pub trait SessionRef: Send + Sync {
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
     }
+
     /// How this session answers approval requests, when the handle can say.
     fn approval_report(&self) -> Option<ApprovalReport> {
         None
@@ -246,6 +248,18 @@ pub trait SessionRef: Send + Sync {
 /// Operations a command or hook runs on a session.
 #[async_trait]
 pub trait SessionOps: SessionRef {
+    /// Fire a hook point from inside a plugin without going through the
+    /// session mailbox, which would refuse the reentrant call.
+    async fn fire_hook(&self, _payload: HookPayload) -> HookOutcome {
+        HookOutcome::Continue
+    }
+
+    /// Ask the session to resolve an MCP elicitation request from inside a
+    /// plugin hook without going through the session mailbox.
+    async fn elicit(&self, _request: ElicitationRequest) -> ElicitationOutcome {
+        ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+    }
+
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt
@@ -481,6 +495,8 @@ pub struct ReloadReport {
     pub slash_commands: Vec<std::sync::Arc<crate::SlashCommandEntry>>,
     /// The rebuilt prompt adornments for the active surface.
     pub prompt_adornments: Vec<std::sync::Arc<dyn crate::PromptAdornment>>,
+    /// The rebuilt live status list for the active surface.
+    pub statuses: Vec<std::sync::Arc<dyn crate::StatusContribution>>,
     /// What a person should be told about the reloaded session, one line each:
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
@@ -495,6 +511,7 @@ impl std::fmt::Debug for ReloadReport {
             .field("plugins", &self.plugins)
             .field("slash_commands", &self.slash_commands.len())
             .field("prompt_adornments", &self.prompt_adornments.len())
+            .field("statuses", &self.statuses.len())
             .field("warnings", &self.warnings)
             .finish()
     }

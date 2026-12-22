@@ -50,6 +50,7 @@ async fn a_program_that_does_not_exist_fails_permanently_with_its_name() {
         },
         None,
         Arc::default(),
+        Arc::new(ElicitationBridge::default()),
     )
     .await
     .expect_err("fails");
@@ -121,6 +122,7 @@ async fn a_huge_unterminated_line_from_a_program_is_kept_bounded_in_the_tail() {
         },
         None,
         Arc::default(),
+        Arc::default(),
     )
     .await
     .expect_err("fails");
@@ -146,6 +148,7 @@ async fn a_program_that_exits_at_once_fails_with_what_it_wrote_to_stderr() {
         },
         None,
         Arc::default(),
+        Arc::new(ElicitationBridge::default()),
     )
     .await
     .expect_err("fails");

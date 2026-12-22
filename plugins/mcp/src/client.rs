@@ -1,32 +1,151 @@
 //! The MCP client handshake, shared by every transport.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use rmcp::RoleClient;
 use rmcp::handler::client::ClientHandler;
 use rmcp::model::{
-    ClientCapabilities, ClientConfig, Implementation, ProtocolVersion, RootsCapabilities,
+    ClientCapabilities, ClientConfig, ElicitRequestParams, ElicitResult, ElicitationAction,
+    ElicitationCapability, ErrorData, FormElicitationCapability, Implementation, ProtocolVersion,
+    RootsCapabilities, UrlElicitationCapability,
 };
 use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, ClientServiceExt, NotificationContext,
-    RunningService,
+    RequestContext, RoleClient, RunningService,
 };
 use rmcp::transport::IntoTransport;
+use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionHandle};
 
 /// How long a server has to finish the handshake before the attempt fails.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The session an MCP connection asks for help with server questions.
+///
+/// A connection outlives any one command, so the handle is attached when a session
+/// command runs and kept for later calls on the same connection. A connection with
+/// no handle declines every elicitation rather than guessing.
+#[derive(Default)]
+pub(crate) struct ElicitationBridge {
+    session: Mutex<Option<Weak<dyn SessionHandle>>>,
+    /// How many requests are waiting on the owner, so a tool call's time budget
+    /// does not count the time a person takes to answer.
+    pending: AtomicUsize,
+}
+
+/// One request counted as waiting, until it is answered or dropped.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl ElicitationBridge {
+    /// Remember `session`, if there is one. A call with no session never erases the
+    /// handle an earlier call attached.
+    pub(crate) fn attach(&self, session: Option<Arc<dyn SessionHandle>>) {
+        if let Some(session) = session {
+            *self.session.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::downgrade(&session));
+        }
+    }
+
+    fn session(&self) -> Option<Arc<dyn SessionHandle>> {
+        self.session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(Weak::upgrade)
+    }
+
+    /// Whether a request is waiting on the owner now.
+    pub(crate) fn waiting(&self) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+    }
+
+    /// Ask the attached session to resolve one elicitation from `server`.
+    ///
+    /// Without a session, or for a request kind this client does not know, the
+    /// answer is a decline: nothing is accepted that no one saw.
+    pub(crate) async fn answer(
+        &self,
+        server: &str,
+        request_id: String,
+        request: ElicitRequestParams,
+        cancelled: impl std::future::Future<Output = ()> + Send,
+    ) -> ElicitResult {
+        let (mode, message, requested_schema, url) = match request {
+            ElicitRequestParams::FormElicitationParams {
+                message,
+                requested_schema,
+                ..
+            } => {
+                let schema = match serde_json::to_value(requested_schema) {
+                    Ok(schema) => Some(schema),
+                    Err(_) => return declined(),
+                };
+                ("form", message, schema, None)
+            }
+            ElicitRequestParams::UrlElicitationParams { message, url, .. } => {
+                ("url", message, None, Some(url))
+            }
+            _ => return declined(),
+        };
+        let Some(session) = self.session() else {
+            return declined();
+        };
+        let request = ElicitationRequest {
+            server: server.to_owned(),
+            request_id,
+            mode: mode.to_owned(),
+            message,
+            requested_schema,
+            url,
+        };
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        let _waiting = Waiting(&self.pending);
+        let outcome = tokio::select! {
+            biased;
+            () = cancelled => {
+                ElicitationOutcome::cancelled("cancel", Some("cancelled".to_owned()))
+            }
+            outcome = session.elicit(request) => outcome,
+        };
+        match outcome.action.as_str() {
+            "accept" => match outcome.content {
+                Some(content) => ElicitResult::new(ElicitationAction::Accept).with_content(content),
+                None => ElicitResult::new(ElicitationAction::Accept),
+            },
+            "cancel" => ElicitResult::new(ElicitationAction::Cancel),
+            _ => ElicitResult::new(ElicitationAction::Decline),
+        }
+    }
+}
+
 /// The client's side of one connection.
 ///
-/// It answers the server's questions about who the client is and notes when the
-/// server says its tool list changed, so the plugin fetches it again on next use.
-#[derive(Clone, Debug)]
+/// It answers the server's questions about who the client is, notes when the
+/// server says its tool list changed, so the plugin fetches it again on next use,
+/// and routes authorisation requests to the session's owner.
+#[derive(Clone)]
 pub(crate) struct Handler {
     stale: Arc<AtomicBool>,
     project_root: Option<PathBuf>,
+    server: Arc<str>,
+    elicitation: Arc<ElicitationBridge>,
+}
+
+impl fmt::Debug for Handler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Handler")
+            .field("server", &self.server)
+            .field("stale", &self.stale)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Handler {
@@ -48,6 +167,11 @@ impl ClientHandler for Handler {
         if self.project_root.is_some() {
             capabilities.roots = Some(RootsCapabilities::default());
         }
+        capabilities.elicitation = Some(
+            ElicitationCapability::new()
+                .with_form(FormElicitationCapability::new())
+                .with_url(UrlElicitationCapability::new()),
+        );
         ClientConfig::new(
             capabilities,
             Implementation::new("servo", env!("CARGO_PKG_VERSION")),
@@ -65,9 +189,29 @@ impl ClientHandler for Handler {
         }
     }
 
+    async fn create_elicitation(
+        &self,
+        request: ElicitRequestParams,
+        context: RequestContext<RoleClient>,
+    ) -> Result<ElicitResult, ErrorData> {
+        Ok(self
+            .elicitation
+            .answer(
+                &self.server,
+                context.id.to_string(),
+                request,
+                context.ct.cancelled(),
+            )
+            .await)
+    }
+
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
         self.stale.store(true, Ordering::SeqCst);
     }
+}
+
+fn declined() -> ElicitResult {
+    ElicitResult::new(ElicitationAction::Decline)
 }
 
 /// A connected client.
@@ -93,8 +237,10 @@ pub(crate) enum StartError {
 /// tools changed.
 pub(crate) async fn serve<T, E, A>(
     transport: T,
+    server: &str,
     stale: Arc<AtomicBool>,
     project_root: Option<&Path>,
+    elicitation: Arc<ElicitationBridge>,
 ) -> Result<Client, StartError>
 where
     T: IntoTransport<RoleClient, E, A>,
@@ -108,6 +254,8 @@ where
     let handshake = Handler {
         stale,
         project_root: project_root.map(Path::to_path_buf),
+        server: Arc::from(server),
+        elicitation,
     }
     .serve_with_lifecycle(transport, lifecycle);
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {

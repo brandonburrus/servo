@@ -25,6 +25,7 @@ use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, TurnReason,
 };
 use crate::session::SessionHandle;
+use crate::status::StatusContribution;
 use crate::theme::Theme;
 use crate::{EndReason, Result};
 use async_trait::async_trait;
@@ -436,6 +437,8 @@ pub struct StartupAnswer {
     pub commands: Option<Vec<Arc<SlashCommandEntry>>>,
     /// The prompt adornments the surface should draw with, when they changed.
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
+    /// The live statuses the surface should poll, when they changed.
+    pub statuses: Option<Vec<Arc<dyn StatusContribution>>>,
     /// How the surface should present a workspace's session, when it changed.
     pub presentation: Option<Presentation>,
 }
@@ -450,6 +453,7 @@ impl fmt::Debug for StartupAnswer {
                 "prompt_adornments",
                 &self.prompt_adornments.as_ref().map(Vec::len),
             )
+            .field("statuses", &self.statuses.as_ref().map(Vec::len))
             .field("presentation", &self.presentation)
             .finish()
     }
@@ -464,6 +468,7 @@ impl StartupAnswer {
             warnings: Vec::new(),
             commands: None,
             prompt_adornments: None,
+            statuses: None,
             presentation: None,
         }
     }
@@ -476,6 +481,7 @@ impl StartupAnswer {
             warnings: Vec::new(),
             commands: None,
             prompt_adornments: None,
+            statuses: None,
             presentation: None,
         }
     }
@@ -637,6 +643,17 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        let _ = session;
+        None
+    }
+    /// The live statuses of the plugins an open session loaded.
+    ///
+    /// A frontend that switches sessions polls these, because the destination's
+    /// plugins need not be the previous one's. `None` leaves them as they are.
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
         let _ = session;
         None
     }

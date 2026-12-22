@@ -16,10 +16,10 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, IdentityContextPolicy, ModelRequestInput, ModelResponseInput, NetworkPolicy,
-    PromptAdornment, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
-    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
-    TurnStartInput, UserMessageInput,
+    Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
+    NetworkPolicy, PromptAdornment, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, StatusContribution,
+    ToolAfterInput, ToolBeforeInput, TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
@@ -30,6 +30,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod elicit;
 mod escalation;
 mod model_round;
 mod owner;
@@ -143,6 +144,18 @@ pub(super) type ModelKey = (String, String);
 /// Told when the running turn has recorded its start.
 type TurnStartedHook = Box<dyn FnOnce(Result<()>) + Send>;
 
+/// A resolved model switch that has passed validation and is ready to commit.
+struct PreparedModelSwitch {
+    provider: Arc<dyn Provider>,
+    choice: ModelChoice,
+    reasoning: ReasoningProfile,
+    redaction: Vec<String>,
+    target: ModelKey,
+    retained: Option<ReasoningEffort>,
+    effort_changed: bool,
+    withdrawn: bool,
+}
+
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
 pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
@@ -224,6 +237,8 @@ pub struct SessionRefresh {
     pub slash_commands: Vec<Arc<servo_agent_sdk::SlashCommandEntry>>,
     /// Rebuilt prompt adornments for the active surface.
     pub prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    /// Rebuilt live statuses for the active surface.
+    pub statuses: Vec<Arc<dyn StatusContribution>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -617,6 +632,10 @@ pub struct Session {
     identity: Identity,
     /// Where the session is in its `session.start`/`session.end` lifecycle.
     phase: SessionPhase,
+    /// What announces this session: startup, resume, or reload.
+    announce_source: &'static str,
+    /// Why the running turn was cancelled: 0 turn, 1 session end.
+    cancel_source: Arc<std::sync::atomic::AtomicU8>,
     /// The selector a child session inherits, when a surface installed one.
     selector: Option<ModelSelector>,
     /// Per-model reasoning effort memory and the selector a surface reads it through.
@@ -730,6 +749,8 @@ impl Session {
             media: Mutex::new(Media::default()),
             identity,
             phase: SessionPhase::Unannounced,
+            announce_source: "startup",
+            cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning,
             ids: Ids::new(),
@@ -747,6 +768,7 @@ impl Session {
             title_task: None,
             aside: AsideSeed::default(),
         };
+        session.install_elicitation();
         session.publish_aside();
         session
     }
@@ -842,7 +864,7 @@ impl Session {
                     recorded.as_ref(),
                     &prompt_sha256,
                     &settings.api,
-                    provider.encoder_version(),
+                    provider.known_encoder_version(),
                 )
             })
             .and_then(|causes| cache_reset_note(&causes));
@@ -917,6 +939,8 @@ impl Session {
             media: Mutex::new(Media::default()),
             identity,
             phase: SessionPhase::Unannounced,
+            announce_source: "resume",
+            cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning,
             ids: Ids::starting(recovery.last_counter + 1),
@@ -937,6 +961,18 @@ impl Session {
         session.transcript = transcript;
         session.publish_aside();
         session
+    }
+
+    /// Install the reentrant MCP elicitation service on this session's hooks.
+    fn install_elicitation(&self) {
+        let service = Arc::new(elicit::ElicitationService::new(
+            Arc::clone(&self.approvals),
+            Arc::clone(&self.call_clocks),
+            self.emitter.clone(),
+            self.ids.clone(),
+            self.hooks.session_state(),
+        ));
+        self.hooks.set_elicitation(service);
     }
 
     /// The id of the session, which is also the name of its store directory.
@@ -1022,16 +1058,130 @@ impl Session {
     ///
     /// A session that has not started yet records nothing: picking a model before
     /// saying anything is not a reason to bring a session into being, and the
-    /// `session.created` the first message commits names the model it chose.
-    pub fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
+    /// `session.created` the first message commits names the model it chose. Model
+    /// switch hooks run only for a started session, since their completion records
+    /// belong to its log.
+    pub async fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
+        self.set_model_with_cancel(spec, None).await
+    }
+
+    pub(crate) async fn set_model_with_cancel(
+        &mut self,
+        spec: &str,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<ModelChoice> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(Error::Invalid(
+                "the model switch was interrupted".to_owned(),
+            ));
+        }
+        let Some(prepared) = self.prepare_model_switch(spec)? else {
+            return Ok(self.model_choice());
+        };
+        let started = self.identity.written();
+        let from = serde_json::json!({
+            "provider": self.settings.provider,
+            "model": self.settings.model,
+        });
+        let to = serde_json::json!({
+            "provider": prepared.choice.provider,
+            "model": prepared.choice.model,
+        });
+        let reasoning_changed = prepared.effort_changed || prepared.withdrawn;
+        let mut payload = HookPayload::new(HookPoint::PreModelSwitch);
+        payload.from = Some(from.clone());
+        payload.to = Some(to.clone());
+        payload.reasoning_changed = Some(reasoning_changed);
+        let verdict = if started {
+            self.hooks.observe(payload, cancel).await
+        } else {
+            Verdict::Continue
+        };
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(Error::Invalid(
+                "the model switch was interrupted".to_owned(),
+            ));
+        }
+        if let Verdict::Block { plugin, reason } = verdict {
+            let message = if reason.is_empty() {
+                format!("model switch blocked by {plugin}")
+            } else {
+                format!("model switch blocked by {plugin}: {reason}")
+            };
+            return Err(Error::Invalid(message));
+        }
+        let PreparedModelSwitch {
+            provider,
+            choice,
+            reasoning,
+            redaction,
+            target,
+            retained,
+            effort_changed,
+            withdrawn,
+        } = prepared;
+        self.redaction.add_seeds(redaction);
+        // The check and the seal are one critical section with a commit of the
+        // record: a commit landing between them would write the old model and
+        // nothing would say the session switched, so this waits for it and then
+        // writes the switch, or seals into a record the commit has not taken yet.
+        {
+            let identity = self.identity.clone();
+            let _settling = identity.settling();
+            if self.identity.written() {
+                self.emitter.commit(CommittedPayload::ModelChanged {
+                    provider: choice.provider.clone(),
+                    model: choice.model.clone(),
+                    api: choice.api.clone(),
+                });
+                if effort_changed || withdrawn {
+                    self.emitter.commit(CommittedPayload::ReasoningChanged {
+                        reasoning_effort: retained.clone(),
+                    });
+                }
+                if let Some(error) = self.emitter.failure() {
+                    return Err(store_error(error));
+                }
+            }
+            if withdrawn {
+                self.reasoning.remove(&target);
+            }
+            self.settings.model = choice.model.clone();
+            self.settings.provider = choice.provider.clone();
+            self.settings.api = choice.api.clone();
+            self.settings.reasoning = reasoning;
+            if effort_changed {
+                self.settings.reasoning_effort = retained;
+            }
+            self.provider = provider;
+            // A switch before the first turn is part of what this session is, so the
+            // record waiting to be written says the model it was switched to.
+            self.identity.seal(self.identity_records());
+        }
+        if let Some(selector) = &self.selector {
+            selector.set(self.model_selector());
+        }
+        self.sync_reasoning();
+        self.publish_aside();
+        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
+        payload.from = Some(from);
+        payload.to = Some(to);
+        payload.reasoning_changed = Some(reasoning_changed);
+        if started {
+            let _ = self.hooks.observe(payload, cancel).await;
+        }
+        Ok(choice)
+    }
+
+    /// Resolve, validate, and detect a no-op switch without changing the session.
+    fn prepare_model_switch(&self, spec: &str) -> Result<Option<PreparedModelSwitch>> {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
         let (provider, choice, reasoning, redaction) = providers.resolve_with_redaction(spec)?;
         if choice == self.model_choice() {
-            return Ok(choice);
+            return Ok(None);
         }
-        self.redaction.add_seeds(redaction);
         let target = (choice.provider.clone(), choice.model.clone());
         let remembered = self.reasoning.remembered(&target).cloned();
         let retained = remembered
@@ -1044,47 +1194,16 @@ impl Session {
         }
         let effort_changed = self.settings.reasoning_effort != retained;
         let withdrawn = remembered.is_some() && retained.is_none();
-        // The check and the seal are one critical section with a commit of the
-        // record: a commit landing between them would write the old model and
-        // nothing would say the session switched, so this waits for it and then
-        // writes the switch, or seals into a record the commit has not taken yet.
-        let identity = self.identity.clone();
-        let _settling = identity.settling();
-        if self.identity.written() {
-            self.emitter.commit(CommittedPayload::ModelChanged {
-                provider: choice.provider.clone(),
-                model: choice.model.clone(),
-                api: choice.api.clone(),
-            });
-            if effort_changed || withdrawn {
-                self.emitter.commit(CommittedPayload::ReasoningChanged {
-                    reasoning_effort: retained.clone(),
-                });
-            }
-            if let Some(error) = self.emitter.failure() {
-                return Err(store_error(error));
-            }
-        }
-        if withdrawn {
-            self.reasoning.remove(&target);
-        }
-        self.settings.model = choice.model.clone();
-        self.settings.provider = choice.provider.clone();
-        self.settings.api = choice.api.clone();
-        self.settings.reasoning = reasoning;
-        if effort_changed {
-            self.settings.reasoning_effort = retained;
-        }
-        self.provider = provider;
-        // A switch before the first turn is part of what this session is, so the
-        // record waiting to be written says the model it was switched to.
-        self.identity.seal(self.identity_records());
-        if let Some(selector) = &self.selector {
-            selector.set(self.model_selector());
-        }
-        self.sync_reasoning();
-        self.publish_aside();
-        Ok(choice)
+        Ok(Some(PreparedModelSwitch {
+            provider,
+            choice,
+            reasoning,
+            redaction,
+            target,
+            retained,
+            effort_changed,
+            withdrawn,
+        }))
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the
@@ -1186,6 +1305,12 @@ impl Session {
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
         self.hooks.set_session_handle(handle);
+    }
+
+    /// The reentrant hook runner this session's chain exposes to its command handle.
+    #[must_use]
+    pub fn hook_runner(&self) -> Arc<dyn servo_agent_sdk::HookRunner> {
+        self.hooks.runner()
     }
 
     /// Hand the session the cell a command's handle reads its context from.
@@ -1443,6 +1568,12 @@ impl Session {
 
     /// Install the host's redaction boundary.
     ///
+    /// The live redaction boundary, shared with handles and the host.
+    #[must_use]
+    pub(crate) fn redaction(&self) -> RedactionBoundary {
+        self.redaction.clone()
+    }
+
     /// The callers that compose plugins apply [`RedactionBoundary::redact_prompt`]
     /// to the prompt before [`Session::start`] or [`Session::resume`], so the
     /// stored prompt blob and its hash already match what the model sees; this
@@ -1603,6 +1734,7 @@ impl Session {
             plugins: refresh.plugins.clone(),
             slash_commands: refresh.slash_commands.clone(),
             prompt_adornments: refresh.prompt_adornments.clone(),
+            statuses: refresh.statuses.clone(),
             warnings: std::mem::take(&mut refresh.warnings),
         };
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
@@ -1698,10 +1830,14 @@ impl Session {
             removed
                 .run_session_end(SessionEndInput::new(before, EndReason::Completed), None)
                 .await;
+            self.observe_instructions("reload").await;
             let info = self.info();
             added
                 .run_session_start(SessionStartInput::new(info), None)
                 .await;
+            let mut payload = self.hook_payload(HookPoint::SessionStart);
+            payload.source = Some("reload".to_owned());
+            self.hooks.observe(payload, None).await;
         }
         Ok(report)
     }
@@ -1895,6 +2031,115 @@ impl Session {
         self.identity = identity.clone();
     }
 
+    /// The shared cell that names why the running turn was cancelled.
+    pub(crate) fn cancel_source(&self) -> Arc<std::sync::atomic::AtomicU8> {
+        Arc::clone(&self.cancel_source)
+    }
+
+    fn interrupt_source(&self) -> &'static str {
+        if self
+            .cancel_source
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 2
+        {
+            "session_end"
+        } else {
+            "turn"
+        }
+    }
+
+    /// Build a configured-handler payload carrying the common fields.
+    fn hook_payload(&self, point: HookPoint) -> HookPayload {
+        let mut payload = HookPayload::new(point);
+        payload.session_id = Some(self.settings.session_id.to_string());
+        payload.cwd = Some(self.settings.cwd.clone());
+        payload
+    }
+
+    /// Tell the configured handlers what the prompt was built from.
+    async fn observe_instructions(&self, trigger: &str) {
+        for source in self.prompt.sources() {
+            let mut payload = self.hook_payload(HookPoint::InstructionsLoaded);
+            payload.trigger = Some(trigger.to_owned());
+            payload.path = Some(source.path.clone());
+            payload.contribution = Some(source.contribution.clone());
+            payload.kind = Some(source.kind.clone());
+            payload.bytes = Some(source.bytes);
+            payload.truncated = Some(source.truncated);
+            self.hooks.observe(payload, None).await;
+        }
+    }
+
+    /// Show the configured handlers the output a command's record will carry.
+    async fn observe_tool_output(
+        &self,
+        call_id: &CallId,
+        output: &BashOutput,
+        cancel: &CancellationToken,
+    ) {
+        if !self.hooks.has(HookPoint::ToolAfter) {
+            return;
+        }
+        let mut payload = self.hook_payload(HookPoint::ToolAfter);
+        payload.call_id = Some(call_id.to_string());
+        payload.tool_name = Some("bash".to_owned());
+        payload.tool_output = Some(serde_json::json!({
+            "text": output.text,
+            "binary": output.binary,
+            "output_bytes": output.output_bytes,
+            "output_lines": output.output_lines,
+        }));
+        payload.exit_code = output.exit_code;
+        payload.signal = output.signal;
+        payload.timed_out = Some(output.timed_out);
+        payload.truncated = Some(output.truncated);
+        payload.output_path = output
+            .output_path
+            .as_ref()
+            .map(|path| path.display().to_string());
+        self.hooks.observe(payload, Some(cancel)).await;
+    }
+
+    /// Run the user-message point, with configured handlers seeing the edits the
+    /// plugin hooks made to the input.
+    async fn user_message_hooks(
+        &self,
+        input: &mut String,
+        source: &str,
+        cancel: &CancellationToken,
+    ) -> Verdict {
+        let (edited, verdict) = self
+            .hooks
+            .run_user_message(UserMessageInput::new(std::mem::take(input)), Some(cancel))
+            .await;
+        *input = edited.input;
+        if !matches!(verdict, Verdict::Continue) {
+            return verdict;
+        }
+        let mut payload = self.hook_payload(HookPoint::UserMessage);
+        payload.prompt = Some(input.clone());
+        payload.source = Some(source.to_owned());
+        self.hooks.observe(payload, Some(cancel)).await
+    }
+
+    /// A `user_message` hook that blocks the prompt keeps its own refusal out of
+    /// `stopped_by`, which is for a plugin ending the turn. The warning carries
+    /// the reason to the surface so the prompt is not dropped in silence.
+    fn warn_blocked_user_message(&self, verdict: &Verdict) {
+        let Verdict::Block { plugin, reason } = verdict else {
+            return;
+        };
+        let message = if reason.is_empty() {
+            format!("the prompt was blocked by {plugin}")
+        } else {
+            format!("the prompt was blocked by {plugin}: {reason}")
+        };
+        self.emitter.commit(CommittedPayload::Warning {
+            code: "user_message_blocked".to_owned(),
+            message,
+        });
+    }
+
     /// Ask the `session.start` hooks, once, before the first turn.
     ///
     /// The constructors are synchronous and a hook is not, so a session announces
@@ -1905,10 +2150,21 @@ impl Session {
         if !self.phase.announce() {
             return;
         }
+        let report = self.approvals.report();
+        if !report.asks {
+            let mut payload = self.hook_payload(HookPoint::Headless);
+            payload.approval_policy = Some(report.headless.as_str().to_owned());
+            payload.depth = Some(self.settings.depth);
+            self.hooks.observe(payload, None).await;
+        }
+        self.observe_instructions(self.announce_source).await;
         let info = self.info();
         self.hooks
             .run_session_start(SessionStartInput::new(info), None)
             .await;
+        let mut payload = self.hook_payload(HookPoint::SessionStart);
+        payload.source = Some(self.announce_source.to_owned());
+        self.hooks.observe(payload, None).await;
     }
 
     /// End the session: stop the commands it hosts, ask its `session.end` hooks,
@@ -1957,6 +2213,8 @@ impl Session {
             title.abort();
             let _ = title.await;
         }
+        // Requests waiting on the owner cannot outlive the session.
+        self.approvals.cancel_all_questions();
         // A plugin's session-end hook learns that this is a real close rather
         // than the removal of its hooks during a reload.
         self.hooks.set_ending(true);
@@ -1965,9 +2223,14 @@ impl Session {
         // while the writer is still here to record its `command.finished`.
         let stopped = self.stop_commands().await;
         let info = self.info();
+        let mut payload = self.hook_payload(HookPoint::SessionEnd);
+        payload.reason = Some(reason.as_str().to_owned());
         self.hooks
             .run_session_end(SessionEndInput::new(info, reason), None)
             .await;
+        let mut payload = self.hook_payload(HookPoint::SessionEnd);
+        payload.reason = Some(reason.as_str().to_owned());
+        self.hooks.observe(payload, None).await;
         // Core's sweep does not depend on the jobs plugin being installed, enabled,
         // reloaded cleanly, or finishing inside its hook timeout.
         let swept = match self.shell.background() {
@@ -2067,7 +2330,7 @@ impl Session {
     /// Closed before the record is made: a sink that records the ending and then
     /// unwinds must not leave the turn open, or the unwind that follows would end
     /// a finished turn a second time and say it was an error.
-    fn turn_finished(
+    async fn turn_finished(
         &mut self,
         turn_id: &TurnId,
         reason: TurnReason,
@@ -2077,11 +2340,26 @@ impl Session {
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
-            stopped_by,
+            stopped_by: stopped_by.clone(),
         });
         // What a surface asks of an idle session is read from here, so it has to
         // include the turn that just ended.
         self.sync_context();
+        let mut payload = self.hook_payload(HookPoint::TurnEnd);
+        payload.turn_id = Some(turn_id.to_string());
+        payload.reason = Some(
+            match reason {
+                TurnReason::Completed => "completed",
+                TurnReason::Interrupted => "interrupted",
+                TurnReason::Error => "error",
+                TurnReason::Stopped => "stopped",
+                _ => "unknown",
+            }
+            .to_owned(),
+        );
+        payload.stopped_by =
+            stopped_by.and_then(|stopped_by| serde_json::to_value(stopped_by).ok());
+        self.hooks.observe(payload, None).await;
     }
 
     /// Finish the turn a panic left open, so the log says how it ended.
@@ -2092,7 +2370,7 @@ impl Session {
     /// next resume as `interrupted` — a person stopping the session and a plugin
     /// panicking would look the same — and its unanswered calls would be repaired
     /// then instead of now, by a process that has to guess what the panic meant.
-    pub(crate) fn abandon_turn(&mut self) {
+    pub(crate) async fn abandon_turn(&mut self) {
         // Before the results are synthesized, because they say the call produced
         // nothing: until its group is stopped that is a claim the workspace can
         // contradict.
@@ -2110,22 +2388,23 @@ impl Session {
         // panicked produce nothing the log can vouch for, which is what the
         // synthesized result says.
         self.answer_unrun_calls(&calls, just_announcing);
-        self.turn_finished(&turn_id, TurnReason::Error, None);
+        self.turn_finished(&turn_id, TurnReason::Error, None).await;
     }
 
     /// The record of a turn a plugin ended before the model was asked: it started,
     /// and who ended it is on the turn.
-    fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+    async fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
         self.turn_started(turn_id);
-        self.finish_stopped(turn_id, verdict)
+        self.finish_stopped(turn_id, verdict).await
     }
 
     /// Close a turn a plugin ended, naming the plugin on the record and on the turn
     /// the caller is handed: a surface that never reads the log still learns who
     /// stopped it.
-    fn finish_stopped(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+    async fn finish_stopped(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
         let stopped_by = stopped_by(verdict);
-        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by.clone());
+        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by.clone())
+            .await;
         Turn {
             reason: TurnReason::Stopped,
             stopped_by,
@@ -2133,8 +2412,14 @@ impl Session {
     }
 
     /// Close a turn a cancel ended, and report the ending its caller waits on.
-    fn finish_interrupted(&mut self, turn_id: &TurnId) -> Turn {
-        self.turn_finished(turn_id, TurnReason::Interrupted, None);
+    /// The `interrupt` handlers run before the terminal record.
+    async fn finish_interrupted(&mut self, turn_id: &TurnId) -> Turn {
+        let mut payload = self.hook_payload(HookPoint::Interrupt);
+        payload.turn_id = Some(turn_id.to_string());
+        payload.source = Some(self.interrupt_source().to_owned());
+        self.hooks.observe(payload, None).await;
+        self.turn_finished(turn_id, TurnReason::Interrupted, None)
+            .await;
         Turn {
             reason: TurnReason::Interrupted,
             stopped_by: None,
@@ -2336,16 +2621,16 @@ impl Session {
     /// refused input, and what was left behind it stays in the inbox for the task
     /// that drives the session to queue. Input left alone because the turn was
     /// cancelled is requeued the same way.
-    async fn deliver_steering(&mut self, cancel: &CancellationToken) -> Option<Verdict> {
+    async fn deliver_steering(
+        &mut self,
+        turn_id: &TurnId,
+        cancel: &CancellationToken,
+    ) -> Option<Verdict> {
         while !cancel.is_cancelled() {
             let mut text = self.turn.steering.pop()?;
             if self.hooks.has(HookPoint::UserMessage) {
                 let typed = text.clone();
-                let (edited, verdict) = self
-                    .hooks
-                    .run_user_message(UserMessageInput::new(text), Some(cancel))
-                    .await;
-                text = edited.input;
+                let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
                 // cannot be committed as though they had: it goes back as typed,
@@ -2355,7 +2640,11 @@ impl Session {
                     self.turn.steering.restore(typed);
                     return None;
                 }
-                if verdict.is_stop() {
+                if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                    self.emitter.commit(CommittedPayload::SteerRefused {
+                        turn_id: turn_id.clone(),
+                    });
+                    self.warn_blocked_user_message(&verdict);
                     return Some(verdict);
                 }
             }
@@ -2373,6 +2662,37 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.turn.begin();
+        // A turn cancelled before it starts still records its input, as it did
+        // before preparation existed, and asks nothing of the provider.
+        let preparation = if cancel.is_cancelled() {
+            None
+        } else {
+            // Resolve anything the provider needs, such as a keychain-backed key,
+            // before the input or redaction snapshots are written. The wait runs as
+            // an awaited task off the actor so an interrupt still reaches it.
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    self.turn_started(&turn_id);
+                    return Ok(self.finish_interrupted(&turn_id).await);
+                }
+                result = self.provider.prepare() => Some(result),
+            }
+        };
+
+        let mut text = input.to_owned();
+        if matches!(origin, TurnOrigin::User) && self.hooks.has(HookPoint::UserMessage) {
+            let verdict = self.user_message_hooks(&mut text, "user", cancel).await;
+            if cancel.is_cancelled() {
+                self.turn_started(&turn_id);
+                return Ok(self.finish_interrupted(&turn_id).await);
+            }
+            if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                self.warn_blocked_user_message(&verdict);
+                return Ok(self.stop_turn(&turn_id, &verdict).await);
+            }
+        }
+
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -2385,30 +2705,15 @@ impl Session {
                 .await;
             if cancel.is_cancelled() {
                 self.turn_started(&turn_id);
-                return Ok(self.finish_interrupted(&turn_id));
+                return Ok(self.finish_interrupted(&turn_id).await);
             }
             if verdict.is_stop() {
-                return Ok(self.stop_turn(&turn_id, &verdict));
+                return Ok(self.stop_turn(&turn_id, &verdict).await);
             }
         }
 
         match origin {
             TurnOrigin::User => {
-                let mut text = input.to_owned();
-                if self.hooks.has(HookPoint::UserMessage) {
-                    let (edited, verdict) = self
-                        .hooks
-                        .run_user_message(UserMessageInput::new(text), Some(cancel))
-                        .await;
-                    text = edited.input;
-                    if cancel.is_cancelled() {
-                        self.turn_started(&turn_id);
-                        return Ok(self.finish_interrupted(&turn_id));
-                    }
-                    if verdict.is_stop() {
-                        return Ok(self.stop_turn(&turn_id, &verdict));
-                    }
-                }
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
                 // brings a person's history with it and keeps the title it has.
@@ -2425,11 +2730,15 @@ impl Session {
                 }
             }
             TurnOrigin::Developer { trigger } => {
-                self.record_developer_message(input.to_owned(), trigger);
+                self.record_developer_message(text, trigger);
             }
         }
 
         self.turn_started(&turn_id);
+        let Some(preparation) = preparation else {
+            return Ok(self.finish_interrupted(&turn_id).await);
+        };
+        let mut preparation = Some(preparation);
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -2442,8 +2751,22 @@ impl Session {
             // message to read, and every later one has the results of the calls
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
-            if let Some(verdict) = self.deliver_steering(cancel).await {
-                return Ok(self.finish_stopped(&turn_id, &verdict));
+            if let Some(verdict) = self.deliver_steering(&turn_id, cancel).await {
+                return Ok(self.finish_stopped(&turn_id, &verdict).await);
+            }
+
+            // A provider that could not be prepared fails the first round, with no
+            // request sent: the input is in the log, and the turn says why.
+            if let Some(Err(error)) = preparation.take() {
+                let redacted = self.redaction.redact_error(error);
+                self.emitter.commit(CommittedPayload::ModelError {
+                    req_id: ReqId::from("req_unknown"),
+                    error_kind: error_kind(&redacted),
+                    status: redacted.status(),
+                    message: redacted.to_string(),
+                });
+                self.turn_finished(&turn_id, TurnReason::Error, None).await;
+                return Err(redacted);
             }
 
             let reply = match ModelRound::new(self, &turn_id).run(cancel).await {
@@ -2460,11 +2783,7 @@ impl Session {
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
                     self.answer_unrun_calls(&calls, false);
-                    self.turn_finished(&turn_id, TurnReason::Interrupted, None);
-                    return Ok(Turn {
-                        reason: TurnReason::Interrupted,
-                        stopped_by: None,
-                    });
+                    return Ok(self.finish_interrupted(&turn_id).await);
                 }
                 Round::Failed {
                     error: redacted,
@@ -2493,14 +2812,14 @@ impl Session {
                         };
                         self.record(text_only, true, cancel).await?;
                     }
-                    self.turn_finished(&turn_id, TurnReason::Error, None);
+                    self.turn_finished(&turn_id, TurnReason::Error, None).await;
                     return Err(redacted);
                 }
                 Round::Stopped(verdict) => {
                     // The input is already in the log, so the turn ends with a
                     // reason rather than vanishing: a plugin that caps requests says
                     // so on the turn whose request it refused.
-                    return Ok(self.finish_stopped(&turn_id, &verdict));
+                    return Ok(self.finish_stopped(&turn_id, &verdict).await);
                 }
             };
 
@@ -2520,11 +2839,7 @@ impl Session {
             // and finishing it as completed would lose the interrupt.
             if cancel.is_cancelled() {
                 self.answer_unrun_calls(&calls, false);
-                self.turn_finished(&turn_id, TurnReason::Interrupted, None);
-                return Ok(Turn {
-                    reason: TurnReason::Interrupted,
-                    stopped_by: None,
-                });
+                return Ok(self.finish_interrupted(&turn_id).await);
             }
 
             if unenumerated {
@@ -2536,7 +2851,8 @@ impl Session {
                     ),
                 });
                 self.answer_unrun_calls(&calls, false);
-                self.turn_finished(&turn_id, TurnReason::Completed, None);
+                self.turn_finished(&turn_id, TurnReason::Completed, None)
+                    .await;
                 return Ok(Turn {
                     reason: TurnReason::Completed,
                     stopped_by: None,
@@ -2560,7 +2876,8 @@ impl Session {
                     // inside the turn they were steered into.
                     continue;
                 }
-                self.turn_finished(&turn_id, TurnReason::Completed, None);
+                self.turn_finished(&turn_id, TurnReason::Completed, None)
+                    .await;
                 return Ok(Turn {
                     reason: TurnReason::Completed,
                     stopped_by: None,
@@ -2575,11 +2892,7 @@ impl Session {
             }
             if cancel.is_cancelled() {
                 self.answer_unrun_calls(&calls, false);
-                self.turn_finished(&turn_id, TurnReason::Interrupted, None);
-                return Ok(Turn {
-                    reason: TurnReason::Interrupted,
-                    stopped_by: None,
-                });
+                return Ok(self.finish_interrupted(&turn_id).await);
             }
         }
     }
@@ -2639,12 +2952,19 @@ impl Session {
             call_id: call_id.clone(),
         };
         if self.hooks.has(HookPoint::ToolBefore) {
-            let (edited, verdict) = self
+            let (edited, mut verdict) = self
                 .hooks
                 .run_tool_before(ToolBeforeInput::new(call), Some(cancel))
                 .await;
             call = edited.call;
-            if let Verdict::Deny { plugin, reason } = verdict {
+            if matches!(verdict, Verdict::Continue) {
+                let mut payload = self.hook_payload(HookPoint::ToolBefore);
+                payload.call_id = Some(call.call_id.to_string());
+                payload.tool_name = Some("bash".to_owned());
+                payload.tool_input = serde_json::to_value(&call.args).ok();
+                verdict = self.hooks.observe(payload, Some(cancel)).await;
+            }
+            if let Verdict::Deny { plugin, reason } | Verdict::Block { plugin, reason } = verdict {
                 let mut plugin = plugin;
                 let mut reason = reason;
                 if let Some(pass) = self.redaction.pass() {
@@ -2784,6 +3104,7 @@ impl Session {
     ) -> CommittedPayload {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
         self.keep_output(&mut output, note);
+        self.observe_tool_output(call_id, &output, cancel).await;
         CommittedPayload::ToolFinished {
             call_id: call_id.clone(),
             shell_reset: false,
@@ -2960,7 +3281,7 @@ fn resume_cache_causes(
     recorded: Option<&servo_agent_sdk::SessionInfo>,
     prompt_sha256: &Sha256Hex,
     api: &str,
-    encoder_version: u32,
+    encoder_version: Option<u32>,
 ) -> Vec<String> {
     let last_request = events.iter().rev().find_map(|event| match &event.payload {
         EventPayload::ModelRequest {
@@ -2981,7 +3302,9 @@ fn resume_cache_causes(
                 .to_owned(),
         );
     }
-    if last_api == api && last_version != encoder_version {
+    if let (Some(encoder_version), true) = (encoder_version, last_api == api)
+        && last_version != encoder_version
+    {
         causes.push(format!(
             "the encoder is version {encoder_version}, not the {last_version} that wrote the \
              last request"
@@ -3738,7 +4061,11 @@ enum Round {
 fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     match verdict {
         Verdict::Stop { plugin, reason } => Some(StoppedBy::new(plugin.clone(), reason.clone())),
-        Verdict::Continue | Verdict::Deny { .. } => None,
+        Verdict::Continue
+        | Verdict::Deny { .. }
+        | Verdict::Allow { .. }
+        | Verdict::Ask { .. }
+        | Verdict::Block { .. } => None,
     }
 }
 

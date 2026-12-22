@@ -25,6 +25,7 @@ use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId};
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionHandle, SlashCommandEntry,
+    StatusContribution,
 };
 
 use crate::app;
@@ -589,6 +590,7 @@ pub(crate) struct Installed {
     pub(crate) context_policy: String,
     pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
 }
 
 impl Installed {
@@ -599,6 +601,7 @@ impl Installed {
             context_policy: prepared.plugins.context_policy().id().to_owned(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
+            statuses: crate::plugins::statuses(&prepared.plugins),
         }
     }
 
@@ -715,13 +718,17 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
-    let (telemetry, telemetry_warning) =
-        telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
+    let (telemetry, telemetry_warning) = telemetry_cell.resolve_with_boundary(
+        &prepared.config.telemetry,
+        &sensitive,
+        Some(&prepared.redaction),
+    );
     warnings.extend(telemetry_warning);
-    let (local_log, logging_warning) = logging_cell.resolve(
+    let (local_log, logging_warning) = logging_cell.resolve_with_boundary(
         prepared.home.as_deref(),
         &prepared.config.logging,
         &sensitive,
+        Some(&prepared.redaction),
     );
     warnings.extend(logging_warning);
 
@@ -940,7 +947,7 @@ impl SessionRefresher for CliRefresher {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
-            providers: Some(Arc::new(prepared.providers())),
+            providers: Some(Arc::new(wired.providers)),
             redaction: wired.redaction,
             api: prepared.config.endpoint.api.clone(),
             executor: prepared.config.sandbox.mode.clone(),
@@ -948,6 +955,7 @@ impl SessionRefresher for CliRefresher {
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
+            statuses: crate::plugins::statuses(&prepared.plugins),
             approval: Some(wired.approval),
             warnings: wired.warnings,
             on_commit: Some(on_commit),

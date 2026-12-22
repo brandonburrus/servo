@@ -640,6 +640,23 @@ fn a_model_change_round_trips() {
     );
 }
 
+/// A refused steer names the turn it left; there is no message to fold.
+#[test]
+fn a_refused_steer_names_its_turn_and_round_trips() {
+    let payload = EventPayload::SteerRefused {
+        turn_id: TurnId::from("t1".to_owned()),
+    };
+    let json = serde_json::to_value(&payload).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"type": "steer.refused", "turn_id": "t1"})
+    );
+    assert_eq!(
+        serde_json::from_value::<EventPayload>(json).unwrap(),
+        payload
+    );
+}
+
 /// A rename is one flat line, and the only field is the name.
 #[test]
 fn a_rename_is_a_flat_dotted_line() {

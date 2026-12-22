@@ -270,6 +270,7 @@ fn compiled_rules() -> &'static [Rule] {
 }
 
 /// The redaction engine.
+#[derive(Clone)]
 pub struct PatternRedactor {
     rules: &'static [Rule],
     redact_urls: bool,

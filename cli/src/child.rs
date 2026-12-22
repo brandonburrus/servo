@@ -192,16 +192,24 @@ impl ChildSessions {
         );
         let id = open.meta().id;
         let sensitive = prepared.sensitive_values();
-        let (telemetry, telemetry_warning) = self
-            .telemetry
-            .resolve(&prepared.config.telemetry, &sensitive);
+        // Redact before storing and hashing, the same way the top-level session
+        // does, so a secret in the spawned prompt never reaches the child log.
+        // The parent's redactor comes too when this child's set has none, as
+        // after a reload that disabled its plugin.
+        prepared.redaction.inherit_from(request.parent_redaction);
+        let (telemetry, telemetry_warning) = self.telemetry.resolve_with_boundary(
+            &prepared.config.telemetry,
+            &sensitive,
+            Some(&prepared.redaction),
+        );
         if let Some(warning) = telemetry_warning {
             warnings.push((TELEMETRY_WARNING_CODE, warning));
         }
-        let (local_log, logging_warning) = self.logging.resolve(
+        let (local_log, logging_warning) = self.logging.resolve_with_boundary(
             prepared.home.as_deref(),
             &prepared.config.logging,
             &sensitive,
+            Some(&prepared.redaction),
         );
         let logging_acknowledged = logging_warning.is_some();
         if let Some(warning) = logging_warning {

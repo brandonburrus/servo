@@ -16,6 +16,8 @@ servo
 
 Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
 
+Starting a session does not read the OS keychain or require it to be unlocked. Servo reads keychain secrets only when an operation needs one, such as a provider request, an MCP connection, or a `servo secret` command. If the OS keychain waits for you to unlock it, the activity line above the prompt shows `Waiting for OS Keychain...` until it responds.
+
 As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts, working commands, the questions those calls asked, and loaded skills fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
 
 <TuiMock

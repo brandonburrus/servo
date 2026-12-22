@@ -17,11 +17,12 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, OpenOptions,
-    Opened, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped,
-    ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
-    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
+    HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, PluginRuntimeView,
+    Presentation, PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts,
+    ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupAnswer, StartupQuestion, StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
+    WorktreeRemoved,
 };
 
 use crate::app;
@@ -838,6 +839,7 @@ impl SessionControl for Manager {
             warnings: warning.into_iter().collect(),
             commands: Some(plugins::commands(&plugins)),
             prompt_adornments: Some(plugins::adornments(&plugins)),
+            statuses: Some(plugins::statuses(&plugins)),
             presentation: Some(presentation_of(&tui)),
         })
     }
@@ -846,6 +848,19 @@ impl SessionControl for Manager {
         let Some(deferred) = self.take_deferred(session)? else {
             return Ok(Placed::Kept { note: None });
         };
+        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
+        payload.source = Some("auto".to_owned());
+        payload.cwd = Some(deferred.source.display().to_string());
+        payload.root = deferred
+            .worktrees
+            .resolved_root()
+            .map(|root| root.display().to_string());
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            self.restore_deferred(session, deferred)?;
+            return Err(Error::Invalid(format!(
+                "Automatic worktree placement was blocked: {reason}"
+            )));
+        }
         let placing = deferred.clone();
         let placement =
             tokio::task::spawn_blocking(move || placing.worktrees.place(&placing.source))
@@ -951,6 +966,22 @@ impl SessionSurfaces for Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         Some(installed.prompt_adornments.clone())
+    }
+
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.statuses.clone())
     }
 }
 
@@ -1231,6 +1262,19 @@ fn carried_effort(old: &ReasoningInfo, new: &ReasoningInfo) -> Option<String> {
 /// command that prints it still says what to do.
 fn refusal(fail: Fail) -> Error {
     Error::Invalid(fail.message())
+}
+
+/// Why a hook did not let an operation continue, if it did not.
+fn hook_refusal(outcome: HookOutcome) -> Option<String> {
+    match outcome {
+        HookOutcome::Continue => None,
+        HookOutcome::Block { reason }
+        | HookOutcome::Deny { reason }
+        | HookOutcome::Stop { reason }
+        | HookOutcome::Allow { reason }
+        | HookOutcome::Ask { reason } => Some(reason),
+        _ => Some("blocked by a hook".to_owned()),
+    }
 }
 
 /// A failure as the plugin API spells it: the readers of this boundary are

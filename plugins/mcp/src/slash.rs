@@ -395,7 +395,19 @@ impl McpSlash {
         })?;
         let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&name);
-        let forgot = forget_removed_login(&self.resolved, &edit, &self.secrets)?;
+        let resolved = self.resolved.clone();
+        let forgetting = edit.clone();
+        let secrets = self.secrets.clone();
+        let forgot = tokio::task::spawn_blocking(move || {
+            forget_removed_login(&resolved, &forgetting, &secrets)
+        })
+        .await
+        .map_err(|error| {
+            Fail::from(Error::Other(format!(
+                "the task deleting the stored login did not finish: {error}"
+            )))
+        })?
+        .map_err(Fail::from)?;
         let mut text = format!(
             "Removed MCP server `{name}` from `{}`; it stops after `/reload`",
             report.file.display()
@@ -489,8 +501,9 @@ impl SlashCommand for McpSlash {
         &self,
         args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
+        self.connections.elicitation().attach(Some(session));
         self.dispatch(args, services).await.map_err(Error::from)
     }
 }

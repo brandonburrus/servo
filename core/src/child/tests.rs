@@ -486,6 +486,85 @@ async fn the_handles_a_command_holds_refuse_to_run_a_command_for_a_person() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+struct Observed(Arc<AtomicBool>);
+
+#[async_trait]
+impl servo_agent_sdk::ConfiguredHook for Observed {
+    fn point(&self) -> servo_agent_sdk::HookPoint {
+        servo_agent_sdk::HookPoint::UserMessage
+    }
+
+    fn handler_id(&self) -> String {
+        "command#0".to_owned()
+    }
+
+    fn timeout(&self) -> std::time::Duration {
+        crate::DEFAULT_HOOK_TIMEOUT
+    }
+
+    async fn call(
+        &self,
+        _payload: servo_agent_sdk::HookPayload,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        self.0.store(true, Ordering::SeqCst);
+        Ok(servo_agent_sdk::HookOutcome::Continue)
+    }
+}
+
+struct HookHost {
+    cwd: std::path::PathBuf,
+    heard: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl ChildHost for HookHost {
+    async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> servo_agent_sdk::Result<Session> {
+        Ok(session_with(
+            &self.cwd.join(request.depth.to_string()),
+            vec![servo_agent_sdk::RegisteredHook::configured(
+                "recorder",
+                Arc::new(Observed(Arc::clone(&self.heard))),
+            )],
+            Arc::new(DiscardEvents),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn a_spawned_child_handle_fires_reentrant_hooks() {
+    let dir = tempdir("child-hooks");
+    let heard = Arc::new(AtomicBool::new(false));
+    let host = Arc::new(HookHost {
+        cwd: dir.clone(),
+        heard: Arc::clone(&heard),
+    });
+    let children = Children::new();
+    let handle = CurrentSession::handle(
+        Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
+        host,
+        Emitter::new(Arc::new(DiscardEvents)),
+        children,
+    );
+    let spawned = handle
+        .spawn(servo_agent_sdk::ChildSpec::new("go"))
+        .await
+        .expect("the child starts");
+
+    spawned
+        .session
+        .fire_hook(servo_agent_sdk::HookPayload::new(
+            servo_agent_sdk::HookPoint::UserMessage,
+        ))
+        .await;
+
+    assert!(
+        heard.load(Ordering::SeqCst),
+        "the child handle has its hook runner"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The opening turn is the task the plugin asked for, and its answer comes back
 /// to the plugin rather than through a second round trip.
 #[tokio::test]
@@ -655,6 +734,112 @@ async fn a_session_that_spawns_before_its_first_turn_is_named_first() {
     assert_eq!(created, 1);
     drop(spawned);
     drop(session);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A hook a worktree command fires before the first turn writes its
+/// bookkeeping after the session is named, so the log can be folded.
+#[tokio::test]
+async fn a_reentrant_worktree_hook_is_named_before_it_writes() {
+    struct Bookkeeping(Emitter);
+
+    #[async_trait]
+    impl servo_agent_sdk::HookRunner for Bookkeeping {
+        async fn fire(
+            &self,
+            _payload: servo_agent_sdk::HookPayload,
+        ) -> servo_agent_sdk::HookOutcome {
+            self.0.commit(servo_agent_sdk::CommittedPayload::Warning {
+                code: "bookkeeping".to_owned(),
+                message: "hook ran".to_owned(),
+            });
+            servo_agent_sdk::HookOutcome::Continue
+        }
+
+        async fn elicit(
+            &self,
+            _request: servo_agent_sdk::ElicitationRequest,
+        ) -> servo_agent_sdk::ElicitationOutcome {
+            servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+        }
+    }
+
+    let dir = tempdir("child-hook-identity");
+    let record = Arc::new(Record::default());
+    let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+    let identity = Identity::pending();
+    session.share_identity(&identity);
+    let emitter = session.emitter().clone();
+    let handle = CurrentSession::handle(
+        Hosting::new("sess_parent".into(), 0, &dir)
+            .with_identity(identity)
+            .with_hook_runner(Arc::new(Bookkeeping(emitter))),
+        Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
+        }),
+        session.emitter().clone(),
+        Children::new(),
+    );
+
+    handle
+        .fire_hook(servo_agent_sdk::HookPayload::new(
+            servo_agent_sdk::HookPoint::WorktreeCreate,
+        ))
+        .await;
+
+    let payloads = record.payloads();
+    assert!(
+        matches!(
+            payloads.first(),
+            Some(EventPayload::SessionCreated { session_id, .. })
+                if session_id.as_str() == "sess_parent"
+        ),
+        "{payloads:?}"
+    );
+    assert!(
+        matches!(
+            payloads.get(1),
+            Some(EventPayload::Warning { code, .. }) if code == "bookkeeping"
+        ),
+        "{payloads:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Firing a hook point no registered hook listens at writes nothing, so a
+/// deferred session is not named before its first prompt.
+#[tokio::test]
+async fn a_hook_point_with_nothing_to_run_does_not_name_the_session() {
+    let dir = tempdir("child-hook-empty");
+    let record = Arc::new(Record::default());
+    let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+    let identity = Identity::pending();
+    session.share_identity(&identity);
+    let handle = CurrentSession::handle(
+        Hosting::new("sess_parent".into(), 0, &dir)
+            .with_identity(identity)
+            .with_hook_runner(session.hook_runner()),
+        Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
+        }),
+        session.emitter().clone(),
+        Children::new(),
+    );
+
+    let outcome = handle
+        .fire_hook(servo_agent_sdk::HookPayload::new(
+            servo_agent_sdk::HookPoint::WorktreeCreate,
+        ))
+        .await;
+
+    assert!(matches!(outcome, servo_agent_sdk::HookOutcome::Continue));
+    assert!(record.payloads().is_empty(), "{:?}", record.payloads());
     std::fs::remove_dir_all(&dir).ok();
 }
 

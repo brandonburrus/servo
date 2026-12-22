@@ -56,7 +56,7 @@ export const CHANGELOG_AREA = {
   key: 'changelog',
   label: 'Changelog',
   icon: 'file-cog',
-  description: 'Release notes on changes from the latest version.',
+  description: 'Release notes for every Servo version.',
   tone: 'queued',
 } as const;
 
@@ -289,6 +289,42 @@ export function switchVersionTarget(
   const available = new Set(targetKeys);
   if (!available.has(clean)) return versionRoot(manifest, targetVersion);
   return routeForVersion(manifest, targetVersion, clean);
+}
+
+
+export interface VersionOption {
+  version: string;
+  label: string;
+  href: string;
+  current: boolean;
+  fallback: boolean;
+}
+
+export function versionOptions(
+  manifest: Manifest,
+  activeVersion: string,
+  docKey: string,
+  slugs: Map<string, Set<string>>,
+): VersionOption[] {
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  const hasPage = clean !== '' && clean !== 'home';
+  const releases = [...manifest.releases].sort((a, b) => {
+    if (a.version === manifest.current) return -1;
+    if (b.version === manifest.current) return 1;
+    return compareVersions(b.version, a.version);
+  });
+  return releases
+    .filter((release) => release.version === manifest.current || release.archived)
+    .map((release) => {
+      const targetSlugs = new Set(slugs.get(release.version) ?? []);
+      return {
+        version: release.version,
+        label: release.version === manifest.current ? `${release.version} (latest)` : release.version,
+        href: switchVersionTarget(manifest, release.version, clean, targetSlugs),
+        current: release.version === activeVersion,
+        fallback: hasPage && !targetSlugs.has(clean),
+      };
+    });
 }
 
 export function changelogHref(version: string): string {

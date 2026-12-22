@@ -123,6 +123,7 @@ impl SessionStore {
         let mut rewritten = Vec::with_capacity(kept.len());
         let mut named = false;
         let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
+        let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
             let mut changed = false;
@@ -167,6 +168,21 @@ impl SessionStore {
                 EventPayload::QuestionResolved { question_id, .. } => {
                     pending_questions.retain(|open| open != question_id);
                 }
+                EventPayload::McpElicitationRequested {
+                    server,
+                    request_id,
+                    mode,
+                    ..
+                } => {
+                    pending_elicitations.push((server.clone(), request_id.clone(), mode.clone()));
+                }
+                EventPayload::McpElicitationResolved {
+                    server, request_id, ..
+                } => {
+                    pending_elicitations.retain(|(open_server, open_id, _)| {
+                        open_server != server || open_id != request_id
+                    });
+                }
                 _ => {}
             }
             rewritten.push(changed);
@@ -189,6 +205,22 @@ impl SessionStore {
                 CommittedPayload::QuestionResolved {
                     question_id,
                     outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+                },
+            ));
+            rewritten.push(true);
+        }
+        for (server, request_id, mode) in pending_elicitations {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::McpElicitationResolved {
+                    server,
+                    request_id,
+                    mode,
+                    action: "cancel".to_owned(),
+                    source: "cancel".to_owned(),
+                    reason: Some("cancelled".to_owned()),
                 },
             ));
             rewritten.push(true);

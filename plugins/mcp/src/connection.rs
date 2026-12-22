@@ -9,15 +9,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rmcp::RoleClient;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, ErrorData, InputRequest,
-    InputRequiredResult, Task, TaskStatus, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, DEFAULT_MRTR_MAX_ROUNDS, ErrorCode,
+    ErrorData, InputRequest, InputRequests, InputRequiredResult, InputResponses, Task, TaskStatus,
+    Tool,
 };
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::time::Instant;
 
-use crate::client::{Client, StartError};
+use crate::client::{Client, ElicitationBridge, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::error::{Kind, McpError};
 use crate::pids;
@@ -82,6 +83,8 @@ pub(crate) struct StartContext<'a> {
     pub pid_dir: Option<&'a Path>,
     pub secrets: &'a SecretsHandle,
     pub stale: Arc<AtomicBool>,
+    /// Where the client asks the session's owner for elicitation input.
+    pub elicitation: Arc<ElicitationBridge>,
 }
 
 /// Brings a connection up. The seam tests replace, so a connection's behavior can
@@ -116,6 +119,7 @@ impl Starter for Transports {
             pid_dir,
             secrets,
             stale,
+            elicitation,
         }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let name = def.name.as_str();
@@ -138,6 +142,7 @@ impl Starter for Transports {
                     },
                     project_root,
                     stale,
+                    elicitation,
                 )
                 .await
                 .map(|(client, tail)| (client, Some(tail)))
@@ -158,6 +163,7 @@ impl Starter for Transports {
                     project_root,
                     lock_dir,
                     stale,
+                    elicitation: Arc::clone(&elicitation),
                 })
                 .await
                 .map(|client| (client, None))
@@ -178,6 +184,7 @@ impl Starter for Transports {
                     project_root,
                     lock_dir,
                     stale,
+                    elicitation,
                 })
                 .await
                 .map(|client| (client, None))
@@ -281,6 +288,7 @@ pub(crate) struct Server {
     project_root: Option<PathBuf>,
     lock_dir: Option<PathBuf>,
     pid_dir: Option<PathBuf>,
+    elicitation: Arc<ElicitationBridge>,
     delays: Vec<Duration>,
     failure_cache: Duration,
     state: AsyncMutex<State>,
@@ -318,6 +326,16 @@ fn interpret_call_response(
     }
 }
 
+/// Whether every input the server wants is one the owner can be asked.
+fn only_elicitations(result: &InputRequiredResult) -> bool {
+    result.input_requests.as_ref().is_some_and(|requests| {
+        !requests.is_empty()
+            && requests
+                .values()
+                .all(|request| matches!(request, InputRequest::Elicitation(_)))
+    })
+}
+
 fn incomplete_input_message(tool: &str, result: &InputRequiredResult) -> String {
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for request in result
@@ -344,7 +362,7 @@ fn incomplete_input_message(tool: &str, result: &InputRequiredResult) -> String 
         format!("asking for {listed}")
     };
     format!(
-        "the server requires more input before tool `{tool}` can complete ({asks}); Servo does not answer MCP tool input requests, so the call did not complete; retry with an operation that does not need this input"
+        "the server requires more input before tool `{tool}` can complete ({asks}); Servo answers only elicitation requests from a tool call, so the call did not complete; retry with an operation that does not need this input"
     )
 }
 
@@ -372,6 +390,7 @@ impl Server {
             project_root: None,
             lock_dir: None,
             pid_dir: None,
+            elicitation: Arc::new(ElicitationBridge::default()),
             delays: RETRY_DELAYS.to_vec(),
             failure_cache: FAILURE_CACHE,
             state: AsyncMutex::new(State::default()),
@@ -379,6 +398,11 @@ impl Server {
             listing: AsyncMutex::new(()),
             shutdown: watch::channel(0).0,
         }
+    }
+
+    pub(crate) fn with_elicitation(mut self, elicitation: Arc<ElicitationBridge>) -> Self {
+        self.elicitation = elicitation;
+        self
     }
 
     fn with_project_root(mut self, project_root: Option<PathBuf>) -> Self {
@@ -537,6 +561,7 @@ impl Server {
                     pid_dir: self.pid_dir.as_deref(),
                     secrets: &self.secrets,
                     stale: Arc::clone(&stale),
+                    elicitation: Arc::clone(&self.elicitation),
                 })
                 .await
             {
@@ -633,14 +658,34 @@ impl Server {
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
         let (peer, generation) = self.ready(cwd).await?;
-        let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        match tokio::time::timeout(CALL_TIMEOUT, peer.call_tool_once(params)).await {
-            Ok(Ok(response)) => interpret_call_response(self.name(), tool, response),
-            Ok(Err(error)) => {
+        let mut params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
+        let mut rounds = 0;
+        let outcome = loop {
+            match self
+                .within_budget(peer.call_tool_once(params.clone()))
+                .await
+            {
+                // The server asks the owner something before it can finish: answer
+                // and send the next round, which carries the answers and the
+                // server's state rather than repeating the first request.
+                Some(Ok(CallToolResponse::InputRequired(required)))
+                    if rounds < DEFAULT_MRTR_MAX_ROUNDS && only_elicitations(&required) =>
+                {
+                    rounds += 1;
+                    params.input_responses =
+                        Some(self.answer_inputs(required.input_requests).await);
+                    params.request_state = required.request_state;
+                }
+                outcome => break outcome,
+            }
+        };
+        match outcome {
+            Some(Ok(response)) => interpret_call_response(self.name(), tool, response),
+            Some(Err(error)) => {
                 let mut state = self.state.lock().await;
                 Err(self.broken(&mut state, generation, error))
             }
-            Err(_) => {
+            None => {
                 let mut state = self.state.lock().await;
                 let said = stderr_for(&state, generation);
                 drop_generation(&mut state, generation);
@@ -651,6 +696,43 @@ impl Server {
                 Err(self.request_error(detail, said))
             }
         }
+    }
+
+    /// `request` under [`CALL_TIMEOUT`], not counting the time the owner takes to
+    /// answer a question the server asked: a budget that runs out while one is
+    /// waiting starts again. `None` is a request that ran out of time.
+    async fn within_budget<F: std::future::Future>(&self, request: F) -> Option<F::Output> {
+        tokio::pin!(request);
+        loop {
+            match tokio::time::timeout(CALL_TIMEOUT, &mut request).await {
+                Ok(output) => return Some(output),
+                Err(_) if self.elicitation.waiting() => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// The owner's answer to each elicitation, keyed as the server asked.
+    async fn answer_inputs(&self, requests: Option<InputRequests>) -> InputResponses {
+        let mut answers = InputResponses::new();
+        for (key, request) in requests.unwrap_or_default() {
+            let InputRequest::Elicitation(request) = request else {
+                continue;
+            };
+            let answer = self
+                .elicitation
+                .answer(
+                    self.name(),
+                    key.clone(),
+                    request.params,
+                    std::future::pending(),
+                )
+                .await;
+            if let Ok(answer) = serde_json::to_value(answer) {
+                answers.insert(key, answer);
+            }
+        }
+        answers
     }
 
     /// Note that a request failed at the connection rather than at the tool, and
@@ -813,6 +895,7 @@ fn stdio_cwd(entry: &Entry, cwd: &Path) -> Result<PathBuf, McpError> {
 pub(crate) struct Connections {
     servers: BTreeMap<String, Arc<Server>>,
     pid_dir: Option<PathBuf>,
+    elicitation: Arc<ElicitationBridge>,
     cwd: OnceLock<PathBuf>,
     /// Where `cwd` falls back to when no session started it.
     fallback: Mutex<Option<PathBuf>>,
@@ -827,6 +910,7 @@ impl Connections {
         let project_root = resolved.project_root;
         let lock_dir = resolved.lock_dir;
         let pid_dir = resolved.pid_dir;
+        let elicitation = Arc::new(ElicitationBridge::default());
         let servers = resolved
             .servers
             .into_iter()
@@ -834,13 +918,15 @@ impl Connections {
                 let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
                     .with_project_root(project_root.clone())
                     .with_lock_dir(lock_dir.clone())
-                    .with_pid_dir(pid_dir.clone());
+                    .with_pid_dir(pid_dir.clone())
+                    .with_elicitation(Arc::clone(&elicitation));
                 (name, Arc::new(server))
             })
             .collect();
         Self {
             servers,
             pid_dir,
+            elicitation,
             cwd: OnceLock::new(),
             fallback: Mutex::new(None),
         }
@@ -866,6 +952,11 @@ impl Connections {
 
     pub(crate) fn get(&self, name: &str) -> Option<Arc<Server>> {
         self.servers.get(name).cloned()
+    }
+
+    /// The bridge every connection asks for elicitation input through.
+    pub(crate) fn elicitation(&self) -> Arc<ElicitationBridge> {
+        Arc::clone(&self.elicitation)
     }
 
     /// Every server, by name.

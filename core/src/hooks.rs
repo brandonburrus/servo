@@ -7,23 +7,27 @@
 //! [`FaultPolicy`](servo_agent_sdk::FaultPolicy): a fail-closed hook keeps
 //! enforcement by stopping or denying where the point can, and otherwise stays
 //! active, while a fail-open hook is turned off individually for the session.
+//!
+//! User-configured handlers run after a point's plugin hooks have let it go on,
+//! on a read-only [`HookPayload`](servo_agent_sdk::HookPayload). They fail open:
+//! see [`HookChain::observe`].
 
 use servo_agent_sdk::host::SessionState;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use std::time::{Duration, Instant};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    CommittedPayload, FaultPolicy, HookPoint, ModelRequestAnswer, ModelRequestInput,
-    ModelResponseAnswer, ModelResponseInput, RegisteredHook, SessionCtx, SessionEndAnswer,
-    SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, ToolAfterAnswer,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
-    UserMessageAnswer, UserMessageInput,
+    CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HookOutcome,
+    HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
+    ModelResponseInput, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndInput, SessionId,
+    SessionStartAnswer, SessionStartInput, ToolAfterAnswer, ToolAfterInput, ToolBeforeAnswer,
+    ToolBeforeInput, TurnStartAnswer, TurnStartInput, UserMessageAnswer, UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -49,6 +53,12 @@ pub enum Verdict {
     Stop { plugin: String, reason: String },
     /// A plugin refused the call, so the command does not run.
     Deny { plugin: String, reason: String },
+    /// A handler granted a narrow permission request.
+    Allow { plugin: String, reason: String },
+    /// A handler escalated a permission or elicitation request to the owner.
+    Ask { plugin: String, reason: String },
+    /// A handler blocked an operation boundary without ending the turn.
+    Block { plugin: String, reason: String },
 }
 
 impl Verdict {
@@ -60,12 +70,26 @@ impl Verdict {
 }
 
 /// The hooks of one session, in run order.
+///
+/// Cloning shares the chain: a clone is what a plugin hook fires another point
+/// through while the session is inside a turn.
+#[derive(Clone)]
 pub struct HookChain {
+    inner: Arc<SharedChain>,
+}
+
+/// The session's answer to an MCP elicitation, installed by the session.
+#[async_trait::async_trait]
+pub(crate) trait ElicitationHandler: Send + Sync {
+    async fn handle(&self, chain: &HookChain, request: ElicitationRequest) -> ElicitationOutcome;
+}
+
+struct SharedChain {
     /// Each point's hooks, ascending phase then by plugin id. A point with no
     /// hooks is absent rather than empty, which is what makes a chain with no
     /// plugins cost nothing.
-    points: BTreeMap<HookPoint, Vec<Entry>>,
-    timeouts: BTreeMap<String, Duration>,
+    points: RwLock<BTreeMap<HookPoint, Vec<Entry>>>,
+    timeouts: RwLock<BTreeMap<String, Duration>>,
     /// The session's plugin state, and the source of the context each hook is
     /// handed: the chain tags a context with the plugin that registered it, which
     /// is what keeps one plugin's state out of another's reach.
@@ -73,10 +97,57 @@ pub struct HookChain {
     session: SessionId,
     cwd: PathBuf,
     emitter: Emitter,
-    /// Which hooks and plugins are off after a fail-open fault. Shared by the
-    /// chains a reload makes, so an off hook stays off for the whole session, and
-    /// with the handles that ask about it.
-    off: HookFaults,
+    /// The session's elicitation service, shared by chains a reload makes.
+    elicitation: Mutex<Option<Arc<dyn ElicitationHandler>>>,
+    /// Which hooks and plugins are off after a fault. Shared by the chains a
+    /// reload makes, so an off hook stays off for the whole session, and with
+    /// the handles that ask about it.
+    off: RwLock<HookFaults>,
+}
+
+/// The reentrant runner the session state holds. The reference is weak so the
+/// state and the chain do not keep each other alive.
+struct ChainRunner {
+    inner: Weak<SharedChain>,
+}
+
+#[async_trait::async_trait]
+impl HookRunner for ChainRunner {
+    async fn fire(&self, payload: HookPayload) -> HookOutcome {
+        let Some(inner) = self.inner.upgrade() else {
+            return HookOutcome::Continue;
+        };
+        match (HookChain { inner }).observe(payload, None).await {
+            Verdict::Stop { reason, .. } => HookOutcome::Stop { reason },
+            Verdict::Deny { reason, .. } => HookOutcome::Deny { reason },
+            Verdict::Allow { reason, .. } => HookOutcome::Allow { reason },
+            Verdict::Ask { reason, .. } => HookOutcome::Ask { reason },
+            Verdict::Block { reason, .. } => HookOutcome::Block { reason },
+            Verdict::Continue => HookOutcome::Continue,
+        }
+    }
+
+    async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
+        let Some(inner) = self.inner.upgrade() else {
+            return ElicitationOutcome::declined("policy", Some("no_owner".to_owned()));
+        };
+        (HookChain { inner }).elicit(request).await
+    }
+
+    fn runs_at(&self, point: HookPoint) -> bool {
+        let Some(inner) = self.inner.upgrade() else {
+            return false;
+        };
+        let chain = HookChain { inner };
+        let off = chain.faults();
+        chain.entries_at(point).iter().any(|entry| {
+            !off.is_hook_off(&entry.key)
+                && entry
+                    .hook
+                    .configured_hook()
+                    .is_none_or(|hook| !off.is_handler_off(&hook.handler_id()))
+        })
+    }
 }
 
 /// Which hooks and plugins the session has turned off after a fault.
@@ -96,6 +167,8 @@ struct FaultState {
     hooks: BTreeSet<HookKey>,
     /// Plugins that already named a fault in `plugin.error`, once each.
     reported: BTreeSet<String>,
+    /// Configured handlers turned off by a panic or a timeout, until a reload.
+    handlers: BTreeSet<String>,
 }
 
 /// A hook's identity across a reload: its plugin, point, and registration order
@@ -114,7 +187,9 @@ impl HookFaults {
     #[must_use]
     pub fn is_off(&self, plugin: &str) -> bool {
         let state = self.0.lock().expect("the disabled set is never poisoned");
-        state.plugins.contains(plugin) || state.hooks.iter().any(|key| key.plugin == plugin)
+        state.plugins.contains(plugin)
+            || state.hooks.iter().any(|key| key.plugin == plugin)
+            || state.handlers.contains(plugin)
     }
 
     #[cfg(test)]
@@ -124,6 +199,28 @@ impl HookFaults {
             .expect("the disabled set is never poisoned")
             .plugins
             .insert(plugin.to_owned());
+    }
+
+    fn is_handler_off(&self, handler: &str) -> bool {
+        let state = self.0.lock().expect("the disabled set is never poisoned");
+        state.handlers.contains(handler)
+    }
+
+    fn turn_off_handler(&self, handler: &str) {
+        self.0
+            .lock()
+            .expect("the disabled set is never poisoned")
+            .handlers
+            .insert(handler.to_owned());
+    }
+
+    /// Re-enable the configured handlers a reload replaces.
+    fn clear_handlers(&self) {
+        self.0
+            .lock()
+            .expect("the disabled set is never poisoned")
+            .handlers
+            .clear();
     }
 
     fn is_hook_off(&self, key: &HookKey) -> bool {
@@ -145,7 +242,7 @@ impl HookFaults {
         let state = self.0.lock().expect("the disabled set is never poisoned");
         let mut plugins = state.plugins.clone();
         plugins.extend(state.hooks.iter().map(|key| key.plugin.clone()));
-        plugins.len()
+        plugins.len() + state.handlers.len()
     }
 }
 
@@ -180,15 +277,23 @@ impl HookChain {
                 message: message.to_owned(),
             });
         }));
-        Self {
-            points: ordered(registered),
-            timeouts: timeouts.clone(),
+        let inner = Arc::new(SharedChain {
+            points: RwLock::new(ordered(registered)),
+            timeouts: RwLock::new(timeouts.clone()),
             state,
             session,
             cwd,
             emitter,
-            off: HookFaults::default(),
-        }
+            elicitation: Mutex::new(None),
+            off: RwLock::new(HookFaults::default()),
+        });
+        let chain = Self { inner };
+        chain.install_runner();
+        chain
+    }
+
+    fn install_runner(&self) {
+        self.inner.state.set_hook_runner(Some(self.runner()));
     }
 
     /// Swap in a reload's hooks, keeping what the session has built up with its
@@ -202,21 +307,30 @@ impl HookChain {
         registered: &[RegisteredHook],
         timeouts: &BTreeMap<String, Duration>,
     ) -> (Self, Self) {
-        let next = self.sharing(ordered(registered), timeouts.clone());
-        let previous = std::mem::replace(self, next);
-        (previous.without(self), self.without(&previous))
+        let next_points = ordered(registered);
+        let previous = self.sharing(
+            read(&self.inner.points).clone(),
+            read(&self.inner.timeouts).clone(),
+        );
+        let next = self.sharing(next_points.clone(), timeouts.clone());
+        let removed = previous.without(&next);
+        let added = next.without(&previous);
+        *write(&self.inner.points) = next_points;
+        *write(&self.inner.timeouts) = timeouts.clone();
+        self.faults().clear_handlers();
+        self.install_runner();
+        (removed, added)
     }
 
     /// The hooks of the plugins that have none in `other`.
     fn without(&self, other: &Self) -> Self {
-        let theirs: BTreeSet<&str> = other
-            .points
+        let other_points = read(&other.inner.points);
+        let theirs: BTreeSet<&str> = other_points
             .values()
             .flatten()
             .map(|entry| entry.plugin.as_str())
             .collect();
-        let points = self
-            .points
+        let points = read(&self.inner.points)
             .iter()
             .map(|(point, entries)| {
                 let ours = entries
@@ -227,7 +341,7 @@ impl HookChain {
                 (*point, ours)
             })
             .collect();
-        self.sharing(points, self.timeouts.clone())
+        self.sharing(points, read(&self.inner.timeouts).clone())
     }
 
     /// A chain of `points` over this session's state.
@@ -237,66 +351,99 @@ impl HookChain {
         timeouts: BTreeMap<String, Duration>,
     ) -> Self {
         Self {
-            points,
-            timeouts,
-            state: self.state.clone(),
-            session: self.session.clone(),
-            cwd: self.cwd.clone(),
-            emitter: self.emitter.clone(),
-            off: self.off.clone(),
+            inner: Arc::new(SharedChain {
+                points: RwLock::new(points),
+                timeouts: RwLock::new(timeouts),
+                state: self.inner.state.clone(),
+                session: self.inner.session.clone(),
+                cwd: self.inner.cwd.clone(),
+                emitter: self.inner.emitter.clone(),
+                elicitation: Mutex::new(
+                    self.inner
+                        .elicitation
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone(),
+                ),
+                off: RwLock::new(self.faults()),
+            }),
         }
     }
 
     /// Hand every plugin's context the handle a command in this session gets.
     pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
-        self.state.set_session_handle(Some(handle));
+        self.inner.state.set_session_handle(Some(handle));
     }
 
     /// Publish the session facts every plugin's context reads.
     pub fn set_view(&self, view: servo_agent_sdk::SessionView) {
-        self.state.set_view(view);
+        self.inner.state.set_view(view);
     }
 
     /// Tell every plugin's context where the session's own directory is, so each
     /// can name the directory it keeps state in.
     pub fn set_session_dir(&self, dir: Option<PathBuf>) {
-        self.state.set_session_dir(dir);
+        self.inner.state.set_session_dir(dir);
+    }
+
+    /// Install the session's elicitation handler.
+    pub(crate) fn set_elicitation(&self, handler: Arc<dyn ElicitationHandler>) {
+        *self
+            .inner
+            .elicitation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(handler);
+    }
+
+    /// The session's plugin state, for the elicitation service to read the live
+    /// redaction boundary.
+    pub(crate) fn session_state(&self) -> SessionState {
+        self.inner.state.clone()
+    }
+
+    /// The reentrant runner a command's handle reaches this chain through.
+    #[must_use]
+    pub fn runner(&self) -> Arc<dyn HookRunner> {
+        Arc::new(ChainRunner {
+            inner: Arc::downgrade(&self.inner),
+        })
     }
 
     /// The faults this chain records, for a handle to read.
     #[must_use]
     pub fn faults(&self) -> HookFaults {
-        self.off.clone()
+        read(&self.inner.off).clone()
     }
 
     /// Record faults in `shared` instead, so a handle built before the session
     /// reads what the session's chain writes. Called once, before any hook runs.
     pub fn share_faults(&mut self, shared: &HookFaults) {
-        self.off = shared.clone();
+        *write(&self.inner.off) = shared.clone();
     }
 
     /// Tell every plugin's context whether the session is closing for good.
     pub(crate) fn set_ending(&self, ending: bool) {
-        self.state.set_ending(ending);
+        self.inner.state.set_ending(ending);
     }
 
     /// Tell every plugin's context how the session scrubs what it records.
     pub fn set_redaction(&self, boundary: &crate::RedactionBoundary) {
         let boundary = boundary.clone();
-        self.state
+        self.inner
+            .state
             .set_redactor(Some(Arc::new(move |text: &str| boundary.redact_text(text))));
     }
 
     /// The session's plugin state, so a test can ask what a hook left behind.
     #[cfg(test)]
     pub(crate) fn state(&self) -> &SessionState {
-        &self.state
+        &self.inner.state
     }
 
     /// Whether no plugin has a hook at any point.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.points.values().all(Vec::is_empty)
+        read(&self.inner.points).values().all(Vec::is_empty)
     }
 
     /// Whether anything is registered at the point.
@@ -306,9 +453,202 @@ impl HookChain {
     /// answer is yes.
     #[must_use]
     pub fn has(&self, point: HookPoint) -> bool {
-        self.points
+        read(&self.inner.points)
             .get(&point)
             .is_some_and(|entries| !entries.is_empty())
+    }
+
+    fn entries_at(&self, point: HookPoint) -> Vec<Entry> {
+        read(&self.inner.points)
+            .get(&point)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Run the configured handlers at the payload's point, in configuration
+    /// order, until one of them ends the point.
+    ///
+    /// The plugin hooks of the point are not asked here: a caller runs them first
+    /// and only observes when they let the point go on. A handler fails open. An
+    /// `Err`, or an answer the point cannot carry, is reported on
+    /// `hook.completed` and leaves the handler on; a panic or a timeout turns
+    /// that one handler off until a reload. Every invocation commits one
+    /// `hook.completed` before its verdict is acted on.
+    #[allow(clippy::too_many_lines)]
+    pub async fn observe(
+        &self,
+        payload: HookPayload,
+        cancel: Option<&CancellationToken>,
+    ) -> Verdict {
+        let point = payload.point;
+        let payload = self.with_common(&payload);
+        for entry in self.entries_at(point) {
+            let Some(hook) = entry.hook.configured_hook() else {
+                continue;
+            };
+            let identity = hook.handler_id();
+            let off = self.faults();
+            if off.is_hook_off(&entry.key) || off.is_handler_off(&identity) {
+                continue;
+            }
+            let ctx =
+                self.inner
+                    .state
+                    .ctx(&self.inner.session, &self.inner.cwd, entry.plugin.clone());
+            let own = hook.timeout();
+            let timeout = read(&self.inner.timeouts)
+                .get(&entry.plugin)
+                .map_or(own, |cap| own.min(*cap));
+            let started = Instant::now();
+            let hook_span = self.inner.emitter.start_hook_span(point, &identity);
+            let answer = tokio::select! {
+                biased;
+                () = cancelled(cancel) => {
+                    hook_span.finish("cancelled", false, None);
+                    return Verdict::Continue;
+                }
+                answer = tokio::time::timeout(
+                    timeout,
+                    AssertUnwindSafe(hook.call(payload.clone(), &ctx)).catch_unwind(),
+                ) => answer,
+            };
+            let failed = |label: &str, message: String| {
+                self.complete(point, &identity, label, started, Some(&message), &ctx);
+                message
+            };
+            let outcome = match answer {
+                Ok(Ok(Ok(outcome))) => outcome,
+                Ok(Ok(Err(error))) => {
+                    let message = failed("error", format!("the hook raised: {error}"));
+                    hook_span.finish("fault", true, Some(&message));
+                    continue;
+                }
+                Ok(Err(panic)) => {
+                    off.turn_off_handler(&identity);
+                    let message = failed(
+                        "error",
+                        format!("the hook panicked: {}", panic_message(&*panic)),
+                    );
+                    hook_span.finish("fault", true, Some(&message));
+                    continue;
+                }
+                Err(_) => {
+                    off.turn_off_handler(&identity);
+                    let message = failed(
+                        "timeout",
+                        format!("the hook did not answer within {}s", timeout.as_secs_f64()),
+                    );
+                    hook_span.finish("fault", true, Some(&message));
+                    continue;
+                }
+            };
+            let plugin = identity.clone();
+            let (label, span, reason, verdict) = match outcome {
+                HookOutcome::Continue => ("continued", "continue", None, None),
+                HookOutcome::Stop { reason } if can_stop(point) => (
+                    "stopped",
+                    "stop",
+                    Some(reason.clone()),
+                    Some(Verdict::Stop { plugin, reason }),
+                ),
+                HookOutcome::Deny { reason }
+                    if matches!(
+                        point,
+                        HookPoint::ToolBefore
+                            | HookPoint::PermissionRequest
+                            | HookPoint::McpElicitation
+                    ) =>
+                {
+                    (
+                        "denied",
+                        "deny",
+                        Some(reason.clone()),
+                        Some(Verdict::Deny { plugin, reason }),
+                    )
+                }
+                HookOutcome::Allow { reason } if point == HookPoint::PermissionRequest => (
+                    "allowed",
+                    "allow",
+                    Some(reason.clone()),
+                    Some(Verdict::Allow { plugin, reason }),
+                ),
+                HookOutcome::Ask { reason }
+                    if matches!(
+                        point,
+                        HookPoint::PermissionRequest | HookPoint::McpElicitation
+                    ) =>
+                {
+                    (
+                        "asked",
+                        "ask",
+                        Some(reason.clone()),
+                        Some(Verdict::Ask { plugin, reason }),
+                    )
+                }
+                HookOutcome::Block { reason } if can_block(point) => (
+                    "denied",
+                    "block",
+                    Some(reason.clone()),
+                    Some(Verdict::Block { plugin, reason }),
+                ),
+                other => {
+                    let message = failed("error", format!("{other:?} is not an answer at {point}"));
+                    hook_span.finish("fault", true, Some(&message));
+                    continue;
+                }
+            };
+            hook_span.finish(span, false, reason.as_deref());
+            self.complete(point, &identity, label, started, reason.as_deref(), &ctx);
+            if let Some(verdict) = verdict {
+                return verdict;
+            }
+        }
+        Verdict::Continue
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn complete(
+        &self,
+        point: HookPoint,
+        handler: &str,
+        outcome: &str,
+        started: Instant,
+        reason: Option<&str>,
+        ctx: &SessionCtx,
+    ) {
+        self.inner.emitter.commit(CommittedPayload::HookCompleted {
+            event: point,
+            handler: handler.to_owned(),
+            outcome: outcome.to_owned(),
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            reason: reason.map(|reason| ctx.redact(reason)),
+        });
+    }
+
+    async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
+        let handler = self
+            .inner
+            .elicitation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match handler {
+            Some(handler) => handler.handle(self, request).await,
+            None => ElicitationOutcome::declined("policy", Some("no_owner".to_owned())),
+        }
+    }
+
+    /// Fill the common configured-handler fields without overwriting what the
+    /// caller already built.
+    pub(crate) fn with_common(&self, payload: &HookPayload) -> HookPayload {
+        let mut payload = payload.clone();
+        if payload.session_id.is_none() {
+            payload.session_id = Some(self.inner.session.to_string());
+        }
+        if payload.cwd.is_none() {
+            payload.cwd = Some(self.inner.cwd.to_string_lossy().into_owned());
+        }
+        payload
     }
 
     /// Ask every hook at [`HookPoint::SessionStart`], in order.
@@ -557,22 +897,19 @@ impl HookChain {
             + Sync,
         D: Fn(&mut I, A) -> Step,
     {
-        let Some(entries) = self.points.get(&point) else {
-            return (input, Verdict::Continue);
-        };
-        for entry in entries {
-            if self.off.is_hook_off(&entry.key) {
+        for entry in &self.entries_at(point) {
+            if entry.hook.configured_hook().is_some() || self.faults().is_hook_off(&entry.key) {
                 continue;
             }
-            let ctx = self
-                .state
-                .ctx(&self.session, &self.cwd, entry.plugin.clone());
-            let timeout = self
-                .timeouts
+            let ctx =
+                self.inner
+                    .state
+                    .ctx(&self.inner.session, &self.inner.cwd, entry.plugin.clone());
+            let timeout = read(&self.inner.timeouts)
                 .get(&entry.plugin)
                 .copied()
                 .unwrap_or(DEFAULT_HOOK_TIMEOUT);
-            let hook_span = self.emitter.start_hook_span(point, &entry.plugin);
+            let hook_span = self.inner.emitter.start_hook_span(point, &entry.plugin);
             let future = call(entry.hook.clone(), input.clone(), ctx);
             let answer = tokio::select! {
                 biased;
@@ -648,8 +985,8 @@ impl HookChain {
     /// dropped. A fail-open hook is turned off and the point goes on.
     fn fault(&self, entry: &Entry, point: HookPoint, message: String) -> Option<Verdict> {
         let fail_open = entry.policy == FaultPolicy::FailOpen;
-        if self.off.note_fault(&entry.key, fail_open) {
-            self.emitter.commit(CommittedPayload::PluginError {
+        if self.faults().note_fault(&entry.key, fail_open) {
+            self.inner.emitter.commit(CommittedPayload::PluginError {
                 plugin: entry.plugin.clone(),
                 point,
                 message: message.clone(),
@@ -676,10 +1013,23 @@ impl HookChain {
 impl std::fmt::Debug for HookChain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HookChain")
-            .field("points", &self.points.keys().collect::<Vec<_>>())
-            .field("off", &self.off.count())
+            .field(
+                "points",
+                &read(&self.inner.points).keys().collect::<Vec<_>>(),
+            )
+            .field("off", &self.faults().count())
             .finish_non_exhaustive()
     }
+}
+
+/// The chain's maps are only swapped whole, so a panic elsewhere cannot leave
+/// one half written and the poison carries no information.
+fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Each point's hooks in the order they run.
@@ -759,6 +1109,21 @@ fn can_stop(point: HookPoint) -> bool {
     matches!(
         point,
         HookPoint::TurnStart | HookPoint::UserMessage | HookPoint::ModelRequest
+    )
+}
+
+/// Whether a point can be blocked without stopping the turn.
+fn can_block(point: HookPoint) -> bool {
+    matches!(
+        point,
+        HookPoint::PreCompaction
+            | HookPoint::PermissionRequest
+            | HookPoint::WorktreeCreate
+            | HookPoint::WorktreeRemove
+            | HookPoint::PreModelSwitch
+            | HookPoint::McpElicitation
+            | HookPoint::UserMessage
+            | HookPoint::ToolBefore
     )
 }
 

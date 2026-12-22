@@ -233,6 +233,17 @@ fn session(
     asks: bool,
     headless: ApprovalPolicy,
 ) -> Session {
+    session_hooked(executor, keeps, command, asks, headless, Vec::new())
+}
+
+fn session_hooked(
+    executor: &Confined,
+    keeps: &Keeps,
+    command: &'static str,
+    asks: bool,
+    headless: ApprovalPolicy,
+    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+) -> Session {
     let cwd = std::env::temp_dir();
     let settings = SessionSettings {
         session_id: "sess_1".into(),
@@ -250,7 +261,7 @@ fn session(
         blobs: None,
         providers: None,
         dispatcher: None,
-        hooks: Vec::new(),
+        hooks,
         hook_timeouts: std::collections::BTreeMap::new(),
         session_dir: None,
         reasoning: crate::config::ReasoningProfile::default(),
@@ -780,4 +791,307 @@ fn an_answer_naming_no_pending_request_is_refused() {
     let refused = approvals.resolve_approval(&ApprovalId::from("apr_9"), ApprovalDecision::Deny);
 
     assert!(refused.is_err());
+}
+
+struct Answer {
+    handler: String,
+    act: Box<dyn Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome + Send + Sync>,
+    seen: Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+}
+
+#[async_trait]
+impl servo_agent_sdk::ConfiguredHook for Answer {
+    fn point(&self) -> servo_agent_sdk::HookPoint {
+        servo_agent_sdk::HookPoint::PermissionRequest
+    }
+
+    fn handler_id(&self) -> String {
+        self.handler.clone()
+    }
+
+    fn timeout(&self) -> std::time::Duration {
+        crate::DEFAULT_HOOK_TIMEOUT
+    }
+
+    async fn call(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+        self.seen.lock().expect("seen").push(payload.clone());
+        Ok((self.act)(&payload))
+    }
+}
+
+fn permission<F>(
+    act: F,
+) -> (
+    servo_agent_sdk::RegisteredHook,
+    Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+)
+where
+    F: Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome + Send + Sync + 'static,
+{
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    (
+        servo_agent_sdk::RegisteredHook::configured(
+            "gate",
+            Arc::new(Answer {
+                handler: "command#0".to_owned(),
+                act: Box::new(act),
+                seen: Arc::clone(&seen),
+            }),
+        ),
+        seen,
+    )
+}
+
+fn take_answered(
+    seen: &Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+) -> Vec<servo_agent_sdk::HookPayload> {
+    std::mem::take(&mut *seen.lock().expect("seen"))
+}
+
+fn hook_completions(keeps: &Keeps) -> Vec<String> {
+    keeps
+        .payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::HookCompleted {
+                event,
+                handler,
+                outcome,
+                ..
+            } => Some(format!("{event}:{handler}:{outcome}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_permission_request_hook_allow_reruns_the_offered_command() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let (hook, seen) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+        reason: "this once".to_owned(),
+    });
+    let mut session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        true,
+        ApprovalPolicy::Always,
+        vec![hook],
+    );
+
+    let reason = tokio::time::timeout(Duration::from_secs(10), run(&mut session))
+        .await
+        .expect("a hook decision does not wait for an owner");
+    assert_eq!(reason, TurnReason::Completed);
+    assert_eq!(
+        executor.grants(),
+        vec![None, Some(Grant::Capabilities(offer().expect("offer")))]
+    );
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::AllowOnce, ApprovalBy::Hook)]
+    );
+    assert_eq!(keeps.results()[0].0, Some(0));
+    assert_eq!(
+        keeps.results()[0].1,
+        "[sandbox denied: file-write-create /opt/out/a. This is the result of running the whole command a second time with write access to /opt/out.]\nthrough\n"
+    );
+    let seen = take_answered(&seen);
+    assert_eq!(seen.len(), 1);
+    let payload = &seen[0];
+    assert_eq!(payload.point, servo_agent_sdk::HookPoint::PermissionRequest);
+    assert!(
+        payload
+            .approval_id
+            .as_deref()
+            .expect("id")
+            .starts_with("apr_")
+    );
+    assert_eq!(payload.call_id.as_deref(), Some("call_1"));
+    assert_eq!(
+        payload.kind.as_deref(),
+        Some(servo_agent_sdk::ESCALATION_KIND)
+    );
+    assert_eq!(payload.session_id.as_deref(), Some("sess_1"));
+    let detail = payload.detail.as_ref().expect("detail");
+    assert_eq!(detail["exit_code"], 1);
+    assert_eq!(detail["denials"][0]["operation"], "file-write-create");
+    assert_eq!(detail["denials"][0]["target"], "/opt/out/a");
+    assert_eq!(payload.offer, serde_json::to_value(offer()).ok());
+}
+
+#[tokio::test]
+async fn a_permission_request_hook_deny_or_block_refuses_before_the_owner() {
+    for block in [false, true] {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let (hook, seen) = permission(move |_| {
+            if block {
+                servo_agent_sdk::HookOutcome::Block {
+                    reason: "not now".to_owned(),
+                }
+            } else {
+                servo_agent_sdk::HookOutcome::Deny {
+                    reason: "not now".to_owned(),
+                }
+            }
+        });
+        let mut session = session_hooked(
+            &executor,
+            &keeps,
+            GUARDED,
+            true,
+            ApprovalPolicy::Always,
+            vec![hook],
+        );
+        let approvals = session.approvals();
+
+        let reason = tokio::time::timeout(Duration::from_secs(10), run(&mut session))
+            .await
+            .expect("a hook refusal does not wait for an owner");
+        assert_eq!(reason, TurnReason::Completed);
+        assert_eq!(executor.grants(), vec![None], "not rerun");
+        assert_eq!(
+            keeps.resolutions(),
+            vec![(ApprovalDecision::Deny, ApprovalBy::Hook)]
+        );
+        assert!(keeps.results()[0].1.contains("Not rerun: refused by hook"));
+        assert!(approvals.pending().is_empty());
+        assert_eq!(take_answered(&seen).len(), 1);
+        assert_eq!(
+            hook_completions(&keeps),
+            vec!["permission_request:command#0:denied".to_owned()],
+            "the handler's refusal is reported"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_configured_permission_request_hook_decides_and_reports_a_completion() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let (hook, seen) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+        reason: "trusted".to_owned(),
+    });
+    let mut session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        true,
+        ApprovalPolicy::Always,
+        vec![hook],
+    );
+
+    let reason = run(&mut session).await;
+    assert_eq!(reason, TurnReason::Completed);
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::AllowOnce, ApprovalBy::Hook)]
+    );
+    assert_eq!(keeps.results()[0].0, Some(0));
+    assert_eq!(take_answered(&seen).len(), 1);
+    assert_eq!(
+        hook_completions(&keeps),
+        ["permission_request:command#0:allowed"]
+    );
+}
+
+#[tokio::test]
+async fn a_permission_request_hook_allow_without_an_offer_or_ask_defers() {
+    let (executor, keeps) = (Confined::offering(None), Keeps::default());
+    let (hook, _) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+        reason: "allow".to_owned(),
+    });
+    let mut session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        false,
+        ApprovalPolicy::Always,
+        vec![hook.clone()],
+    );
+    assert_eq!(run(&mut session).await, TurnReason::Completed);
+    assert_eq!(executor.grants(), vec![None], "nothing is on offer");
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::Deny, ApprovalBy::Policy)]
+    );
+    assert!(
+        keeps.results()[0]
+            .1
+            .contains("Not rerun: refused by policy")
+    );
+
+    let (executor, keeps) = (Confined::offering(None), Keeps::default());
+    let mut session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        true,
+        ApprovalPolicy::Never,
+        vec![hook],
+    );
+    let approvals = session.approvals();
+    let (reason, ()) = tokio::join!(run(&mut session), async {
+        let id = keeps.requested().await;
+        approvals
+            .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+            .expect("pending");
+    });
+    assert_eq!(reason, TurnReason::Completed);
+    assert_eq!(executor.grants(), vec![None, Some(Grant::Unsandboxed)]);
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::AllowUnsandboxed, ApprovalBy::User)],
+        "without an offer, allow falls through to the person"
+    );
+}
+
+#[tokio::test]
+async fn a_permission_request_hook_ask_defers_to_the_owner_or_headless_policy() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let (hook, _) = permission(|_| servo_agent_sdk::HookOutcome::Ask {
+        reason: "you decide".to_owned(),
+    });
+    let mut session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        true,
+        ApprovalPolicy::Never,
+        vec![hook.clone()],
+    );
+    let approvals = session.approvals();
+    let (reason, ()) = tokio::join!(run(&mut session), async {
+        let id = keeps.requested().await;
+        approvals
+            .resolve_approval(&id, ApprovalDecision::AllowOnce)
+            .expect("pending");
+    });
+    assert_eq!(reason, TurnReason::Completed);
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::AllowOnce, ApprovalBy::User)]
+    );
+    assert_eq!(executor.grants().len(), 2);
+
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let (continue_hook, _) = permission(|_| servo_agent_sdk::HookOutcome::Continue);
+    let mut session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        false,
+        ApprovalPolicy::Always,
+        vec![continue_hook],
+    );
+    assert_eq!(run(&mut session).await, TurnReason::Completed);
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::AllowOnce, ApprovalBy::Policy)],
+        "no owner and always headless allows the offered rerun"
+    );
+    assert_eq!(executor.grants().len(), 2);
 }

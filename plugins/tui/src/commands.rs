@@ -738,6 +738,7 @@ fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) ->
             Some((ApprovalDecision::Deny, _)) | None => continue,
             Some((_, ApprovalBy::User)) => "you",
             Some((_, ApprovalBy::Policy)) => "policy",
+            Some((_, ApprovalBy::Hook)) => "hook",
             _ => "unknown",
         };
         granted += 1;
@@ -1374,6 +1375,7 @@ impl SlashCommand for Reload {
             Ok(report) => {
                 services.replace_slash_commands(report.slash_commands.clone());
                 services.replace_prompt_adornments(report.prompt_adornments.clone());
+                services.replace_statuses(report.statuses.clone());
                 services.print(&reloaded_markdown(&report));
                 Ok(())
             }
@@ -1566,6 +1568,14 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
                     adornment.id, adornment.slot, adornment.order
                 )
             })
+            .collect(),
+    );
+    add(
+        "statuses",
+        contributions
+            .statuses
+            .iter()
+            .map(|status| format!("`{}` ({})", status.id, status.priority))
             .collect(),
     );
     add("frontends", code_list(&contributions.frontends));

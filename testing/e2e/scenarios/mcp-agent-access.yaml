@@ -66,7 +66,7 @@ reply:
           command: "servo mcp ls"
           description: "List the servers"
   - assert:
-      last_tool_result: '(?s)^exit=0 .*NAME +TYPE +SCOPE +STATUS +TOOLS +SOURCE\nfixture +stdio +user +ready +12 +'
+      last_tool_result: '(?s)^exit=0 .*NAME +TYPE +SCOPE +STATUS +TOOLS +SOURCE\nfixture +stdio +user +ready +13 +'
     tool_calls:
       - name: bash
         arguments:

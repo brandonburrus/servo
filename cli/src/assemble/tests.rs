@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 use servo_agent_core::StoreError;
 use servo_agent_core::{
-    DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load, resolve_key,
+    DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
 };
 use servo_agent_sdk::Error;
 use servo_agent_sdk::{Reaped, ReasoningEffort, ReasoningInfo, SessionId};
@@ -69,8 +69,10 @@ pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
     )
     .expect("the required plugins");
     let store = plugins.secret_store();
-    let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
-        .expect("the test key resolves");
+    let redaction = plugins
+        .redaction()
+        .with_seeds(config.credential_values_from_env(&sources.env));
+    redaction.withhold(config.secret_env_names());
     Prepared {
         config,
         cwd: dir.to_path_buf(),
@@ -79,8 +81,7 @@ pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         user_config: Some(user_config),
         env: sources.env,
         store,
-        key,
-        secondary_keys: Vec::new(),
+        redaction,
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         overrides: Vec::new(),
     }
@@ -2125,8 +2126,10 @@ fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
     let plugins = PluginSet::load(&builtins, &config.plugins, plugins::REQUIRED, "servo")
         .expect("the required plugins");
     let store = plugins.secret_store();
-    let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
-        .expect("the test key resolves");
+    let redaction = plugins
+        .redaction()
+        .with_seeds(config.credential_values_from_env(&sources.env));
+    redaction.withhold(config.secret_env_names());
     Prepared {
         config,
         cwd: dir.to_path_buf(),
@@ -2135,8 +2138,7 @@ fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
         user_config: Some(user_config),
         env: sources.env,
         store,
-        key,
-        secondary_keys: Vec::new(),
+        redaction,
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         overrides: Vec::new(),
     }

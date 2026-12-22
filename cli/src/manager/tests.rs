@@ -735,7 +735,18 @@ fn manager() -> Manager {
 /// A session `sessions` opened in `dir`, with its first prompt deferred as
 /// given; the store lives under `dir` too.
 async fn open_in(sessions: &Manager, dir: &Path, deferred: Option<Deferred>) -> Opened {
-    use crate::assemble::tests::{new_session, prepared};
+    use crate::assemble::tests::prepared;
+    open_with(sessions, dir, deferred, prepared(dir)).await
+}
+
+/// A session `sessions` opened in `dir` from a prepared composition.
+async fn open_with(
+    sessions: &Manager,
+    dir: &Path,
+    deferred: Option<Deferred>,
+    prepared: crate::app::Prepared,
+) -> Opened {
+    use crate::assemble::tests::new_session;
 
     let workspace = dir.to_string_lossy().into_owned();
     let store = SessionStore::new(dir.join("store"));
@@ -751,7 +762,7 @@ async fn open_in(sessions: &Manager, dir: &Path, deferred: Option<Deferred>) -> 
         open: OpenOptions::default(),
     };
     sessions
-        .build(settled, prepared(dir), open, workspace, false)
+        .build(settled, prepared, open, workspace, false)
         .await
         .expect("a session")
 }
@@ -873,6 +884,72 @@ async fn a_session_with_nothing_deferred_stays_where_it_is() {
     );
     sessions
         .close(deferred_session.session, EndReason::Completed)
+        .await
+        .expect("closed");
+}
+
+/// A hook that blocks automatic placement stops the first send with its
+/// reason, makes no worktree, and leaves the deferral for the next send.
+#[tokio::test]
+async fn an_auto_placement_blocked_by_a_hook_keeps_its_deferral_and_names_the_reason() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let repo = dir.join("proj");
+    crate::worktree::testing::repository(&repo, false);
+    let root = dir.join("trees");
+    let marker = dir.join("invoked");
+    let config = serde_json::json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {
+            "openai": {
+                "base_url": "https://api.example.test/v1",
+                "api_key_env": "PATH"
+            }
+        },
+        "hooks": {
+            "handlers": [{
+                "event": "worktree_create",
+                "type": "command",
+                "command": "/bin/sh",
+                "args": [
+                    "-c",
+                    "touch \"$1\"; echo 'no auto tree' >&2; exit 2",
+                    "sh",
+                    marker.to_string_lossy()
+                ],
+                "matcher": "^auto$",
+                "timeout_s": 5
+            }]
+        }
+    })
+    .to_string();
+    let sessions = manager();
+    let prepared = crate::assemble::tests::prepared_with(&repo, &config);
+    let opened = open_with(
+        &sessions,
+        &repo,
+        Some(deferred(&repo, &root, true)),
+        prepared,
+    )
+    .await;
+
+    for attempt in 0..2 {
+        let error = sessions
+            .before_first_send(&opened.session)
+            .await
+            .expect_err("the hook blocked placement");
+        assert!(marker.exists(), "attempt {attempt}: the handler ran");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("no auto tree")),
+            "attempt {attempt}: {error:?}"
+        );
+        assert!(
+            !root.exists(),
+            "attempt {attempt}: nothing was made while blocked"
+        );
+    }
+    sessions
+        .close(opened.session, EndReason::Completed)
         .await
         .expect("closed");
 }

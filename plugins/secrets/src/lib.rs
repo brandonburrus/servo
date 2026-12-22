@@ -12,7 +12,9 @@ mod store;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result, SecretStore};
+use servo_agent_sdk::{
+    Manifest, Plugin, PluginConfig, Registry, Result, SecretStore, StatusContribution,
+};
 
 use backend::OsBackend;
 use redact::{PatternRedactor, RedactionHook};
@@ -83,6 +85,20 @@ struct Secrets {
     index_path: Option<std::path::PathBuf>,
 }
 
+/// Announces that a keychain read is blocked on the person unlocking it.
+struct KeychainStatus;
+
+impl StatusContribution for KeychainStatus {
+    fn id(&self) -> &'static str {
+        "keychain"
+    }
+
+    fn status(&self) -> Option<String> {
+        (store::process_waiting().load(std::sync::atomic::Ordering::Acquire) > 0)
+            .then(|| "Waiting for OS Keychain...".to_owned())
+    }
+}
+
 impl Plugin for Secrets {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -96,13 +112,15 @@ impl Plugin for Secrets {
         config.expect_no_settings()?;
 
         let backend = self.backend.clone();
-        let store = Arc::new(KeychainStore::lazy(
+        let store = Arc::new(KeychainStore::lazy_with_waiting(
             move || backend.open(),
             self.index_path.clone(),
+            store::process_waiting(),
         ));
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         registry.secret_store(secret_store);
         registry.redactor(Arc::new(PatternRedactor::new()));
+        registry.status(Arc::new(KeychainStatus));
 
         let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));
         registry.hook_session_start(hook.clone());

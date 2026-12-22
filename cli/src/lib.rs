@@ -276,7 +276,9 @@ fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
-    tokio::runtime::Builder::new_current_thread()
+    // The terminal surface draws and polls while commands run. A blocking
+    // keychain read on the session must not hold the thread that drives it.
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|error| {
@@ -384,6 +386,7 @@ fn surface(
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    chosen.frontend.install_statuses(chosen.statuses);
     let assembled = Arc::new(manager::Manager::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,

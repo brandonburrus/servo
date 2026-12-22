@@ -27,6 +27,23 @@ async fn a_session_with_nothing_older_says_there_is_nothing_to_compact() {
     assert!(report(&*session).await.contains("nothing to compact"));
 }
 
+#[tokio::test]
+async fn a_blocked_compaction_reports_the_block_reason_as_such() {
+    let mut session = Fake::new(conversation(), Summarizer::Answers("so far".to_owned()));
+    std::sync::Arc::get_mut(&mut session).unwrap().pre_verdict =
+        servo_agent_sdk::HookOutcome::Block {
+            reason: "freeze window".to_owned(),
+        };
+
+    let text = report(&*session).await;
+
+    assert!(text.contains("freeze window"), "{text}");
+    assert!(text.contains("blocked"), "{text}");
+    assert!(!text.contains("failed"), "{text}");
+    assert!(session.specs.lock().unwrap().is_empty());
+    assert!(session.edits.lock().unwrap().is_empty());
+}
+
 #[test]
 fn the_command_can_be_cancelled_while_it_waits_for_the_summarizer() {
     assert!(Compact.cancellable());

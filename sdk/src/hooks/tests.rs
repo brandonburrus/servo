@@ -190,3 +190,120 @@ fn a_rewritten_output_keeps_its_counts_honest() {
     assert_eq!(output.output_bytes, 13, "the bytes are still the command's");
     assert_eq!(output.output_lines, 3);
 }
+
+/// Every configurable point's payload has a fixed wire name and fixed field
+/// names: a handler reads these keys, so renaming one breaks every hook.
+#[test]
+fn configured_payloads_are_pinned_on_the_wire() {
+    let payload = |point, fill: &dyn Fn(&mut HookPayload)| {
+        let mut payload = HookPayload::new(point);
+        payload.session_id = Some("sess_1".to_owned());
+        payload.cwd = Some("/work".to_owned());
+        fill(&mut payload);
+        payload
+    };
+    let payloads = vec![
+        payload(HookPoint::Headless, &|p| {
+            p.approval_policy = Some("always".to_owned());
+            p.depth = Some(1);
+        }),
+        payload(HookPoint::InstructionsLoaded, &|p| {
+            p.trigger = Some("startup".to_owned());
+            p.contribution = Some("instructions".to_owned());
+            p.kind = Some("context_file".to_owned());
+            p.path = Some("AGENTS.md".to_owned());
+            p.bytes = Some(42);
+            p.truncated = Some(false);
+        }),
+        payload(HookPoint::SessionStart, &|p| {
+            p.source = Some("startup".to_owned());
+        }),
+        payload(HookPoint::SessionEnd, &|p| {
+            p.reason = Some("completed".to_owned());
+        }),
+        payload(HookPoint::UserMessage, &|p| {
+            p.prompt = Some("hello".to_owned());
+            p.source = Some("user".to_owned());
+        }),
+        payload(HookPoint::TurnEnd, &|p| {
+            p.turn_id = Some("turn_1".to_owned());
+            p.reason = Some("completed".to_owned());
+        }),
+        payload(HookPoint::Interrupt, &|p| {
+            p.turn_id = Some("turn_1".to_owned());
+            p.source = Some("turn".to_owned());
+        }),
+        payload(HookPoint::ToolBefore, &|p| {
+            p.call_id = Some("call_1".to_owned());
+            p.tool_name = Some("bash".to_owned());
+            p.tool_input = Some(serde_json::json!({"command": "ls"}));
+        }),
+        payload(HookPoint::ToolAfter, &|p| {
+            p.call_id = Some("call_1".to_owned());
+            p.tool_name = Some("bash".to_owned());
+            p.tool_input = Some(serde_json::json!({"command": "ls"}));
+            p.tool_output = Some(serde_json::json!("out"));
+            p.exit_code = Some(0);
+            p.timed_out = Some(false);
+            p.truncated = Some(false);
+        }),
+        payload(HookPoint::PreCompaction, &|p| {
+            p.trigger = Some("manual".to_owned());
+            p.tokens_before = Some(1_200);
+        }),
+        payload(HookPoint::PostCompaction, &|p| {
+            p.trigger = Some("auto".to_owned());
+            p.replaced = Some(2);
+            p.merged = Some(1);
+            p.removed_bytes = Some(100);
+            p.summary_bytes = Some(50);
+            p.tokens_before = Some(1_200);
+            p.prompt_cache = Some(true);
+        }),
+        payload(HookPoint::PermissionRequest, &|p| {
+            p.approval_id = Some("apr_1".to_owned());
+            p.call_id = Some("call_1".to_owned());
+            p.kind = Some("sandbox.escalation".to_owned());
+            p.detail = Some(serde_json::json!({"exit_code": 1}));
+            p.offer = Some(serde_json::json!({"write": ["/out"]}));
+        }),
+        payload(HookPoint::WorktreeCreate, &|p| {
+            p.source = Some("manual".to_owned());
+            p.name = Some("feature".to_owned());
+            p.root = Some("/repo".to_owned());
+            p.branch = Some("feature".to_owned());
+        }),
+        payload(HookPoint::WorktreeRemove, &|p| {
+            p.path = Some("/repo/.worktree/feature".to_owned());
+            p.root = Some("/repo".to_owned());
+            p.branch = Some("feature".to_owned());
+        }),
+        payload(HookPoint::PreModelSwitch, &|p| {
+            p.from = Some(serde_json::json!({"provider": "anthropic", "model": "old"}));
+            p.to = Some(serde_json::json!({"provider": "anthropic", "model": "new"}));
+            p.reasoning_changed = Some(true);
+        }),
+        payload(HookPoint::PostModelSwitch, &|p| {
+            p.from = Some(serde_json::json!({"provider": "anthropic", "model": "old"}));
+            p.to = Some(serde_json::json!({"provider": "anthropic", "model": "new"}));
+            p.reasoning_changed = Some(false);
+        }),
+        payload(HookPoint::McpElicitation, &|p| {
+            p.server = Some("fixture".to_owned());
+            p.request_id = Some("answer".to_owned());
+            p.mode = Some("form".to_owned());
+            p.message = Some("Need your name".to_owned());
+            p.requested_schema = Some(serde_json::json!({"type": "object"}));
+        }),
+        payload(HookPoint::McpElicitationResult, &|p| {
+            p.server = Some("fixture".to_owned());
+            p.request_id = Some("answer".to_owned());
+            p.mode = Some("form".to_owned());
+            p.action = Some("accept".to_owned());
+            p.source = Some("user".to_owned());
+            p.accepted_fields = Some(vec!["name".to_owned()]);
+        }),
+    ];
+    let json = serde_json::to_string_pretty(&payloads).expect("the payloads serialize");
+    insta::assert_snapshot!(json);
+}

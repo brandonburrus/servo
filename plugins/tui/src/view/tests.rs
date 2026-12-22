@@ -158,6 +158,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         branch: Some("agents/tui-visual-design"),
         usage: Some(Usage::new(1_240, 340, None, None)),
         status,
+        plugin_status: None,
         scroll: 0,
         window: 0,
         follow: true,
@@ -5210,7 +5211,13 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
     );
     app.input.insert("run the tests");
     app.status = Status::Stopping;
+    app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
     let view = View::from(&app);
+    assert_eq!(view.plugin_status, Some("Waiting for OS Keychain..."));
+    assert!(
+        view.hide_timers,
+        "the view withholds clocks while the keychain waits"
+    );
     assert_eq!(view.prompt, "run the tests");
     assert_eq!(
         view.cursor,
@@ -6473,6 +6480,7 @@ fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: b
         title.map(str::to_owned),
         choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
+        false,
     )
 }
 
@@ -6559,6 +6567,87 @@ fn an_owner_question_says_it_is_waiting_for_input_above_the_field() {
             "the transcript does not carry the waiting row"
         );
     }
+}
+
+/// A keychain wait sits in the same row and outranks an owner question:
+/// the question is still on screen, but what is blocking it is the keychain.
+#[test]
+fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
+    let blocks = vec![turn("run the tests")];
+    let status = Status::Idle;
+    let q = owner_question("Which target", None, &["Staging"], false);
+    let mut screen = view(&blocks, &status);
+    screen.plugin_status = Some("Waiting for OS Keychain...");
+    screen.hide_timers = true;
+    let frame = probe_at(&screen, 80, 24);
+    let prompt = (0..24)
+        .find(|&y| frame.row(y).contains('╭'))
+        .expect("the field has a top border");
+    let readout = frame.row(prompt - 1);
+    assert!(
+        readout.contains("Waiting for OS Keychain...") && readout.contains('◜'),
+        "the keychain wait sits above the field: {readout:?}"
+    );
+    let (x, y) = frame.find("Waiting for OS Keychain...");
+    assert_eq!(
+        frame.hue(x - 2, y),
+        hue(Role::Accent),
+        "the mark has its hue"
+    );
+
+    screen.question = Some(&q);
+    let frame = probe_at(&screen, 80, 24);
+    assert!(
+        (0..24).any(|y| frame.row(y).contains("Waiting for OS Keychain...")),
+        "the keychain wait keeps its row while the question is up"
+    );
+    assert!(
+        !(0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
+        "the owner question does not replace the keychain wait"
+    );
+
+    screen.plugin_status = None;
+    let frame = probe_at(&screen, 80, 24);
+    assert!(
+        (0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
+        "resolving the keychain wait hands the row back to the question"
+    );
+    screen.question = None;
+    let frame = probe_at(&screen, 80, 24);
+    assert!(
+        !(0..24).any(|y| frame.row(y).contains("Waiting")),
+        "nothing waits once both clear"
+    );
+}
+
+/// Timers in the transcript and on the activity row are withheld while the
+/// keychain waits, as they are while an owner question blocks the turn.
+#[test]
+fn a_keychain_wait_withholds_every_elapsed_readout() {
+    let mut running = running_tool();
+    running.duration_ms = Some(2_000);
+    let blocks = vec![
+        pure_thought(1_200, "the quiet reasoning"),
+        Block::Tool(running),
+    ];
+    let status = Status::Working;
+    let mut screen = view(&blocks, &status);
+    screen.turn_ms = Some(65_000);
+    screen.plugin_status = Some("Waiting for OS Keychain...");
+    screen.hide_timers = true;
+    let hidden = drawn_at(&screen, 100, 30);
+    assert!(hidden.contains("Waiting for OS Keychain..."), "{hidden}");
+    assert!(!hidden.contains("1m 05s"), "{hidden}");
+    assert!(!hidden.contains("1.2s"), "{hidden}");
+    assert!(!hidden.contains("2.0s"), "{hidden}");
+    assert!(hidden.contains("Thought"), "{hidden}");
+
+    screen.plugin_status = None;
+    screen.hide_timers = false;
+    let restored = drawn_at(&screen, 100, 30);
+    assert!(restored.contains("1m 05s"), "{restored}");
+    assert!(restored.contains("Thought for 1.2s"), "{restored}");
+    assert!(restored.contains("2.0s"), "{restored}");
 }
 
 /// A single-choice question highlights only the picked row, has no checkbox,

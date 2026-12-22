@@ -153,7 +153,7 @@ fn a_server_is_added_listed_inspected_and_removed_without_touching_the_rest_of_t
     assert_eq!(table.code, Some(0), "{table:?}");
     assert_eq!(
         row(&table.stdout, "fixture")[..5],
-        ["fixture", "stdio", "user", "ready", "12"],
+        ["fixture", "stdio", "user", "ready", "13"],
         "{table:?}"
     );
     let json = listing(&install.servo(cwd, &["mcp", "ls", "--json"]));
@@ -162,7 +162,7 @@ fn a_server_is_added_listed_inspected_and_removed_without_touching_the_rest_of_t
     assert_eq!(json[0]["type"], "stdio");
     assert_eq!(json[0]["scope"], "user");
     assert_eq!(json[0]["status"], "ready");
-    assert_eq!(json[0]["tools"], 12);
+    assert_eq!(json[0]["tools"], 13);
     assert!(
         json[0]["source"]
             .as_str()
@@ -174,7 +174,7 @@ fn a_server_is_added_listed_inspected_and_removed_without_touching_the_rest_of_t
 
     let tools = install.servo(cwd, &["mcp", "tools", "fixture"]);
     assert_eq!(tools.code, Some(0), "{tools:?}");
-    assert_eq!(tools.stdout.lines().count(), 12, "{tools:?}");
+    assert_eq!(tools.stdout.lines().count(), 13, "{tools:?}");
     assert!(
         tools.stdout.lines().any(
             |line| line.starts_with("echo") && line.ends_with("  Return the text it is given.")

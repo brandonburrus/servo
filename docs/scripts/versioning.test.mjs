@@ -19,8 +19,9 @@ import {
   switchVersionTarget,
   validateManifest,
   versionedEntryId,
+  versionOptions,
 } from '../src/lib/versioning.ts';
-import { remarkVersionLinks } from '../src/lib/markdown.ts';
+import { rehypeDocEnhance, remarkVersionLinks } from '../src/lib/markdown.ts';
 
 const manifest = {
   current: '0.2.0',
@@ -207,7 +208,7 @@ test('remarkVersionLinks keeps archived links inside their version tree', () => 
       { type: 'link', url: 'https://getservo.dev/docs/', children: [] },
     ],
   };
-  const path = new URL('../content/versions/0.0.1/docs/concepts/plugins.mdx', import.meta.url).pathname;
+  const path = 'content/versions/0.0.1/docs/concepts/plugins.mdx';
   plugin(tree, { path });
   assert.deepEqual(
     tree.children.map((node) => node.url),
@@ -224,7 +225,82 @@ test('remarkVersionLinks keeps archived links inside their version tree', () => 
     children: [{ type: 'link', url: '/docs/concepts/sessions/', children: [] }],
   };
   plugin(latestTree, {
-    path: new URL('../content/latest/docs/concepts/plugins.mdx', import.meta.url).pathname,
+    path: 'content/latest/docs/concepts/plugins.mdx',
   });
   assert.equal(latestTree.children[0].url, '/docs/concepts/sessions/');
+});
+
+test('version options mark pages missing from a target edition as home fallbacks', () => {
+  const slugs = new Map([
+    ['0.2.0', new Set(['start/install', 'concepts/sessions'])],
+    ['0.1.0', new Set(['start/install'])],
+  ]);
+  const options = versionOptions(manifest, '0.2.0', 'concepts/sessions', slugs);
+
+  assert.deepEqual(
+    options.map(({ version, label, href, current, fallback }) => ({ version, label, href, current, fallback })),
+    [
+      { version: '0.2.0', label: '0.2.0 (latest)', href: '/docs/concepts/sessions/', current: true, fallback: false },
+      { version: '0.1.0', label: '0.1.0', href: '/v/0.1.0/', current: false, fallback: true },
+    ],
+  );
+  assert.equal(versionOptions(manifest, '0.2.0', 'start/install', slugs)[1].fallback, false);
+  assert.ok(versionOptions(manifest, '0.2.0', 'home', slugs).every((option) => !option.fallback));
+});
+
+test('heading enhancement adds accessible anchors and avoids duplicate ids', () => {
+  const heading = (tagName, value) => ({
+    type: 'element',
+    tagName,
+    properties: {},
+    children: [{ type: 'text', value }],
+  });
+  const tree = {
+    type: 'root',
+    children: [heading('h2', 'Getting Started'), heading('h2', 'Getting Started'), heading('h3', 'Commands')],
+  };
+
+  rehypeDocEnhance()(tree, { path: 'src/content/latest/start/install.mdx' });
+
+  const [first, second] = tree.children;
+  assert.equal(first.properties.id, 'getting-started');
+  assert.equal(second.properties.id, 'getting-started-1');
+  const anchor = first.children.at(-1);
+  assert.equal(anchor.tagName, 'a');
+  assert.equal(anchor.properties.href, '#getting-started');
+  assert.equal(anchor.properties['aria-label'], 'Link to Getting Started');
+  assert.deepEqual(anchor.children, []);
+  assert.equal(first.properties['data-heading'], 'Getting Started');
+});
+
+test('changelog headings are prefixed and demoted so release headings stay unique', () => {
+  const heading = (tagName, value) => ({
+    type: 'element',
+    tagName,
+    properties: {},
+    children: [{ type: 'text', value }],
+  });
+  const tree = {
+    type: 'root',
+    children: [heading('h2', 'Added'), heading('h3', 'Fixed')],
+  };
+
+  rehypeDocEnhance()(tree, { path: 'content/changelog/0-9-0.md' });
+
+  assert.equal(tree.children[0].tagName, 'h3');
+  assert.equal(tree.children[0].properties.id, 'v0-9-0-added');
+  assert.equal(tree.children[0].children.at(-1).properties.href, '#v0-9-0-added');
+  assert.equal(tree.children[1].properties.id, 'v0-9-0-fixed');
+});
+
+test('tables wrap in a focusable horizontal scroll region', () => {
+  const table = { type: 'element', tagName: 'table', properties: {}, children: [] };
+  const tree = { type: 'root', children: [table] };
+
+  rehypeDocEnhance()(tree, { path: 'src/content/latest/reference/servo.md' });
+
+  assert.equal(tree.children[0].tagName, 'div');
+  assert.equal(tree.children[0].properties.class, 'table-scroll');
+  assert.equal(tree.children[0].properties.tabindex, '0');
+  assert.equal(tree.children[0].children[0].tagName, 'table');
 });

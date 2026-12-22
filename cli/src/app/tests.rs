@@ -8,6 +8,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
+use servo_agent_core::resolve_key;
 
 fn prepare_from(
     sources: Sources,
@@ -409,16 +410,14 @@ fn a_prepared_config_prints_the_environment_it_holds_and_not_its_keys() {
 }
 
 #[test]
-fn a_keychain_backed_key_stays_out_of_debug_and_is_marked_sensitive() {
+fn a_keychain_backed_key_stays_out_of_debug_and_is_not_resolved_at_startup() {
     let (_dir, mut prepared) = configured(&[]);
     prepared.config.endpoint.key = KeySource::Secret("provider/openai".to_owned());
-    prepared.key = SecretValue::new("sk-keychain-secret");
 
     let printed = format!("{prepared:?}");
     assert!(!printed.contains("sk-keychain-secret"), "{printed}");
-    assert!(printed.contains("<redacted>"), "{printed}");
     assert!(
-        prepared
+        !prepared
             .sensitive_values()
             .iter()
             .any(|value| value == "sk-keychain-secret")
@@ -513,8 +512,8 @@ fn a_required_plugin_cannot_be_disabled_in_the_config() {
     );
 }
 
-#[test]
-fn a_distinct_role_keychain_secret_fails_startup_even_with_a_default_env_override() {
+#[tokio::test]
+async fn a_distinct_role_keychain_secret_is_resolved_only_on_first_use() {
     for role in ["summarizer", "decision"] {
         let config = format!(
             r#"{{
@@ -540,11 +539,22 @@ fn a_distinct_role_keychain_secret_fails_startup_even_with_a_default_env_overrid
         sources
             .env
             .insert("OVERRIDE_KEY".into(), "sk-override".into());
-        let fail = prepare_from(sources, Some("openai/gpt-5"), None)
-            .expect_err("a role key that cannot be resolved must fail before the session");
-        let message = fail.to_string();
-        assert!(message.contains("provider/other"), "{role}: {message}");
-        assert!(message.contains("no secret store"), "{role}: {message}");
+        let prepared = prepare_from(sources, Some("openai/gpt-5"), None)
+            .expect("startup must not resolve role keys");
+        if role == "summarizer" {
+            let (provider, choice, _) = prepared
+                .providers()
+                .lazy_summarizer()
+                .expect("the role provider is built lazily");
+            assert_eq!(choice.provider, "other");
+            let fail = provider
+                .prepare()
+                .await
+                .expect_err("the role key resolves on first use");
+            let message = fail.to_string();
+            assert!(message.contains("provider/other"), "{message}");
+            assert!(message.contains("no secret store"), "{message}");
+        }
     }
 }
 
@@ -725,8 +735,8 @@ impl servo_agent_sdk::ProviderFactory for LeakingFactory {
     }
 }
 
-#[test]
-fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
+#[tokio::test]
+async fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
     let (_dir, mut prepared) = configured(&[]);
     let mut builtins = plugins::builtins();
     builtins.push(Arc::new(LeakingProvider));
@@ -738,21 +748,32 @@ fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
     )
     .expect("the test plugin registers");
     prepared.config.endpoint.api = "leaking".to_owned();
+    // Long enough for exact-value redaction, and resolved only when the provider
+    // is prepared.
+    prepared
+        .env
+        .insert("K".to_owned(), "sk-test-key".to_owned());
     prepared
         .config
         .endpoint
         .headers
         .insert("x-token".to_owned(), "header-secret".to_owned());
-    prepared.key = SecretValue::new("sk-test-key");
     prepared.config.endpoint.base_url =
-            "https://user:userinfo-secret@gateway.test/v1?api-key=query-secret&x=query-value-secret#fragment-secret"
-                .to_owned();
+        "https://user:userinfo-secret@gateway.test/v1?api-key=query-secret&x=query-value-secret#fragment-secret"
+            .to_owned();
     prepared.config.endpoint.extra_body.insert(
         "wrapper".to_owned(),
         serde_json::json!({"auth": {"token": "extra-body-secret"}}),
     );
 
-    let fail = prepared.provider().err().expect("the factory refuses");
+    let provider = prepared
+        .providers()
+        .lazy_primary()
+        .expect("the provider is built lazily");
+    let fail = provider
+        .prepare()
+        .await
+        .expect_err("the factory refuses on first use");
 
     let said = fail.to_string();
     assert!(said.contains("the provider could not be set up"), "{said}");

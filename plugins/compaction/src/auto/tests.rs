@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ContextEdit, FaultPolicy, HookPhase, HookPoint, ModelRef, RegisteredHook, SessionHandle,
-    SessionId, SessionView, TurnId, TurnStartAnswer, Usage,
+    ContextEdit, FaultPolicy, HookOutcome, HookPhase, HookPoint, ModelRef, RegisteredHook,
+    SessionHandle, SessionId, SessionView, TurnId, TurnStartAnswer, Usage,
 };
 
 use super::*;
@@ -19,7 +19,10 @@ struct Rig {
 }
 
 fn rig(window: Option<u64>, summarizer: Summarizer) -> Rig {
-    let fake = Fake::new(conversation(), summarizer);
+    rig_with(Fake::new(conversation(), summarizer), window)
+}
+
+fn rig_with(fake: Arc<Fake>, window: Option<u64>) -> Rig {
     let state = SessionState::new();
     set_window(&state, window);
     let handle: Arc<dyn SessionHandle> = fake.clone();
@@ -259,6 +262,63 @@ async fn a_host_with_no_session_handle_skips_quietly() {
     .expect("the hook answers");
 
     assert_eq!(outcome, TurnStartAnswer::Continue);
+}
+
+#[tokio::test]
+async fn auto_compaction_fires_both_hooks_with_the_auto_trigger() {
+    let rig = rig(
+        Some(8000),
+        Summarizer::Answers("the work so far".to_owned()),
+    );
+    replied(&rig.state, 6500);
+
+    turn_starts(&rig, 80).await;
+
+    let hooks = rig.fake.hooks.lock().unwrap().clone();
+    let points: Vec<_> = hooks.iter().map(|payload| payload.point).collect();
+    assert_eq!(
+        points,
+        [HookPoint::PreCompaction, HookPoint::PostCompaction]
+    );
+    assert_eq!(hooks[0].trigger.as_deref(), Some("auto"));
+    assert_eq!(hooks[0].tokens_before, Some(7000));
+    assert_eq!(hooks[1].trigger.as_deref(), Some("auto"));
+    assert_eq!(hooks[1].replaced, Some(4));
+}
+
+#[tokio::test]
+async fn a_blocked_pre_compaction_is_skipped_silently_and_leaves_the_context_alone() {
+    let mut fake = Fake::new(
+        conversation(),
+        Summarizer::Answers("the work so far".to_owned()),
+    );
+    Arc::get_mut(&mut fake).unwrap().pre_verdict = HookOutcome::Block {
+        reason: "freeze window".to_owned(),
+    };
+    let rig = rig_with(fake, Some(8000));
+    replied(&rig.state, 7900);
+
+    let outcome = turn_starts(&rig, 80).await;
+
+    assert_eq!(outcome, TurnStartAnswer::Continue);
+    assert!(!compacted(&rig), "no edit was committed");
+    assert!(rig.fake.specs.lock().unwrap().is_empty());
+    assert!(
+        rig.warnings.lock().unwrap().is_empty(),
+        "auto compaction skips silently: {:?}",
+        rig.warnings.lock().unwrap()
+    );
+    assert_eq!(
+        rig.fake.hook_points(),
+        [HookPoint::PreCompaction],
+        "no post_compaction after a block"
+    );
+    assert_eq!(
+        rig.ctx
+            .with_state(|reading: &mut Reading| reading.compacted_input),
+        None,
+        "nothing was compacted, so the same reading is acted on again"
+    );
 }
 
 #[test]

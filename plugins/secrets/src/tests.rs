@@ -35,6 +35,8 @@ fn register_contributes_one_store_one_redactor_and_four_hooks() {
     assert_eq!(contributions.secret_stores().len(), 1);
     assert_eq!(contributions.redactors().len(), 1);
     assert_eq!(contributions.hooks().len(), 4);
+    assert_eq!(contributions.statuses().len(), 1);
+    assert_eq!(contributions.statuses()[0].item().id(), "keychain");
     let points: Vec<servo_agent_sdk::HookPoint> = contributions
         .hooks()
         .iter()
@@ -79,6 +81,26 @@ fn contributed_store_round_trips() {
     assert!(listed[0].updated_at.is_some());
 }
 
+#[test]
+fn the_keychain_status_reports_only_while_a_read_waits_for_the_user() {
+    let status = KeychainStatus;
+    let waiting = store::process_waiting();
+    assert_eq!(status.id(), "keychain");
+    assert_eq!(status.status(), None, "an idle keychain says nothing");
+
+    waiting.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    assert_eq!(
+        status.status().as_deref(),
+        Some("Waiting for OS Keychain...")
+    );
+    waiting.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    assert_eq!(
+        status.status(),
+        None,
+        "the wait clears when the keychain answers"
+    );
+}
+
 fn register_with_store(registry: &mut Registry, store: Arc<KeychainStore>) -> Result<()> {
     register_with_store_config(registry, store, PluginConfig::default())
 }
@@ -91,6 +113,7 @@ fn register_with_store_config(
     config.expect_no_settings()?;
     registry.secret_store(Arc::clone(&store) as Arc<dyn SecretStore>);
     registry.redactor(Arc::new(PatternRedactor::new()));
+    registry.status(Arc::new(KeychainStatus));
     let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));
     registry.hook_session_start(hook.clone());
     registry.hook_user_message(hook.clone());

@@ -13,6 +13,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)
+**Amended by**: [ADR-0040](0040-user-hooks-and-mcp-elicitation.md)
 
 ## Context
 

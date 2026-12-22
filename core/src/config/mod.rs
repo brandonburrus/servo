@@ -839,10 +839,9 @@ impl Config {
     /// `set_model`.
     ///
     /// `env` is the environment the key is read from and the second place a
-    /// provider can be defined. A switch is checked now rather than at startup
-    /// because the endpoint it lands on is not the one the process began with: its
-    /// key has to be set, or the first request of the next turn fails instead of
-    /// the switch.
+    /// provider can be defined. A switch checks the endpoint's structure now; its
+    /// key is resolved on first use, so an unset variable or locked keychain does
+    /// not block selecting the model.
     pub fn resolve_again(
         &self,
         spec: &str,
@@ -1131,8 +1130,8 @@ pub struct Sources {
     pub user_config: Option<PathBuf>,
     /// The directory the project layers are discovered from.
     pub cwd: PathBuf,
-    /// The environment, both for the `SERVO_*` overrides and to check that the
-    /// variable named by `api_key_env` is set.
+    /// The environment, both for the `SERVO_*` overrides and for the
+    /// variable named by `api_key_env` when the key is resolved on first use.
     pub env: BTreeMap<String, String>,
     /// How to treat trust-gated project config for an untrusted root.
     pub project_config: ProjectConfigPolicy,

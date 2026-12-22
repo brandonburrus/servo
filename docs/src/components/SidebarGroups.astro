@@ -28,6 +28,8 @@ const isMonoTitle = (title: string) =>
           <li
             class:list={['sidebar-item', { 'has-children': children.length > 0, 'is-active-trail': isActiveTrail(item) }]}
             data-sidebar-item
+            data-sidebar-slug={children.length > 0 ? item.slug : undefined}
+            data-sidebar-trail={children.length > 0 ? String(isActiveTrail(item)) : undefined}
           >
             <div class="sidebar-row">
               <a href={item.href} aria-current={activeSlug === item.slug ? 'page' : undefined}>
@@ -41,13 +43,20 @@ const isMonoTitle = (title: string) =>
                   aria-expanded={expanded ? 'true' : 'false'}
                   aria-controls={panelId(item.slug)}
                   aria-label={`Toggle ${item.title} pages`}
+                  data-sidebar-slug={item.slug}
                 >
                   <Icon name="chevron-down" size={14} class="sidebar-chevron" />
                 </button>
               )}
             </div>
             {children.length > 0 && (
-              <div class="sidebar-children" id={panelId(item.slug)} data-collapsed={expanded ? 'false' : 'true'} inert={!expanded}>
+              <div
+                class="sidebar-children"
+                id={panelId(item.slug)}
+                data-collapsed={expanded ? 'false' : 'true'}
+                data-sidebar-panel={item.slug}
+                inert={!expanded}
+              >
                 <ul>
                   {children.map((child) => (
                     <li>

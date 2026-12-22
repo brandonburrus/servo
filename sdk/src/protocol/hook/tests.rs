@@ -13,6 +13,19 @@ fn the_point_names_are_pinned() {
         HookPoint::ModelResponse,
         HookPoint::ToolBefore,
         HookPoint::ToolAfter,
+        HookPoint::Headless,
+        HookPoint::InstructionsLoaded,
+        HookPoint::TurnEnd,
+        HookPoint::Interrupt,
+        HookPoint::PreCompaction,
+        HookPoint::PostCompaction,
+        HookPoint::PermissionRequest,
+        HookPoint::WorktreeCreate,
+        HookPoint::WorktreeRemove,
+        HookPoint::PreModelSwitch,
+        HookPoint::PostModelSwitch,
+        HookPoint::McpElicitation,
+        HookPoint::McpElicitationResult,
     ]
     .iter()
     .map(|point| point.as_str())
@@ -28,6 +41,19 @@ fn the_point_names_are_pinned() {
             "model_response",
             "tool_before",
             "tool_after",
+            "headless",
+            "instructions_loaded",
+            "turn_end",
+            "interrupt",
+            "pre_compaction",
+            "post_compaction",
+            "permission_request",
+            "worktree_create",
+            "worktree_remove",
+            "pre_model_switch",
+            "post_model_switch",
+            "mcp_elicitation",
+            "mcp_elicitation_result",
         ]
     );
     assert_eq!(

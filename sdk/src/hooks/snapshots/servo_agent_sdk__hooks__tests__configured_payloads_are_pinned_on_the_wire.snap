@@ -1,0 +1,186 @@
+---
+source: sdk/src/hooks.rs
+expression: json
+---
+[
+  {
+    "hook_event_name": "headless",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "depth": 1,
+    "approval_policy": "always"
+  },
+  {
+    "hook_event_name": "instructions_loaded",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "path": "AGENTS.md",
+    "contribution": "instructions",
+    "kind": "context_file",
+    "bytes": 42,
+    "truncated": false,
+    "trigger": "startup"
+  },
+  {
+    "hook_event_name": "session_start",
+    "session_id": "sess_1",
+    "source": "startup",
+    "cwd": "/work"
+  },
+  {
+    "hook_event_name": "session_end",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "reason": "completed"
+  },
+  {
+    "hook_event_name": "user_message",
+    "session_id": "sess_1",
+    "source": "user",
+    "cwd": "/work",
+    "prompt": "hello"
+  },
+  {
+    "hook_event_name": "turn_end",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "turn_id": "turn_1",
+    "reason": "completed"
+  },
+  {
+    "hook_event_name": "interrupt",
+    "session_id": "sess_1",
+    "source": "turn",
+    "cwd": "/work",
+    "turn_id": "turn_1"
+  },
+  {
+    "hook_event_name": "tool_before",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "call_id": "call_1",
+    "tool_name": "bash",
+    "tool_input": {
+      "command": "ls"
+    }
+  },
+  {
+    "hook_event_name": "tool_after",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "truncated": false,
+    "call_id": "call_1",
+    "tool_name": "bash",
+    "tool_input": {
+      "command": "ls"
+    },
+    "tool_output": "out",
+    "exit_code": 0,
+    "timed_out": false
+  },
+  {
+    "hook_event_name": "pre_compaction",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "trigger": "manual",
+    "tokens_before": 1200
+  },
+  {
+    "hook_event_name": "post_compaction",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "trigger": "auto",
+    "tokens_before": 1200,
+    "replaced": 2,
+    "merged": 1,
+    "removed_bytes": 100,
+    "summary_bytes": 50,
+    "prompt_cache": true
+  },
+  {
+    "hook_event_name": "permission_request",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "kind": "sandbox.escalation",
+    "call_id": "call_1",
+    "approval_id": "apr_1",
+    "detail": {
+      "exit_code": 1
+    },
+    "offer": {
+      "write": [
+        "/out"
+      ]
+    }
+  },
+  {
+    "hook_event_name": "worktree_create",
+    "session_id": "sess_1",
+    "source": "manual",
+    "cwd": "/work",
+    "root": "/repo",
+    "branch": "feature",
+    "name": "feature"
+  },
+  {
+    "hook_event_name": "worktree_remove",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "root": "/repo",
+    "branch": "feature",
+    "path": "/repo/.worktree/feature"
+  },
+  {
+    "hook_event_name": "pre_model_switch",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "from": {
+      "model": "old",
+      "provider": "anthropic"
+    },
+    "to": {
+      "model": "new",
+      "provider": "anthropic"
+    },
+    "reasoning_changed": true
+  },
+  {
+    "hook_event_name": "post_model_switch",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "from": {
+      "model": "old",
+      "provider": "anthropic"
+    },
+    "to": {
+      "model": "new",
+      "provider": "anthropic"
+    },
+    "reasoning_changed": false
+  },
+  {
+    "hook_event_name": "mcp_elicitation",
+    "session_id": "sess_1",
+    "cwd": "/work",
+    "server": "fixture",
+    "request_id": "answer",
+    "mode": "form",
+    "message": "Need your name",
+    "requested_schema": {
+      "type": "object"
+    }
+  },
+  {
+    "hook_event_name": "mcp_elicitation_result",
+    "session_id": "sess_1",
+    "source": "user",
+    "cwd": "/work",
+    "server": "fixture",
+    "request_id": "answer",
+    "mode": "form",
+    "action": "accept",
+    "accepted_fields": [
+      "name"
+    ]
+  }
+]

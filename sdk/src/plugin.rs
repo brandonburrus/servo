@@ -14,8 +14,8 @@ use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
 };
 use crate::hooks::{
-    ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook, SessionStartHook,
-    ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
+    ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
+    SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
 };
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
@@ -23,6 +23,7 @@ use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::status::StatusContribution;
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -513,6 +514,9 @@ impl Registry {
         for executor in &mut self.contributions.executors {
             executor.priority = priority.get();
         }
+        for status in &mut self.contributions.statuses {
+            status.priority = priority.get();
+        }
         for command in &mut self.contributions.external_commands {
             command.priority = priority.get();
         }
@@ -589,6 +593,14 @@ impl Registry {
     /// See [`hook_session_start`](Self::hook_session_start).
     pub fn hook_tool_after(&mut self, hook: Arc<dyn ToolAfterHook>) {
         self.register(RegisteredHook::tool_after(self.plugin.clone(), hook));
+    }
+
+    /// Install one user-configured handler at the point it names.
+    ///
+    /// Handlers run after every plugin hook at the point, in the order they were
+    /// registered, and see a read-only [`HookPayload`](crate::HookPayload).
+    pub fn hook_configured(&mut self, hook: Arc<dyn ConfiguredHook>) {
+        self.register(RegisteredHook::configured(self.plugin.clone(), hook));
     }
 
     /// Register a hook already tagged with the plugin that owns it.
@@ -716,6 +728,18 @@ impl Registry {
             .push(Registered::new(self.plugin.clone(), 0, policy));
     }
 
+    /// Install a live status shown in the surface's activity row.
+    ///
+    /// The status is polled while the surface draws, so it must only report state
+    /// the plugin already holds and must not block.
+    pub fn status(&mut self, status: Arc<dyn StatusContribution>) {
+        self.contributions.statuses.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            status,
+        ));
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -755,6 +779,7 @@ pub struct Contributions {
     executors: Vec<RegisteredExecutor>,
     providers: Vec<RegisteredProvider>,
     context_policies: Vec<RegisteredContextPolicy>,
+    statuses: Vec<RegisteredStatus>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -774,6 +799,7 @@ impl Contributions {
             executors,
             providers,
             context_policies,
+            statuses,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -788,6 +814,7 @@ impl Contributions {
         self.executors.extend(executors);
         self.providers.extend(providers);
         self.context_policies.extend(context_policies);
+        self.statuses.extend(statuses);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -879,6 +906,15 @@ impl Contributions {
     #[must_use]
     pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
         &self.external_commands
+    }
+
+    /// Every live status a plugin registered, in plugin registration order.
+    ///
+    /// A frontend selects the first non-empty status ordered by priority ascending,
+    /// then registration order.
+    #[must_use]
+    pub fn statuses(&self) -> &[RegisteredStatus] {
+        &self.statuses
     }
 }
 
@@ -1041,6 +1077,10 @@ pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
 pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.
 pub type RegisteredPrompt = Registered<dyn PromptContribution>;
+
+/// A [`StatusContribution`] and the plugin that registered it.
+pub type RegisteredStatus = Registered<dyn StatusContribution>;
+
 /// A [`SecretStore`] and the plugin that registered it.
 pub type RegisteredSecretStore = Registered<dyn SecretStore>;
 /// A [`Redactor`] and the plugin that registered it.

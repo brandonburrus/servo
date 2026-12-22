@@ -19,21 +19,23 @@
 //! | `die` | a server that goes away mid-call |
 //! | `sleeper` | a grandchild in the server's process group |
 //! | `cwd`, `pid` | where, and in which process, the server runs |
+//! | `elicit` | a form or URL question asked through MRTR, answered back as JSON |
 //!
 //! `ask` and `many` are callable without being listed: they exercise protocol
-//! responses and a hundred-tool listing without changing the twelve server tools
-//! the user-facing help scenarios count.
+//! responses and a hundred-tool listing without changing the server tools the
+//! user-facing help scenarios count.
 #![allow(dead_code)]
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InputRequest, InputRequests, InputRequiredResult, ListToolsResult, PaginatedRequestParams,
-    ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
+    ElicitRequestParams, Implementation, InputRequest, InputRequests, InputRequiredResult,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
@@ -143,6 +145,24 @@ impl Fixture {
                 no_arguments(),
             ),
             tool("pid", "Return the server's process id.", no_arguments()),
+            tool(
+                "elicit",
+                "Ask a form, URL, or empty question and return the answer as JSON.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "description": "form, url, or empty."
+                        },
+                        "message": {
+                            "type": "string",
+                            "description": "What to ask."
+                        }
+                    },
+                    "required": ["kind"]
+                }),
+            ),
         ];
         if self.grown.load(Ordering::SeqCst) {
             tools.push(tool(
@@ -324,6 +344,72 @@ impl ServerHandler for Fixture {
                 Ok(text_result(cwd.display().to_string()))
             }
             "pid" => Ok(text_result(std::process::id().to_string())),
+            "elicit" => {
+                if let Some(responses) = request.input_responses.as_ref() {
+                    let answer = responses.get("answer").cloned().unwrap_or(Value::Null);
+                    return Ok(text_result(answer.to_string()));
+                }
+                let kind = string_argument(&arguments, "kind")?;
+                let message = arguments
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Please answer");
+                let params = match kind {
+                    "form" => ElicitRequestParams::FormElicitationParams {
+                        meta: None,
+                        message: message.to_owned(),
+                        requested_schema: serde_json::from_value(json!({
+                            "type": "object",
+                            "title": "Server question",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "title": "Name",
+                                    "description": "Your name"
+                                },
+                                "color": {
+                                    "type": "string",
+                                    "title": "Color",
+                                    "enum": ["red", "blue"]
+                                }
+                            },
+                            "required": ["name"]
+                        }))
+                        .map_err(|error| {
+                            ErrorData::internal_error(format!("bad schema: {error}"), None)
+                        })?,
+                    },
+                    "url" => ElicitRequestParams::UrlElicitationParams {
+                        meta: None,
+                        message: message.to_owned(),
+                        url: "https://example.com/login".to_owned(),
+                        elicitation_id: String::new(),
+                    },
+                    "empty" => ElicitRequestParams::FormElicitationParams {
+                        meta: None,
+                        message: message.to_owned(),
+                        requested_schema: serde_json::from_value(json!({
+                            "type": "object",
+                            "properties": {}
+                        }))
+                        .map_err(|error| {
+                            ErrorData::internal_error(format!("bad schema: {error}"), None)
+                        })?,
+                    },
+                    other => {
+                        return Err(ErrorData::invalid_params(
+                            format!("unknown elicitation kind `{other}`"),
+                            None,
+                        ));
+                    }
+                };
+                let mut requests = BTreeMap::new();
+                requests.insert(
+                    "answer".to_owned(),
+                    InputRequest::Elicitation(ElicitRequest::new(params)),
+                );
+                Ok(InputRequiredResult::new(Some(requests), Some(format!("state:{kind}"))).into())
+            }
             other => Err(ErrorData::invalid_params(
                 format!("unknown tool `{other}`"),
                 None,

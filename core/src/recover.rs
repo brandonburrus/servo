@@ -221,6 +221,7 @@ pub fn recovery_with(
     let mut recovery = turn_recovery(events, leftover, descendants);
     close_shells(events, leftover, descendants, &mut recovery);
     close_unanswered_questions(events, &mut recovery);
+    close_unanswered_elicitations(events, &mut recovery);
     recovery
 }
 
@@ -255,6 +256,55 @@ fn close_unanswered_questions(events: &[Event], recovery: &mut Recovery) {
                 question_id: question_id.clone(),
                 outcome: QuestionOutcome::Cancelled,
             });
+        }
+    }
+}
+
+/// Resolve every MCP elicitation the log leaves open as cancelled.
+///
+/// A request the client never answered, because the process died while the owner
+/// was reading the form or a hook was running, has no owner to wake when the
+/// session resumes. It closes as cancelled without replaying the hook or asking
+/// again.
+fn close_unanswered_elicitations(events: &[Event], recovery: &mut Recovery) {
+    let mut pending: Vec<(String, String, String)> = Vec::new();
+    for event in events {
+        match &event.payload {
+            EventPayload::McpElicitationRequested {
+                server,
+                request_id,
+                mode,
+                ..
+            } => pending.push((server.clone(), request_id.clone(), mode.clone())),
+            EventPayload::McpElicitationResolved {
+                server, request_id, ..
+            } => {
+                pending.retain(|(open_server, open_id, _)| {
+                    open_server != server || open_id != request_id
+                });
+            }
+            _ => {}
+        }
+    }
+    for (server, request_id, mode) in pending {
+        let settled = recovery.repair.iter().any(|payload| {
+            matches!(
+                payload,
+                CommittedPayload::McpElicitationResolved { server: done_server, request_id: done_id, .. }
+                if done_server == &server && done_id == &request_id
+            )
+        });
+        if !settled {
+            recovery
+                .repair
+                .push(CommittedPayload::McpElicitationResolved {
+                    server,
+                    request_id,
+                    mode,
+                    action: "cancel".to_owned(),
+                    source: "cancel".to_owned(),
+                    reason: Some("cancelled".to_owned()),
+                });
         }
     }
 }

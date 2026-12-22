@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionHandle,
-    Summary, pinned_ids, removed_ids, summaries,
+    ChildSpec, CommandFilter, ContextEdit, ContextEntry, HookOutcome, HookPayload, HookPoint,
+    ModelRole, MsgId, ReplyEnd, SessionHandle, Summary, pinned_ids, removed_ids, summaries,
 };
 
 /// What the summarizer child is told it is.
@@ -18,12 +18,36 @@ say. Parts marked [earlier summary] already summarize still-earlier messages: fo
 they say into your summary instead of repeating them. Answer with the summary only, as plain \
 text. You have no tools.";
 
+/// What asked for a compaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    /// The person ran `/compact`.
+    Manual,
+    /// The auto-compaction turn-start hook asked for it.
+    Auto,
+}
+
+impl Trigger {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 /// What a compaction did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// Everything before the last turn is pinned, already out of the view, or
     /// absent: there was nothing to replace.
     Nothing,
+    /// A `pre_compaction` hook blocked the compaction before anything was read or
+    /// summarized.
+    Blocked {
+        /// Why, as the hook stated it.
+        reason: String,
+    },
     /// The older messages were replaced by one summary.
     Compacted {
         /// How many messages not yet summarized the summary stands in for.
@@ -49,6 +73,9 @@ impl Outcome {
                 "nothing to compact: everything before the last turn is already summarized, \
                  dropped, or pinned"
                     .to_owned()
+            }
+            Self::Blocked { reason } => {
+                format!("compaction was blocked by a hook: {reason}")
             }
             Self::Compacted {
                 replaced,
@@ -100,7 +127,10 @@ impl Outcome {
 ///
 /// A one-line reason, whichever step failed: reading the context, starting the
 /// summarizer, an empty answer, or the session refusing the edit.
-pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, String> {
+pub(crate) async fn compact(
+    session: &dyn SessionHandle,
+    trigger: Trigger,
+) -> Result<Outcome, String> {
     let info = session
         .context()
         .await
@@ -158,6 +188,13 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
             .map(|(_, summary)| summary.text.len())
             .sum::<usize>();
 
+    let mut pre = HookPayload::new(HookPoint::PreCompaction);
+    pre.trigger = Some(trigger.as_str().to_owned());
+    pre.tokens_before = info.last_input_tokens;
+    if let HookOutcome::Block { reason } = session.fire_hook(pre).await {
+        return Ok(Outcome::Blocked { reason });
+    }
+
     let new_ids: Vec<MsgId> = fresh.iter().map(|entry| entry.id.clone()).collect();
     let transcript = session
         .context_text(&new_ids)
@@ -204,14 +241,34 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         .edit_context(ContextEdit::summarize(ids.clone(), summary))
         .await
         .map_err(|error| format!("the summary could not be applied: {error}"))?;
-    Ok(Outcome::Compacted {
+    let outcome = Outcome::Compacted {
         replaced: new_ids.len(),
         merged: prior.len(),
         removed_bytes,
         summary_bytes: summary.len(),
         tokens_before: info.last_input_tokens,
         prompt_cache: info.prompt_cache,
-    })
+    };
+    let mut post = HookPayload::new(HookPoint::PostCompaction);
+    post.trigger = Some(trigger.as_str().to_owned());
+    if let Outcome::Compacted {
+        replaced,
+        merged,
+        removed_bytes,
+        summary_bytes,
+        tokens_before,
+        prompt_cache,
+    } = &outcome
+    {
+        post.replaced = Some(*replaced as u64);
+        post.merged = Some(*merged as u64);
+        post.removed_bytes = Some(*removed_bytes as u64);
+        post.summary_bytes = Some(*summary_bytes as u64);
+        post.tokens_before = *tokens_before;
+        post.prompt_cache = Some(*prompt_cache);
+    }
+    session.fire_hook(post).await;
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -222,9 +279,9 @@ pub(crate) mod fake {
 
     use async_trait::async_trait;
     use servo_agent_sdk::{
-        ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo, MsgId,
-        Result, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, TurnId,
-        TurnOutcome,
+        ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, HookOutcome,
+        HookPayload, ModelInfo, MsgId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
+        SessionSnapshot, Spawned, TurnId, TurnOutcome,
     };
 
     /// What the summarizer does when it is started.
@@ -244,8 +301,13 @@ pub(crate) mod fake {
         pub info: Mutex<ContextInfo>,
         pub summarizer: Mutex<Summarizer>,
         pub refuses_edit: Option<String>,
+        /// What `fire_hook` answers at `pre_compaction`; other points continue.
+        pub pre_verdict: HookOutcome,
         pub specs: Mutex<Vec<ChildSpec>>,
         pub edits: Mutex<Vec<ContextEdit>>,
+        pub hooks: Mutex<Vec<HookPayload>>,
+        /// How many committed edits were present when `post_compaction` fired.
+        pub post_edit_counts: Mutex<Vec<usize>>,
     }
 
     impl Fake {
@@ -254,9 +316,24 @@ pub(crate) mod fake {
                 info: Mutex::new(info),
                 summarizer: Mutex::new(summarizer),
                 refuses_edit: None,
+                pre_verdict: HookOutcome::Continue,
                 specs: Mutex::new(Vec::new()),
                 edits: Mutex::new(Vec::new()),
+                hooks: Mutex::new(Vec::new()),
+                post_edit_counts: Mutex::new(Vec::new()),
             })
+        }
+
+        fn child() -> Arc<Self> {
+            Self::new(
+                ContextInfo::default(),
+                Summarizer::Fails("a child".to_owned()),
+            )
+        }
+
+        /// Every hook point this fake was asked, in order.
+        pub(crate) fn hook_points(&self) -> Vec<servo_agent_sdk::HookPoint> {
+            self.hooks.lock().unwrap().iter().map(|p| p.point).collect()
         }
     }
 
@@ -316,24 +393,15 @@ pub(crate) mod fake {
                     other => other.clone(),
                 }
             };
-            let child = |info| {
-                Arc::new(Self {
-                    info: Mutex::new(info),
-                    summarizer: Mutex::new(Summarizer::Fails("a child".to_owned())),
-                    refuses_edit: None,
-                    specs: Mutex::new(Vec::new()),
-                    edits: Mutex::new(Vec::new()),
-                })
-            };
             match behaviour {
                 Summarizer::Answers(reply) => Ok(Spawned {
                     end: servo_agent_sdk::ReplyEnd::Complete,
-                    session: child(ContextInfo::default()),
+                    session: Self::child(),
                     reply,
                 }),
                 Summarizer::EndsEarly(reply, end) => Ok(Spawned {
                     end,
-                    session: child(ContextInfo::default()),
+                    session: Self::child(),
                     reply,
                 }),
                 Summarizer::Fails(message) => Err(Error::Other(message)),
@@ -369,6 +437,20 @@ pub(crate) mod fake {
                 .iter()
                 .map(|id| format!("[{id}] text of {id}\n"))
                 .collect())
+        }
+
+        async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
+            let verdict = match payload.point {
+                servo_agent_sdk::HookPoint::PreCompaction => self.pre_verdict.clone(),
+                servo_agent_sdk::HookPoint::PostCompaction => {
+                    let committed = self.edits.lock().unwrap().len();
+                    self.post_edit_counts.lock().unwrap().push(committed);
+                    HookOutcome::Continue
+                }
+                _ => HookOutcome::Continue,
+            };
+            self.hooks.lock().unwrap().push(payload);
+            verdict
         }
     }
 

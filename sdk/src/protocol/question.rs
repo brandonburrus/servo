@@ -69,6 +69,9 @@ pub struct QuestionRequest {
     pub choices: Vec<String>,
     #[serde(default)]
     pub multiple: bool,
+    /// Whether a free-form answer may be empty or whitespace-only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_blank: bool,
 }
 
 impl QuestionRequest {
@@ -80,6 +83,7 @@ impl QuestionRequest {
             title: None,
             choices: Vec::new(),
             multiple: false,
+            allow_blank: false,
         }
     }
 
@@ -93,6 +97,12 @@ impl QuestionRequest {
     pub fn with_choices(mut self, choices: Vec<String>, multiple: bool) -> Self {
         self.choices = choices;
         self.multiple = multiple;
+        self
+    }
+
+    #[must_use]
+    pub fn with_allow_blank(mut self, allow_blank: bool) -> Self {
+        self.allow_blank = allow_blank;
         self
     }
 

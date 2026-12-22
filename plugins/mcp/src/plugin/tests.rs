@@ -545,3 +545,49 @@ async fn a_secret_that_is_not_stored_fails_that_server_and_not_the_others() {
     );
     assert_eq!(beta_code, 0);
 }
+
+/// A server is lazy unless its config asks for an eager start, so opening a
+/// session starts nothing and reads nothing from the secret store.
+#[tokio::test]
+async fn the_session_start_hook_does_not_start_servers_or_read_their_secrets() {
+    let config = user_config(json!({
+        "alpha": { "command": "x", "env": { "TOKEN": { "secret": "alpha-token" } } },
+        "beta": { "command": "y" }
+    }));
+    let fake = Arc::new(Fake::serving());
+    let slot = SecretsSlot::new();
+    slot.provide(Some(Arc::new(
+        MemoryStore::new().with("alpha-token", "s3cret"),
+    )));
+    let contributions = register_with(&fake, &config, slot.handle()).expect("registers");
+    let start = start_hook(&contributions);
+
+    let outcome = session_start(&start, "/session").await;
+    tokio::time::sleep(Duration::from_millis(25)).await;
+
+    assert_eq!(outcome, SessionStartAnswer::Continue);
+    assert_eq!(
+        fake.attempts(),
+        0,
+        "startup neither started a server nor read a secret"
+    );
+    assert_eq!(fake.open(), 0);
+
+    let (code, _, stderr) = run(
+        &command_named(&contributions, "mcp-alpha"),
+        &["pid"],
+        "/somewhere/else",
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(fake.attempts(), 1, "the first command started its server");
+    assert_eq!(
+        fake.cwds(),
+        [PathBuf::from("/home/me/.servo")],
+        "a user-scope server starts in its neutral directory"
+    );
+    assert_eq!(
+        fake.resolved_envs(),
+        vec![vec![("TOKEN".to_owned(), "s3cret".to_owned())]]
+    );
+}

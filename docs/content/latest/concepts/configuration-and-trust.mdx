@@ -65,7 +65,7 @@ Security-owned keys stay user-only even for a trusted project: `providers`
 (`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`, `pricing`, and `caching` on a provider or a model), `telemetry`,
 `logging`, `experimental`, `trust.*`, `permissions.*`, `bash.env_strip`, `tui.disabled`,
 `tui.hook_timeout_s`, and `tui.submit_while_running`, plus host-owned plugin
-`disabled`/`hook_timeout_s`.
+`disabled`/`hook_timeout_s` (including `hooks.hook_timeout_s`).
 
 `theme` is user-only too, though it is not a security key: a repository does not
 choose how your terminal looks, and Servo reads one theme for every workspace you open.
@@ -131,6 +131,14 @@ machine, with your rights and outside the sandbox, so read the definition before
 trust or approve it. `servo mcp add --scope project` writes a trusted project's file and
 is refused in an untrusted one. See [MCP servers](/docs/concepts/mcp/).
 
+Project trust also gates `hooks.handlers`. A project's handler entries are plugin
+entries, so they load only after the grant; an untrusted project's whole `hooks`
+block is skipped and user handlers still run. Granting trust lets a project's
+command and HTTP handlers run on your machine, with your rights and outside the
+sandbox, so read a project's `.servo.json` before you trust it. A project file
+that sets `hooks.disabled` or `hooks.hook_timeout_s` is refused, because those are
+host-owned and user-only. See [Hooks](/docs/concepts/hooks/).
+
 `servo trust` is hidden from agent help and refused inside bash tool calls
 (`SERVO_BASH`); only a person can grant or revoke trust.
 
@@ -140,8 +148,9 @@ No config key holds a secret. A provider names its key source with exactly one
 of `api_key_env` (an environment variable) or `api_key_secret` (a logical secret
 in the OS keychain). If neither is set, Servo reads the default keychain secret
 `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source with an
-environment variable name. Keys are resolved at startup, so a missing variable
-or secret fails before the first request.
+environment variable name. Keys are resolved on first use, so startup never
+reads or unlocks the keychain and a missing variable or secret fails on that
+first use.
 
 Store keychain secrets with [`servo secret`](/reference/commands/secret/):
 

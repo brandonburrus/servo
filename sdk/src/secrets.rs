@@ -67,6 +67,13 @@ impl SecretsHandle {
     pub fn store(&self) -> Option<Arc<dyn SecretStore>> {
         self.cell.get().and_then(Clone::clone)
     }
+
+    /// Whether the store behind the handle is currently blocked waiting for the
+    /// user, as described by [`SecretStore::waiting_for_user`].
+    #[must_use]
+    pub fn waiting_for_user(&self) -> bool {
+        self.store().is_some_and(|store| store.waiting_for_user())
+    }
 }
 
 /// The host's writable end of a [`SecretsHandle`].
@@ -213,6 +220,16 @@ pub trait SecretStore: Send + Sync + 'static {
     fn known_values(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Whether an operation against a backing store is currently blocked asking
+    /// the user to unlock it or approve access, such as an OS keychain prompt.
+    ///
+    /// A surface polls this to show why progress is waiting. It reads in-process
+    /// state only: it must never contact the backend or prompt. The default
+    /// reports no wait.
+    fn waiting_for_user(&self) -> bool {
+        false
+    }
 }
 
 /// A stateful, bounded redaction pass for text arriving over time.
@@ -235,6 +252,16 @@ pub trait RedactionStream: Send {
 
     /// Whether this stream has replaced or withheld any secret so far.
     fn changed(&self) -> bool {
+        false
+    }
+
+    /// Whether an operation against a backing store is currently blocked asking
+    /// the user to unlock it or approve access, such as an OS keychain prompt.
+    ///
+    /// A surface polls this to show why progress is waiting. It reads in-process
+    /// state only: it must never contact the backend or prompt. The default
+    /// reports no wait.
+    fn waiting_for_user(&self) -> bool {
         false
     }
 }

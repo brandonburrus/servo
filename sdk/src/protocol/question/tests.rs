@@ -10,6 +10,7 @@ fn a_question_records_the_redacted_text_and_its_call() {
         title: None,
         choices: Vec::new(),
         multiple: false,
+        allow_blank: false,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -39,6 +40,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
         title: Some("Checks".to_owned()),
         choices: vec!["Lint".to_owned(), "Tests".to_owned()],
         multiple: true,
+        allow_blank: false,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -75,6 +77,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
             title: None,
             choices: Vec::new(),
             multiple: false,
+            allow_blank: false,
         }
     );
 }
@@ -94,6 +97,7 @@ fn a_question_trims_metadata_and_keeps_the_question_exact() {
             title: Some("Branch".to_owned()),
             choices: vec!["Lint".to_owned(), "Tests".to_owned()],
             multiple: true,
+            allow_blank: false,
         }
     );
 }

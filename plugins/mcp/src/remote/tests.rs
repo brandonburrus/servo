@@ -173,6 +173,7 @@ fn request<'a>(
         project_root: None,
         lock_dir: None,
         stale: Arc::new(AtomicBool::new(false)),
+        elicitation: Arc::new(ElicitationBridge::default()),
     }
 }
 

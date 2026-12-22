@@ -77,7 +77,7 @@ impl Plugin for Mcp {
     }
 }
 
-/// Starts the servers when the session begins and stops them when it ends.
+/// Remembers the session directory and stops the servers when the session ends.
 struct Lifecycle {
     connections: Arc<Connections>,
 }

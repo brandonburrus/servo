@@ -64,14 +64,19 @@ async fn generate_within(
         false,
         servo_agent_sdk::Media::default(),
     );
-    let wire = provider
-        .encode(&request)
-        .map_err(|error| error.to_string())?;
     let cancel = CancellationToken::new();
     // The token is cancelled when the wait ends, so a request that is still
     // running does not outlive the title it was for.
     let _stop = cancel.clone().drop_guard();
     let said = tokio::time::timeout(wait, async {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err("the summary request was cancelled".to_owned()),
+            result = provider.prepare() => result.map_err(|error| error.to_string())?,
+        }
+        let wire = provider
+            .encode(&request)
+            .map_err(|error| error.to_string())?;
         let mut stream = provider
             .send(wire, cancel.clone())
             .await

@@ -191,6 +191,8 @@ struct Finished {
     model: &'static str,
     /// What the log says the session itself is, when it says anything.
     info: Option<SessionInfo>,
+    /// How long after being asked the session counts itself idle.
+    settles_after: Duration,
 }
 
 impl Finished {
@@ -206,6 +208,16 @@ impl Finished {
             logged,
             model,
             info: None,
+            settles_after: Duration::ZERO,
+        }
+    }
+
+    /// A session that has said its turn completed and is still `after` from
+    /// counting itself idle.
+    fn settling(after: Duration) -> Self {
+        Self {
+            settles_after: after,
+            ..Self::ended(Some(TurnReason::Completed), None)
         }
     }
 
@@ -299,6 +311,10 @@ impl SessionDriver for Finished {
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {
+        // Guarded: even a zero sleep is not ready on its first poll.
+        if !self.settles_after.is_zero() {
+            tokio::time::sleep(self.settles_after).await;
+        }
         self.outcome.map_or_else(
             || Err(Error::Invalid("no turn has ended here".into())),
             |reason| Ok(TurnOutcome::new(TurnId::new("turn"), reason, "")),
@@ -318,6 +334,37 @@ fn a_finished_turn_is_a_successful_exit() {
     assert_eq!(exit_code(TurnReason::Stopped), 0);
     assert_eq!(exit_code(TurnReason::Interrupted), 3);
     assert_eq!(exit_code(TurnReason::Error), 1);
+}
+
+/// The finish of a turn is on the stream before the session is idle, so a quit
+/// right behind it must not read as leaving a turn that was still running.
+#[tokio::test(start_paused = true)]
+async fn leaving_an_idle_screen_waits_for_the_session_to_agree() {
+    let session = Finished::settling(Duration::from_millis(10));
+    let outcome = outcome_on_leaving(&session, false).await;
+    assert_eq!(
+        outcome.and_then(Result::ok).map(|outcome| outcome.reason),
+        Some(TurnReason::Completed)
+    );
+}
+
+/// A person leaving mid-turn is not held for the reply to finish.
+#[tokio::test(start_paused = true)]
+async fn leaving_mid_turn_asks_the_session_once() {
+    let session = Finished::settling(Duration::from_millis(10));
+    let began = tokio::time::Instant::now();
+    assert!(outcome_on_leaving(&session, true).await.is_none());
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+/// What follows a turn can run for as long as a hook likes, and the screen is
+/// not held for it: that turn is left unfinished.
+#[tokio::test(start_paused = true)]
+async fn leaving_gives_a_session_that_stays_busy_a_bounded_wait() {
+    let session = Finished::settling(SETTLE);
+    let began = tokio::time::Instant::now();
+    assert!(outcome_on_leaving(&session, false).await.is_none());
+    assert_eq!(began.elapsed(), QUIET);
 }
 
 /// A stream answers that nothing is ready between its own events, so a drain
@@ -611,6 +658,10 @@ struct Where {
     closed: std::sync::Mutex<Vec<SessionId>>,
     /// The prompt adornments the destination session reports, if any.
     adornments: std::sync::Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
+    /// The slash commands the opened session reports, if any.
+    commands: std::sync::Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
+    /// The live statuses the opened session reports, if any.
+    statuses: std::sync::Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
 }
 
 impl Where {
@@ -727,6 +778,26 @@ impl SessionSurfaces for Where {
             .expect("the record is not poisoned")
             .clone()
     }
+
+    fn slash_commands(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
+        self.commands
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    fn statuses(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        self.statuses
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
 }
 
 /// The capabilities of a host whose one manager provides all of them.
@@ -736,6 +807,88 @@ fn caps(manager: &Arc<Where>) -> Capabilities {
         control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
         surfaces: Some(Arc::clone(manager) as Arc<dyn SessionSurfaces>),
     }
+}
+
+/// A status with a fixed label, so a test can tell whose status won.
+struct Fixed(&'static str);
+
+impl StatusContribution for Fixed {
+    fn id(&self) -> &'static str {
+        self.0
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(self.0.to_owned())
+    }
+}
+
+fn handed_off(command: &'static str, adornment: &'static str, status: &'static str) -> Handoff {
+    let (adornment, _) = counting(adornment);
+    Handoff {
+        commands: vec![entry(Quiet(command))],
+        prompt_adornments: vec![adornment],
+        statuses: vec![Arc::new(Fixed(status))],
+        terminal: None,
+        keymap: Arc::new(Keymap::default()),
+    }
+}
+
+/// The bootstrap handoff was built before the session opened, so the opened
+/// session's host answers what the first frame shows; a host that cannot say
+/// keeps the handoff.
+#[test]
+fn an_opened_session_replaces_the_handoff_surface_data() {
+    let manager = Where::default();
+    *manager.commands.lock().expect("not poisoned") = Some(vec![entry(Quiet("session"))]);
+    let (session_adornment, _) = counting("session");
+    *manager.adornments.lock().expect("not poisoned") = Some(vec![session_adornment]);
+    *manager.statuses.lock().expect("not poisoned") = Some(vec![Arc::new(Fixed("session"))]);
+    let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+    let adopted = adopt(
+        handed_off("bootstrap", "bootstrap", "bootstrap"),
+        Some(&manager),
+        &session,
+    );
+    assert_eq!(
+        adopted
+            .commands
+            .iter()
+            .map(|command| command.name())
+            .collect::<Vec<_>>(),
+        vec!["session"],
+        "the opened session's commands replace the bootstrap ones"
+    );
+    assert_eq!(
+        adopted
+            .prompt_adornments
+            .iter()
+            .map(|adornment| adornment.id())
+            .collect::<Vec<_>>(),
+        vec!["session"],
+        "the opened session's adornments replace the bootstrap ones"
+    );
+    assert_eq!(
+        adopted
+            .statuses
+            .iter()
+            .map(|status| status.id())
+            .collect::<Vec<_>>(),
+        vec!["session"],
+        "the opened session's statuses replace the bootstrap ones"
+    );
+
+    *manager.commands.lock().expect("not poisoned") = None;
+    *manager.adornments.lock().expect("not poisoned") = None;
+    *manager.statuses.lock().expect("not poisoned") = None;
+    let kept = adopt(
+        handed_off("bootstrap", "bootstrap", "bootstrap"),
+        Some(&manager),
+        &session,
+    );
+    assert_eq!(kept.commands[0].name(), "bootstrap");
+    assert_eq!(kept.prompt_adornments[0].id(), "bootstrap");
+    assert_eq!(kept.statuses[0].id(), "bootstrap");
 }
 
 /// The manager's answer that the session was rebuilt as `session`, in a new
@@ -1636,6 +1789,91 @@ fn floating(
         reply,
     )))]);
     (shared, Taking::named("s"))
+}
+
+/// A command that cannot be cancelled still lets the screen tick: the loop is
+/// not reading keys, but the frame keeps moving while the command blocks.
+#[tokio::test]
+async fn a_non_cancellable_command_keeps_the_screen_ticking() {
+    struct Holding {
+        release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        started: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl SlashCommand for Holding {
+        fn name(&self) -> &str {
+            "hold"
+        }
+
+        fn summary(&self) -> &str {
+            "holds the screen for a tick"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            let release = self
+                .release
+                .lock()
+                .expect("the record is not poisoned")
+                .take()
+                .expect("run once");
+            self.started.notify_one();
+            release.await.expect("the test lets go");
+            Ok(())
+        }
+    }
+
+    struct Blocked(Arc<std::sync::atomic::AtomicBool>);
+
+    impl servo_agent_sdk::StatusContribution for Blocked {
+        fn id(&self) -> &'static str {
+            "blocked"
+        }
+
+        fn status(&self) -> Option<String> {
+            self.0
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| "Waiting for OS Keychain...".to_owned())
+        }
+    }
+
+    let waiting = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let shared = surface(&Arc::new(Where::default()), None);
+    shared.set_statuses(vec![Arc::new(Blocked(Arc::clone(&waiting)))]);
+    let started = Arc::new(tokio::sync::Notify::new());
+    let (release, held) = tokio::sync::oneshot::channel();
+    shared.replace_slash_commands(vec![entry(Holding {
+        release: std::sync::Mutex::new(Some(held)),
+        started: Arc::clone(&started),
+    })]);
+    let session: Arc<dyn SessionHandle> = Taking::named("s");
+    let before = shared.app().ticks;
+    let run = slash_while_running(&shared, &session, "/hold");
+    let probe = async {
+        started.notified().await;
+        tokio::time::sleep(Duration::from_millis(190)).await;
+        let ticks = shared.app().ticks;
+        let blocked = shared.app().plugin_status.is_some();
+        waiting.store(false, std::sync::atomic::Ordering::SeqCst);
+        release.send(()).expect("the command is waiting");
+        (ticks, blocked)
+    };
+    let (finished, (ticks, blocked)) = tokio::join!(run, probe);
+    assert!(finished.is_none(), "it asked for no session switch");
+    assert!(blocked, "the keychain wait was sampled onto the frame");
+    assert!(
+        shared.app().plugin_status.is_none(),
+        "the frame drops the wait once the store answers"
+    );
+    assert!(
+        ticks >= before.wrapping_add(2),
+        "the clock advanced while the command blocked: before={before}, ticks={ticks}"
+    );
 }
 
 /// A command that floats a box is back in the loop at once, with the box up and

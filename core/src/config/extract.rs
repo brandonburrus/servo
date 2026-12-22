@@ -1403,7 +1403,10 @@ fn located(
 }
 
 /// Resolve one endpoint using the environment overrides when it is the selected
-/// default provider, and require it to be complete and its key variable set.
+/// default provider, and require its structure to be complete.
+///
+/// Whether the key variable is set or the secret exists is checked on first use,
+/// not here, so a keychain or unused role never blocks startup.
 ///
 /// `overridden` holds the key paths a `-c` override set; `SERVO_BASE_URL` and
 /// `SERVO_API_KEY_ENV` yield to one that names this provider's same key.
@@ -1471,14 +1474,10 @@ pub(super) fn endpoint_for(
         )
     })?;
     let key = if let Some(env_name) = env_override {
-        require_env(name, &env_name, env)?;
         KeySource::Env(env_name)
     } else {
         match (&provider.api_key_env, &provider.api_key_secret) {
-            (Some(env_name), None) => {
-                require_env(name, env_name, env)?;
-                KeySource::Env(env_name.clone())
-            }
+            (Some(env_name), None) => KeySource::Env(env_name.clone()),
             (None, Some(secret)) => KeySource::Secret(secret.clone()),
             (None, None) => KeySource::Secret(format!("provider/{name}")),
             (Some(_), Some(_)) => unreachable!("ambiguous key sources are rejected above"),
@@ -1491,32 +1490,6 @@ pub(super) fn endpoint_for(
         extra_body: provider.extra_body.clone(),
         headers: provider.headers.clone(),
     })
-}
-
-fn require_env(
-    name: &str,
-    env_name: &str,
-    env: &BTreeMap<String, String>,
-) -> Result<(), ConfigError> {
-    match env.get(env_name) {
-        Some(value) if !value.is_empty() => Ok(()),
-        Some(_) => Err(ConfigError::env(
-            env_name,
-            format!("is empty, but providers.{name}.api_key_env names it"),
-            format!(
-                "export {env_name} with your key, or point \
-                 providers.{name}.api_key_env at a variable that is set"
-            ),
-        )),
-        None => Err(ConfigError::env(
-            env_name,
-            format!("is not set, but providers.{name}.api_key_env names it"),
-            format!(
-                "export {env_name} with your key, or point \
-                 providers.{name}.api_key_env at a variable that is set"
-            ),
-        )),
-    }
 }
 
 #[cfg(test)]

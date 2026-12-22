@@ -17,7 +17,7 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use async_trait::async_trait;
@@ -140,6 +140,10 @@ pub(crate) struct StoreInner {
     /// keychain; successful `get` and `set` populate the entry and a successful
     /// `remove` evicts it.
     resolved: Mutex<BTreeMap<String, String>>,
+    /// In-flight backend operations, shared across stores in the process.
+    /// Nonzero means an operation is blocked waiting for the user, such as for
+    /// an OS keychain unlock prompt.
+    waiting: Arc<AtomicUsize>,
 }
 
 pub(crate) struct KeychainStore {
@@ -169,13 +173,23 @@ impl KeychainStore {
                 }),
                 index_path: Some(index_path),
                 resolved: Mutex::new(BTreeMap::new()),
+                waiting: Arc::new(AtomicUsize::new(0)),
             }),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn lazy(
         factory: impl Fn() -> Result<Arc<dyn SecretBackend>> + Send + Sync + 'static,
         index_path: Option<PathBuf>,
+    ) -> Self {
+        Self::lazy_with_waiting(factory, index_path, Arc::new(AtomicUsize::new(0)))
+    }
+
+    pub(crate) fn lazy_with_waiting(
+        factory: impl Fn() -> Result<Arc<dyn SecretBackend>> + Send + Sync + 'static,
+        index_path: Option<PathBuf>,
+        waiting: Arc<AtomicUsize>,
     ) -> Self {
         Self {
             inner: Arc::new(StoreInner {
@@ -183,9 +197,19 @@ impl KeychainStore {
                 backend_factory: Arc::new(factory),
                 index_path,
                 resolved: Mutex::new(BTreeMap::new()),
+                waiting,
             }),
         }
     }
+}
+
+/// The wait tracker shared by every keychain store the plugins load. Sessions
+/// can load their own plugin set, while a frontend polls the store from the
+/// set it started with, so per-store state would hide the block from the UI.
+static PROCESS_WAITING: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+
+pub(crate) fn process_waiting() -> Arc<AtomicUsize> {
+    Arc::clone(PROCESS_WAITING.get_or_init(|| Arc::new(AtomicUsize::new(0))))
 }
 
 impl std::ops::Deref for KeychainStore {
@@ -196,7 +220,28 @@ impl std::ops::Deref for KeychainStore {
     }
 }
 
+/// Marks one backend operation as waiting for the user until dropped, including
+/// on an error, cancellation, or panic.
+struct WaitingForUser<'a>(&'a AtomicUsize);
+
+impl<'a> WaitingForUser<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::AcqRel);
+        Self(waiting)
+    }
+}
+
+impl Drop for WaitingForUser<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl StoreInner {
+    fn begin_wait(&self) -> WaitingForUser<'_> {
+        WaitingForUser::new(&self.waiting)
+    }
+
     fn remember_value(&self, logical: &str, value: &str) {
         self.resolved
             .lock()
@@ -350,10 +395,10 @@ impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
         self.with_index_lock(|| {
-            let value = self
-                .backend()?
-                .get(&account)
-                .map_err(|error| Error::from(map_keyring_error(error)))?;
+            let value = {
+                let _waiting = self.begin_wait();
+                self.backend()?.get(&account).map_err(map_keyring_error)?
+            };
             match value {
                 Some(value) => {
                     self.remember_value(logical, &value);
@@ -457,17 +502,23 @@ impl SecretStore for KeychainStore {
         validate_value(value)?;
         self.with_index_lock(|| {
             let mut index = self.read_index()?;
-            let backend = self.backend()?;
             let account = account_for(&logical);
-            let previous = backend
-                .get(&account)
-                .map_err(|error| Error::from(map_keyring_error(error)))?;
-            backend
-                .set(&account, value.expose_secret())
-                .map_err(|error| Error::from(map_keyring_error(error)))?;
+            let (backend, previous) = {
+                let _waiting = self.begin_wait();
+                let backend = self.backend()?;
+                let previous = backend.get(&account).map_err(map_keyring_error)?;
+                backend
+                    .set(&account, value.expose_secret())
+                    .map_err(map_keyring_error)?;
+                (backend, previous)
+            };
             index.insert(logical.clone(), Some(now_rfc3339()));
             if let Err(error) = self.write_index(&index) {
-                if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
+                let rollback = {
+                    let _waiting = self.begin_wait();
+                    restore_value(backend.as_ref(), &account, previous)
+                };
+                if let Err(rollback) = rollback {
                     return Err(rollback_error(error, rollback));
                 }
                 return Err(error);
@@ -481,27 +532,35 @@ impl SecretStore for KeychainStore {
         let logical = normalize_name(name)?;
         self.with_index_lock(|| {
             let mut index = self.read_index()?;
-            let backend = self.backend()?;
             let account = account_for(&logical);
             let indexed = index.contains_key(&logical);
             let mut undecodable = false;
-            let previous = if indexed {
-                match backend.get(&account) {
-                    Ok(value) => value,
-                    Err(KeyringError::BadEncoding(_) | KeyringError::BadDataFormat(..)) => {
-                        undecodable = true;
-                        None
+            let (backend, previous) = {
+                let _waiting = self.begin_wait();
+                let backend = self.backend()?;
+                let previous = if indexed {
+                    match backend.get(&account) {
+                        Ok(value) => value,
+                        Err(KeyringError::BadEncoding(_) | KeyringError::BadDataFormat(..)) => {
+                            undecodable = true;
+                            None
+                        }
+                        Err(error) => return Err(map_keyring_error(error).into()),
                     }
-                    Err(error) => return Err(map_keyring_error(error).into()),
-                }
-            } else {
-                None
+                } else {
+                    None
+                };
+                (backend, previous)
             };
             if undecodable {
                 let mut next = index.clone();
                 next.remove(&logical);
                 self.write_index(&next)?;
-                let existed = match backend.remove(&account) {
+                let existed = {
+                    let _waiting = self.begin_wait();
+                    backend.remove(&account)
+                };
+                let existed = match existed {
                     Ok(existed) => existed,
                     Err(error) => {
                         let error = Error::from(map_keyring_error(error));
@@ -514,13 +573,18 @@ impl SecretStore for KeychainStore {
                 self.forget_value(&logical);
                 return Ok(existed);
             }
-            let existed = backend
-                .remove(&account)
-                .map_err(|error| Error::from(map_keyring_error(error)))?;
+            let existed = {
+                let _waiting = self.begin_wait();
+                backend.remove(&account).map_err(map_keyring_error)
+            }?;
             if index.remove(&logical).is_some()
                 && let Err(error) = self.write_index(&index)
             {
-                if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
+                let rollback = {
+                    let _waiting = self.begin_wait();
+                    restore_value(backend.as_ref(), &account, previous)
+                };
+                if let Err(rollback) = rollback {
                     return Err(rollback_error(error, rollback));
                 }
                 return Err(error);
@@ -543,6 +607,10 @@ impl SecretStore for KeychainStore {
     /// Values this process has actually resolved, for exact-match redaction.
     fn known_values(&self) -> Vec<String> {
         self.inner.resolved_values()
+    }
+
+    fn waiting_for_user(&self) -> bool {
+        self.inner.waiting.load(Ordering::Acquire) > 0
     }
 }
 

@@ -6,6 +6,10 @@
 //! is a point the turn is waiting on. Each point has its own typed hook trait,
 //! owned serializable input, and answer that carries the change the host may
 //! apply.
+//!
+//! A user-configured handler is the other kind of hook ([`ConfiguredHook`]): it
+//! sees a point as a read-only [`HookPayload`] and answers with a
+//! [`HookOutcome`], and it can change nothing.
 
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
@@ -13,6 +17,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo, TurnId,
@@ -20,6 +25,7 @@ use crate::protocol::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
@@ -136,6 +142,51 @@ fn lines_in(text: &str) -> u64 {
     text.lines().count() as u64
 }
 
+/// One configured handler's answer to one point, and what a hook fired from
+/// inside another hook is answered with.
+///
+/// A plugin's own hooks answer with the typed answer of their point instead.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HookOutcome {
+    /// Nothing to say: the loop carries on, with whatever the hook changed.
+    #[default]
+    Continue,
+    /// End the turn here, without an error. Only a point in a turn can be stopped.
+    Stop {
+        /// Why, in the plugin's own words; it is recorded on the turn.
+        reason: String,
+    },
+    /// Refuse the call or request about to run.
+    ///
+    /// Valid at [`HookPoint::ToolBefore`], [`HookPoint::PermissionRequest`], and
+    /// [`HookPoint::McpElicitation`].
+    Deny {
+        /// Why, in the plugin's own words; it is what the model reads.
+        reason: String,
+    },
+    /// Grant the narrow offered capability once. Valid only at permission requests.
+    Allow { reason: String },
+    /// Escalate to the owner. Valid only at permission and elicitation requests.
+    Ask { reason: String },
+    /// Stop at an operation boundary without ending the turn.
+    Block { reason: String },
+}
+
+impl HookOutcome {
+    /// Whether the loop stops at this point.
+    #[must_use]
+    pub fn is_stop(&self) -> bool {
+        matches!(self, Self::Stop { .. })
+    }
+
+    /// Whether the call is refused.
+    #[must_use]
+    pub fn is_deny(&self) -> bool {
+        matches!(self, Self::Deny { .. } | Self::Block { .. })
+    }
+}
+
 /// The state one session's plugins keep, and the only source of the contexts they
 /// are handed.
 ///
@@ -165,6 +216,20 @@ impl SessionState {
     #[cfg(any(feature = "host", test))]
     pub fn set_session_handle(&self, session: Option<Arc<dyn SessionHandle>>) {
         *lock(&self.cells.session) = session;
+    }
+
+    /// Hand every plugin's context the reentrant hook service.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_hook_runner(&self, runner: Option<Arc<dyn HookRunner>>) {
+        *lock(&self.cells.runner) = runner.map(Runner);
+    }
+
+    /// `text` with what the host would scrub from it removed. Without a
+    /// redactor the text comes back unchanged.
+    #[must_use]
+    #[cfg(any(feature = "host", test))]
+    pub fn redact(&self, text: &str) -> String {
+        self.cells.redact(text)
     }
 
     /// Record the session's own directory in the store, or that the host has none
@@ -285,11 +350,7 @@ impl SessionCtx {
     /// back unchanged, so the call is never a reason to refuse to work.
     #[must_use]
     pub fn redact(&self, text: &str) -> String {
-        let redactor = lock(&self.state.redactor).clone();
-        match redactor {
-            Some(Scrubber(redact)) => redact(text),
-            None => text.to_owned(),
-        }
+        self.state.redact(text)
     }
 
     /// Where this plugin keeps this session's state: `<session>/plugins/<plugin>`.
@@ -314,6 +375,25 @@ impl SessionCtx {
     #[must_use]
     pub fn session(&self) -> Option<Arc<dyn SessionHandle>> {
         lock(&self.state.session).clone()
+    }
+
+    /// Fire another hook point from inside this plugin's hook without going
+    /// through the session mailbox, which would refuse the reentrant call.
+    pub async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
+        let runner = lock(&self.state.runner).clone();
+        match runner {
+            Some(Runner(runner)) => runner.fire(payload).await,
+            None => HookOutcome::Continue,
+        }
+    }
+
+    /// Ask the session to resolve an MCP elicitation reentrantly.
+    pub async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
+        let runner = lock(&self.state.runner).clone();
+        match runner {
+            Some(Runner(runner)) => runner.elicit(request).await,
+            None => ElicitationOutcome::declined("policy", Some("no_owner".to_owned())),
+        }
     }
 
     /// Tell the person something about this plugin's work, as a `warning` the log
@@ -405,6 +485,8 @@ struct StateMap {
     view: Mutex<SessionView>,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Reentrant hook and elicitation service, when the host gave one.
+    runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.
     session_dir: Mutex<Option<PathBuf>>,
     /// Where a plugin's warnings go.
@@ -413,6 +495,16 @@ struct StateMap {
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.
     ending: AtomicBool,
+}
+
+impl StateMap {
+    fn redact(&self, text: &str) -> String {
+        let redactor = lock(&self.redactor).clone();
+        match redactor {
+            Some(Scrubber(redact)) => redact(text),
+            None => text.to_owned(),
+        }
+    }
 }
 
 /// How the host takes a plugin's warning: the plugin's id, then the text.
@@ -438,6 +530,282 @@ struct Warner(WarnFn);
 impl fmt::Debug for Warner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Warner")
+    }
+}
+
+#[derive(Clone)]
+struct Runner(Arc<dyn HookRunner>);
+
+impl fmt::Debug for Runner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Runner")
+    }
+}
+
+/// The owned, serializable event a configured handler or a reentrant hook sees.
+///
+/// Fields not meaningful at a point are absent from its JSON. The
+/// `hook_event_name` field is the [`HookPoint`] wire name and is always present.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HookPayload {
+    #[serde(rename = "hook_event_name")]
+    pub point: HookPoint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contribution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_input: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_output: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_out: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_fields: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<Value>,
+}
+
+impl HookPayload {
+    #[must_use]
+    pub fn new(point: HookPoint) -> Self {
+        Self {
+            point,
+            session_id: None,
+            source: None,
+            cwd: None,
+            root: None,
+            branch: None,
+            name: None,
+            path: None,
+            depth: None,
+            approval_policy: None,
+            contribution: None,
+            kind: None,
+            bytes: None,
+            truncated: None,
+            prompt: None,
+            turn_id: None,
+            reason: None,
+            call_id: None,
+            tool_name: None,
+            tool_input: None,
+            tool_output: None,
+            exit_code: None,
+            signal: None,
+            timed_out: None,
+            output_path: None,
+            trigger: None,
+            tokens_before: None,
+            replaced: None,
+            merged: None,
+            removed_bytes: None,
+            summary_bytes: None,
+            prompt_cache: None,
+            approval_id: None,
+            detail: None,
+            offer: None,
+            from: None,
+            to: None,
+            reasoning_changed: None,
+            server: None,
+            request_id: None,
+            mode: None,
+            message: None,
+            requested_schema: None,
+            url: None,
+            action: None,
+            accepted_fields: None,
+            stopped_by: None,
+        }
+    }
+
+    /// The text a configured handler's matcher searches, chosen by point.
+    #[must_use]
+    pub fn subject(&self) -> String {
+        match self.point {
+            HookPoint::Headless => self.approval_policy.clone(),
+            HookPoint::InstructionsLoaded => self.path.clone(),
+            HookPoint::SessionStart | HookPoint::SessionEnd | HookPoint::Interrupt => {
+                self.source.clone().or_else(|| self.reason.clone())
+            }
+            HookPoint::UserMessage => self.prompt.clone(),
+            HookPoint::TurnEnd => self.reason.clone(),
+            HookPoint::ToolBefore | HookPoint::ToolAfter => self.tool_name.clone(),
+            HookPoint::PreCompaction | HookPoint::PostCompaction => self.trigger.clone(),
+            HookPoint::PermissionRequest => self.kind.clone(),
+            HookPoint::WorktreeCreate => self
+                .name
+                .clone()
+                .or_else(|| (self.source.as_deref() == Some("auto")).then(|| "auto".to_owned())),
+            HookPoint::WorktreeRemove => self.path.clone(),
+            HookPoint::PreModelSwitch | HookPoint::PostModelSwitch => model_label(self.to.as_ref()),
+            HookPoint::McpElicitation | HookPoint::McpElicitationResult => self.server.clone(),
+            _ => self
+                .name
+                .clone()
+                .or_else(|| self.tool_name.clone())
+                .or_else(|| self.contribution.clone()),
+        }
+        .unwrap_or_default()
+    }
+}
+
+fn model_label(model: Option<&Value>) -> Option<String> {
+    let model = model?.as_object()?;
+    let provider = model.get("provider")?.as_str()?;
+    let name = model.get("model")?.as_str()?;
+    Some(format!("{provider}/{name}"))
+}
+
+/// An MCP elicitation request offered to a hook or the owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ElicitationRequest {
+    pub server: String,
+    pub request_id: String,
+    pub mode: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// The resolution of an MCP elicitation.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ElicitationOutcome {
+    pub action: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl ElicitationOutcome {
+    #[must_use]
+    pub fn accepted(source: impl Into<String>, content: Option<Value>) -> Self {
+        Self {
+            action: "accept".to_owned(),
+            source: source.into(),
+            content,
+            reason: None,
+        }
+    }
+
+    #[must_use]
+    pub fn declined(source: impl Into<String>, reason: Option<String>) -> Self {
+        Self {
+            action: "decline".to_owned(),
+            source: source.into(),
+            content: None,
+            reason,
+        }
+    }
+
+    #[must_use]
+    pub fn cancelled(source: impl Into<String>, reason: Option<String>) -> Self {
+        Self {
+            action: "cancel".to_owned(),
+            source: source.into(),
+            content: None,
+            reason,
+        }
+    }
+}
+
+/// Reentrant hook and elicitation services a plugin can reach from inside a hook.
+#[async_trait]
+pub trait HookRunner: Send + Sync {
+    async fn fire(&self, payload: HookPayload) -> HookOutcome;
+    async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome;
+
+    /// Whether an enabled hook may run at `point`.
+    ///
+    /// A host uses this to avoid naming a session before firing a hook that has
+    /// nothing to run. A runner that does not know its registrations assumes it may.
+    fn runs_at(&self, _point: HookPoint) -> bool {
+        true
     }
 }
 
@@ -1023,6 +1391,25 @@ pub trait ToolAfterHook: Send + Sync + 'static {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer>;
 }
 
+/// One user-configured handler, run at the point it names.
+///
+/// A handler sees a read-only [`HookPayload`] after every plugin hook at the
+/// point has let it go on, in configuration order. Unlike a plugin's own gating
+/// hooks, a handler fails open: an `Err` or an answer the point cannot carry is
+/// reported on `hook.completed` and the handler stays on, while a panic or a
+/// timeout turns that one handler off until `/reload`. A failure never allows.
+#[async_trait]
+pub trait ConfiguredHook: Send + Sync + 'static {
+    /// The point the handler is configured for.
+    fn point(&self) -> HookPoint;
+    /// `<type>#<index>`, as `hook.completed` names the handler.
+    fn handler_id(&self) -> String;
+    /// The longest the handler may run; the plugin's `hook_timeout_s` caps it.
+    fn timeout(&self) -> Duration;
+    /// Answer the point.
+    async fn call(&self, payload: HookPayload, ctx: &SessionCtx) -> Result<HookOutcome>;
+}
+
 /// One point's hook and the plugin that registered it.
 #[derive(Clone)]
 pub struct RegisteredHook {
@@ -1040,6 +1427,7 @@ enum HookKind {
     ModelResponse(Arc<dyn ModelResponseHook>),
     ToolBefore(Arc<dyn ToolBeforeHook>),
     ToolAfter(Arc<dyn ToolAfterHook>),
+    Configured(Arc<dyn ConfiguredHook>),
 }
 
 macro_rules! registered_points {
@@ -1065,6 +1453,7 @@ macro_rules! registered_points {
             pub fn point(&self) -> HookPoint {
                 match &self.hook {
                     $(HookKind::$variant(_) => HookPoint::$point,)*
+                    HookKind::Configured(hook) => hook.point(),
                 }
             }
             /// Where in the point's chain the hook runs.
@@ -1072,6 +1461,7 @@ macro_rules! registered_points {
             pub fn phase(&self) -> HookPhase {
                 match &self.hook {
                     $(HookKind::$variant(hook) => hook.phase(),)*
+                    HookKind::Configured(_) => HookPhase::Last,
                 }
             }
             /// What a fault in the hook means to the loop.
@@ -1079,6 +1469,7 @@ macro_rules! registered_points {
             pub fn fault_policy(&self) -> FaultPolicy {
                 match &self.hook {
                     $(HookKind::$variant(hook) => hook.fault_policy(),)*
+                    HookKind::Configured(_) => FaultPolicy::FailOpen,
                 }
             }
         }
@@ -1101,6 +1492,24 @@ impl RegisteredHook {
     #[must_use]
     pub fn plugin(&self) -> &str {
         &self.plugin
+    }
+
+    /// Tag a user-configured handler with the plugin that registered it.
+    #[must_use]
+    pub fn configured(plugin: impl Into<String>, hook: Arc<dyn ConfiguredHook>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            hook: HookKind::Configured(hook),
+        }
+    }
+
+    /// The configured handler, when this is one.
+    #[must_use]
+    pub fn configured_hook(&self) -> Option<Arc<dyn ConfiguredHook>> {
+        match &self.hook {
+            HookKind::Configured(hook) => Some(Arc::clone(hook)),
+            _ => None,
+        }
     }
 }
 

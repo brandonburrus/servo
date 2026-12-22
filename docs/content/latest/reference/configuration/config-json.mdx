@@ -59,6 +59,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
+| `hooks` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | `handlers: []`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `session` | No | object | `auto_title: true` |
@@ -69,7 +70,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
+`headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and `hooks`.
 
 ## `model`
 
@@ -96,8 +97,8 @@ Bare ids use a family table:
 The inferred provider must be defined in config, or supplied by the
 environment-only default. An unmatched or undefined bare id is an error whose
 hint suggests the `<provider>/<model-id>` form. Each explicitly configured role
-validates its provider, `base_url`, its key source (`api_key_env` or
-`api_key_secret`), and the key's presence at startup.
+validates its provider, `base_url`, and its key source (`api_key_env` or
+`api_key_secret`) at startup, without reading the key.
 
 `SERVO_MODEL` and `-m` replace only the `default` role. Configured `summarizer`
 and `decision` roles stay where they are.
@@ -458,9 +459,9 @@ Provider credential variables named by `api_key_env` are always stripped from
 command environments, independently of `env_strip`. One that a `/reload` no
 longer names stays stripped for the rest of the session and in the children it
 spawns. A provider with no key
-source resolves the default keychain secret `provider/<name>`; a missing secret
-or a disabled/missing `secrets` plugin fails at startup with an error naming the
-secret and the plugin.
+source resolves the default keychain secret `provider/<name>` on first use; a
+missing secret or a disabled/missing `secrets` plugin fails that use with an
+error naming the secret and the plugin.
 
 ## `tui`
 
@@ -604,7 +605,7 @@ safeguard off is refused naming the file and key. `-c` overrides are exempt.
 `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
-the host owns rendering keys. `mcp` owns one setting, `servers`, described below.
+the host owns rendering keys. `mcp` owns one setting, `servers`, and `hooks` owns one, `handlers`, both described below.
 
 Commands that edit configuration write user config. One writer may also write a
 project file: the plugin settings writer behind `servo mcp add` and `servo mcp rm`
@@ -759,6 +760,39 @@ supervises background jobs, stops them at session end, and reconciles their
 guards on resume. A project `.servo.json` may set the entry only when the project
 root is trusted.
 
+### `hooks`
+
+Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`
+is a list of command or HTTP handlers at lifecycle events; each entry names an
+`event`, a `type` (`command` or `http`), its transport fields, an optional
+`matcher` regex, and `timeout_s` from 1 through 600. Unknown keys and invalid
+entries are refused naming the file and key. A project `.servo.json` may set
+`handlers` only when the project root is trusted, and an untrusted project's
+whole `hooks` block is skipped. `hooks.disabled` and `hooks.hook_timeout_s` are
+user-only.
+
+```jsonc
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/usr/local/bin/audit-tool",
+        "matcher": "^bash$",
+        "timeout_s": 10
+      }
+    ]
+  }
+}
+```
+
+`hook_timeout_s` is the user-only upper bound in seconds for every configured
+handler; absent, the plugin's declared cap of 600 seconds applies. A handler
+starts with a 30 second timeout, and its effective timeout is the smaller of its
+own and this cap. See the [hooks plugin reference](/reference/built-in-plugins/hooks/)
+for all eighteen events and the decision JSON.
+
 ## `budgeting`
 
 Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin. Every key
@@ -801,10 +835,11 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 
 
 The startup checks run before the first request: required `model.default`, every
-explicit role's provider, `base_url`, key source, and a usable key (non-empty
-credential variable or keychain secret), plus every configured reasoning effort
-list and default. `servo run --effort` validates the requested level against the
-resolved model before the session is built.
+explicit role's provider, `base_url`, and key source, plus every configured
+reasoning effort list and default. Credential values — environment variables or
+keychain secrets — are resolved only on first use, so an unset variable or
+locked keychain does not block startup. `servo run --effort` validates the
+requested level against the resolved model before the session is built.
 `servo session inspect --system-prompt` and `servo plugin ls` load
 config with the model and key checks relaxed, so they can report what the build
 would assemble without a configured provider.
@@ -884,11 +919,14 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `checkpoints`, `compaction`, `context_files`, `jobs`, `mcp`, and `worktree` are the default-build
+  // `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and `worktree` are the default-build
   // plugins with settings of their own; see their own sections above. `skills`
   // also ships by default, but its `global_dirs`/`project_dirs` defaults are
   // computed from the environment (home directory, `SERVO_HOME`) rather than a
   // fixed value; see the skills plugin reference.
+  "hooks": {
+    "handlers": []
+  },
   "compaction": {
     "auto": false,
     "auto_threshold_percent": 80

@@ -758,7 +758,7 @@ async fn a_stale_failure_does_not_tear_down_a_fresh_connection() {
         generation: 2,
         client: {
             let (client, _) = fake
-                .serve("fixture", Arc::new(AtomicBool::new(false)))
+                .serve("fixture", Arc::new(AtomicBool::new(false)), Arc::default())
                 .await
                 .expect("serves");
             client
@@ -1505,4 +1505,17 @@ async fn project_scope_uses_the_session_or_caller_directory() {
         fake.project_roots(),
         [Some(PathBuf::from("/repo")), Some(PathBuf::from("/repo"))]
     );
+}
+
+#[tokio::test]
+async fn every_server_shares_the_connections_elicitation_bridge() {
+    let fake = Arc::new(Fake::serving());
+    let connections = connections(&["alpha", "beta"], &fake);
+
+    let bridge = connections.elicitation();
+
+    for server in connections.servers() {
+        assert!(Arc::ptr_eq(&server.elicitation, &bridge));
+    }
+    assert!(Arc::ptr_eq(&connections.elicitation(), &bridge));
 }

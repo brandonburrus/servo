@@ -18,6 +18,7 @@ use crate::manager::{
     Sessions, WorktreeAdmin,
 };
 use crate::session::SessionHandle;
+use crate::status::StatusContribution;
 use crate::theme::{Role, Theme};
 
 /// What a frontend is asked to start on.
@@ -431,6 +432,16 @@ pub trait Frontend: Send + Sync + 'static {
         let _ = adornments;
     }
 
+    /// Take the live statuses the build registered.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install).
+    /// The surface polls each status while drawing and shows the first non-empty one,
+    /// ordered by plugin priority then registration order. A surface with no status
+    /// row can ignore this.
+    fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        let _ = statuses;
+    }
+
     /// Run until the surface closes, and report the exit status.
     ///
     /// A frontend owns the process for the length of this call: it sets up its
@@ -825,6 +836,11 @@ pub trait FrontendServices: Send + Sync {
     /// the next frame uses the new set rather than requiring a new surface.
     fn replace_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
         let _ = adornments;
+    }
+
+    /// Replace the surface's live statuses after a reload or a session switch.
+    fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        let _ = statuses;
     }
 
     /// Leave the frontend, as `/quit` does.

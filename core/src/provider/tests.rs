@@ -205,18 +205,19 @@ fn the_summarizer_is_the_default_model_unless_the_config_names_one() {
     }
 }
 
-#[test]
-fn a_model_switch_without_the_secret_reports_it_without_a_value() {
+#[tokio::test]
+async fn a_model_switch_without_the_secret_reports_it_without_a_value() {
     let mut sources = Sources::new(std::env::temp_dir());
     sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
     let config = load(&sources, Some("local/qwen3")).expect("loads");
     let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
     let providers = ConfiguredProviders::new(config, sources.env, Some(store))
         .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-    let error = match providers.resolve("local/qwen3") {
-        Err(error) => error,
-        Ok(_) => panic!("an empty store has no key"),
-    };
+    let (provider, _, _) = providers.resolve("local/qwen3").expect("resolves lazily");
+    let error = provider
+        .prepare()
+        .await
+        .expect_err("an empty store has no key");
     assert!(error.to_string().contains("provider/local"), "{error}");
 }
 
@@ -251,10 +252,11 @@ fn a_switch_sends_the_key_its_environment_holds() {
     assert_eq!(choice.model, "qwen3");
 }
 
-/// Redaction seeded from a provider table covers headers and the key whether
-/// it came from the environment or the keychain, not the endpoint URL.
-#[test]
-fn redaction_values_cover_environment_and_stored_keys() {
+/// Redaction metadata covers headers and an environment key without reading
+/// the keychain. A stored key reaches the redactor only when preparation
+/// resolves it.
+#[tokio::test]
+async fn redaction_values_cover_environment_and_stored_keys() {
     let env_providers = providers(&[
         ("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
         ("SERVO_API_KEY_ENV", KEY_VAR),
@@ -270,15 +272,33 @@ fn redaction_values_cover_environment_and_stored_keys() {
     let mut sources = Sources::new(std::env::temp_dir());
     sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
     let config = load(&sources, Some("local/qwen3")).expect("loads");
-    let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::with("provider/local", "sk-stored"));
-    let stored = ConfiguredProviders::new(config, sources.env, Some(store))
-        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let store = Arc::new(MemoryStore::with("provider/local", "sk-stored"));
+    let stored = ConfiguredProviders::new(
+        config,
+        sources.env,
+        Some(Arc::clone(&store) as Arc<dyn SecretStore>),
+    )
+    .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
     let values = stored.redaction_values("local/qwen3");
-    assert!(values.contains(&"sk-stored".to_owned()), "{values:?}");
+    assert!(!values.contains(&"sk-stored".to_owned()), "{values:?}");
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    stored
+        .lazy_primary()
+        .expect("a lazy provider")
+        .prepare()
+        .await
+        .expect("the stored key resolves");
+    assert!(
+        stored
+            .redaction()
+            .known_values()
+            .contains(&"sk-stored".to_owned())
+    );
 }
 
-#[test]
-fn resolving_for_redaction_reads_a_stored_key_once() {
+#[tokio::test]
+async fn resolving_for_redaction_reads_a_stored_key_once() {
     let mut sources = Sources::new(std::env::temp_dir());
     sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
     let config = load(&sources, Some("local/qwen3")).expect("loads");
@@ -290,12 +310,18 @@ fn resolving_for_redaction_reads_a_stored_key_once() {
     )
     .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
 
-    let (_, choice, _, values) = providers
+    let (provider, choice, _, values) = providers
         .resolve_with_redaction("local/qwen3")
-        .expect("the stored key is found");
+        .expect("resolves without the stored key");
 
     assert_eq!(choice.model, "qwen3");
-    assert!(values.contains(&"sk-stored".to_owned()), "{values:?}");
+    assert!(!values.contains(&"sk-stored".to_owned()), "{values:?}");
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 0);
+    provider.prepare().await.expect("the stored key resolves");
+    provider
+        .prepare()
+        .await
+        .expect("a prepared provider needs no second lookup");
     assert_eq!(
         store.gets.load(std::sync::atomic::Ordering::SeqCst),
         1,
@@ -406,8 +432,8 @@ fn short_header_and_body_values_are_left_readable() {
     assert!(said.contains("low"), "{said}");
 }
 
-#[test]
-fn a_failed_model_switch_does_not_print_the_key_the_factory_echoed() {
+#[tokio::test]
+async fn a_failed_model_switch_does_not_print_the_key_the_factory_echoed() {
     let dir = tempfile::tempdir().expect("temp dir");
     let user = dir.path().join("config.json");
     std::fs::write(
@@ -430,11 +456,111 @@ fn a_failed_model_switch_does_not_print_the_key_the_factory_echoed() {
     let providers = ConfiguredProviders::new(config, env, None)
         .with_factories([Arc::new(Leaking) as Arc<dyn ProviderFactory>]);
 
-    let error = providers
-        .resolve("local/qwen3")
-        .err()
-        .expect("the factory refuses");
+    let (provider, _, _) = providers.resolve("local/qwen3").expect("resolves lazily");
+    let error = provider.prepare().await.expect_err("the factory refuses");
 
     assert!(!error.to_string().contains("sk-switch-secret"), "{error}");
     assert!(error.to_string().contains("cannot start qwen3"), "{error}");
+    assert!(error.to_string().contains("could not be set up"), "{error}");
+}
+
+#[tokio::test]
+async fn a_lazy_provider_does_not_read_the_store_until_first_use() {
+    let mut sources = Sources::new(std::env::temp_dir());
+    sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+    let config = load(&sources, Some("local/qwen3")).expect("loads");
+    let store = Arc::new(MemoryStore::with("provider/local", "sk-lazy"));
+    let providers = ConfiguredProviders::new(
+        config,
+        sources.env,
+        Some(Arc::clone(&store) as Arc<dyn SecretStore>),
+    )
+    .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+
+    let provider = providers.lazy_primary().expect("a lazy provider");
+    assert_eq!(provider.id(), "chat_completions");
+    assert!(provider.known_encoder_version().is_some());
+    assert_eq!(
+        store.gets.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "constructing a lazy provider must not read the keychain"
+    );
+    assert!(
+        !providers
+            .redaction()
+            .known_values()
+            .contains(&"sk-lazy".to_owned()),
+        "an unresolved key is not yet known to the redactor"
+    );
+
+    provider
+        .accepts_reasoning_effort(&servo_agent_sdk::ReasoningEffort::parse("high").expect("effort"))
+        .expect("checking an effort needs no key");
+    assert_eq!(
+        store.gets.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "validating an effort must not read the keychain"
+    );
+
+    provider.prepare().await.expect("the stored key resolves");
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        providers
+            .redaction()
+            .known_values()
+            .contains(&"sk-lazy".to_owned())
+    );
+
+    provider
+        .accepts_reasoning_effort(&servo_agent_sdk::ReasoningEffort::parse("low").expect("effort"))
+        .expect("the resolved provider validates the effort");
+    assert_eq!(
+        store.gets.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a prepared provider needs no second lookup"
+    );
+    assert!(
+        provider.encoder_version() > 0,
+        "the resolved provider reports its encoder version"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_preparation_is_retried_after_the_key_becomes_available() {
+    let mut sources = Sources::new(std::env::temp_dir());
+    sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+    let config = load(&sources, Some("local/qwen3")).expect("loads");
+    let store = Arc::new(MemoryStore::default());
+    let providers = ConfiguredProviders::new(
+        config,
+        sources.env,
+        Some(Arc::clone(&store) as Arc<dyn SecretStore>),
+    )
+    .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let provider = providers.lazy_primary().expect("a lazy provider");
+
+    let error = provider
+        .prepare()
+        .await
+        .expect_err("the empty store cannot resolve the key");
+    assert!(error.to_string().contains("provider/local"), "{error}");
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    store
+        .set(
+            "provider/local",
+            &servo_agent_sdk::SecretValue::new("sk-later"),
+        )
+        .expect("store the key");
+    provider
+        .prepare()
+        .await
+        .expect("a failed lookup is retried after the key is stored");
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(
+        providers
+            .redaction()
+            .known_values()
+            .contains(&"sk-later".to_owned())
+    );
 }

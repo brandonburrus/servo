@@ -4,7 +4,7 @@ use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
     API_VERSION, Command, CommandIo, CommandSpec, Error, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Invocation, MIN_API_VERSION, PromptContribution, Redaction, Redactor,
-    SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand,
+    SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand, StatusContribution,
 };
 
 use super::*;
@@ -23,6 +23,7 @@ struct TestPlugin {
     /// Slash commands that give way to another plugin's spelling.
     yielding: Vec<&'static str>,
     warnings: Vec<&'static str>,
+    statuses: Vec<&'static str>,
     store: bool,
     redactor: bool,
     provider: Option<&'static str>,
@@ -42,6 +43,7 @@ impl TestPlugin {
             slash: Vec::new(),
             yielding: Vec::new(),
             warnings: Vec::new(),
+            statuses: Vec::new(),
             store: false,
             redactor: false,
             provider: None,
@@ -99,6 +101,11 @@ impl TestPlugin {
 
     fn with_warning(mut self, message: &'static str) -> Self {
         self.warnings.push(message);
+        self
+    }
+
+    fn with_status(mut self, id: &'static str) -> Self {
+        self.statuses.push(id);
         self
     }
 
@@ -161,6 +168,9 @@ impl Plugin for TestPlugin {
         for message in &self.warnings {
             registry.warning(*message);
         }
+        for id in &self.statuses {
+            registry.status(Arc::new(TestStatus(id)));
+        }
         if self.store {
             registry.secret_store(Arc::new(TestStore));
         }
@@ -177,6 +187,18 @@ impl Plugin for TestPlugin {
             registry.context_policy(Arc::new(TestPolicy(id, self.policy_wraps)));
         }
         Ok(())
+    }
+}
+
+struct TestStatus(&'static str);
+
+impl StatusContribution for TestStatus {
+    fn id(&self) -> &'static str {
+        self.0
+    }
+
+    fn status(&self) -> Option<String> {
+        None
     }
 }
 
@@ -829,6 +851,63 @@ fn a_command_name_path_cannot_hold_fails_the_load() {
 }
 
 #[test]
+fn a_status_id_follows_the_command_shape_and_fails_the_load() {
+    let plugins = arced(vec![
+        TestPlugin::new("core"),
+        TestPlugin::new("jobs").with_status("Wait_Now"),
+    ]);
+    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    assert_eq!(
+        error.problem(),
+        "the `jobs` plugin installs a status identified as `Wait_Now`, which is not a shape a \
+             status id can take"
+    );
+    assert!(
+        error.hint().contains("a status id is lower case letters"),
+        "{error}"
+    );
+}
+
+#[test]
+fn one_plugin_cannot_install_the_same_status_twice() {
+    let plugins = arced(vec![
+        TestPlugin::new("core"),
+        TestPlugin::new("jobs")
+            .with_status("waiting")
+            .with_status("waiting"),
+    ]);
+    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    assert_eq!(
+        error.problem(),
+        "the `jobs` plugin installs the `waiting` status twice"
+    );
+    assert!(
+        error.hint().contains("unique id inside the plugin"),
+        "{error}"
+    );
+}
+
+#[test]
+fn two_plugins_may_each_report_a_status_with_the_same_id() {
+    let plugins = arced(vec![
+        TestPlugin::new("core"),
+        TestPlugin::new("jobs")
+            .with_priority(5)
+            .with_status("waiting"),
+        TestPlugin::new("shell")
+            .with_priority(-5)
+            .with_status("waiting"),
+    ]);
+    let set = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap();
+    let statuses = set.contributions().statuses();
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses[0].plugin(), "jobs");
+    assert_eq!(statuses[0].priority(), 5);
+    assert_eq!(statuses[1].plugin(), "shell");
+    assert_eq!(statuses[1].priority(), -5);
+}
+
+#[test]
 fn a_command_over_the_summary_limit_warns_instead_of_failing() {
     let summary = "word ".repeat(SUMMARY_MAX_WORDS + 1);
     let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
@@ -1128,6 +1207,47 @@ fn a_child_boundary_inherits_the_parent_resolved_values() {
         child.redact_text("stored-secret and seed-secret"),
         "[redacted] and [redacted]\n[redacted 2 secret(s)]"
     );
+}
+
+#[test]
+fn joining_a_family_updates_handles_built_before_reload_or_child_start() {
+    let parent = RedactionBoundary::new(
+        Some(Arc::new(TestRedactor)),
+        Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+    )
+    .with_seeds(["parent-seed"]);
+    parent.withhold(["PARENT_KEY"]);
+    let telemetry = parent.clone();
+    let log = parent.clone();
+
+    let reloaded = RedactionBoundary::new(
+        Some(Arc::new(TestRedactor)),
+        Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+    )
+    .with_seeds(["reload-seed"]);
+    reloaded.withhold(["RELOAD_KEY"]);
+    let executor = reloaded.clone();
+    reloaded.inherit_from(&parent);
+
+    reloaded.add_seeds(["resolved-after-join"]);
+
+    assert_eq!(
+        telemetry.redact_text("parent-seed reload-seed resolved-after-join"),
+        "[redacted] [redacted] [redacted]\n[redacted 3 secret(s)]"
+    );
+    assert_eq!(
+        log.redact_text("reload-seed"),
+        "[redacted]\n[redacted 1 secret(s)]"
+    );
+    assert_eq!(
+        executor.redact_text("parent-seed"),
+        "[redacted]\n[redacted 1 secret(s)]"
+    );
+    let both = vec!["PARENT_KEY".to_owned(), "RELOAD_KEY".to_owned()];
+    assert_eq!(parent.withheld(), both);
+    assert_eq!(reloaded.withheld(), both);
+    assert_eq!(telemetry.withheld(), both);
+    assert_eq!(executor.withheld(), both);
 }
 
 #[test]

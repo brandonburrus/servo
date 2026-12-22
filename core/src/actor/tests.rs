@@ -195,6 +195,7 @@ fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
             reply,
         },
         &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut queue,
         &Steering::default(),
@@ -223,6 +224,7 @@ fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
             reply,
         },
         &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut queue,
         &Steering::default(),
@@ -305,6 +307,7 @@ fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
             reply,
         },
         &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut queue,
         &Steering::default(),
@@ -327,6 +330,7 @@ fn an_interrupt_during_a_command_cancels_it() {
     let held = serve_while_running(
         Call::Interrupt { reply },
         &cancel,
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut std::collections::VecDeque::new(),
         &Steering::default(),
@@ -910,6 +914,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
             reply,
         },
         &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut queue,
         &steering,
@@ -943,6 +948,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
             reply,
         },
         &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut queue,
         &steering,
@@ -1420,6 +1426,27 @@ mod through_a_driver {
         hooks: Vec<servo_agent_sdk::RegisteredHook>,
         session_dir: Option<std::path::PathBuf>,
     ) -> Driven {
+        driven_with_providers(
+            provider,
+            ended,
+            frontend,
+            reasoning,
+            hooks,
+            session_dir,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn driven_with_providers(
+        provider: Arc<Scripted>,
+        ended: Arc<Ended>,
+        frontend: Option<Arc<dyn EventSink>>,
+        reasoning: crate::config::ReasoningProfile,
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        session_dir: Option<std::path::PathBuf>,
+        providers: Option<Arc<dyn crate::session::Providers>>,
+    ) -> Driven {
         let cwd = match &session_dir {
             Some(dir) => {
                 let work = dir.join("work");
@@ -1443,6 +1470,7 @@ mod through_a_driver {
             crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default());
         let mut session_settings = settings(&cwd, &ended, reasoning, hooks);
         session_settings.session_dir = session_dir.clone();
+        session_settings.providers = providers;
         let mut shell_settings = ShellSettings::new(&cwd);
         shell_settings.session_dir = session_dir;
         let mut session = Session::start(
@@ -1732,6 +1760,135 @@ mod through_a_driver {
             driven.closer.close(EndReason::Completed).await.is_ok(),
             "a session whose turn was stopped still closes"
         );
+    }
+
+    struct AnyModel {
+        provider: Arc<Scripted>,
+    }
+
+    impl std::fmt::Debug for AnyModel {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("AnyModel")
+        }
+    }
+
+    impl crate::session::Providers for AnyModel {
+        fn resolve(
+            &self,
+            spec: &str,
+        ) -> std::result::Result<
+            (
+                Arc<dyn servo_agent_sdk::Provider>,
+                crate::session::ModelChoice,
+                crate::config::ReasoningProfile,
+            ),
+            servo_agent_sdk::Error,
+        > {
+            let (provider, model) = spec.split_once('/').expect("provider/model");
+            Ok((
+                Arc::clone(&self.provider) as Arc<dyn servo_agent_sdk::Provider>,
+                crate::session::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                crate::config::ReasoningProfile::default(),
+            ))
+        }
+    }
+
+    /// A hook that holds a model switch open does not hold the actor's
+    /// mailbox: an interrupt reaches it, cancels the switch, and answers the
+    /// caller without committing the new model.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_interrupt_stops_a_stalled_model_switch() {
+        struct Stalled {
+            entered: Arc<Notify>,
+            release: Arc<Notify>,
+        }
+
+        #[async_trait]
+        impl servo_agent_sdk::ConfiguredHook for Stalled {
+            fn point(&self) -> servo_agent_sdk::HookPoint {
+                servo_agent_sdk::HookPoint::PreModelSwitch
+            }
+
+            fn handler_id(&self) -> String {
+                "command#0".to_owned()
+            }
+
+            fn timeout(&self) -> Duration {
+                crate::DEFAULT_HOOK_TIMEOUT
+            }
+
+            async fn call(
+                &self,
+                _payload: servo_agent_sdk::HookPayload,
+                _ctx: &servo_agent_sdk::SessionCtx,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                self.entered.notify_one();
+                self.release.notified().await;
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            }
+        }
+
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let provider = Scripted::new([Reply::Answers]);
+        let driven = driven_with_providers(
+            Arc::clone(&provider),
+            Arc::new(Ended::default()),
+            None,
+            crate::config::ReasoningProfile::default(),
+            vec![servo_agent_sdk::RegisteredHook::configured(
+                "stalled",
+                Arc::new(Stalled {
+                    entered: Arc::clone(&entered),
+                    release,
+                }),
+            )],
+            None,
+            Some(Arc::new(AnyModel { provider })),
+        );
+        driven
+            .session
+            .send("hello".into())
+            .await
+            .expect("the turn is queued");
+        tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+            .await
+            .expect("the first turn ends")
+            .expect("a turn ended");
+
+        let switching = {
+            let session = Arc::clone(&driven.session);
+            tokio::spawn(async move { session.set_model("beta/other").await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("the switch reached its hook");
+        tokio::time::timeout(Duration::from_secs(1), driven.session.interrupt())
+            .await
+            .expect("the interrupt reaches the actor while the hook is stalled")
+            .expect("an interrupt between turns is answered");
+        let result = tokio::time::timeout(Duration::from_secs(1), switching)
+            .await
+            .expect("the stopped switch returns")
+            .expect("the task did not panic");
+        assert!(
+            matches!(&result, Err(servo_agent_sdk::Error::Invalid(message)) if message.contains("interrupted")),
+            "the interrupted switch answered {result:?}"
+        );
+        let snapshot = driven.session.snapshot().await.expect("a snapshot");
+        assert_eq!(
+            snapshot.session.expect("the session is started").model,
+            "test"
+        );
+        driven
+            .closer
+            .close(EndReason::Completed)
+            .await
+            .expect("the session closes");
     }
 
     /// A turn that failed or finished has no plugin behind it, so a frontend
@@ -2350,6 +2507,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     let held = serve_while_running(
         Call::Reload { reply },
         &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
         &mut queue,
         &Steering::default(),

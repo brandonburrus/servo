@@ -14,12 +14,13 @@ use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy,
-    ProjectContent, Prompt, PromptSetup, Shell, ShellSettings, Sources, TrustStore, TuiConfig,
-    load_prompt_config, load_tui_config, load_with, render, render_with, resolve_key, today,
+    ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell, ShellSettings, Sources,
+    TrustStore, TuiConfig, load_prompt_config, load_tui_config, load_with, render, render_with,
+    today,
 };
 use servo_agent_sdk::{
-    AuditSink, BuildInfo, CommittedPayload, Error as SdkError, HostContext, NetworkDenial,
-    ProjectApproval, PromptEnv, SecretStore, SecretValue, SessionId, TextRedactor,
+    AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
+    SecretStore, SessionId, TextRedactor,
 };
 
 /// Everything a surface needs before it makes a session.
@@ -36,11 +37,9 @@ pub(crate) struct Prepared {
     pub env: BTreeMap<String, String>,
     /// The secret store the `secrets` plugin registered, when it is enabled.
     pub store: Option<Arc<dyn SecretStore>>,
-    /// The selected provider's key, already resolved so a missing key fails
-    /// before a session exists. `SecretValue` keeps `Debug` safe.
-    pub key: SecretValue,
-    /// Keys resolved at startup for explicit secondary roles on other providers.
-    pub secondary_keys: Vec<SecretValue>,
+    /// The one redaction boundary every executable, provider, and child shares.
+    /// Keys seed it when a provider first resolves them.
+    pub redaction: RedactionBoundary,
     /// The resolved servo home, when one exists. The local diagnostic log lives
     /// under it.
     pub home: Option<PathBuf>,
@@ -65,8 +64,7 @@ impl std::fmt::Debug for Prepared {
             .field("plugins", &self.plugins)
             .field("env", &format_args!("<{} variables>", self.env.len()))
             .field("store", &self.store.as_ref().map(|store| store.id()))
-            .field("key", &self.key)
-            .field("secondary_keys", &self.secondary_keys)
+            .field("redaction", &self.redaction)
             .field("home", &self.home)
             .field("user_config", &self.user_config)
             .field("policy", &self.policy)
@@ -249,22 +247,10 @@ fn prepare_from(
     };
     plugins.validate_config(&config).map_err(fail_plugin)?;
     let store = plugins.secret_store();
-    let key = resolve_key(&config.endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
-    // Explicit secondary roles can name another provider, whose key must also
-    // resolve now. The default-only environment overrides do not reach them.
-    let mut resolved = Vec::new();
-    let mut secondary_keys = Vec::new();
-    for role in [&config.model_roles.summarizer, &config.model_roles.decision] {
-        if role.provider == config.model.provider || resolved.contains(&role.provider) {
-            continue;
-        }
-        let endpoint = config
-            .endpoint_for_role(role, &sources.env)
-            .map_err(fail_from)?;
-        let role_key = resolve_key(&endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
-        secondary_keys.push(role_key);
-        resolved.push(role.provider.clone());
-    }
+    let redaction = plugins
+        .redaction()
+        .with_seeds(config.credential_values_from_env(&sources.env));
+    redaction.withhold(config.secret_env_names());
     let home = sources
         .servo_home()
         .map(|home| crate::sessions::absolute_home(&home))
@@ -292,8 +278,7 @@ fn prepare_from(
         plugins,
         env: sources.env,
         store,
-        key,
-        secondary_keys,
+        redaction,
         home,
         user_config,
         policy: ProjectConfigPolicy::RequireTrust,
@@ -527,39 +512,29 @@ impl Prepared {
 
     /// The models a session may switch to, resolved against this config.
     pub(crate) fn providers(&self) -> ConfiguredProviders {
-        let mut providers =
-            ConfiguredProviders::new(self.config.clone(), self.env.clone(), self.store.clone())
-                .with_factories(
-                    self.plugins
-                        .contributions()
-                        .providers()
-                        .iter()
-                        .map(|registered| registered.item_arc()),
-                )
-                .with_resolved_key(self.config.endpoint.key.clone(), self.key.clone());
-        let mut seen = vec![self.config.model.provider.clone()];
-        let mut secondary = self.secondary_keys.iter();
-        for role in [
-            &self.config.model_roles.summarizer,
-            &self.config.model_roles.decision,
-        ] {
-            if seen.contains(&role.provider) {
-                continue;
-            }
-            seen.push(role.provider.clone());
-            let Some(key) = secondary.next() else {
-                break;
-            };
-            if let Ok(endpoint) = self.config.endpoint_for_role(role, &self.env) {
-                providers = providers.with_resolved_key(endpoint.key, key.clone());
-            }
-        }
-        providers
+        ConfiguredProviders::new(self.config.clone(), self.env.clone(), self.store.clone())
+            .with_factories(
+                self.plugins
+                    .contributions()
+                    .providers()
+                    .iter()
+                    .map(|registered| registered.item_arc()),
+            )
+            .with_redaction(self.redaction.clone())
     }
 
     /// The provider the resolved endpoint names, using the key resolved at
     /// startup so a switch and startup read the same source.
+    #[cfg(test)]
     pub(crate) fn provider(&self) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
+        self.lazy_provider(&self.providers())
+    }
+
+    /// The provider over `providers`, resolving its key only on first use.
+    pub(crate) fn lazy_provider(
+        &self,
+        providers: &servo_agent_core::ConfiguredProviders,
+    ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
         let api = &self.config.endpoint.api;
         let Some(registered) = self.plugins.provider(api) else {
             let known: Vec<&str> = self
@@ -574,45 +549,32 @@ impl Prepared {
                 format!("the apis in this build are: {}", known.join(", ")),
             ));
         };
-        let endpoint = servo_agent_sdk::ProviderEndpoint {
-            api: api.clone(),
-            base_url: Some(self.config.endpoint.base_url.clone()),
-            api_key: Some(self.key.expose_secret().to_owned()),
-            extra_body: self.config.endpoint.extra_body.clone(),
-            headers: self.config.endpoint.headers.clone(),
-        };
-        servo_agent_core::create_provider(registered.item(), &endpoint, &self.config.model.id)
-            .map_err(|error| {
-                Fail::new(
-                    format!("the provider could not be set up: {error}"),
-                    "check the provider's endpoint configuration",
-                )
-            })
+        let _ = registered;
+        providers.lazy_primary().map_err(|error| {
+            Fail::new(
+                format!("the provider could not be set up: {error}"),
+                "check the provider's endpoint configuration",
+            )
+        })
     }
 
     /// Values that must not reach a trace or a diagnostic: configured
-    /// endpoints, headers, keys from the environment, and the resolved key.
+    /// endpoints, headers, keys from the environment, and any keys this
+    /// process has already resolved.
     pub(crate) fn sensitive_values(&self) -> Vec<String> {
-        let secrets: Vec<String> = std::iter::once(&self.key)
-            .chain(&self.secondary_keys)
-            .map(|key| key.expose_secret().to_owned())
+        let secrets: Vec<String> = self
+            .store
+            .iter()
+            .flat_map(|store| store.known_values())
             .collect();
         self.config
             .sensitive_values_with_secrets(&self.env, &secrets)
     }
 
     /// The redaction boundary with every resolved credential seeded.
+    #[cfg(test)]
     pub(crate) fn redaction(&self) -> servo_agent_core::RedactionBoundary {
-        let secrets: Vec<String> = std::iter::once(&self.key)
-            .chain(&self.secondary_keys)
-            .map(|key| key.expose_secret().to_owned())
-            .collect();
-        let values = self
-            .config
-            .credential_values_with_secrets(&self.env, &secrets);
-        let boundary = self.plugins.redaction().with_seeds(values);
-        boundary.withhold(self.config.secret_env_names());
-        boundary
+        self.redaction.clone()
     }
 
     /// The hint context for a model endpoint failure on the selected provider.
@@ -934,6 +896,7 @@ pub(crate) fn fail_plugin(error: PluginError) -> Fail {
     Fail::new(problem, error.hint())
 }
 
+#[cfg(test)]
 fn fail_key(error: SdkError) -> Fail {
     match servo_agent_sdk::SecretError::try_from(error) {
         Ok(secret) => Fail::new(secret.problem, secret.hint),
@@ -951,6 +914,9 @@ pub(crate) fn fail_from(error: ConfigError) -> Fail {
     };
     Fail::new(problem, error.hint())
 }
+
+#[cfg(test)]
+use servo_agent_sdk::Error as SdkError;
 
 #[cfg(test)]
 mod tests;

@@ -184,6 +184,7 @@ fn the_table_says_which_column_is_empty() {
             "PROMPTS",
             "SLASH",
             "ADORNMENTS",
+            "STATUSES",
             "FRONTENDS",
             "STORES",
             "REDACTORS",
@@ -445,6 +446,10 @@ fn a_listing_row_json_carries_every_contribution_kind() {
                 slot: servo_agent_sdk::PromptAdornmentSlot::AboveRight,
                 order: 5,
             }],
+            statuses: vec![servo_agent_sdk::PluginStatusListing {
+                id: "waiting".to_owned(),
+                priority: 2,
+            }],
             secret_stores: vec!["store".to_owned()],
             redactors: vec!["redactor".to_owned()],
             executors: vec!["mode".to_owned()],
@@ -471,6 +476,10 @@ fn a_listing_row_json_carries_every_contribution_kind() {
     assert_eq!(
         value["prompt_adornments"],
         serde_json::json!([{"id": "jobs", "slot": "above-right", "order": 5}])
+    );
+    assert_eq!(
+        value["statuses"],
+        serde_json::json!([{"id": "waiting", "priority": 2}])
     );
     assert_eq!(value["frontends"], serde_json::json!(["tui"]));
     assert_eq!(value["secret_stores"], serde_json::json!(["store"]));
@@ -563,4 +572,62 @@ fn listing_works_without_selection_validation_but_set_rejects_it() {
     load_set(&setup, &sources, true).expect("registered ids validate");
     validate_candidate(&sources, "tui", false).expect("disabling tui keeps the build valid");
     validate_candidate(&sources, "tui", true).expect("enabling tui is valid");
+}
+
+struct Reported(&'static str);
+
+impl StatusContribution for Reported {
+    fn id(&self) -> &'static str {
+        self.0
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(self.0.to_owned())
+    }
+}
+
+struct Reporter {
+    id: &'static str,
+    priority: i32,
+    states: &'static [&'static str],
+}
+
+impl Plugin for Reporter {
+    fn manifest(&self) -> Manifest {
+        let mut manifest = Manifest::new(self.id, "1.0.0", "reports a live status");
+        manifest.priority = servo_agent_sdk::PluginPriority::new(self.priority);
+        manifest
+    }
+
+    fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+        for id in self.states {
+            registry.status(Arc::new(Reported(id)));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn statuses_are_ordered_by_plugin_priority_then_load_order() {
+    let plugins: Vec<Arc<dyn Plugin>> = vec![
+        Arc::new(Reporter {
+            id: "first",
+            priority: 5,
+            states: &["first"],
+        }),
+        Arc::new(Reporter {
+            id: "urgent",
+            priority: -5,
+            states: &["urgent"],
+        }),
+        Arc::new(Reporter {
+            id: "last",
+            priority: 5,
+            states: &["last"],
+        }),
+    ];
+    let set =
+        PluginSet::load(&plugins, &PluginSettings::default(), &[], "servo").expect("the set loads");
+    let ids: Vec<&'static str> = statuses(&set).iter().map(|status| status.id()).collect();
+    assert_eq!(ids, ["urgent", "first", "last"]);
 }

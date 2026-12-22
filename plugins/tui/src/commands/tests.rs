@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, SessionSurfaces,
-    Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome,
+    Sessions, SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
@@ -330,6 +330,7 @@ impl SessionDriver for Fake {
             )],
             slash_commands: builtins(),
             prompt_adornments: Vec::new(),
+            statuses: vec![Arc::new(LiveStatus)],
             warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
         })
     }
@@ -565,6 +566,7 @@ struct Said {
     switched: Mutex<Vec<String>>,
     quit: Mutex<bool>,
     replaced: Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
+    replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
 }
 
 impl Said {
@@ -584,6 +586,7 @@ impl Said {
             switched: Mutex::new(Vec::new()),
             quit: Mutex::new(false),
             replaced: Mutex::new(None),
+            replaced_statuses: Mutex::new(None),
         }
     }
 
@@ -644,6 +647,13 @@ impl Said {
             .expect("the record is not poisoned")
             .clone()
     }
+
+    fn replaced_statuses(&self) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        self.replaced_statuses
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
 }
 
 #[async_trait]
@@ -700,6 +710,13 @@ impl FrontendServices for Said {
 
     fn replace_slash_commands(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         *self.replaced.lock().expect("the record is not poisoned") = Some(commands);
+    }
+
+    fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        *self
+            .replaced_statuses
+            .lock()
+            .expect("the record is not poisoned") = Some(statuses);
     }
 
     fn quit(&self) {
@@ -1329,6 +1346,30 @@ fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
         "{said}"
     );
     assert_eq!(said.matches("Granted by").count(), 2, "{said}");
+}
+
+#[test]
+fn permissions_name_a_hook_as_the_granter() {
+    let report = ApprovalReport {
+        asks: true,
+        headless: ApprovalPolicy::Never,
+        roots: Vec::new(),
+        hosts: Vec::new(),
+    };
+
+    let said = permissions_markdown(
+        report,
+        &[record(
+            ApprovalDecision::AllowOnce,
+            ApprovalBy::Hook,
+            Some(Capabilities::new(vec!["/opt/out".to_owned()], None)),
+        )],
+    );
+
+    assert!(
+        said.contains("| Granted by hook, one run | write `/opt/out` |"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -2419,6 +2460,18 @@ fn plugin_row(id: &str, enabled: bool, contributions: PluginContributionsListing
     }
 }
 
+struct LiveStatus;
+
+impl StatusContribution for LiveStatus {
+    fn id(&self) -> &'static str {
+        "waiting"
+    }
+
+    fn status(&self) -> Option<String> {
+        Some("Testing...".to_owned())
+    }
+}
+
 #[tokio::test]
 async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
     let surface = Said::new();
@@ -2444,6 +2497,12 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
             .replaced()
             .is_some_and(|commands| commands.iter().any(|command| command.name() == "reload")),
         "the refreshed command list is installed"
+    );
+    assert!(
+        surface
+            .replaced_statuses()
+            .is_some_and(|statuses| statuses.len() == 1 && statuses[0].id() == "waiting"),
+        "the refreshed status list is installed"
     );
 }
 
@@ -2488,6 +2547,10 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
             slot: servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
             order: 0,
         }],
+        statuses: vec![servo_agent_sdk::PluginStatusListing {
+            id: "waiting".into(),
+            priority: 3,
+        }],
         frontends: vec!["tui".into()],
         secret_stores: vec!["store".into()],
         redactors: vec!["redactor".into()],
@@ -2525,6 +2588,12 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
     );
     assert!(said[0].contains("prompts: `base` (0)"), "{}", said[0]);
     assert!(said[0].contains("slash: `slash`"), "{}", said[0]);
+    assert!(
+        said[0].contains("adornments: `banner` (above-left, 0)"),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains("statuses: `waiting` (3)"), "{}", said[0]);
     assert!(said[0].contains("frontends: `tui`"), "{}", said[0]);
     assert!(said[0].contains("secret stores: `store`"), "{}", said[0]);
     assert!(said[0].contains("redactors: `redactor`"), "{}", said[0]);

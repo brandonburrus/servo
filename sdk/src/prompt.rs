@@ -2,6 +2,16 @@
 
 use crate::protocol::PromptEnv;
 
+/// One instruction file loaded into the prompt, reported to hooks without contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstructionSource {
+    pub path: String,
+    pub contribution: String,
+    pub kind: String,
+    pub bytes: u64,
+    pub truncated: bool,
+}
+
 /// One block of the system prompt.
 ///
 /// Contributions are rendered once per session (tech spec A5), ordered by
@@ -31,6 +41,17 @@ pub trait PromptContribution: Send + Sync {
     /// an empty string, and it keeps a conditional block out of the size
     /// breakdown instead of reporting zero tokens.
     fn render(&self, env: &PromptEnv) -> Option<String>;
+
+    /// Render the block while reporting each instruction file it loaded.
+    ///
+    /// The default reports nothing, so only contributions backed by files opt in.
+    fn render_reporting(
+        &self,
+        env: &PromptEnv,
+        _report: &mut dyn FnMut(InstructionSource),
+    ) -> Option<String> {
+        self.render(env)
+    }
 }
 
 #[cfg(test)]

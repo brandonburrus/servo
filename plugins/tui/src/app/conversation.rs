@@ -1153,6 +1153,10 @@ impl Conversation {
                 }
                 true
             }
+            EventPayload::SteerRefused { turn_id } => {
+                self.refused_steer(&turn_id);
+                true
+            }
             EventPayload::Warning { message, .. } => {
                 self.warning(message);
                 true
@@ -1187,6 +1191,7 @@ impl Conversation {
                 title,
                 choices,
                 multiple,
+                allow_blank,
             } => {
                 let counted = self.count_question(&call_id);
                 if self.replaying {
@@ -1199,6 +1204,7 @@ impl Conversation {
                         title,
                         choices,
                         multiple,
+                        allow_blank,
                     ));
                 } else {
                     self.questions.push_back(WaitingQuestion {
@@ -1207,6 +1213,7 @@ impl Conversation {
                         title,
                         choices,
                         multiple,
+                        allow_blank,
                     });
                 }
                 true
@@ -1263,6 +1270,7 @@ impl Conversation {
                 next.title,
                 next.choices,
                 next.multiple,
+                next.allow_blank,
             ));
         }
     }
@@ -1678,6 +1686,17 @@ impl Conversation {
             .position(|line| mine(line) && line.text == text)
             .or_else(|| self.steering.iter().position(mine));
         if let Some(at) = at {
+            self.steering.remove(at);
+        }
+    }
+
+    /// Take the line a `user_message` hook refused out of the dock.
+    ///
+    /// The turn consumed that line without committing it, so it is neither the
+    /// transcript's nor queued for a turn of its own. Only the oldest line that
+    /// turn took goes: the lines behind it were not judged yet and still are.
+    fn refused_steer(&mut self, turn: &TurnId) {
+        if let Some(at) = self.steering.iter().position(|line| &line.turn == turn) {
             self.steering.remove(at);
         }
     }

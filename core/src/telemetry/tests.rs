@@ -718,6 +718,40 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
 }
 
 #[tokio::test]
+async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
+    let collector = Collector::default();
+    let boundary = RedactionBoundary::new(None, None);
+    let telemetry = telemetry(collector.clone(), true).with_redaction_boundary(&boundary);
+    let session = telemetry.session(SessionId::from("sess-late"));
+    boundary.add_seeds(["LATE_PROVIDER_KEY_123"]);
+    {
+        let mut trace = session.lock().unwrap();
+        trace.observe(&session_created("sess-late").into());
+        trace.observe(&EventPayload::UserMessage {
+            msg_id: MsgId::from("msg-late"),
+            content: vec![servo_agent_sdk::ContentPart::Text {
+                text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
+            }],
+            steered: false,
+        });
+        trace.observe(&EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-late"),
+        });
+        trace.observe(&EventPayload::TurnFinished {
+            turn_id: TurnId::from("turn-late"),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        });
+        trace.finish("completed", true);
+    }
+    telemetry.flush().await;
+    let rendered = format!("{:?}", collector.spans());
+    assert!(rendered.contains("VISIBLE"), "{rendered}");
+    assert!(rendered.contains("[redacted]"), "{rendered}");
+    assert!(!rendered.contains("LATE_PROVIDER_KEY_123"), "{rendered}");
+}
+
+#[tokio::test]
 async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
     let endpoint_url = "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret";
     let mut headers = std::collections::BTreeMap::new();

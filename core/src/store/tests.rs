@@ -3554,6 +3554,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         title: None,
         choices: Vec::new(),
         multiple: false,
+        allow_blank: false,
     };
     let settled = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
@@ -3566,6 +3567,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         title: None,
         choices: Vec::new(),
         multiple: false,
+        allow_blank: false,
     };
     let extra = [
         Event::committed(11, "2026-12-18T10:00:11.000Z", open),
@@ -3590,6 +3592,74 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
             question_id,
             outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
         } if question_id.as_str() == "q_1"
+    ));
+    assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+    let source_events = store.committed(&source).expect("the source's log");
+    assert_eq!(source_events.len(), 13, "the source stays as it was");
+}
+
+#[test]
+fn a_fork_cancels_only_the_elicitations_its_source_left_pending() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let open = CommittedPayload::McpElicitationRequested {
+        server: "alpha".to_owned(),
+        request_id: "1".to_owned(),
+        mode: "form".to_owned(),
+        message: "Please answer".to_owned(),
+    };
+    let asked = CommittedPayload::McpElicitationRequested {
+        server: "beta".to_owned(),
+        request_id: "2".to_owned(),
+        mode: "url".to_owned(),
+        message: "Sign in".to_owned(),
+    };
+    let settled = CommittedPayload::McpElicitationResolved {
+        server: "beta".to_owned(),
+        request_id: "2".to_owned(),
+        mode: "url".to_owned(),
+        action: "accept".to_owned(),
+        source: "user".to_owned(),
+        reason: None,
+    };
+    let extra = [
+        Event::committed(11, "2026-12-18T10:00:11.000Z", open),
+        Event::committed(12, "2026-12-18T10:00:12.000Z", asked),
+        Event::committed(13, "2026-12-18T10:00:13.000Z", settled),
+    ];
+    append(&dir, &jsonl(&extra));
+
+    let forked = store.fork(&source, None).expect("a fork");
+    let events = store.committed(&forked.id).expect("the fork's log");
+    let (last, earlier) = events.split_last().expect("records");
+    assert!(matches!(
+        &earlier.last().expect("a copied record").payload,
+        EventPayload::McpElicitationResolved {
+            server,
+            request_id,
+            action,
+            source,
+            ..
+        } if server == "beta"
+            && request_id == "2"
+            && action == "accept"
+            && source == "user"
+    ));
+    assert!(matches!(
+        &last.payload,
+        EventPayload::McpElicitationResolved {
+            server,
+            request_id,
+            mode,
+            action,
+            source,
+            reason,
+        } if server == "alpha"
+            && request_id == "1"
+            && mode == "form"
+            && action == "cancel"
+            && source == "cancel"
+            && reason.as_deref() == Some("cancelled")
     ));
     assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");

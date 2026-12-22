@@ -89,7 +89,7 @@ The question takes exactly the keys listed for it, so `Shift+Up` scrolls the tra
 
 ## Owner question
 
-When the model asks you a question through `ask-user`, a question box takes the prompt's place. Its title is `Question` unless the model sets one with `-t`. The status line above it says `Waiting for user input...` while the box is up. A free-form question answers in a multiline editor; a choice question shows one-line options as a single-select or multi-select list plus an optional free-form context field for additional context.
+When the model asks you a question through `ask-user`, a question box takes the prompt's place. Its title is `Question` unless the model sets one with `-t`. The status line above it says `Waiting for user input...` while the box is up, unless an operation is waiting for the OS keychain, which takes the line with `Waiting for OS Keychain...`. A free-form question answers in a multiline editor; a choice question shows one-line options as a single-select or multi-select list plus an optional free-form context field for additional context.
 
 | Key | Action |
 |---|---|

@@ -826,7 +826,8 @@ top edge is a plain border. It is a distinct surface from the approval box: it
 never carries the `?` mark, the disclaimer, the approval choices, the send arrow,
 or a tone that reads as consent. While the box is visible, the activity line
 directly above it shows a spinner and dim `Waiting for user input...` in place of
-the turn's ordinary status.
+the turn's ordinary status, unless an OS keychain wait takes the row with
+`Waiting for OS Keychain...`.
 
 - **The question shares the box with its answer or choices.** The question is
   drawn in the prose tone after terminal instructions are stripped and is wrapped
@@ -1174,6 +1175,12 @@ the turn's ordinary status.
   the clock and the other duration timers are suppressed — live thoughts, running
   commands, and folded summaries keep their words without a time — and return when
   the box closes.
+  When an operation blocks on the OS keychain waiting for the person to unlock it,
+  the row shows the `ACCENT` spinner and `DIM` `Waiting for OS Keychain...` in place
+  of the turn's ordinary status and ahead of `Waiting for user input...` when an
+  owner question is also open. The duration timers stay suppressed, the spinner
+  turns even on an idle surface, and the row returns to the ordinary status when
+  the keychain answers.
   **The spinner is the point.** A word is a label that happens to be there; a
   word that is also turning is a surface at work, and it is the only thing that
   tells a person watching a turn which has produced nothing yet that nothing is

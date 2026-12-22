@@ -151,6 +151,7 @@ pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload)
             title,
             choices,
             multiple,
+            ..
         } => snapshot.questions.push(QuestionRecord::new(
             question_id.clone(),
             call_id.clone(),

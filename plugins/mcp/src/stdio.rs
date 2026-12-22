@@ -11,7 +11,7 @@ use rmcp::transport::TokioChildProcess;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{ChildStderr, Command};
 
-use crate::client::{self, Client, StartError};
+use crate::client::{self, Client, ElicitationBridge, StartError};
 use crate::pids;
 
 /// How many of a server's last stderr lines are kept to explain a failure.
@@ -68,6 +68,7 @@ pub(crate) async fn start(
     start: Start<'_>,
     project_root: Option<&Path>,
     stale: Arc<AtomicBool>,
+    elicitation: Arc<ElicitationBridge>,
 ) -> Result<(Client, Arc<StderrTail>), StartError> {
     let Start {
         server,
@@ -90,7 +91,7 @@ pub(crate) async fn start(
     let tail = Arc::new(StderrTail::default());
     let draining =
         stderr.map(|stderr| tokio::spawn(drain(server.to_owned(), stderr, Arc::clone(&tail))));
-    match client::serve(transport, stale, project_root).await {
+    match client::serve(transport, server, stale, project_root, elicitation).await {
         Ok(client) => Ok((client, tail)),
         Err(StartError::Failed(detail) | StartError::Permanent(detail)) => {
             // The program's own message is the best explanation, and it is

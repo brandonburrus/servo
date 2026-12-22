@@ -14,6 +14,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md)
 **Builds on**: [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0041](0041-published-set-from-manifests.md)
+**Amended by**: [ADR-0040](0040-user-hooks-and-mcp-elicitation.md)
 
 ## Context
 

@@ -153,6 +153,9 @@ impl Command for McpCommand {
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        self.connections
+            .elicitation()
+            .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
         let outcome = self
             .run(&invocation.argv, invocation.stdin.as_deref(), &cwd)
@@ -164,6 +167,9 @@ impl Command for McpCommand {
 
     /// The live tool list, because it is only known once the server is connected.
     async fn help(&self, invocation: Invocation, mut io: CommandIo) -> Result<Option<i32>> {
+        self.connections
+            .elicitation()
+            .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
         let outcome = self.listing(&cwd, true, None).await;
         write(io.stdout(), &outcome.stdout).await?;

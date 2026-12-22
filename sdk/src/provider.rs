@@ -259,6 +259,18 @@ pub trait ProviderFactory: Send + Sync {
 
     /// Build a provider serving one configured endpoint and model.
     fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+
+    /// The encoder version this factory produces, when it can say without
+    /// reading any secret or building a provider.
+    fn known_encoder_version(&self) -> Option<u32> {
+        None
+    }
+
+    /// Whether the provider this factory makes can ask for `effort` on the wire,
+    /// answered without reading any secret or building a provider.
+    fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// One endpoint dialect, encoding the canonical transcript for the wire.
@@ -308,12 +320,27 @@ pub trait Provider: Send + Sync {
     /// change that would alter bytes, so stored hashes stay interpretable.
     fn encoder_version(&self) -> u32;
 
+    /// The encoder version when it is known without resolving the provider's
+    /// credentials. Providers that defer resolution return a factory hint or
+    /// `None`.
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(self.encoder_version())
+    }
+
     /// Whether this dialect can ask for `effort` on the wire.
     ///
     /// The default accepts every level: a model's configured capabilities
     /// decide what is offered, and a dialect that has no such knob refuses
     /// before the request is built.
     fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
+
+    /// Resolve anything the provider needs before encoding or sending, such as
+    /// credentials held by a secret store. The host awaits this off the session
+    /// task before the first request so a locked store can be surfaced without
+    /// blocking interrupts or redraws. Failure is retryable.
+    async fn prepare(&self) -> Result<()> {
         Ok(())
     }
 

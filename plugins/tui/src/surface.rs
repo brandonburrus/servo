@@ -24,7 +24,7 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
     PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    SlashCommandEntry, StreamItem, WorktreeAdmin,
+    SlashCommandEntry, StatusContribution, StreamItem, WorktreeAdmin,
 };
 
 use crate::app::{App, Block};
@@ -47,6 +47,24 @@ pub(crate) type Tty = Terminal<CrosstermBackend<Box<dyn io::Write + Send>>>;
 /// The terminal on the process's stdout, sized as it is now.
 pub(crate) fn tty() -> io::Result<Tty> {
     Terminal::new(CrosstermBackend::new(Box::new(io::stdout())))
+}
+
+/// One short line for a plugin status, without control characters.
+fn single_line(label: &str) -> Option<String> {
+    let line = label.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let clean: String = line
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+/// The first status a plugin has to show, in the order the host supplied.
+fn first_status(statuses: &[Arc<dyn StatusContribution>]) -> Option<String> {
+    statuses
+        .iter()
+        .find_map(|contribution| contribution.status().as_deref().and_then(single_line))
 }
 
 /// The termination signals the process was sent, shared by every wait the surface
@@ -117,6 +135,7 @@ pub(crate) struct Shared {
     keys: tokio::sync::Mutex<Option<EventStream>>,
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
+    statuses: Mutex<Vec<Arc<dyn StatusContribution>>>,
     /// The keys the surface was started with, handed to every app that replaces the
     /// first so a switch is a different session, not a different keyboard.
     /// The command level the surface was started on, kept so a replacement app
@@ -157,6 +176,7 @@ impl Shared {
             keys: tokio::sync::Mutex::new(keys),
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
+            statuses: Mutex::new(Vec::new()),
             level,
             host,
             switched: Mutex::new(None),
@@ -274,6 +294,30 @@ impl Shared {
         )
     }
 
+    /// Observe the build's plugin statuses, already in display order.
+    pub(crate) fn set_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        *self
+            .statuses
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = statuses;
+    }
+
+    /// The first status a plugin reports, as a single clean line.
+    fn current_status(&self) -> Option<String> {
+        let statuses = self
+            .statuses
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        first_status(&statuses)
+    }
+
+    /// Whether a plugin reports something other than what the last frame showed,
+    /// which is what makes a status that starts or ends on an idle surface draw.
+    pub(crate) fn plugin_status_changed(&self) -> bool {
+        let status = self.current_status();
+        self.app().plugin_status != status
+    }
+
     /// Show what the app now holds, taking the terminal back first if it was given
     /// away.
     ///
@@ -286,7 +330,9 @@ impl Shared {
     /// The alternate screen that comes back is blank, so the frame is drawn in full
     /// rather than over what is not there.
     pub(crate) fn draw(&self) -> Result<()> {
+        let plugin_status = self.current_status();
         let mut app = self.app();
+        app.plugin_status = plugin_status;
         let mut screen = self
             .screen
             .lock()
@@ -861,6 +907,10 @@ impl FrontendServices for Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         listed(&commands)
+    }
+
+    fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        self.set_statuses(statuses);
     }
 
     fn replace_slash_commands(&self, mut commands: Vec<Arc<SlashCommandEntry>>) {
