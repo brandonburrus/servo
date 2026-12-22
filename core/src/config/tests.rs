@@ -6516,3 +6516,42 @@ fn disabling_a_plugin_edits_the_user_file_and_needs_one_to_edit() {
     let error = set_plugin_disabled(&homeless, "jobs", true).expect_err("no user file");
     assert!(!error.problem().is_empty());
 }
+
+#[test]
+fn a_removed_or_planned_key_is_refused_with_a_hint_naming_what_to_use() {
+    let cases = [
+        (
+            json!({"tui": {"title_left": []}}),
+            "tui.components.titleline",
+        ),
+        (json!({"plugins": {}}), "top-level plugin key"),
+        (json!({"log": {}}), "`logging` replaced `log`"),
+        (json!({"executor": "none"}), "sandbox.mode"),
+        (json!({"keybinds": {}}), "keybinds.json"),
+        (json!({"reasoning": {}}), "default_reasoning_effort"),
+        (
+            json!({"session": {"storage_limit": "1GB"}}),
+            "session.auto_title",
+        ),
+        (
+            json!({"providers": {"p": {"capabilities": {"roles": []}}}}),
+            "model.summarizer",
+        ),
+        (
+            json!({"providers": {"p": {"capabilities": {"vision": true}}}}),
+            "reasoning.efforts",
+        ),
+        (
+            json!({"providers": {"p": {"credential": "x"}}}),
+            "api_key_secret",
+        ),
+    ];
+    for (extra, wanted) in cases {
+        let mut config: Value = serde_json::from_str(user_config_with_model()).expect("json");
+        for (key, value) in extra.as_object().expect("an object") {
+            config[key] = value.clone();
+        }
+        let error = config_from(config).expect_err(&format!("{extra} was accepted"));
+        assert!(error.hint().contains(wanted), "{extra}: {}", error.hint());
+    }
+}

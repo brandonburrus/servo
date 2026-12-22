@@ -2017,3 +2017,19 @@ async fn a_hook_is_traced_under_the_innermost_work_in_progress() {
         "each step has its own parent: {parents:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forced_flush_delivers_queued_spans_before_it_returns() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    session
+        .lock()
+        .expect("trace")
+        .observe(&EventPayload::from(session_created("sess-1")));
+    session.lock().expect("trace").finish("completed", false);
+
+    telemetry.inner.provider.force_flush().expect("flushes");
+
+    assert_eq!(collector.spans().len(), 1);
+}

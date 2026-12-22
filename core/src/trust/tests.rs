@@ -735,3 +735,25 @@ fn project_content_that_cannot_be_read_fails_the_fingerprint() {
         "{error}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_lock_that_cannot_be_opened_refuses_the_grant() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let home = store.path().parent().expect("a parent").to_path_buf();
+    fs::create_dir_all(home.join(format!("{TRUST_FILE}.lock"))).expect("in the way");
+    let project = repo();
+
+    let error = store
+        .grant(&content(project.path()))
+        .expect_err("no lock, no write");
+
+    assert!(
+        error
+            .problem()
+            .contains("could not open the trust store lock"),
+        "{error}"
+    );
+    assert!(!store.path().exists());
+}

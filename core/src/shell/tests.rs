@@ -2058,3 +2058,76 @@ async fn an_output_that_cannot_be_saved_is_still_returned_with_the_reason() {
     );
     assert!(outcome.output.contains("100"), "{}", outcome.output);
 }
+
+#[tokio::test]
+async fn a_command_sees_its_session_and_temp_directories() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let mut settings = ShellSettings::new(root.path());
+    settings.session_dir = Some(root.path().join("session"));
+    settings.temp_dir = Some(root.path().join("scratch"));
+    let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+    let outcome = shell
+        .run(
+            call(r#"printf '%s\n%s\n' "$SESSION" "$TMPDIR""#, 30),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the command runs");
+
+    assert!(
+        outcome.output.contains(&format!(
+            "{}\n{}",
+            root.path().join("session").display(),
+            root.path().join("scratch").display()
+        )),
+        "{}",
+        outcome.output
+    );
+}
+
+#[tokio::test]
+async fn a_withheld_variable_reaches_neither_later_commands_nor_background_jobs() {
+    use servo_agent_sdk::BackgroundProcesses as _;
+
+    let root = tempfile::tempdir().expect("temp dir");
+    let mut settings = ShellSettings::new(root.path());
+    settings.session_dir = Some(root.path().join("session"));
+    let mut shell = Shell::with_env(
+        Arc::new(LocalExecutor::new()),
+        settings,
+        [
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("API_KEY".to_owned(), "sk-hidden".to_owned()),
+        ],
+    );
+    shell.withhold(vec!["API_KEY".to_owned()]);
+
+    let outcome = shell
+        .run(
+            call(r#"printf '[%s]' "$API_KEY""#, 30),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the command runs");
+    assert!(outcome.output.contains("[]"), "{}", outcome.output);
+
+    let background = shell.background().expect("a session has one");
+    background
+        .start(
+            "job",
+            &[
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                r#"printf '[%s]' "$API_KEY""#.to_owned(),
+            ],
+            root.path(),
+        )
+        .await
+        .expect("starts");
+    let status = background
+        .wait("job", Some(Duration::from_secs(20)))
+        .await
+        .expect("finishes");
+    assert_eq!(std::fs::read_to_string(&status.log).expect("log"), "[]");
+}
