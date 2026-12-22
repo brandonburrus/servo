@@ -55,6 +55,9 @@
   --code-border: #d3dae4;
   --code-dim: #566173;
   --code-fg: #6c6c6c;
+  --code-token-command: #0b7285;
+  --code-token-file: #155eaf;
+  --code-token-shortcut: #157a3c;
 
   --callout-note-bg: #e3f0ee;
   --callout-note-border: #a8ccc7;
@@ -124,6 +127,9 @@
   --code-border: #2a333f;
   --code-dim: #a3adbc;
   --code-fg: #e8e8e8;
+  --code-token-command: #22d3ee;
+  --code-token-file: #4b9cff;
+  --code-token-shortcut: #4ade80;
 
   --callout-note-bg: #1b3032;
   --callout-note-border: #34605d;
@@ -1941,15 +1947,15 @@ body.has-no-chrome {
 }
 
 .code-token--command {
-  color: var(--accent);
+  color: var(--code-token-command);
 }
 
 .code-token--file {
-  color: var(--steer);
+  color: var(--code-token-file);
 }
 
 .code-token--shortcut {
-  color: var(--user);
+  color: var(--code-token-shortcut);
 }
 
 .code-token--shortcut .code-token-plus,
@@ -2754,6 +2760,9 @@ details[open] > summary .ft-icon--open {
   --steer: #6fc6f5;
   --alert: #ff7b72;
   --warn: #e3ba62;
+  --code-token-command: #22d3ee;
+  --code-token-file: #4b9cff;
+  --code-token-shortcut: #4ade80;
   --rule-strong: #3d4959;
   --code-band: #1c222c;
   --code-border: #2a333f;
