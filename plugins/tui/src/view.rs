@@ -35,7 +35,7 @@ use crate::app::{
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
-use crate::menu::Menu;
+use crate::menu::{Candidate, Kind, Menu};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
@@ -187,9 +187,12 @@ pub(crate) struct View<'a> {
 }
 
 /// What in the field is drawn apart from plain typed text: a paste, a typed
-/// leading slash command or shell `!`, and typed file mentions on an ordinary
-/// line. A paste takes precedence over the other marks.
-fn prompt_marks(draft: &crate::input::Draft) -> Vec<(Range<usize>, Role)> {
+/// leading slash command, a mid-prompt skill or mention, and a typed shell `!`.
+/// A paste takes precedence over the other marks.
+fn prompt_marks(
+    draft: &crate::input::Draft,
+    candidates: &[Candidate],
+) -> Vec<(Range<usize>, Role)> {
     let mut marks: Vec<(Range<usize>, Role)> = draft
         .pasted
         .iter()
@@ -210,6 +213,53 @@ fn prompt_marks(draft: &crate::input::Draft) -> Vec<(Range<usize>, Role)> {
                 .into_iter()
                 .map(|range| (range, Role::Steer)),
         );
+        marks.extend(skill_marks(draft, candidates));
+    }
+    marks
+}
+
+/// The typed mid-prompt `/name` words that name a skill of `candidates`, exact
+/// or by alias, for drawing in the accent role. A word only matches when the `/`
+/// begins a word, as the completion list reads it.
+fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
+    let skills: Vec<&str> = candidates
+        .iter()
+        .filter(|candidate| candidate.kind == Kind::Skill)
+        .flat_map(|candidate| {
+            std::iter::once(candidate.name.as_str())
+                .chain(candidate.aliases.iter().map(String::as_str))
+        })
+        .collect();
+    if skills.is_empty() {
+        return Vec::new();
+    }
+    let text = draft.text.as_str();
+    let mut marks = Vec::new();
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
+        let begins = at == 0
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if ch != '/' || !begins {
+            at += ch.len_utf8();
+            continue;
+        }
+        let word = text[at + 1..]
+            .split(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let end = at + 1 + word.len();
+        let typed = draft.typed_at(at)
+            && !draft
+                .pasted
+                .iter()
+                .any(|range| range.start < end && at < range.end);
+        if typed && !word.is_empty() && skills.iter().any(|name| name.eq_ignore_ascii_case(word)) {
+            marks.push((at..end, Role::Accent));
+        }
+        at = end.max(at + 1);
     }
     marks
 }
@@ -222,7 +272,7 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: &app.blocks,
             prompt,
             cursor: app.input.cursor(),
-            marks: prompt_marks(&draft),
+            marks: prompt_marks(&draft, &app.candidates),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
@@ -9247,25 +9297,72 @@ mod tests {
             pasted,
         };
         assert_eq!(
-            prompt_marks(&draft("/help jobs", Vec::new())),
+            prompt_marks(&draft("/help jobs", Vec::new()), &[]),
             vec![(within(0, 5), Role::Accent)]
         );
         assert_eq!(
-            prompt_marks(&draft("read @src/main.rs now", Vec::new())),
+            prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[]),
             vec![(within(5, 17), Role::Steer)]
         );
         assert_eq!(
-            prompt_marks(&draft("!rg @src", Vec::new())),
+            prompt_marks(&draft("!rg @src", Vec::new()), &[]),
             vec![(within(0, 1), Role::Shell)],
             "only the typed `!` is syntax; the `@` after it is a shell argument"
         );
         assert_eq!(
-            prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)])),
+            prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)]), &[]),
             vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
         );
         assert_eq!(
-            prompt_marks(&draft("hi @src/x", vec![within(3, 9)])),
+            prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[]),
             vec![(within(3, 9), Role::Paste)]
+        );
+    }
+
+    /// A mid-prompt slash word takes the accent role only when it names a skill,
+    /// and only while it was typed: a path or a paste is ordinary text.
+    #[test]
+    fn prompt_marks_colour_a_mid_prompt_skill() {
+        let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
+            text: text.to_owned(),
+            pasted,
+        };
+        let candidates = vec![
+            Candidate {
+                name: "okf".to_owned(),
+                kind: Kind::Skill,
+                ..Candidate::default()
+            },
+            Candidate {
+                name: "review".to_owned(),
+                aliases: vec!["rev".to_owned()],
+                kind: Kind::Skill,
+                ..Candidate::default()
+            },
+            Candidate {
+                name: "help".to_owned(),
+                kind: Kind::Command,
+                ..Candidate::default()
+            },
+        ];
+        assert_eq!(
+            prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates),
+            vec![(within(9, 13), Role::Accent)]
+        );
+        assert_eq!(
+            prompt_marks(&draft("use /rev and /okf now", Vec::new()), &candidates),
+            vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
+            "a skill answers by alias too"
+        );
+        assert_eq!(
+            prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates),
+            Vec::new(),
+            "a path and an unfinished skill are plain text"
+        );
+        assert_eq!(
+            prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates),
+            vec![(within(5, 10), Role::Paste)],
+            "a pasted skill is text"
         );
     }
 

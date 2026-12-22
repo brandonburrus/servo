@@ -507,8 +507,7 @@ fn line(
         Kind::Command | Kind::Skill => list::fit(&whole, room),
         Kind::File | Kind::Dir => list::mid(&whole, room),
     };
-    let prose = palette.style(Role::Prose);
-    // The mark came with the line, not from the list: only what was typed after
+    // The marker came with the row, not from the list: only what was typed after
     // it is the part the row answered. A command was answered from its first
     // letter, and a path from wherever the typed words are in it. Offsets are
     // bytes, and the lower-casing that finds them is ASCII only, so they are the
@@ -531,24 +530,22 @@ fn line(
             }
         }
     };
-    let mark_role = match row.kind {
+    let tone = match row.kind {
         Kind::Command | Kind::Skill => Role::Accent,
         Kind::File | Kind::Dir => Role::Steer,
     };
-    let head = &name[1..from];
+    let role = palette.style(tone);
+    let head = &name[..from];
     let (bold, tail) = name[from..].split_at(to - from);
-    let mut left = vec![Span::styled(name[..1].to_owned(), palette.style(mark_role))];
-    if !head.is_empty() {
-        left.push(Span::styled(head.to_owned(), prose));
-    }
+    let mut left = vec![Span::styled(head.to_owned(), role)];
     if !bold.is_empty() {
         left.push(Span::styled(
             bold.to_owned(),
-            prose.add_modifier(Modifier::BOLD),
+            role.add_modifier(Modifier::BOLD),
         ));
     }
     if !tail.is_empty() {
-        left.push(Span::styled(tail.to_owned(), prose));
+        left.push(Span::styled(tail.to_owned(), role));
     }
     let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
     let right = vec![Span::styled(
@@ -852,20 +849,22 @@ mod tests {
         );
     }
 
-    /// A slash row's `/` takes the accent and a file row's `@` takes steer blue;
-    /// the typed part stays bold prose and nothing else on the line is tinted.
+    /// A slash row's `/name` takes the accent and a file row's `@path` takes steer
+    /// blue; the typed part is bold in the same role.
     #[test]
     fn row_marks_take_the_prompt_roles() {
         let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+        let accent = palette.style(Role::Accent);
         let slash = line(60, &skill("review"), "re", false, &palette);
         let left = &slash.spans[2..5];
         assert_eq!(left[0].content.as_ref(), "/");
-        assert_eq!(left[0].style, palette.style(Role::Accent));
+        assert_eq!(left[0].style, accent);
         assert_eq!(left[1].content.as_ref(), "re");
-        assert!(left[1].style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(left[1].style, accent.add_modifier(Modifier::BOLD));
         assert_eq!(left[2].content.as_ref(), "view");
-        assert_eq!(left[2].style, palette.style(Role::Prose));
+        assert_eq!(left[2].style, accent);
 
+        let steer = palette.style(Role::Steer);
         let file = Candidate {
             name: "src/main.rs".to_owned(),
             kind: Kind::File,
@@ -874,11 +873,11 @@ mod tests {
         let path = line(60, &file, "sr", false, &palette);
         let left = &path.spans[2..5];
         assert_eq!(left[0].content.as_ref(), "@");
-        assert_eq!(left[0].style, palette.style(Role::Steer));
+        assert_eq!(left[0].style, steer);
         assert_eq!(left[1].content.as_ref(), "sr");
-        assert!(left[1].style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(left[1].style, steer.add_modifier(Modifier::BOLD));
         assert_eq!(left[2].content.as_ref(), "c/main.rs");
-        assert_eq!(left[2].style, palette.style(Role::Prose));
+        assert_eq!(left[2].style, steer);
     }
 
     /// Taking a row puts a path where the mention was, with the quoting and the
