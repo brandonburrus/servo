@@ -4873,4 +4873,6 @@ impl Tool {
 }
 
 #[cfg(test)]
+mod journey;
+#[cfg(test)]
 mod tests;
