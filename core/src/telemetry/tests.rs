@@ -215,6 +215,7 @@ fn tool_finished(output: &str, exit_code: i32) -> EventPayload {
             .with_output_bytes(15)
             .with_output_lines(2)
             .with_binary(false),
+        annotations: Vec::new(),
     }
 }
 
@@ -923,6 +924,7 @@ async fn missing_tool_exit_code_is_exported_as_a_failure() {
                 .with_output_bytes(12)
                 .with_output_lines(1)
                 .with_binary(false),
+            annotations: Vec::new(),
         });
         trace.observe(&EventPayload::TurnFinished {
             turn_id: TurnId::from("turn-1"),
@@ -1135,6 +1137,7 @@ async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
                 .with_output_bytes(21)
                 .with_output_lines(1)
                 .with_binary(false),
+            annotations: Vec::new(),
         });
         trace.observe(&EventPayload::TurnFinished {
             turn_id: TurnId::from("turn-1"),
@@ -1179,6 +1182,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
                 .with_output_bytes(11)
                 .with_output_lines(1)
                 .with_binary(false),
+            annotations: Vec::new(),
         });
         trace.observe(&EventPayload::SessionResumed {
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,

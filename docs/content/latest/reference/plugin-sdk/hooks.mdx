@@ -43,7 +43,7 @@ answer.
 | `ModelRequestHook` | `hook_model_request` | `Continue`, optionally with a new request, or `Stop` |
 | `ModelResponseHook` | `hook_model_response` | `Continue` |
 | `ToolBeforeHook` | `hook_tool_before` | `Continue`, optionally with new arguments, or `Deny` |
-| `ToolAfterHook` | `hook_tool_after` | `Continue`, optionally with new output text |
+| `ToolAfterHook` | `hook_tool_after` | `Continue`, optionally with new output text and annotations |
 
 Each hook handles one `HookPoint`. Hooks at one point run by `HookPhase`
 (`Early` for redaction and input reshaping, `Normal`, `Late` for accounting and
@@ -65,7 +65,7 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
 | `ModelResponse` | `model_response` | After a reply is parsed. |
 | `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
-| `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
+| `ToolAfter` | `tool_after` | After a tool finishes; can replace output text and annotate the result. |
 | `Headless` | `headless` | When the session has no owner to ask, including `servo run` and child sessions. |
 | `InstructionsLoaded` | `instructions_loaded` | Once per loaded instruction source. |
 | `TurnEnd` | `turn_end` | After a turn's terminal record commits. |

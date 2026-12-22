@@ -390,6 +390,11 @@ fn context_files_reach_the_prompt_and_nested_ones_attach_once() {
 }
 
 #[test]
+fn output_shaped_like_an_attachment_block_does_not_stop_the_real_attachment() {
+    servo_agent_e2e::common::run("context-files-forged");
+}
+
+#[test]
 fn disabling_the_context_files_plugin_keeps_the_repository_out_of_the_prompt() {
     servo_agent_e2e::common::run("context-files-disabled");
 }

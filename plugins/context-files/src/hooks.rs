@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{CallId, Message};
+use serde_json::{Value, json};
+use servo_agent_sdk::protocol::{CallId, Message, OutputAnnotation};
 use servo_agent_sdk::{
     FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, Result, SessionCtx,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook,
-    ToolBeforeInput,
+    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput,
 };
 
 use crate::Config;
@@ -32,7 +33,9 @@ const ATTACHMENT_BUDGET_FILES: usize = 4;
 
 const OPEN: &str = "<context_files>";
 const CLOSE: &str = "</context_files>";
-const MANIFEST: &str = "attached: ";
+/// The kind of the annotation naming what a result carried:
+/// `{"paths": [..]}`, relative to the workspace.
+const ATTACHED: &str = "attached";
 
 /// What one session has seen: paths awaiting their call's output, what the model
 /// has been sent, and the glob rules (read once per configuration).
@@ -40,15 +43,18 @@ const MANIFEST: &str = "attached: ";
 struct Seen {
     pending: HashMap<CallId, Vec<PathBuf>>,
     attached: HashSet<PathBuf>,
-    /// Manifest labels already checked against the workspace, so a model request
-    /// does not stat every attached label again.
+    /// Recorded paths already checked against the workspace, so a model request
+    /// does not stat every one of them again.
     known_files: HashMap<PathBuf, bool>,
     /// The rules and the configuration they were read under: a reload registers a
     /// new configuration, and rules read under the old one are not trusted.
     rules: Option<(Arc<Config>, Arc<Vec<Rule>>)>,
 }
 
-/// Rebuilds what has been attached from the requests the model is sent.
+/// Rebuilds what has been attached from the requests the model is sent, by the
+/// annotations on their tool results. The output's own text is never read for
+/// this: a command can print anything, and only the host can name an annotation
+/// with this plugin.
 ///
 /// The request, not this process's memory, is the record of what the model has
 /// been shown: a resumed session starts with an empty `Seen` and a full history,
@@ -73,13 +79,8 @@ impl ModelRequestHook for Resync {
     }
 }
 
-/// The files the attachment blocks in `messages` already showed, by absolute path.
-///
-/// Each block ends with a manifest line naming what it carried, after every file
-/// body, and a body cannot contain the block's closing tag (it is escaped when
-/// written). The last complete block counts wherever it sits, so a meter or a
-/// later hook appending text after it does not make the model forget it. A label
-/// is believed only when it names a file that exists.
+/// The files the tool results in `messages` are recorded as showing, by absolute
+/// path. A recorded path is believed only when it names a file that exists.
 #[cfg(test)]
 fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
     let mut known = HashMap::new();
@@ -93,24 +94,17 @@ fn attached_in_cached(
 ) -> HashSet<PathBuf> {
     let mut shown = HashSet::new();
     for message in messages {
-        let Message::Tool { .. } = message else {
+        let Message::Tool { annotations, .. } = message else {
             continue;
         };
-        let content = message.text();
-        let lines: Vec<&str> = content.lines().collect();
-        let Some(close) = lines.iter().rposition(|line| *line == CLOSE) else {
-            continue;
-        };
-        let Some(open) = lines[..close].iter().rposition(|line| *line == OPEN) else {
-            continue;
-        };
-        let manifest = lines[open + 1..close]
+        let labels = annotations
             .iter()
-            .rev()
-            .find_map(|line| line.strip_prefix(MANIFEST));
-        let labels: Vec<String> = manifest
-            .and_then(|json| serde_json::from_str(json).ok())
-            .unwrap_or_default();
+            .filter(|annotation| {
+                annotation.plugin == crate::PLUGIN_ID && annotation.kind == ATTACHED
+            })
+            .filter_map(|annotation| annotation.data.get("paths").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str);
         for label in labels {
             let path = root.join(label);
             let exists = *known.entry(path.clone()).or_insert_with(|| path.is_file());
@@ -243,7 +237,13 @@ impl ToolAfterHook for Attach {
         }
         let text = render(&output.text, root, &fresh, &omitted);
         output.set_text(text);
-        Ok(ToolAfterAnswer::changed(output.text))
+        let mut patch = ToolAfterPatch::new(output.text);
+        if !fresh.is_empty() {
+            let paths: Vec<String> = fresh.iter().map(|(path, _)| label(root, path)).collect();
+            let data = json!({ "paths": paths });
+            patch = patch.with_annotation(OutputAnnotation::new(ATTACHED, data));
+        }
+        Ok(ToolAfterAnswer::Continue { patch: Some(patch) })
     }
 }
 
@@ -311,15 +311,14 @@ fn output_has(output: &str, excerpt: &Excerpt) -> bool {
 
 /// The output with the attachment block after it.
 ///
-/// A body cannot close or reopen the block: its tags are escaped, so the manifest
-/// on the last line is the only thing `attached_in` will believe.
+/// A body cannot close or reopen the block: its tags are escaped, so the model
+/// reads all of it as the file's text.
 fn render(output: &str, root: &Path, fresh: &[(PathBuf, Excerpt)], omitted: &[PathBuf]) -> String {
     let mut text = output.to_owned();
     if !text.ends_with('\n') && !text.is_empty() {
         text.push('\n');
     }
     text.push_str(&format!("\n{OPEN}\n"));
-    let mut labels = Vec::new();
     for (path, excerpt) in fresh {
         let label = label(root, path);
         let body = excerpt
@@ -327,7 +326,6 @@ fn render(output: &str, root: &Path, fresh: &[(PathBuf, Excerpt)], omitted: &[Pa
             .replace(CLOSE, "<\\/context_files>")
             .replace(OPEN, "<\\context_files>");
         text.push_str(&format!("[{label}]\n{body}\n\n"));
-        labels.push(label);
     }
     if !omitted.is_empty() {
         let names: Vec<String> = omitted.iter().map(|path| label(root, path)).collect();
@@ -337,8 +335,7 @@ fn render(output: &str, root: &Path, fresh: &[(PathBuf, Excerpt)], omitted: &[Pa
             names.join(", ")
         ));
     }
-    let manifest = serde_json::to_string(&labels).unwrap_or_else(|_| "[]".to_owned());
-    text.push_str(&format!("{MANIFEST}{manifest}\n{CLOSE}\n"));
+    text.push_str(&format!("{CLOSE}\n"));
     text
 }
 

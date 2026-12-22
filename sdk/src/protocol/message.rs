@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::protocol::{BlobRef, CallId, ToolDefinition};
+use crate::protocol::{BlobRef, CallId, OutputAnnotation, ToolDefinition};
 
 /// A piece of user content.
 ///
@@ -210,6 +210,9 @@ pub enum Message {
         content: Vec<ContentPart>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_error: bool,
+        /// What hooks recorded about the result. No provider encodes it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<OutputAnnotation>,
     },
 }
 
@@ -318,10 +321,12 @@ impl<'de> Deserialize<'de> for Message {
                     .remove("is_error")
                     .and_then(|value| serde_json::from_value::<bool>(value).ok())
                     .unwrap_or(false);
+                let annotations = optional(&mut object, "annotations").unwrap_or_default();
                 Ok(Self::Tool {
                     tool_call_id,
                     content,
                     is_error,
+                    annotations,
                 })
             }
             other => Err(serde::de::Error::custom(format!(
@@ -373,6 +378,7 @@ impl Message {
             tool_call_id,
             content,
             is_error,
+            annotations: Vec::new(),
         }
     }
 

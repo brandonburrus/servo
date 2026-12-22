@@ -1576,7 +1576,7 @@ impl RedactionPass {
             .fold(false, |changed, entry| self.json_strings(entry) | changed)
     }
 
-    fn json_strings(&self, value: &mut serde_json::Value) -> bool {
+    pub(crate) fn json_strings(&self, value: &mut serde_json::Value) -> bool {
         use serde_json::Value;
         match value {
             Value::String(text) => self.text(text),

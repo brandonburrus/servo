@@ -381,6 +381,7 @@ async fn user_message_and_model_request_are_scrubbed() {
                     text: "tool stored-secret-value".to_owned(),
                 }],
                 is_error: false,
+                annotations: Vec::new(),
             },
         ],
         Vec::new(),

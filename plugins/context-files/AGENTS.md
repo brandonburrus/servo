@@ -43,11 +43,13 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/ROADMAP.md`.
   given workspace: no clocks, no hash-order iteration (rules are sorted by path).
   The `attached` set is session state, rebuilt on every `model_request` from the
   messages actually sent, after the context policy (`Resync`), so resume and
-  dropped outputs both work without persisting anything. Attachments are
-  recognised only by the manifest line that ends a `<context_files>` block, and
-  bodies have the block's tags escaped so they cannot forge one: change the block
-  format in `hooks.rs` and `attached_in` together. `Attach` caps one command's
-  attachments at four per-file limits and names the rest.
+  dropped outputs both work without state of their own. What a result showed is
+  read only from the `attached` annotation `Attach` puts on it, under this
+  plugin's id (which the host sets), never from the output's text: a command can
+  print anything. The `data` shape (`{"paths": [..]}`) is read back from stored
+  logs, so change it compatibly. Bodies still have the block's tags escaped so
+  the model reads a whole file as one. `Attach` caps one command's attachments at
+  four per-file limits and names the rest.
 - Nothing from outside the workspace is read: root files, nested files, rule
   directories and rule files are checked with `files::contained` (canonical path
   inside the canonical root) before they are read, because a repository can hold

@@ -3,7 +3,7 @@
 use std::io;
 
 use serde::Serialize;
-use servo_agent_sdk::protocol::ModelRequest;
+use servo_agent_sdk::protocol::{Message, ModelRequest};
 use servo_agent_sdk::{Pricing, estimate_tokens};
 
 use crate::cost;
@@ -138,9 +138,20 @@ pub(crate) fn usd(usd: f64) -> String {
 /// the provider has counted a request of this session.
 pub(crate) fn estimate_input_tokens(request: &ModelRequest) -> u64 {
     let bytes = request.system_prompt.len()
-        + request.messages.iter().map(json_len).sum::<usize>()
+        + request.messages.iter().map(message_len).sum::<usize>()
         + json_len(&request.tools);
     estimate_tokens(bytes)
+}
+
+/// The bytes a message carries. A tool result's annotations stay in the session,
+/// so they are none of them.
+fn message_len(message: &Message) -> usize {
+    match message {
+        Message::Tool { annotations, .. } if !annotations.is_empty() => {
+            json_len(message) - json_len(annotations) - r#","annotations":"#.len()
+        }
+        _ => json_len(message),
+    }
 }
 
 /// The bytes `value` takes as JSON, without building the string.

@@ -4319,6 +4319,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                         .with_output_bytes(1)
                         .with_output_lines(1)
                         .with_binary(false),
+                    annotations: Vec::new(),
                 },
             ));
             seq += 1;

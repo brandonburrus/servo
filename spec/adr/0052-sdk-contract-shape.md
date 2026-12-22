@@ -143,7 +143,7 @@ pub struct OutputAnnotation { pub plugin: String, pub kind: String, pub data: Va
 ```
 
 ```json
-"annotations":[{"plugin":"context-files","kind":"attached","data":{"paths":["sub/AGENTS.md"]}}]
+"annotations":[{"plugin":"context_files","kind":"attached","data":{"paths":["sub/AGENTS.md"]}}]
 ```
 
 The host sets `plugin`, redacts the strings in `data`, and drops more than 16 KiB

@@ -3111,6 +3111,7 @@ fn a_repeated_call_id_still_gets_one_result_per_occurrence() {
                 text: "ran".to_owned(),
             }],
             is_error: false,
+            annotations: Vec::new(),
         },
     ));
 
@@ -3133,7 +3134,8 @@ fn a_repeated_call_id_still_gets_one_result_per_occurrence() {
             content: vec![ContentPart::Text {
                 text: "ran".to_owned()
             }],
-            is_error: false
+            is_error: false,
+            annotations: Vec::new(),
         }
     );
     assert_eq!(results[1].text(), "interrupted by user", "{:?}", results[1]);
@@ -3184,6 +3186,7 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
                 text: "ran".to_owned(),
             }],
             is_error: false,
+            annotations: Vec::new(),
         },
     ));
     session.transcript.push((
@@ -3235,7 +3238,8 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
             content: vec![ContentPart::Text {
                 text: "ran".to_owned()
             }],
-            is_error: false
+            is_error: false,
+            annotations: Vec::new(),
         }
     );
     assert_eq!(results[1].text(), "interrupted by user", "{:?}", results[1]);
@@ -5824,6 +5828,180 @@ async fn a_tool_after_hook_rewrites_what_the_model_and_the_log_read() {
         cited[0], "exit=0 0.0s\nthe rewritten output",
         "and the model reads the same text"
     );
+}
+
+/// A `tool_after` hook that records each of these about every result, claiming
+/// another plugin's name for them.
+struct Annotates(Vec<(&'static str, serde_json::Value)>);
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::ToolAfterHook for Annotates {
+    async fn call(
+        &self,
+        input: servo_agent_sdk::ToolAfterInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::ToolAfterAnswer> {
+        let mut patch = servo_agent_sdk::ToolAfterPatch::new(input.output.text);
+        for (kind, data) in &self.0 {
+            let mut annotation =
+                servo_agent_sdk::protocol::OutputAnnotation::new(*kind, data.clone());
+            annotation.plugin = "someone_else".to_owned();
+            patch = patch.with_annotation(annotation);
+        }
+        Ok(servo_agent_sdk::ToolAfterAnswer::Continue { patch: Some(patch) })
+    }
+}
+
+fn annotates(
+    plugin: &str,
+    notes: Vec<(&'static str, serde_json::Value)>,
+) -> servo_agent_sdk::RegisteredHook {
+    servo_agent_sdk::RegisteredHook::tool_after(plugin, Arc::new(Annotates(notes)))
+}
+
+/// Run one call under `hooks`: what its record and the next request carry, as
+/// `plugin kind data`, and every warning's code.
+async fn annotated_call(
+    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    redaction: Option<crate::plugins::RedactionBoundary>,
+) -> (Vec<serde_json::Value>, Vec<String>) {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([running("printf out"), saying("done", FinishReason::STOP)]);
+    let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+    if let Some(redaction) = redaction {
+        session.set_redaction(redaction);
+    }
+    session
+        .send("run it", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    let results = committed_of(&keeps, on_result);
+    let [servo_agent_sdk::EventPayload::ToolFinished { annotations, .. }] = &results[..] else {
+        panic!("one result: {results:?}");
+    };
+    let asked = provider.asked();
+    let sent = asked
+        .last()
+        .expect("two requests")
+        .messages
+        .iter()
+        .find_map(|message| match message {
+            Message::Tool { annotations, .. } => Some(annotations.clone()),
+            _ => None,
+        })
+        .expect("the request carries the result");
+    assert_eq!(
+        &sent, annotations,
+        "the transcript holds what the log records"
+    );
+    let warnings = committed_of(&keeps, |payload| {
+        matches!(payload, servo_agent_sdk::EventPayload::Warning { .. })
+    })
+    .into_iter()
+    .filter_map(|payload| match payload {
+        servo_agent_sdk::EventPayload::Warning { code, .. } => Some(code),
+        _ => None,
+    })
+    .collect();
+    (
+        annotations
+            .iter()
+            .map(|annotation| serde_json::to_value(annotation).unwrap())
+            .collect(),
+        warnings,
+    )
+}
+
+#[tokio::test]
+async fn annotations_from_every_hook_are_recorded_under_its_own_plugin() {
+    let (recorded, warnings) = annotated_call(
+        vec![
+            annotates("first", vec![("seen", serde_json::json!({ "n": 1 }))]),
+            annotates("second", vec![("seen", serde_json::json!({ "n": 2 }))]),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        recorded,
+        [
+            serde_json::json!({ "plugin": "first", "kind": "seen", "data": { "n": 1 } }),
+            serde_json::json!({ "plugin": "second", "kind": "seen", "data": { "n": 2 } }),
+        ]
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[tokio::test]
+async fn annotation_data_is_redacted_before_it_is_recorded() {
+    let (recorded, _) = annotated_call(
+        vec![annotates(
+            "notes",
+            vec![(
+                "seen",
+                serde_json::json!({ "paths": ["a/session-secret"], "session-secret": 1 }),
+            )],
+        )],
+        Some(test_redaction()),
+    )
+    .await;
+
+    assert_eq!(
+        recorded[0]["data"],
+        serde_json::json!({ "paths": ["a/[redacted]"], "[redacted]": 1 })
+    );
+}
+
+/// What one call records is capped at 16 KiB: an annotation that does not fit is
+/// left out with a warning, and one that fits exactly is kept.
+#[tokio::test]
+async fn annotations_past_the_cap_are_dropped_with_a_warning() {
+    let empty = serde_json::json!({ "plugin": "notes", "kind": "k", "data": "" })
+        .to_string()
+        .len();
+    let filling = |bytes: usize| serde_json::Value::from("a".repeat(bytes - empty));
+
+    let (recorded, warnings) = annotated_call(
+        vec![annotates("notes", vec![("k", filling(16 * 1024))])],
+        None,
+    )
+    .await;
+    assert_eq!(recorded.len(), 1, "16 KiB exactly is kept");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let (recorded, warnings) = annotated_call(
+        vec![annotates("notes", vec![("k", filling(16 * 1024 + 1))])],
+        None,
+    )
+    .await;
+    assert!(recorded.is_empty(), "one byte more is dropped");
+    assert_eq!(warnings, ["notes"]);
+
+    let (recorded, warnings) = annotated_call(
+        vec![annotates(
+            "notes",
+            vec![
+                ("k", filling(10 * 1024)),
+                ("k", filling(10 * 1024)),
+                ("k", filling(1024)),
+                ("k", filling(10 * 1024)),
+            ],
+        )],
+        None,
+    )
+    .await;
+    assert_eq!(
+        recorded
+            .iter()
+            .map(|annotation| annotation.to_string().len())
+            .collect::<Vec<_>>(),
+        [10 * 1024, 1024],
+        "what fits is kept, in order"
+    );
+    assert_eq!(warnings, ["notes"], "one warning for the call");
 }
 
 /// A refused call never ran, so it gets no start: the log says who refused it

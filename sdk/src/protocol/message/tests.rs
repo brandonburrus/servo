@@ -689,3 +689,40 @@ fn a_request_skips_a_default_dialect_and_keeps_any_other() {
         request
     );
 }
+
+#[test]
+fn a_tool_result_keeps_its_annotations_on_the_wire() {
+    let json = serde_json::json!({
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": [{ "type": "text", "text": "out" }],
+        "annotations": [{ "plugin": "p", "kind": "attached", "data": { "paths": ["a.md"] } }]
+    });
+
+    let message: Message = serde_json::from_value(json.clone()).unwrap();
+
+    assert_eq!(serde_json::to_value(&message).unwrap(), json);
+}
+
+/// A tool message written before annotations existed, and one whose list is
+/// empty or mistyped, read as carrying none and write no key.
+#[test]
+fn a_tool_result_without_annotations_reads_and_writes_none() {
+    let plain = serde_json::json!({
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": [{ "type": "text", "text": "out" }]
+    });
+    for annotations in [
+        None,
+        Some(serde_json::json!([])),
+        Some(serde_json::json!(7)),
+    ] {
+        let mut json = plain.clone();
+        if let Some(annotations) = annotations {
+            json["annotations"] = annotations;
+        }
+        let message: Message = serde_json::from_value(json).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), plain);
+    }
+}

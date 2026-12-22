@@ -93,6 +93,13 @@
     {
       "type": "object",
       "properties": {
+        "annotations": {
+          "description": "What hooks recorded about the result. No provider encodes it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutputAnnotation"
+          }
+        },
         "content": {
           "type": "array",
           "items": {
@@ -284,6 +291,26 @@
             "name"
           ]
         }
+      ]
+    },
+    "OutputAnnotation": {
+      "description": "What a `tool_after` hook records about a result, beside the text the model\nreads. It is stored with the result and never sent to a provider, so a\nplugin can rebuild what it knows from the transcript without trusting what a\ncommand printed.",
+      "type": "object",
+      "properties": {
+        "data": true,
+        "kind": {
+          "description": "What `data` describes, in the plugin's own words.",
+          "type": "string"
+        },
+        "plugin": {
+          "description": "The plugin that recorded it. The host sets this.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "kind",
+        "data"
       ]
     },
     "ProviderOpaque": {

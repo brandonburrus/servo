@@ -544,7 +544,8 @@ async fn a_call_the_fork_makes_is_refused_unrun_and_the_model_then_answers_in_te
             content: vec![ContentPart::Text {
                 text: "tools are disabled in this session; reply in text".to_owned()
             }],
-            is_error: true
+            is_error: true,
+            annotations: Vec::new(),
         })
     );
     assert_eq!(parent.record(), before, "the session never saw the call");

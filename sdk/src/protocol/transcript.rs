@@ -413,15 +413,18 @@ impl Transcript {
                 change.appended += 1;
             }
             EventPayload::ToolFinished {
-                call_id, outcome, ..
+                call_id,
+                outcome,
+                annotations,
+                ..
             } => {
                 self.answered.insert(call_id.clone());
                 change.first_changed = Some(self.entries.len());
                 self.entries.push(TranscriptEntry {
                     id: None,
-                    message: Message::tool(
-                        call_id.clone(),
-                        vec![ContentPart::Text {
+                    message: Message::Tool {
+                        tool_call_id: call_id.clone(),
+                        content: vec![ContentPart::Text {
                             text: tool_result_text(
                                 outcome.exit_code,
                                 outcome.signal,
@@ -431,8 +434,9 @@ impl Transcript {
                                 &outcome.output_inline,
                             ),
                         }],
-                        outcome.is_error(),
-                    ),
+                        is_error: outcome.is_error(),
+                        annotations: annotations.clone(),
+                    },
                 });
                 change.appended += 1;
                 self.refresh_cut_short(&mut change);
@@ -971,6 +975,33 @@ fn safe_escalation(mut detail: Escalation) -> Escalation {
 mod tests {
     use super::*;
     use crate::protocol::{TurnId, TurnReason};
+
+    #[test]
+    fn a_folded_tool_result_carries_the_annotations_of_its_record() {
+        let annotations =
+            serde_json::json!([{ "plugin": "p", "kind": "attached", "data": { "paths": [] } }]);
+        let finished = serde_json::from_value::<EventPayload>(serde_json::json!({
+            "type": "tool.finished",
+            "call_id": "call_1",
+            "duration_ms": 1,
+            "exit_code": 0,
+            "timed_out": false,
+            "interrupted": false,
+            "output_inline": "out",
+            "output_bytes": 3,
+            "output_lines": 1,
+            "binary": false,
+            "shell_reset": false,
+            "annotations": annotations,
+        }))
+        .unwrap();
+        let mut transcript = Transcript::new();
+
+        transcript.apply(&finished);
+
+        let message = serde_json::to_value(&transcript.snapshot().messages[0]).unwrap();
+        assert_eq!(message["annotations"], annotations);
+    }
 
     #[test]
     fn the_turns_are_read_without_a_snapshot() {

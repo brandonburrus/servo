@@ -25,10 +25,10 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::{
     CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HookOutcome,
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
-    ModelResponseInput, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndInput, SessionId,
-    SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer, ToolAfterInput,
-    ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput, UserMessageAnswer,
-    UserMessageInput,
+    ModelResponseInput, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
+    SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
+    UserMessageAnswer, UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -877,27 +877,47 @@ impl HookChain {
         input: ToolAfterInput,
         cancel: Option<&CancellationToken>,
     ) -> (ToolAfterInput, Verdict) {
-        self.drive(
-            HookPoint::ToolAfter,
-            input,
-            cancel,
-            |hook, input, ctx| {
-                let hook = hook
-                    .tool_after_hook()
-                    .expect("a ToolAfter entry holds a ToolAfter hook");
-                Box::pin(async move { hook.call(input, &ctx).await })
-            },
-            |input, answer| match answer {
-                ToolAfterAnswer::Continue { patch } => {
-                    if let Some(patch) = patch {
-                        input.output.set_text(patch.text);
+        let (input, _, verdict) = self.run_tool_after_annotated(input, cancel).await;
+        (input, verdict)
+    }
+
+    /// [`HookChain::run_tool_after`], and what the hooks recorded about the
+    /// result, each annotation named with its own hook's plugin.
+    pub(crate) async fn run_tool_after_annotated(
+        &self,
+        input: ToolAfterInput,
+        cancel: Option<&CancellationToken>,
+    ) -> (ToolAfterInput, Vec<OutputAnnotation>, Verdict) {
+        let ((input, annotations), verdict) = self
+            .drive(
+                HookPoint::ToolAfter,
+                (input, Vec::<OutputAnnotation>::new()),
+                cancel,
+                |hook, (input, _), ctx| {
+                    let plugin = hook.plugin().to_owned();
+                    let hook = hook
+                        .tool_after_hook()
+                        .expect("a ToolAfter entry holds a ToolAfter hook");
+                    Box::pin(async move { Ok((plugin, hook.call(input, &ctx).await?)) })
+                },
+                |(input, annotations), (plugin, answer)| match answer {
+                    ToolAfterAnswer::Continue { patch } => {
+                        if let Some(patch) = patch {
+                            input.output.set_text(patch.text);
+                            annotations.extend(patch.annotations.into_iter().map(
+                                |mut annotation| {
+                                    annotation.plugin.clone_from(&plugin);
+                                    annotation
+                                },
+                            ));
+                        }
+                        Step::Continue
                     }
-                    Step::Continue
-                }
-                _ => Step::Continue,
-            },
-        )
-        .await
+                    _ => Step::Continue,
+                },
+            )
+            .await;
+        (input, annotations, verdict)
     }
 
     /// Run one point's hooks over an owned, typed input.

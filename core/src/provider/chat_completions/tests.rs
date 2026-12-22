@@ -152,6 +152,7 @@ fn an_assistant_turn_with_tool_calls_encodes_as_the_dialect_expects() {
             text: "exit=0 0.0s\n".to_owned(),
         }],
         is_error: false,
+        annotations: Vec::new(),
     });
     let body = body(&request);
     let assistant = &body["messages"][2];
@@ -2613,6 +2614,42 @@ fn credentials_in_the_url_or_extra_body_stay_out_of_debug_output() {
     assert!(rendered.contains("token"), "{rendered}");
 }
 
+/// Annotations are the session's record of a result, not part of the
+/// conversation: every encoder version sends an annotated result as the bytes it
+/// sends without them.
+#[test]
+fn no_encoder_version_sends_output_annotations() {
+    let mut plain = request();
+    plain.messages.push(Message::assistant_blocks(vec![
+        servo_agent_sdk::AssistantBlock::tool_call(ToolCall::new(
+            CallId::new("call_7"),
+            "bash".to_owned(),
+            r#"{"command":"ls sub","description":"List"}"#.to_owned(),
+        )),
+    ]));
+    plain
+        .messages
+        .push(Message::tool_text(CallId::new("call_7"), "exit=0 0.0s\n"));
+    let mut annotated = plain.clone();
+    let Some(Message::Tool { annotations, .. }) = annotated.messages.last_mut() else {
+        panic!("the last message is the result");
+    };
+    annotations.push(servo_agent_sdk::protocol::OutputAnnotation::new(
+        "attached",
+        json!({ "paths": ["ANNOTATION-MARKER"] }),
+    ));
+
+    for version in 1..=ENCODER_VERSION {
+        let bytes = |req: &ModelRequest| {
+            let Ok(wire) = encode_body_at(version, "test-model", &Map::new(), req) else {
+                panic!("version {version} encodes");
+            };
+            wire.body
+        };
+        assert_eq!(bytes(&annotated), bytes(&plain), "version {version}");
+    }
+}
+
 #[test]
 fn the_encoder_version_is_pinned() {
     // Changing this without changing the bytes, or the other way round, makes
@@ -2897,6 +2934,7 @@ fn result(id: &str, text: &str) -> Message {
             text: text.to_owned(),
         }],
         is_error: false,
+        annotations: Vec::new(),
     }
 }
 

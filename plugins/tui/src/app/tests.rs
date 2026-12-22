@@ -677,6 +677,7 @@ fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> Committed
             .with_output_bytes(output.len() as u64)
             .with_output_lines(1)
             .with_binary(false),
+        annotations: Vec::new(),
     }
 }
 
@@ -2892,6 +2893,7 @@ fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
             .with_output_bytes(body.len() as u64)
             .with_output_lines(2)
             .with_binary(false),
+        annotations: Vec::new(),
     }));
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
@@ -2931,6 +2933,7 @@ fn a_capture_is_read_however_short_the_output_it_previews() {
         .with_output_bytes(body.len() as u64)
         .with_output_lines(1)
         .with_binary(false),
+        annotations: Vec::new(),
     }));
     app.command = Some(0);
     app.toggle_output();
@@ -2979,6 +2982,7 @@ last line\n",
             .with_output_bytes(body.len() as u64)
             .with_output_lines(1)
             .with_binary(false),
+        annotations: Vec::new(),
     }));
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
@@ -3023,6 +3027,7 @@ fn a_note_before_the_preserved_tail_does_not_become_the_output_head() {
             .with_output_bytes(body.len() as u64)
             .with_output_lines(3)
             .with_binary(false),
+        annotations: Vec::new(),
     }));
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
@@ -3061,6 +3066,7 @@ fn a_rewritten_or_binary_result_is_not_replaced_by_its_capture() {
             .with_output_bytes(16)
             .with_output_lines(1)
             .with_binary(true),
+        annotations: Vec::new(),
     }));
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
@@ -3087,6 +3093,7 @@ fn a_capture_that_cannot_be_read_leaves_the_note() {
             .with_output_bytes(4097)
             .with_output_lines(1)
             .with_binary(false),
+        annotations: Vec::new(),
     }));
     assert_eq!(tools(&app)[0].output, note);
 }
@@ -3121,6 +3128,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
                     .with_output_bytes(body.len() as u64)
                     .with_output_lines(1)
                     .with_binary(false),
+                annotations: Vec::new(),
             }),
         ],
         &[],

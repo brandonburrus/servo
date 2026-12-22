@@ -43,6 +43,32 @@ impl BashArgs {
     }
 }
 
+/// What a `tool_after` hook records about a result, beside the text the model
+/// reads. It is stored with the result and never sent to a provider, so a
+/// plugin can rebuild what it knows from the transcript without trusting what a
+/// command printed.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct OutputAnnotation {
+    /// The plugin that recorded it. The host sets this.
+    pub plugin: String,
+    /// What `data` describes, in the plugin's own words.
+    pub kind: String,
+    pub data: Value,
+}
+
+impl OutputAnnotation {
+    #[must_use]
+    pub fn new(kind: impl Into<String>, data: Value) -> Self {
+        Self {
+            plugin: String::new(),
+            kind: kind.into(),
+            data,
+        }
+    }
+}
+
 /// A tool offered to the model, in the shape the Chat Completions wire uses.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

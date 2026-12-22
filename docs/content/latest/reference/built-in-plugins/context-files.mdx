@@ -64,6 +64,10 @@ the nearest existing directory above it. A command that names the context file
 itself (`cat sub/AGENTS.md`) does not get it attached a second time. A resumed
 session does not repeat a file its history already shows.
 
+Servo records which files a result carried beside its output, as an
+[`annotations`](/reference/servo-events/#tool-result-annotations) entry, and reads that record, not the
+output's text. Output that only looks like an attachment block changes nothing.
+
 Only bare file names from `files` are looked for in subdirectories. With the
 default list that is `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTEXT.md`;
 an entry such as `.github/copilot-instructions.md` matches only at the root. The

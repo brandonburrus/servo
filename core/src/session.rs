@@ -24,10 +24,10 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
     EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    PluginRef, PromptReport, PromptSize, ProviderOpaque, ReapOutcome, ReasoningEffort,
-    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall,
-    ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
-    TurnReason, Usage, WakeTrigger,
+    OutputAnnotation, PluginRef, PromptReport, PromptSize, ProviderOpaque, ReapOutcome,
+    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
+    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -3225,6 +3225,7 @@ impl Session {
                         .with_output_bytes(note.len() as u64)
                         .with_output_lines(1)
                         .with_binary(false),
+                    annotations: Vec::new(),
                 });
                 return;
             }
@@ -3371,6 +3372,7 @@ impl Session {
                         .with_output_bytes(note.len() as u64)
                         .with_output_lines(1)
                         .with_binary(false),
+                    annotations: Vec::new(),
                 }
             }
         };
@@ -3389,8 +3391,9 @@ impl Session {
         note: Option<&str>,
         cancel: &CancellationToken,
     ) -> CommittedPayload {
-        let mut output = self.after_hooks(call_id, &outcome, cancel).await;
+        let (mut output, annotations) = self.after_hooks(call_id, &outcome, cancel).await;
         self.keep_output(&mut output, note);
+        let annotations = self.keep_annotations(annotations);
         self.observe_tool_output(call_id, &output, cancel).await;
         CommittedPayload::ToolFinished {
             call_id: call_id.clone(),
@@ -3413,6 +3416,7 @@ impl Session {
             .with_output_bytes(output.output_bytes)
             .with_output_lines(output.output_lines)
             .with_binary(output.binary),
+            annotations,
         }
     }
 
@@ -3442,16 +3446,55 @@ impl Session {
         call_id: &CallId,
         outcome: &Outcome,
         cancel: &CancellationToken,
-    ) -> BashOutput {
+    ) -> (BashOutput, Vec<OutputAnnotation>) {
         let mut output = hook_output(call_id, outcome);
+        let mut annotations = Vec::new();
         if self.hooks.has(HookPoint::ToolAfter) {
-            let (edited, _) = self
+            let (edited, recorded, _) = self
                 .hooks
-                .run_tool_after(ToolAfterInput::new(output), Some(cancel))
+                .run_tool_after_annotated(ToolAfterInput::new(output), Some(cancel))
                 .await;
             output = edited.output;
+            annotations = recorded;
         }
-        output
+        (output, annotations)
+    }
+
+    /// What the record keeps of the hooks' annotations: their data redacted as
+    /// the output is, and no more than [`MAX_ANNOTATION_BYTES`] of them as JSON
+    /// for one call. One that does not fit is left out and the person is told.
+    fn keep_annotations(&self, annotations: Vec<OutputAnnotation>) -> Vec<OutputAnnotation> {
+        if annotations.is_empty() {
+            return annotations;
+        }
+        let pass = self.redaction.pass();
+        let mut room = MAX_ANNOTATION_BYTES;
+        let mut over = None;
+        let mut kept = Vec::new();
+        for mut annotation in annotations {
+            if let Some(pass) = &pass {
+                pass.json_strings(&mut annotation.data);
+            }
+            let size = serde_json::to_vec(&annotation).map_or(usize::MAX, |json| json.len());
+            match room.checked_sub(size) {
+                Some(left) => {
+                    room = left;
+                    kept.push(annotation);
+                }
+                None => {
+                    over.get_or_insert(annotation.plugin);
+                }
+            }
+        }
+        if let Some(code) = over {
+            self.emitter.commit(CommittedPayload::Warning {
+                code,
+                message: "an output annotation was dropped: one call keeps no more than 16 KiB \
+                          of them"
+                    .to_owned(),
+            });
+        }
+        kept
     }
 
     ///
@@ -3506,6 +3549,7 @@ impl Session {
                     .with_output_bytes(0)
                     .with_output_lines(0)
                     .with_binary(false),
+                annotations: Vec::new(),
             });
         }
     }
@@ -3911,6 +3955,9 @@ fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Lef
         })
         .min_by_key(rank)
 }
+
+/// The JSON bytes of output annotations one call may record.
+const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";

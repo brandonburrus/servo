@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::protocol::{
-    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo,
-    SessionView, StopKind, TurnId,
+    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, OutputAnnotation, SessionId,
+    SessionInfo, SessionView, StopKind, TurnId,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -1072,12 +1072,26 @@ impl ToolBeforePatch {
 #[non_exhaustive]
 pub struct ToolAfterPatch {
     pub text: String,
+    /// What this hook records about the result. The host adds them to what
+    /// earlier hooks recorded, names each with this hook's plugin, redacts the
+    /// strings in its data, and keeps no more than 16 KiB of them for one call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<OutputAnnotation>,
 }
 
 impl ToolAfterPatch {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            annotations: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_annotation(mut self, annotation: OutputAnnotation) -> Self {
+        self.annotations.push(annotation);
+        self
     }
 }
 

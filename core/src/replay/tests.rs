@@ -203,6 +203,7 @@ impl Seeded {
                 .with_output_bytes(5)
                 .with_output_lines(1)
                 .with_binary(false),
+            annotations: Vec::new(),
         });
     }
 
@@ -696,6 +697,7 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
                 text: tool_result_text(Some(0), None, false, false, 1, "a.txt"),
             }],
             is_error: false,
+            annotations: Vec::new(),
         },
     ];
     let second = seeded.record(Recipe::new(PROMPT, transcript, &["msg_1", "msg_2"]));

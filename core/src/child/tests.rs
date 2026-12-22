@@ -2524,6 +2524,7 @@ fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
                     text: "exit=0\nFinished".to_owned(),
                 }],
                 is_error: false,
+                annotations: Vec::new(),
             },
         ),
         TranscriptEntry::new(Some("msg_6".into()), Message::user("and the tests?")),
@@ -2606,6 +2607,7 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
                     text: "x".repeat(50_000),
                 }],
                 is_error: false,
+                annotations: Vec::new(),
             },
         ),
     ];

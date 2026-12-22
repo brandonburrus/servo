@@ -74,8 +74,8 @@ pub use snapshot::{
 };
 pub use text::{display_safe, without_escapes};
 pub use tool::{
-    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
-    bash_tool_description, bash_tool_schema, resolve_dir,
+    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, OutputAnnotation,
+    ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema, resolve_dir,
 };
 pub use transcript::{
     Change, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id, message_ids_hash,

@@ -161,6 +161,7 @@ fn tool_finished(
             .with_output_bytes(0)
             .with_output_lines(0)
             .with_binary(false),
+        annotations: Vec::new(),
     }
 }
 

@@ -179,6 +179,7 @@ fn finished(call_id: &str, exit_code: Option<i32>) -> CommittedPayload {
             .with_output_bytes(5)
             .with_output_lines(1)
             .with_binary(false),
+        annotations: Vec::new(),
     }
 }
 
@@ -274,7 +275,8 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
             content: vec![ContentPart::Text {
                 text: "exit=0 1.2s\na.txt".to_owned()
             }],
-            is_error: false
+            is_error: false,
+            annotations: Vec::new(),
         }
     );
     assert_eq!(snapshot.last_assistant_text().as_deref(), Some("done"));
@@ -315,6 +317,7 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
                     .with_output_bytes(0)
                     .with_output_lines(0)
                     .with_binary(false),
+                annotations: Vec::new(),
             },
         ),
     ];
@@ -338,7 +341,8 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
             content: vec![ContentPart::Text {
                 text: "interrupted by user".to_owned()
             }],
-            is_error: true
+            is_error: true,
+            annotations: Vec::new(),
         }
     );
     assert_eq!(snapshot.messages.len(), 3);
@@ -373,7 +377,8 @@ fn a_vetoed_call_folds_to_a_result_that_names_the_plugin() {
             content: vec![ContentPart::Text {
                 text: "denied by guard: not that".to_owned()
             }],
-            is_error: true
+            is_error: true,
+            annotations: Vec::new(),
         }
     );
     // Recovery and the transcript agree on what is answered, so a resume does
@@ -901,6 +906,7 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
                     .with_output_bytes(output.len() as u64)
                     .with_output_lines(1)
                     .with_binary(false),
+                annotations: Vec::new(),
             },
         ),
         committed(
@@ -937,7 +943,8 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
             content: vec![ContentPart::Text {
                 text: "exit=0 0.0s\nokay red left".to_owned()
             }],
-            is_error: false
+            is_error: false,
+            annotations: Vec::new(),
         }
     );
     assert_eq!(snapshot.warnings, ["warn here"]);

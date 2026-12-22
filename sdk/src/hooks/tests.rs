@@ -361,3 +361,15 @@ fn a_plain_stop_has_no_kind_or_hint_on_the_wire_and_reads_back_without_them() {
         TurnStartAnswer::stop("no")
     );
 }
+
+#[test]
+fn a_tool_after_patch_keeps_its_annotations_across_the_boundary() {
+    let wire = serde_json::json!({
+        "text": "out",
+        "annotations": [{ "plugin": "", "kind": "attached", "data": { "paths": ["a.md"] } }]
+    });
+
+    let patch: ToolAfterPatch = serde_json::from_value(wire.clone()).unwrap();
+
+    assert_eq!(serde_json::to_value(patch).unwrap(), wire);
+}

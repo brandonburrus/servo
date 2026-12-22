@@ -39,7 +39,7 @@ Servo when the schema is newer.
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
-| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?` |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
 | `shell.started` | Yes | `shell_id`, `command`, `timeout_s` |
 | `shell.output` | No | `shell_id`, `data` |
@@ -91,6 +91,16 @@ headers, or bodies. The same redacted record is appended to host-wide
 `<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
 directory. If that append fails, the sandbox emits a `session.warning` event with code
 `sandbox.audit` carrying a redacted message.
+
+### Tool result annotations
+
+`tool.finished.annotations` is a list of `{plugin, kind, data}` that
+`tool_after` hooks recorded about a result, such as
+`{"plugin":"context_files","kind":"attached","data":{"paths":["sub/AGENTS.md"]}}`.
+`plugin` is the plugin whose hook recorded the entry. Strings in `data` are
+redacted, and one call records at most 16 KiB of annotations as JSON; an entry
+that does not fit is left out with a `warning` under the plugin's ID. The field
+is omitted when empty, and annotations are never sent to a provider.
 
 ### Approvals
 
@@ -247,7 +257,7 @@ The default `core.identity` view builds the next request in log order:
 | `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
 | `developer.message` | `{role:"developer", content}`; a wake trigger stays metadata on the event and adds no user message |
 | `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}` with the ordered text, reasoning (with any provider `opaque` metadata), and tool calls |
-| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: [{type:"text", text: <result header + output_inline>}], is_error}`; a vetoed call reads `denied by <plugin>: <reason>` and is an error |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: [{type:"text", text: <result header + output_inline>}], is_error, annotations?}`; a vetoed call reads `denied by <plugin>: <reason>` and is an error |
 | `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
 | `shell.started` | Nothing; only the end of a command is a message |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |

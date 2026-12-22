@@ -414,6 +414,7 @@ fn answered(call: &str) -> CommittedPayload {
             .with_output_bytes(0)
             .with_output_lines(0)
             .with_binary(false),
+        annotations: Vec::new(),
     }
 }
 

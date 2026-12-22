@@ -1127,3 +1127,31 @@ fn a_stop_kind_that_is_not_a_string_is_refused() {
     let line = serde_json::json!({ "plugin": "guard", "reason": "no", "kind": 4 });
     assert!(serde_json::from_value::<StoppedBy>(line).is_err());
 }
+
+/// `tool.finished` carries a result's annotations, and a line written before
+/// they existed reads and writes without the key.
+#[test]
+fn a_finished_tool_keeps_its_annotations_and_an_old_record_has_none() {
+    let old = serde_json::json!({
+        "type": "tool.finished",
+        "call_id": "call_1",
+        "duration_ms": 1,
+        "exit_code": 0,
+        "timed_out": false,
+        "interrupted": false,
+        "output_inline": "out",
+        "output_bytes": 3,
+        "output_lines": 1,
+        "binary": false,
+        "shell_reset": false
+    });
+    let mut annotated = old.clone();
+    annotated["annotations"] =
+        serde_json::json!([{ "plugin": "p", "kind": "attached", "data": { "paths": ["a.md"] } }]);
+
+    for json in [old, annotated] {
+        let payload: EventPayload = serde_json::from_value(json.clone()).unwrap();
+        let committed = CommittedPayload::known(&payload).unwrap();
+        assert_eq!(serde_json::to_value(&committed).unwrap(), json);
+    }
+}

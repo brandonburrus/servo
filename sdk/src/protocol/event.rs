@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::protocol::{
     ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
-    FinishReason, ForkedFrom, HookPoint, ProviderOpaque, QuestionId, QuestionOutcome,
-    ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    FinishReason, ForkedFrom, HookPoint, OutputAnnotation, ProviderOpaque, QuestionId,
+    QuestionOutcome, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -1210,6 +1210,9 @@ event_payload! {
         shell_reset: bool,
         @serde(default, skip_serializing_if = "Option::is_none")
         cwd: Option<String>,
+        /// What hooks recorded about the result, after redaction.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        annotations: Vec<OutputAnnotation>,
     },
     /// A `bash` call a hook refused. It stands in for the `tool.finished` the
     /// call never earned, so the transcript pairs the call with a result and the

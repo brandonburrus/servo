@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::protocol::{Message, ToolDefinition, Usage};
+use servo_agent_sdk::protocol::{CallId, Message, OutputAnnotation, ToolDefinition, Usage};
 use servo_agent_sdk::{PriceCatalog, PriceTable, Pricing, Rates, Tier};
 
 use super::*;
@@ -609,6 +609,36 @@ fn the_estimate_is_a_quarter_of_the_prompt_messages_and_tool_bytes() {
         + serde_json::to_string(&request.tools).unwrap().len();
 
     assert_eq!(estimate_input_tokens(&request), (bytes / 4) as u64);
+}
+
+/// Annotations stay in the session: no provider sends them, so they are none of
+/// the bytes a request carries.
+#[test]
+fn a_results_annotations_are_not_estimated_as_input() {
+    let request = |annotations: Vec<OutputAnnotation>| {
+        let mut result = Message::tool_text(CallId::from("call_1"), "out");
+        if let Message::Tool {
+            annotations: held, ..
+        } = &mut result
+        {
+            *held = annotations;
+        }
+        ModelRequest::new(
+            String::new(),
+            vec![result],
+            Vec::new(),
+            serde_json::Map::new(),
+            None,
+            false,
+            servo_agent_sdk::Media::default(),
+        )
+    };
+    let noted = OutputAnnotation::new("attached", serde_json::json!("a".repeat(4_000)));
+
+    assert_eq!(
+        estimate_input_tokens(&request(vec![noted])),
+        estimate_input_tokens(&request(Vec::new()))
+    );
 }
 
 #[test]
