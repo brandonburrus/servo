@@ -26,6 +26,8 @@ pub const SESSIONS_DIR: &str = "sessions";
 pub const HISTORY_DIR: &str = "history";
 /// Logs under the servo home.
 pub const LOGS_DIR: &str = "logs";
+/// Host-wide sandbox network denial audit log under [`LOGS_DIR`].
+pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 /// Caches under the servo home.
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
@@ -131,6 +133,12 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.sh_history",
     "~/.local/share/fish/fish_history",
 ];
+
+/// Path of the host-wide sandbox network denial audit log under `servo_home`.
+#[must_use]
+pub fn network_denials_path(servo_home: &std::path::Path) -> std::path::PathBuf {
+    servo_home.join(LOGS_DIR).join(NETWORK_DENIALS_FILE)
+}
 
 /// The default `sandbox.read_deny` entries, as configuration strings.
 #[must_use]

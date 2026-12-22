@@ -940,7 +940,7 @@ async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
 #[test]
 fn a_canary_never_writes_through_a_link_planted_at_its_name() {
     let tag = format!("servo-test-canary-{}", std::process::id());
-    let link = PathBuf::from(format!("/private/tmp/{tag}"));
+    let link = std::env::temp_dir().join(&tag);
     let dir = tempfile::tempdir().expect("dir");
     let victim = dir.path().join("victim");
     std::fs::remove_file(&link).ok();

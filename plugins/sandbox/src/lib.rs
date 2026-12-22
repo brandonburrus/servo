@@ -500,7 +500,8 @@ impl ExecutorFactory for MacosExecutorFactory {
             let layout = Layout::from_context(context);
             let broker = if context.policy.mode == NetworkMode::Allowlist {
                 let audit_path = context.audit_path.clone().or_else(|| {
-                    resolved_servo_home(context).map(|home| home.join("logs/network-denials.jsonl"))
+                    resolved_servo_home(context)
+                        .map(|home| servo_agent_sdk::network_denials_path(&home))
                 });
                 Some(Arc::new(Broker::start(
                     context.policy.clone(),
@@ -620,14 +621,15 @@ fn watcher(sink: Option<Arc<dyn AuditSink>>) -> Result<Watcher> {
 /// can plant links in.
 #[cfg(unix)]
 fn emit_canary(tag: &str) {
-    let path = format!("/private/tmp/{tag}");
+    let path = std::env::temp_dir().join(tag);
     let profile = format!(
         "(version 1)(allow default)(deny file-write* (with message {}))",
         quote(tag)
     );
     // A failure shows up as the canary never arriving, which is reported.
     let _ = std::process::Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", &profile, "/usr/bin/touch", &path])
+        .args(["-p", &profile, "/usr/bin/touch"])
+        .arg(&path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

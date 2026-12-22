@@ -147,7 +147,7 @@ fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk:
     let audit_path = paths
         .servo_home
         .as_ref()
-        .map(|home| home.join("logs/network-denials.jsonl"));
+        .map(|home| servo_agent_sdk::network_denials_path(&home));
     servo_agent_sdk::ExecutorContext {
         workspace: paths.cwd.clone(),
         session_dir: None,
