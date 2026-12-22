@@ -133,7 +133,8 @@ server's `description`.
 ```text
 mcp-<server>                              list the server's tools
 mcp-<server> --help                       the same list, with usage
-mcp-<server> <tool> --help                the tool's description and input schema
+mcp-<server> --grep <pattern>             list the tools whose name or description matches
+mcp-<server> <tool> --help                the tool's description and flags
 mcp-<server> <tool>                       call with no arguments ({})
 mcp-<server> <tool> --json '<object>'     call with a JSON object
 mcp-<server> <tool> --json -              call with a JSON object read from stdin
@@ -141,14 +142,17 @@ mcp-<server> <tool> --<property> <value>  call with top-level scalar properties
 ```
 
 **Listing.** One line per tool, sorted by name: the tool name, two spaces, and the
-first line of its description cut to 100 characters. Above the list, one line
+first line of its description cut to 100 characters. At most 40 tools are printed,
+then the count left out and the `--grep` hint; `--grep` matches a substring of a
+name or description, ignoring case. Above the list, one line
 names the server, its transport, and the tool count, and a usage block follows
 `--help`. The listing needs a live connection; `--help` is answered by the
 plugin through `Command::help` rather than the static `CommandSpec::help`.
 
-**Tool help.** The tool's title (when set), its full description, the generated
-property flags with their types and which are required, and the input JSON Schema
-pretty-printed.
+**Tool help.** The tool's title (when set), its full description, and the
+generated property flags with their types and which are required. The input JSON
+Schema is pretty-printed only when some property is not reachable by a flag, so
+it does not repeat the flags.
 
 **Arguments.**
 

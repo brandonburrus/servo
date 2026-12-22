@@ -153,7 +153,8 @@ approved project server or a user-scope server).
 ```text
 mcp-<server>                              list the server's tools
 mcp-<server> --help                       the same list, with usage
-mcp-<server> <tool> --help                the tool's description and input schema
+mcp-<server> --grep <pattern>             list the tools whose name or description matches
+mcp-<server> <tool> --help                the tool's description and flags
 mcp-<server> <tool>                       call with no arguments ({})
 mcp-<server> <tool> --json '<object>'     call with a JSON object
 mcp-<server> <tool> --json -              call with a JSON object read from stdin
@@ -169,12 +170,15 @@ a live connection, so the plugin answers the lone `--help` itself through
 for example `fixture: stdio server, 12 tools`. A blank line follows, then one line
 per tool, sorted by name: the name, two spaces, and the first line of the tool's
 description, cut to 100 characters with a trailing `...`. A tool with no
-description is listed by name alone.
+description is listed by name alone. A listing shows at most 40 tools, then how
+many are left out. `--grep <pattern>` keeps the tools whose name or description
+contains the pattern, ignoring case, and its first line counts them, for example
+`fixture: stdio server, 3 of 120 tools`.
 
-**Tool help.** The tool's name, its title when it has one, its full description, a
-`Flags:` section with one line per generated flag (its type or choices,
-`(required)` when the schema requires it, and its description), and the input
-JSON Schema pretty-printed under `Input schema:`.
+**Tool help.** The tool's name, its title when it has one, its full description,
+and a `Flags:` section with one line per generated flag (its type or choices,
+`(required)` when the schema requires it, and its description). When a property
+has no flag, the input JSON Schema follows, pretty-printed under `Input schema:`.
 
 **Arguments.**
 

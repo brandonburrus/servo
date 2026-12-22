@@ -1,5 +1,6 @@
 # What the model reads when it asks a server for help: the live tool list with
-# its usage block, then one tool's description, its flags, and its input schema.
+# its usage block, then one tool's description and its flags. The input schema is
+# left out when every property has a flag.
 # The server has no `description`, so the index line is the default summary.
 reply:
   - assert:
@@ -13,16 +14,16 @@ reply:
   - assert:
       # The list is computed from the connected server, so it is its twelve tools
       # and not a fixed text, and the usage block follows it.
-      last_tool_result: '(?s)^exit=0 .*fixture: stdio server, 12 tools\n\nadd +Add two integers\.\n.*\nstructured +Return structured content and no text\.\n\nUsage:\n  mcp-fixture <tool> --help +show a tool.s description and input schema\n  mcp-fixture <tool> --json .<object>. +call a tool with a JSON object\n'
+      last_tool_result: '(?s)^exit=0 .*fixture: stdio server, 12 tools\n\nadd +Add two integers\.\n.*\nstructured +Return structured content and no text\.\n\nUsage:\n  mcp-fixture --grep <pattern> +list tools whose name or description matches\n  mcp-fixture <tool> --help +show a tool.s description and input schema\n  mcp-fixture <tool> --json .<object>. +call a tool with a JSON object\n'
     tool_calls:
       - name: bash
         arguments:
           command: "mcp-fixture add --help"
           description: "Read one tool's help"
   - assert:
-      # The title, the generated flags with their types, and the schema the
-      # server sent.
-      last_tool_result: '(?s)^exit=0 .*\nmcp-fixture add\nInteger addition\n\nAdd two integers\.\n\nFlags:\n  --a <integer> +\(required\)\n  --b <integer> +\(required\)\n\nInput schema:\n\{.*"a": \{\s*"type": "integer"\s*\}.*"required": \[\s*"a",\s*"b"\s*\]'
+      # The title and the generated flags with their types, and no schema, which
+      # would only repeat them.
+      last_tool_result: '(?s)^exit=0 .*\nmcp-fixture add\nInteger addition\n\nAdd two integers\.\n\nFlags:\n  --a <integer> +\(required\)\n  --b <integer> +\(required\)\n?$'
     tool_calls:
       - name: bash
         arguments:
