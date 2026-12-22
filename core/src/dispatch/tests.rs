@@ -410,10 +410,10 @@ impl servo_agent_sdk::Redactor for PatternRedactor {
     }
 
     fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction {
-            text: text.replace("pattern-secret", "[redacted]"),
-            count: usize::from(text.contains("pattern-secret")),
-        }
+        servo_agent_sdk::Redaction::new(
+            text.replace("pattern-secret", "[redacted]"),
+            usize::from(text.contains("pattern-secret")),
+        )
     }
 }
 
@@ -2692,10 +2692,7 @@ impl servo_agent_sdk::Redactor for MaskSecrets {
 
     fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
         let count = text.matches("hunter2").count();
-        servo_agent_sdk::Redaction {
-            text: text.replace("hunter2", "[redacted]"),
-            count,
-        }
+        servo_agent_sdk::Redaction::new(text.replace("hunter2", "[redacted]"), count)
     }
 }
 

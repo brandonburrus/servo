@@ -62,10 +62,10 @@ fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
     let outcome = manager::WakeOutcome::Armed {
         jobs: vec!["1".to_owned()],
         settled: vec![exited.clone()],
-        unverified: vec![servo_agent_sdk::BackgroundUnverified {
-            id: "3".to_owned(),
-            reason: "secret\nwhy".to_owned(),
-        }],
+        unverified: vec![servo_agent_sdk::BackgroundUnverified::new(
+            "3",
+            "secret\nwhy",
+        )],
     };
     assert_eq!(
         wake_output(outcome, &redact),

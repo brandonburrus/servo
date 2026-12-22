@@ -98,14 +98,10 @@ impl ElicitationBridge {
         let Some(session) = self.session() else {
             return declined();
         };
-        let request = ElicitationRequest {
-            server: server.to_owned(),
-            request_id,
-            mode: mode.to_owned(),
-            message,
-            requested_schema,
-            url,
-        };
+        let request =
+            ElicitationRequest::new(server.to_owned(), request_id, mode.to_owned(), message)
+                .with_requested_schema(requested_schema)
+                .with_url(url);
         self.pending.fetch_add(1, Ordering::AcqRel);
         let _waiting = Waiting(&self.pending);
         let outcome = tokio::select! {

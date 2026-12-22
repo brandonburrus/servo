@@ -1138,4 +1138,5 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 ## Compatibility rules
 
 - `servo-agent-sdk` follows semver. `api_version` in the manifest must fall within the host's supported range (`MIN_API_VERSION..=API_VERSION`), or startup fails naming the plugin.
-- Within a published major version, changes are additive only: new hook points, new optional trait methods with defaults, and new `HookEvent` variants. `HookEvent` is `#[non_exhaustive]`.
+- Within a published major version, changes are additive only: new hook points, new optional trait methods with defaults, and new fields and variants on the open types.
+- Every public SDK struct with public fields and every public enum is `#[non_exhaustive]`. A struct a plugin or host builds has `new(required fields)` or `Default`, then `with_<field>` setters; the declarations on this page omit the attribute. The JSON-RPC envelopes, `HostPort`, and the palette enums stay closed. `scripts/check-sdk-non-exhaustive.py`, run by `task invariants`, holds the rule and names each exception ([ADR-0052](../adr/0052-sdk-contract-shape.md)).

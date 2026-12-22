@@ -3326,10 +3326,7 @@ impl Session {
         // assistant message never used would leave the next request pairing a result
         // with nothing, so a hook that rewrites this one is ignored.
         let call_id = call.call_id.clone();
-        let call = BashCall {
-            args,
-            call_id: call_id.clone(),
-        };
+        let call = BashCall::new(args, call_id.clone());
         let Some(call) = self.before_tool(call, &call_id, cancel).await else {
             return;
         };

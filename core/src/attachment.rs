@@ -13,5 +13,12 @@ pub fn part(kind: AttachmentKind) -> Part {
         AttachmentKind::Png | AttachmentKind::Jpeg | AttachmentKind::Gif | AttachmentKind::Webp => {
             Part::Image
         }
+        // A kind the SDK gains later is judged by its media type. What is
+        // neither a picture nor a sound is a document, so it needs `pdf`.
+        other => match other.media_type().split_once('/') {
+            Some(("image", _)) => Part::Image,
+            Some(("audio", _)) => Part::Audio,
+            _ => Part::Pdf,
+        },
     }
 }

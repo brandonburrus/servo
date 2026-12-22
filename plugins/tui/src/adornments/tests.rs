@@ -17,15 +17,9 @@ impl PromptAdornment for Marker {
 }
 
 fn env(background_jobs: usize, tick: u64) -> PromptAdornmentEnv<'static> {
-    PromptAdornmentEnv {
-        cwd: "~/src/servo",
-        model: "claude-sonnet-5",
-        effort: None,
-        busy: false,
-        turn_ms: None,
-        background_jobs,
-        tick,
-    }
+    PromptAdornmentEnv::new("~/src/servo", "claude-sonnet-5")
+        .with_background_jobs(background_jobs)
+        .with_tick(tick)
 }
 
 #[test]

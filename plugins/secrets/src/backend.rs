@@ -21,54 +21,50 @@ pub(crate) const SERVICE: &str = "servo-agent";
 /// How a backend failed, in Servo's two-line error shape. No value is part of it.
 pub(crate) fn map_keyring_error(error: KeyringError) -> SecretError {
     match error {
-        KeyringError::NoEntry => SecretError {
-            problem: "the requested secret is not in the OS keychain".to_owned(),
-            hint: "store it with `servo secret set <name>`".to_owned(),
-        },
-        KeyringError::NoStorageAccess(_) => SecretError {
-            problem: "the OS keychain is locked or access was not allowed".to_owned(),
-            hint: "unlock your login keychain (or allow access when prompted) and try again"
-                .to_owned(),
-        },
-        KeyringError::PlatformFailure(_) | KeyringError::BadStoreFormat(_) => SecretError {
-            problem: "the OS keychain could not complete the operation".to_owned(),
-            hint: "check that the OS keychain is available and unlocked, then try again".to_owned(),
-        },
-        KeyringError::BadEncoding(_) => SecretError {
-            problem: "the keychain entry is not UTF-8 text".to_owned(),
-            hint: "remove it with `servo secret rm <name>` and store it again".to_owned(),
-        },
-        KeyringError::BadDataFormat(..) => SecretError {
-            problem: "the keychain entry has an unexpected data format".to_owned(),
-            hint: "remove it with `servo secret rm <name>` and store it again".to_owned(),
-        },
-        KeyringError::TooLong(attribute, limit) => SecretError {
-            problem: format!(
-                "the secret is too long for the OS keychain ({attribute} limit {limit})"
-            ),
-            hint: "use a shorter secret name or value".to_owned(),
-        },
-        KeyringError::Invalid(attribute, _) => SecretError {
-            problem: format!("the OS keychain rejected the secret ({attribute} is invalid)"),
-            hint: "check the secret name and value".to_owned(),
-        },
-        KeyringError::Ambiguous(_) => SecretError {
-            problem: "more than one keychain entry matches this secret".to_owned(),
-            hint: "remove duplicate entries for service `servo-agent` in your OS keychain"
-                .to_owned(),
-        },
-        KeyringError::NoDefaultStore => SecretError {
-            problem: "no keychain store is configured in this build".to_owned(),
-            hint: "use a build with a platform keychain backend".to_owned(),
-        },
-        KeyringError::NotSupportedByStore(_) => SecretError {
-            problem: "the OS keychain store does not support this operation".to_owned(),
-            hint: "check that a persistent Secret Service provider is running".to_owned(),
-        },
-        _ => SecretError {
-            problem: "the OS keychain operation failed".to_owned(),
-            hint: "check that the OS keychain is available and unlocked, then try again".to_owned(),
-        },
+        KeyringError::NoEntry => SecretError::new(
+            "the requested secret is not in the OS keychain",
+            "store it with `servo secret set <name>`",
+        ),
+        KeyringError::NoStorageAccess(_) => SecretError::new(
+            "the OS keychain is locked or access was not allowed",
+            "unlock your login keychain (or allow access when prompted) and try again".to_owned(),
+        ),
+        KeyringError::PlatformFailure(_) | KeyringError::BadStoreFormat(_) => SecretError::new(
+            "the OS keychain could not complete the operation",
+            "check that the OS keychain is available and unlocked, then try again",
+        ),
+        KeyringError::BadEncoding(_) => SecretError::new(
+            "the keychain entry is not UTF-8 text",
+            "remove it with `servo secret rm <name>` and store it again",
+        ),
+        KeyringError::BadDataFormat(..) => SecretError::new(
+            "the keychain entry has an unexpected data format",
+            "remove it with `servo secret rm <name>` and store it again",
+        ),
+        KeyringError::TooLong(attribute, limit) => SecretError::new(
+            format!("the secret is too long for the OS keychain ({attribute} limit {limit})"),
+            "use a shorter secret name or value",
+        ),
+        KeyringError::Invalid(attribute, _) => SecretError::new(
+            format!("the OS keychain rejected the secret ({attribute} is invalid)"),
+            "check the secret name and value",
+        ),
+        KeyringError::Ambiguous(_) => SecretError::new(
+            "more than one keychain entry matches this secret",
+            "remove duplicate entries for service `servo-agent` in your OS keychain".to_owned(),
+        ),
+        KeyringError::NoDefaultStore => SecretError::new(
+            "no keychain store is configured in this build",
+            "use a build with a platform keychain backend",
+        ),
+        KeyringError::NotSupportedByStore(_) => SecretError::new(
+            "the OS keychain store does not support this operation",
+            "check that a persistent Secret Service provider is running",
+        ),
+        _ => SecretError::new(
+            "the OS keychain operation failed",
+            "check that the OS keychain is available and unlocked, then try again",
+        ),
     }
 }
 

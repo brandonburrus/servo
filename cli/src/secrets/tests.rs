@@ -70,9 +70,8 @@ impl SecretStore for MemoryStore {
             .lock()
             .expect("store lock")
             .iter()
-            .map(|(name, (_, updated_at))| SecretEntry {
-                name: name.clone(),
-                updated_at: updated_at.clone(),
+            .map(|(name, (_, updated_at))| {
+                SecretEntry::new(name.clone()).with_updated_at(updated_at.clone())
             })
             .collect())
     }

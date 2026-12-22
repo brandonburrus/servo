@@ -648,11 +648,23 @@ impl TryFrom<Error> for SessionError {
 /// A secret-store failure. Its `Debug` form is redacted so a careless `{:?}`
 /// in a diagnostic cannot print backend detail.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SecretError {
     /// What failed.
     pub problem: String,
     /// What to do about it.
     pub hint: String,
+}
+
+impl SecretError {
+    /// `problem`, with `hint` saying what to do about it.
+    #[must_use]
+    pub fn new(problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: hint.into(),
+        }
+    }
 }
 
 impl fmt::Debug for SecretError {
@@ -691,6 +703,7 @@ impl TryFrom<Error> for SecretError {
 
 /// A plugin failure attributed to its plugin and the hook point, when known.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginError {
     /// The plugin id.
     pub plugin: String,
@@ -698,6 +711,20 @@ pub struct PluginError {
     pub point: Option<String>,
     /// Safe explanation.
     pub message: String,
+}
+
+impl PluginError {
+    /// A failure of `plugin` at no hook point.
+    #[must_use]
+    pub fn new(plugin: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            point: None,
+            message: message.into(),
+        }
+    }
+
+    with_fields!(with_point => point: Option<String>);
 }
 
 impl fmt::Display for PluginError {

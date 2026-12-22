@@ -1764,12 +1764,10 @@ mod through_a_driver {
     }
 
     fn settled_job() -> BackgroundWakeEvent {
-        BackgroundWakeEvent {
-            jobs: vec![(
-                "build".to_owned(),
-                background_status(BackgroundState::Running),
-            )],
-        }
+        BackgroundWakeEvent::new(vec![(
+            "build".to_owned(),
+            background_status(BackgroundState::Running),
+        )])
     }
 
     /// An owner that decides when a settled job is heard hands it over itself,
@@ -2420,42 +2418,34 @@ mod through_a_driver {
     }
 
     fn background_status(state: BackgroundState) -> BackgroundStatus {
-        BackgroundStatus {
-            state,
-            truncated: false,
-            log: std::path::PathBuf::new(),
-            started_at_ms: 0,
-            ended_at_ms: None,
-            unverified: None,
-        }
+        BackgroundStatus::new(state, std::path::PathBuf::new(), 0)
     }
 
     #[test]
     fn wake_prompt_names_each_settled_job_and_its_outcome() {
         let mut unverified = background_status(BackgroundState::Running);
         unverified.unverified = Some("the guard was unreadable".to_owned());
-        let event =
-            BackgroundWakeEvent {
-                jobs: vec![
-                    (
-                        "build".to_owned(),
-                        background_status(BackgroundState::Exited(
-                            servo_agent_sdk::ExitStatus::new(Some(0), None),
-                        )),
-                    ),
-                    (
-                        "watch".to_owned(),
-                        background_status(BackgroundState::Killed(
-                            servo_agent_sdk::ExitStatus::new(None, Some(9)),
-                        )),
-                    ),
-                    (
-                        "wait".to_owned(),
-                        background_status(BackgroundState::Running),
-                    ),
-                    ("odd".to_owned(), unverified),
-                ],
-            };
+        let event = BackgroundWakeEvent::new(vec![
+            (
+                "build".to_owned(),
+                background_status(BackgroundState::Exited(servo_agent_sdk::ExitStatus::new(
+                    Some(0),
+                    None,
+                ))),
+            ),
+            (
+                "watch".to_owned(),
+                background_status(BackgroundState::Killed(servo_agent_sdk::ExitStatus::new(
+                    None,
+                    Some(9),
+                ))),
+            ),
+            (
+                "wait".to_owned(),
+                background_status(BackgroundState::Running),
+            ),
+            ("odd".to_owned(), unverified),
+        ]);
         assert_eq!(
             wake_prompt(&event),
             "Background jobs you asked to wake on settled:\n\
@@ -2469,12 +2459,10 @@ mod through_a_driver {
 
     #[tokio::test]
     async fn deliver_wake_releases_its_count_when_no_turn_can_run() {
-        let event = BackgroundWakeEvent {
-            jobs: vec![(
-                "build".to_owned(),
-                background_status(BackgroundState::Running),
-            )],
-        };
+        let event = BackgroundWakeEvent::new(vec![(
+            "build".to_owned(),
+            background_status(BackgroundState::Running),
+        )]);
 
         let idle = Idle::default();
         idle.end();

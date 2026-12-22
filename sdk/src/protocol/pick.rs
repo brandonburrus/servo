@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 /// One row of a picker a slash command asks the frontend to show.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PickItem {
     /// What the row says: one line, already formatted by the command.
     pub label: String,

@@ -61,14 +61,14 @@ fn fixture(extra: Value) -> Value {
 }
 
 fn layer(scope: ConfigScope, file: &str, servers: Value) -> SettingsLayer {
-    SettingsLayer {
+    SettingsLayer::new(
         scope,
-        file: PathBuf::from(file),
-        settings: json!({ "servers": servers })
+        PathBuf::from(file),
+        json!({ "servers": servers })
             .as_object()
             .cloned()
             .expect("an object"),
-    }
+    )
 }
 
 fn config(layers: Vec<SettingsLayer>) -> PluginConfig {

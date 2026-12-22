@@ -40,13 +40,10 @@ impl PromptContribution for RootFiles {
         let mut out = String::from("# Repository context files\n");
         let mut loaded = Vec::new();
         for (label, excerpt) in &found {
-            loaded.push(InstructionSource {
-                path: label.clone(),
-                contribution: "files".to_owned(),
-                kind: "context_file".to_owned(),
-                bytes: excerpt.total,
-                truncated: (excerpt.text.len() as u64) < excerpt.total,
-            });
+            loaded.push(
+                InstructionSource::new(label.clone(), "files", "context_file", excerpt.total)
+                    .with_truncated((excerpt.text.len() as u64) < excerpt.total),
+            );
             out.push_str(&section(label, excerpt));
         }
         if nested {
@@ -91,13 +88,10 @@ impl PromptContribution for Rules {
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
             let excerpt = files::cap_of(&rule.body, self.0.limits, rule.body_total);
-            inlined.push(InstructionSource {
-                path: rule.path.clone(),
-                contribution: "rules".to_owned(),
-                kind: "rule".to_owned(),
-                bytes: rule.body_total,
-                truncated: (excerpt.text.len() as u64) < excerpt.total,
-            });
+            inlined.push(
+                InstructionSource::new(rule.path.clone(), "rules", "rule", rule.body_total)
+                    .with_truncated((excerpt.text.len() as u64) < excerpt.total),
+            );
             out.push_str(&section(&rule.path, &excerpt));
         }
         let listed: Vec<String> = rules

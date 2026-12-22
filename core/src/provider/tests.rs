@@ -65,10 +65,7 @@ impl SecretStore for MemoryStore {
             .expect("store lock")
             .keys()
             .cloned()
-            .map(|name| SecretEntry {
-                name,
-                updated_at: None,
-            })
+            .map(SecretEntry::new)
             .collect())
     }
 }
@@ -777,7 +774,7 @@ fn a_supplied_redaction_boundary_learns_the_keys_of_the_configuration() {
                 count += out.matches(value.as_str()).count();
                 out = out.replace(value.as_str(), "<key>");
             }
-            servo_agent_sdk::Redaction { text: out, count }
+            servo_agent_sdk::Redaction::new(out, count)
         }
     }
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Replacing)), None);

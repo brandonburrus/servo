@@ -19,6 +19,7 @@ const COST_DIVISOR: f64 = 1.0e12;
 ///
 /// [`HostContext`]: crate::HostContext
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Rates {
     /// Micro-USD charged per million input tokens.
     pub input_micros_per_mtok: u64,
@@ -95,6 +96,22 @@ impl Rates {
     pub fn cache_write_per_mtok(&self) -> Option<f64> {
         self.cache_write_micros_per_mtok.map(usd)
     }
+
+    /// Input and output rates in micro-dollars per million tokens, with no cache rates.
+    #[must_use]
+    pub const fn new(input_micros_per_mtok: u64, output_micros_per_mtok: u64) -> Self {
+        Self {
+            input_micros_per_mtok,
+            output_micros_per_mtok,
+            cache_read_micros_per_mtok: None,
+            cache_write_micros_per_mtok: None,
+        }
+    }
+
+    with_fields!(
+        with_cache_read_micros_per_mtok => cache_read_micros_per_mtok: Option<u64>,
+        with_cache_write_micros_per_mtok => cache_write_micros_per_mtok: Option<u64>,
+    );
 }
 
 /// The rates a request pays once its input is larger than `over_input_tokens`.
@@ -103,6 +120,7 @@ impl Rates {
 /// request at the higher rate, so a tier replaces the base rates for the whole
 /// request rather than adding a band above its threshold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Tier {
     /// A request whose `input_tokens` is more than this is charged at `rates`.
     pub over_input_tokens: u64,
@@ -110,10 +128,22 @@ pub struct Tier {
     pub rates: Rates,
 }
 
+impl Tier {
+    /// `rates` for a request over `over_input_tokens` input tokens.
+    #[must_use]
+    pub const fn new(over_input_tokens: u64, rates: Rates) -> Self {
+        Self {
+            over_input_tokens,
+            rates,
+        }
+    }
+}
+
 /// Cache rates stated apart from the input and output rates they refine.
 ///
 /// A rate left as `None` is not stated, so whatever else prices the model decides it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CacheRates {
     /// Micro-USD per million cache read tokens.
     pub read_micros_per_mtok: Option<u64>,
@@ -162,6 +192,11 @@ impl CacheRates {
             ..rates
         }
     }
+
+    with_fields!(
+        with_read_micros_per_mtok => read_micros_per_mtok: Option<u64>,
+        with_write_micros_per_mtok => write_micros_per_mtok: Option<u64>,
+    );
 }
 
 /// What a model charges: its base rates, and the rates a longer prompt pays instead.

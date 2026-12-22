@@ -391,13 +391,12 @@ impl PromptContribution for Slow {
             tokio::task::yield_now().await;
         }
         Some(
-            PromptBlock::new(self.0).with_instructions(vec![InstructionSource {
-                path: format!("/repo/{}.md", self.0),
-                contribution: format!("plugin.{}", self.0),
-                kind: "rules".to_owned(),
-                bytes: 1,
-                truncated: false,
-            }]),
+            PromptBlock::new(self.0).with_instructions(vec![InstructionSource::new(
+                format!("/repo/{}.md", self.0),
+                format!("plugin.{}", self.0),
+                "rules",
+                1,
+            )]),
         )
     }
 }

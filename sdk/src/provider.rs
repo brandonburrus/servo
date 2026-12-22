@@ -17,6 +17,7 @@ use crate::Result;
 /// The host resolves keys and config into this type so a plugin never depends on
 /// the host's configuration types.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ProviderEndpoint {
     /// The configured `api` dialect id this endpoint speaks.
     pub api: String,
@@ -42,6 +43,13 @@ impl ProviderEndpoint {
             headers: BTreeMap::new(),
         }
     }
+
+    with_fields!(
+        with_base_url => base_url: Option<String>,
+        with_api_key => api_key: Option<String>,
+        with_extra_body => extra_body: Map<String, Value>,
+        with_headers => headers: BTreeMap<String, String>,
+    );
 }
 
 const REDACTED: &str = "[redacted]";

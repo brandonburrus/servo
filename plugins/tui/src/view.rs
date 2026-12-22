@@ -1491,15 +1491,12 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 /// Prompt adornments for one slot, ordered by `order` with registration order
 /// breaking ties, rendered with the semantic styles of the palette.
 fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Piece> {
-    let env = PromptAdornmentEnv {
-        cwd: view.cwd,
-        model: view.model,
-        effort: view.effort,
-        busy: view.status.busy(),
-        turn_ms: view.turn_ms,
-        background_jobs: view.background_jobs,
-        tick: view.adornment_ticks,
-    };
+    let env = PromptAdornmentEnv::new(view.cwd, view.model)
+        .with_effort(view.effort)
+        .with_busy(view.status.busy())
+        .with_turn_ms(view.turn_ms)
+        .with_background_jobs(view.background_jobs)
+        .with_tick(view.adornment_ticks);
     let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
         .adornments
         .iter()

@@ -14,6 +14,7 @@ use super::event::{MIN_EVENT_SCHEMA_VERSION, log_schema};
 
 /// Why a log could not be read.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum LogReadError<E> {
     /// The file could not be opened or read.
     Io(io::Error),

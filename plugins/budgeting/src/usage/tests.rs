@@ -1097,10 +1097,10 @@ fn a_price_the_config_states_replaces_the_catalogs_in_the_report() {
 #[test]
 fn a_request_past_a_catalog_tier_is_costed_at_the_tier_and_one_at_the_threshold_is_not() {
     let sessions = Sessions::new();
-    let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier {
-        over_input_tokens: 200_000,
-        rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
-    }]);
+    let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier::new(
+        200_000,
+        Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+    )]);
     let at = round(
         Log::default().created().turn("turn_1"),
         "turn_1",

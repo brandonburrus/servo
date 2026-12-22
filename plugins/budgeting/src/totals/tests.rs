@@ -211,10 +211,10 @@ fn a_price_the_config_states_beats_the_catalogs_in_the_totals() {
 
 #[test]
 fn a_request_past_a_catalog_tier_is_priced_at_the_tier_and_one_below_it_is_not() {
-    let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier {
-        over_input_tokens: 200_000,
-        rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
-    }]);
+    let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier::new(
+        200_000,
+        Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+    )]);
     let ledger = Ledger {
         requests: vec![
             record("turn_1", "req_1", "gpt-5", Some(usage(200_000, 10_000))),
@@ -230,10 +230,10 @@ fn a_request_past_a_catalog_tier_is_priced_at_the_tier_and_one_below_it_is_not()
 
 #[test]
 fn a_cost_projection_is_priced_at_the_tier_the_input_falls_in() {
-    let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier {
-        over_input_tokens: 200_000,
-        rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
-    }]);
+    let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier::new(
+        200_000,
+        Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+    )]);
     let capped = limits(None, None, None, Some(0.5));
     let used = Tally::default();
 
@@ -525,12 +525,7 @@ fn a_cost_projection_after_nine_dimes_fits_a_tenth_and_not_a_hair_more() {
 
 #[test]
 fn the_largest_counts_at_the_largest_price_saturate_the_cost_and_reach_any_limit() {
-    let top = Pricing::new(Rates {
-        input_micros_per_mtok: u64::MAX,
-        output_micros_per_mtok: u64::MAX,
-        cache_read_micros_per_mtok: None,
-        cache_write_micros_per_mtok: None,
-    });
+    let top = Pricing::new(Rates::new(u64::MAX, u64::MAX));
     let mut used = Tally::default();
     used.add_reply(usage(u64::MAX, u64::MAX), Some(&top));
     used.add_reply(usage(u64::MAX, u64::MAX), Some(&top));

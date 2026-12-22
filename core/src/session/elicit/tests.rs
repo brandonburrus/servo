@@ -94,25 +94,13 @@ impl EventSink for FailingLog {
 }
 
 fn form_request(schema: Value) -> ElicitationRequest {
-    ElicitationRequest {
-        server: "github".to_owned(),
-        request_id: "req_1".to_owned(),
-        mode: "form".to_owned(),
-        message: "Please answer".to_owned(),
-        requested_schema: Some(schema),
-        url: None,
-    }
+    ElicitationRequest::new("github", "req_1", "form", "Please answer")
+        .with_requested_schema(Some(schema))
 }
 
 fn url_request(url: Option<&str>) -> ElicitationRequest {
-    ElicitationRequest {
-        server: "github".to_owned(),
-        request_id: "req_1".to_owned(),
-        mode: "url".to_owned(),
-        message: "Open this to sign in".to_owned(),
-        requested_schema: None,
-        url: url.map(str::to_owned),
-    }
+    ElicitationRequest::new("github", "req_1", "url", "Open this to sign in")
+        .with_url(url.map(str::to_owned))
 }
 
 async fn wait_question(log: &Log, index: usize) -> QuestionId {
@@ -792,14 +780,8 @@ async fn secrets_are_redacted_from_questions_logs_and_hooks_but_answers_reach_th
     });
     let task = ask(
         &harness,
-        ElicitationRequest {
-            server: "github".to_owned(),
-            request_id: "req_1".to_owned(),
-            mode: "form".to_owned(),
-            message: "hunter2 please".to_owned(),
-            requested_schema: Some(schema),
-            url: None,
-        },
+        ElicitationRequest::new("github", "req_1", "form", "hunter2 please")
+            .with_requested_schema(Some(schema)),
     );
     let id = wait_question(&harness.log, 0).await;
     let (question, _) = &question_details(&harness.log)[0];

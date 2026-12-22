@@ -7,12 +7,34 @@ use crate::protocol::PromptEnv;
 
 /// One instruction file loaded into the prompt, reported to hooks without contents.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct InstructionSource {
     pub path: String,
     pub contribution: String,
     pub kind: String,
     pub bytes: u64,
     pub truncated: bool,
+}
+
+impl InstructionSource {
+    /// A source read in full.
+    #[must_use]
+    pub fn new(
+        path: impl Into<String>,
+        contribution: impl Into<String>,
+        kind: impl Into<String>,
+        bytes: u64,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            contribution: contribution.into(),
+            kind: kind.into(),
+            bytes,
+            truncated: false,
+        }
+    }
+
+    with_fields!(with_truncated => truncated: bool);
 }
 
 /// What one contribution puts into the system prompt.

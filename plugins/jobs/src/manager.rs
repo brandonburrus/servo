@@ -915,10 +915,10 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                 get_locked(host, id).await?.0
             };
             if let Some(reason) = &record.unverified {
-                return Err(unverified_wake_error(&[BackgroundUnverified {
-                    id: id.clone(),
-                    reason: reason.clone(),
-                }]));
+                return Err(unverified_wake_error(&[BackgroundUnverified::new(
+                    id.clone(),
+                    reason.clone(),
+                )]));
             }
             if !record.status.is_running() {
                 return Ok(WakeOutcome::Settled {
@@ -941,10 +941,7 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                 if let Some(reason) = status.unverified {
                     push_unverified(
                         &mut unverified,
-                        BackgroundUnverified {
-                            id: reported_id,
-                            reason,
-                        },
+                        BackgroundUnverified::new(reported_id, reason),
                     );
                 } else if status.state.is_running() {
                     armed.push(reported_id);
@@ -996,10 +993,7 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                 if let Some(reason) = &record.unverified {
                     push_unverified(
                         &mut listed_unverified,
-                        BackgroundUnverified {
-                            id: record.id.clone(),
-                            reason: reason.clone(),
-                        },
+                        BackgroundUnverified::new(record.id.clone(), reason.clone()),
                     );
                 } else if record.status.is_running() {
                     running.push(record.id.clone());
@@ -1024,7 +1018,7 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
             for (id, status) in report {
                 reported.insert(id.clone());
                 if let Some(reason) = status.unverified {
-                    push_unverified(&mut unverified, BackgroundUnverified { id, reason });
+                    push_unverified(&mut unverified, BackgroundUnverified::new(id, reason));
                 } else if status.state.is_running() {
                     armed.push(id);
                 } else {
@@ -1080,10 +1074,7 @@ fn collect_settled(
     if let Some(reason) = &current.unverified {
         push_unverified(
             unverified,
-            BackgroundUnverified {
-                id: current.id.clone(),
-                reason: reason.clone(),
-            },
+            BackgroundUnverified::new(current.id.clone(), reason.clone()),
         );
         return Ok(());
     }

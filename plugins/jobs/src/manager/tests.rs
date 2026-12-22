@@ -210,14 +210,7 @@ fn record_running() -> Record {
 }
 
 fn status_running() -> BackgroundStatus {
-    BackgroundStatus {
-        state: BackgroundState::Running,
-        truncated: false,
-        log: PathBuf::from("/tmp/1.log"),
-        started_at_ms: 100,
-        ended_at_ms: None,
-        unverified: None,
-    }
+    BackgroundStatus::new(BackgroundState::Running, PathBuf::from("/tmp/1.log"), 100)
 }
 
 #[test]
@@ -325,14 +318,7 @@ impl BackgroundProcesses for FakeBackground {
         fs::write(self.guard_dir.join(format!("{id}.guard")), "guard").unwrap();
         let log = self.log_dir.join(format!("{id}.log"));
         fs::write(&log, b"hello\nsecret\n").unwrap();
-        let status = BackgroundStatus {
-            state: BackgroundState::Running,
-            truncated: false,
-            log,
-            started_at_ms: 100,
-            ended_at_ms: None,
-            unverified: None,
-        };
+        let status = BackgroundStatus::new(BackgroundState::Running, log, 100);
         self.jobs
             .lock()
             .unwrap()
@@ -393,9 +379,7 @@ impl BackgroundProcesses for FakeBackground {
             if !status.state.is_running() {
                 let listener = self.listener.lock().unwrap().clone();
                 if let Some(listener) = listener {
-                    listener(BackgroundWakeEvent {
-                        jobs: vec![(id, status)],
-                    });
+                    listener(BackgroundWakeEvent::new(vec![(id, status)]));
                 }
             }
         }
@@ -488,13 +472,9 @@ impl BackgroundProcesses for FakeBackground {
             .unwrap()
             .iter()
             .filter_map(|(id, status)| {
-                status
-                    .unverified
-                    .as_ref()
-                    .map(|reason| servo_agent_sdk::BackgroundUnverified {
-                        id: id.clone(),
-                        reason: reason.clone(),
-                    })
+                status.unverified.as_ref().map(|reason| {
+                    servo_agent_sdk::BackgroundUnverified::new(id.clone(), reason.clone())
+                })
             })
             .collect()
     }
@@ -728,10 +708,10 @@ async fn wake_reports_unverified_jobs_alongside_armed_ones() {
         WakeOutcome::Armed {
             jobs: vec!["1".to_owned()],
             settled: Vec::new(),
-            unverified: vec![servo_agent_sdk::BackgroundUnverified {
-                id: "2".to_owned(),
-                reason: "guard cannot be checked".to_owned(),
-            }],
+            unverified: vec![servo_agent_sdk::BackgroundUnverified::new(
+                "2",
+                "guard cannot be checked"
+            )],
         }
     );
     assert_eq!(

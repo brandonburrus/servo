@@ -98,10 +98,7 @@ impl Redactor for RedactorOne {
         "alpha-redactor"
     }
     fn redact(&self, text: &str, _: &[String]) -> Redaction {
-        Redaction {
-            text: text.to_owned(),
-            count: 0,
-        }
+        Redaction::new(text.to_owned(), 0)
     }
 }
 

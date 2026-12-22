@@ -101,14 +101,12 @@ fn context(session: &Path, fake: &Arc<FakeBackground>, ending: bool) -> (Session
 }
 
 fn running(id: &str, unverified: Option<&str>) -> BackgroundStatus {
-    BackgroundStatus {
-        state: BackgroundState::Running,
-        truncated: false,
-        log: PathBuf::from(format!("/tmp/{id}.log")),
-        started_at_ms: 100,
-        ended_at_ms: None,
-        unverified: unverified.map(str::to_owned),
-    }
+    BackgroundStatus::new(
+        BackgroundState::Running,
+        PathBuf::from(format!("/tmp/{id}.log")),
+        100,
+    )
+    .with_unverified(unverified.map(str::to_owned))
 }
 
 #[tokio::test]

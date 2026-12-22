@@ -276,10 +276,10 @@ impl Project {
     /// whatever it did before it stopped, but no hook after it.
     pub(crate) async fn interrupted_call(&self, description: &str, change: impl FnOnce(&Project)) {
         let ctx = self.ctx();
-        let mut call = BashCall {
-            args: BashArgs::new("x".to_owned(), description.to_owned(), None, None),
-            call_id: CallId::from("interrupted"),
-        };
+        let mut call = BashCall::new(
+            BashArgs::new("x".to_owned(), description.to_owned(), None, None),
+            CallId::from("interrupted"),
+        );
         for hook in self.at(HookPoint::ToolBefore) {
             let Some(hook) = hook.tool_before_hook() else {
                 continue;
@@ -379,10 +379,10 @@ impl Project {
             *calls += 1;
             format!("call_{calls}")
         };
-        let mut call = BashCall {
-            args: BashArgs::new(command.to_owned(), description.to_owned(), None, None),
-            call_id: CallId::from(id.as_str()),
-        };
+        let mut call = BashCall::new(
+            BashArgs::new(command.to_owned(), description.to_owned(), None, None),
+            CallId::from(id.as_str()),
+        );
         for hook in self.at(HookPoint::ToolBefore) {
             let Some(hook) = hook.tool_before_hook() else {
                 continue;

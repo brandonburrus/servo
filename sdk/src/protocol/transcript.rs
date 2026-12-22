@@ -35,6 +35,7 @@ impl TranscriptEntry {
 /// `first_changed` is the lowest entry index whose message or id changed, or
 /// where an appended entry starts. History-only events leave it `None`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Change {
     pub first_changed: Option<usize>,
     pub appended: usize,
@@ -47,6 +48,13 @@ impl Change {
     pub fn is_empty(&self) -> bool {
         self.first_changed.is_none() && !self.session_changed && !self.history_changed
     }
+
+    with_fields!(
+        with_first_changed => first_changed: Option<usize>,
+        with_appended => appended: usize,
+        with_session_changed => session_changed: bool,
+        with_history_changed => history_changed: bool,
+    );
 }
 
 /// A conversation folded from committed events.

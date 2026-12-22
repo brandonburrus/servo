@@ -1886,10 +1886,7 @@ impl servo_agent_sdk::Redactor for GivenRedactor {
 
     fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
         if text.contains("sk-secret") {
-            servo_agent_sdk::Redaction {
-                text: text.replace("sk-secret", "[redacted]"),
-                count: 1,
-            }
+            servo_agent_sdk::Redaction::new(text.replace("sk-secret", "[redacted]"), 1)
         } else {
             servo_agent_sdk::Redaction::unchanged(text)
         }
@@ -1916,10 +1913,7 @@ impl servo_agent_sdk::Redactor for KnownRedactor {
         if count > 0 {
             output.push_str(&format!("\n[redacted {count} secret(s)]"));
         }
-        servo_agent_sdk::Redaction {
-            text: output,
-            count,
-        }
+        servo_agent_sdk::Redaction::new(output, count)
     }
 }
 

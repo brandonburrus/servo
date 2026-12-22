@@ -2945,20 +2945,22 @@ async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_
     let shell = Shell::new(Arc::new(LocalExecutor::new()), shell_settings);
 
     let endpoint_url = "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret";
-    let endpoint = servo_agent_sdk::ProviderEndpoint {
-        api: "chat_completions".to_owned(),
-        base_url: Some(endpoint_url.to_owned()),
-        api_key: Some("sk-endpoint-api-key".to_owned()),
-        extra_body: serde_json::json!({
-            "wrapper": {"auth": {"token": "endpoint-body-secret"}}
-        })
-        .as_object()
-        .expect("object")
-        .clone(),
-        headers: [("x-auth".to_owned(), "endpoint-header-secret".to_owned())]
-            .into_iter()
-            .collect(),
-    };
+    let endpoint = servo_agent_sdk::ProviderEndpoint::new("chat_completions")
+        .with_base_url(Some(endpoint_url.to_owned()))
+        .with_api_key(Some("sk-endpoint-api-key".to_owned()))
+        .with_extra_body(
+            serde_json::json!({
+                "wrapper": {"auth": {"token": "endpoint-body-secret"}}
+            })
+            .as_object()
+            .expect("object")
+            .clone(),
+        )
+        .with_headers(
+            [("x-auth".to_owned(), "endpoint-header-secret".to_owned())]
+                .into_iter()
+                .collect(),
+        );
     let secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint);
     let command = format!(
         "for i in $(seq 1 10); do echo '{endpoint_url} sk-endpoint-api-key endpoint-header-secret endpoint-body-secret ' \"$i\"; done"
@@ -4692,13 +4694,13 @@ impl servo_agent_sdk::PromptContribution for Instructions {
     async fn render(&self, _: &PromptEnv) -> Option<servo_agent_sdk::PromptBlock> {
         Some(
             servo_agent_sdk::PromptBlock::new("# Rules\n").with_instructions(vec![
-                servo_agent_sdk::InstructionSource {
-                    path: "AGENTS.md".to_owned(),
-                    contribution: "instructions".to_owned(),
-                    kind: "context_file".to_owned(),
-                    bytes: 5_000,
-                    truncated: true,
-                },
+                servo_agent_sdk::InstructionSource::new(
+                    "AGENTS.md",
+                    "instructions",
+                    "context_file",
+                    5_000,
+                )
+                .with_truncated(true),
             ]),
         )
     }
@@ -8159,10 +8161,7 @@ impl servo_agent_sdk::Redactor for TestRedactor {
                 output = output.replace(needle, "[redacted]");
             }
         }
-        servo_agent_sdk::Redaction {
-            text: output,
-            count,
-        }
+        servo_agent_sdk::Redaction::new(output, count)
     }
 }
 
@@ -8175,10 +8174,7 @@ impl servo_agent_sdk::Redactor for StreamingTestRedactor {
 
     fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
         let hits = text.matches("session-secret").count();
-        servo_agent_sdk::Redaction {
-            text: text.replace("session-secret", "[redacted]"),
-            count: hits,
-        }
+        servo_agent_sdk::Redaction::new(text.replace("session-secret", "[redacted]"), hits)
     }
 
     fn redact_stream(&self, text: &str, _known: &[String]) -> servo_agent_sdk::StreamRedaction {
@@ -8193,10 +8189,7 @@ impl servo_agent_sdk::Redactor for StreamingTestRedactor {
         while cut > 0 && !text.is_char_boundary(cut) {
             cut -= 1;
         }
-        servo_agent_sdk::StreamRedaction {
-            text: text[..cut].replace(marker, "[redacted]"),
-            consumed: cut,
-        }
+        servo_agent_sdk::StreamRedaction::new(text[..cut].replace(marker, "[redacted]"), cut)
     }
 }
 

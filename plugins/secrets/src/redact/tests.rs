@@ -979,17 +979,11 @@ fn streaming_redaction_emits_a_short_field_as_it_arrives() {
     let redactor = PatternRedactor::new();
     assert_eq!(
         redactor.redact_stream("short answer", &[]),
-        StreamRedaction {
-            text: "short answer".into(),
-            consumed: "short answer".len(),
-        }
+        StreamRedaction::new("short answer", "short answer".len())
     );
     assert_eq!(
         redactor.redact_stream("short answer ", &[]),
-        StreamRedaction {
-            text: "short answer ".into(),
-            consumed: "short answer ".len(),
-        }
+        StreamRedaction::new("short answer ", "short answer ".len())
     );
 }
 
@@ -998,17 +992,11 @@ fn streaming_redaction_holds_a_token_literal_prefix_until_it_resolves() {
     let redactor = PatternRedactor::new();
     assert_eq!(
         redactor.redact_stream("use sk", &[]),
-        StreamRedaction {
-            text: "use ".into(),
-            consumed: "use ".len(),
-        }
+        StreamRedaction::new("use ", "use ".len())
     );
     assert_eq!(
         redactor.redact_stream("use sky", &[]),
-        StreamRedaction {
-            text: "use sky".into(),
-            consumed: "use sky".len(),
-        }
+        StreamRedaction::new("use sky", "use sky".len())
     );
 }
 
@@ -1018,10 +1006,7 @@ fn streaming_redaction_emits_whitespace_terminated_tokens_immediately() {
     for chunk in ["STEP-ONE ", "STEP-TWO ", "STEP-THREE "] {
         assert_eq!(
             redactor.redact_stream(chunk, &[]),
-            StreamRedaction {
-                text: chunk.into(),
-                consumed: chunk.len(),
-            },
+            StreamRedaction::new(chunk, chunk.len()),
             "{chunk:?}"
         );
     }

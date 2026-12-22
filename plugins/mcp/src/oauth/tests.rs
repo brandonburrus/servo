@@ -116,10 +116,7 @@ impl SecretStore for FakeSecretStore {
             .lock()
             .unwrap()
             .keys()
-            .map(|name| SecretEntry {
-                name: name.clone(),
-                updated_at: None,
-            })
+            .map(|name| SecretEntry::new(name.clone()))
             .collect())
     }
 }

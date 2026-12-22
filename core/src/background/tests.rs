@@ -689,10 +689,10 @@ async fn reconcile_settles_stale_guards_and_keeps_unverified_records() {
     );
     assert_eq!(
         report.unverified,
-        [BackgroundUnverified {
-            id: "unverified".to_owned(),
-            reason: "could not read the process table".to_owned(),
-        }]
+        [BackgroundUnverified::new(
+            "unverified",
+            "could not read the process table"
+        )]
     );
     let unverified = bg.status("unverified").await.unwrap();
     assert!(unverified.state.is_running());
@@ -716,10 +716,10 @@ async fn reconcile_settles_stale_guards_and_keeps_unverified_records() {
     assert!(report.reaped.is_empty());
     assert_eq!(
         report.unverified,
-        [BackgroundUnverified {
-            id: "failed".to_owned(),
-            reason: "Process: the record could not be parsed".to_owned(),
-        }]
+        [BackgroundUnverified::new(
+            "failed",
+            "Process: the record could not be parsed"
+        )]
     );
     assert!(
         report
@@ -1429,14 +1429,9 @@ async fn stop_all_reaps_unverified_jobs_concurrently_off_the_runtime() {
     let bg = background(executor, root.path());
     bg.ensure_dirs().unwrap();
     for id in ["one", "two"] {
-        let status = BackgroundStatus {
-            state: BackgroundState::Killed(EXIT_ZERO),
-            truncated: false,
-            log: bg.log_path(id),
-            started_at_ms: 1,
-            ended_at_ms: Some(2),
-            unverified: Some("wait failed".to_owned()),
-        };
+        let status = BackgroundStatus::new(BackgroundState::Killed(EXIT_ZERO), bg.log_path(id), 1)
+            .with_ended_at_ms(Some(2))
+            .with_unverified(Some("wait failed".to_owned()));
         bg.insert_reconciled(id, status);
         std::fs::write(bg.guard_dir().join(format!("{id}.guard")), b"guard").unwrap();
     }
@@ -1581,43 +1576,35 @@ async fn real_supervisor_settles_descendants_before_removing_the_guard() {
 }
 
 fn status(state: BackgroundState, unverified: Option<&str>) -> BackgroundStatus {
-    BackgroundStatus {
-        state,
-        truncated: false,
-        log: PathBuf::from("/tmp/job.log"),
-        started_at_ms: 1,
-        ended_at_ms: None,
-        unverified: unverified.map(str::to_owned),
-    }
+    BackgroundStatus::new(state, PathBuf::from("/tmp/job.log"), 1)
+        .with_unverified(unverified.map(str::to_owned))
 }
 
 #[test]
 fn the_wake_prompt_says_how_each_job_ended_and_never_guesses_an_unverified_one() {
     let exit = |code, signal| ExitStatus::new(code, signal);
-    let event = BackgroundWakeEvent {
-        jobs: vec![
-            ("a".to_owned(), status(BackgroundState::Running, None)),
-            (
-                "b".to_owned(),
-                status(BackgroundState::Exited(exit(Some(2), None)), None),
+    let event = BackgroundWakeEvent::new(vec![
+        ("a".to_owned(), status(BackgroundState::Running, None)),
+        (
+            "b".to_owned(),
+            status(BackgroundState::Exited(exit(Some(2), None)), None),
+        ),
+        (
+            "c".to_owned(),
+            status(BackgroundState::Killed(exit(None, Some(9))), None),
+        ),
+        (
+            "d".to_owned(),
+            status(BackgroundState::Exited(exit(None, None)), None),
+        ),
+        (
+            "e".to_owned(),
+            status(
+                BackgroundState::Exited(exit(Some(0), None)),
+                Some("no /proc"),
             ),
-            (
-                "c".to_owned(),
-                status(BackgroundState::Killed(exit(None, Some(9))), None),
-            ),
-            (
-                "d".to_owned(),
-                status(BackgroundState::Exited(exit(None, None)), None),
-            ),
-            (
-                "e".to_owned(),
-                status(
-                    BackgroundState::Exited(exit(Some(0), None)),
-                    Some("no /proc"),
-                ),
-            ),
-        ],
-    };
+        ),
+    ]);
 
     let prompt = wake_prompt(&event);
 
@@ -1840,10 +1827,7 @@ async fn a_redactor_that_cannot_stream_withholds_rather_than_writing_raw_bytes()
             "opaque"
         }
         fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
-            servo_agent_sdk::Redaction {
-                text: text.to_owned(),
-                count: 0,
-            }
+            servo_agent_sdk::Redaction::new(text.to_owned(), 0)
         }
     }
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Opaque)), None);

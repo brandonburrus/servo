@@ -129,10 +129,10 @@ impl Fixture {
     async fn run(&mut self, command: &str, output: &str) -> String {
         self.next += 1;
         let call_id = CallId::new(format!("call_{}", self.next));
-        let mut call = BashCall {
-            args: BashArgs::new(command.to_owned(), String::new(), None, None),
-            call_id: call_id.clone(),
-        };
+        let mut call = BashCall::new(
+            BashArgs::new(command.to_owned(), String::new(), None, None),
+            call_id.clone(),
+        );
         self.track(&mut call).await;
         let mut result = BashOutput::new(
             call_id,
@@ -375,10 +375,10 @@ async fn a_link_out_of_the_workspace_is_never_attached() {
 #[tokio::test]
 async fn a_pending_path_does_not_outlive_its_call_id() {
     let mut fixture = Fixture::new(serde_json::json!({}));
-    let mut call = BashCall {
-        args: BashArgs::new("ls sub/deep".to_owned(), String::new(), None, None),
-        call_id: CallId::new("reused"),
-    };
+    let mut call = BashCall::new(
+        BashArgs::new("ls sub/deep".to_owned(), String::new(), None, None),
+        CallId::new("reused"),
+    );
     // A call that never reached `tool_after`, then the same id with no path.
     fixture.track(&mut call).await;
     call.args.command = "pwd".to_owned();

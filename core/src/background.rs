@@ -355,25 +355,22 @@ impl Background {
                 let _ = std::fs::remove_file(path);
                 if let Some(job) = existing {
                     let current = job.status();
-                    let status = BackgroundStatus {
-                        state: BackgroundState::Killed(reaped_kill_status()),
-                        truncated: current.truncated,
-                        log: current.log,
-                        started_at_ms: current.started_at_ms,
-                        ended_at_ms: Some(now_ms()),
-                        unverified: None,
-                    };
+                    let status = BackgroundStatus::new(
+                        BackgroundState::Killed(reaped_kill_status()),
+                        current.log,
+                        current.started_at_ms,
+                    )
+                    .with_truncated(current.truncated)
+                    .with_ended_at_ms(Some(now_ms()));
                     job.status.send_replace(status);
                     found.reaped.push(verdict);
                 } else if let Some(id) = id {
-                    let status = BackgroundStatus {
-                        state: BackgroundState::Killed(reaped_kill_status()),
-                        truncated: false,
-                        log: self.log_path(&id),
+                    let status = BackgroundStatus::new(
+                        BackgroundState::Killed(reaped_kill_status()),
+                        self.log_path(&id),
                         started_at_ms,
-                        ended_at_ms: Some(now_ms()),
-                        unverified: None,
-                    };
+                    )
+                    .with_ended_at_ms(Some(now_ms()));
                     self.insert_reconciled(&id, status);
                     found.reaped.push(verdict);
                 }
@@ -384,20 +381,17 @@ impl Background {
                         status.unverified = Some(reason.clone());
                     });
                 } else if let Some(id) = id {
-                    let status = BackgroundStatus {
-                        state: BackgroundState::Running,
-                        truncated: false,
-                        log: self.log_path(&id),
+                    let status = BackgroundStatus::new(
+                        BackgroundState::Running,
+                        self.log_path(&id),
                         started_at_ms,
-                        ended_at_ms: None,
-                        unverified: Some(reason.clone()),
-                    };
+                    )
+                    .with_unverified(Some(reason.clone()));
                     self.insert_reconciled(&id, status);
                 }
-                found.unverified.push(BackgroundUnverified {
-                    id: raw_id.to_owned(),
-                    reason: reason.clone(),
-                });
+                found
+                    .unverified
+                    .push(BackgroundUnverified::new(raw_id.to_owned(), reason.clone()));
                 found.reaped.push(Reaped::Unverified { pid, reason });
             }
             Ok(_) => {}
@@ -408,20 +402,17 @@ impl Background {
                         status.unverified = Some(reason.clone());
                     });
                 } else if let Some(id) = id {
-                    let status = BackgroundStatus {
-                        state: BackgroundState::Running,
-                        truncated: false,
-                        log: self.log_path(&id),
+                    let status = BackgroundStatus::new(
+                        BackgroundState::Running,
+                        self.log_path(&id),
                         started_at_ms,
-                        ended_at_ms: None,
-                        unverified: Some(reason.clone()),
-                    };
+                    )
+                    .with_unverified(Some(reason.clone()));
                     self.insert_reconciled(&id, status);
                 }
-                found.unverified.push(BackgroundUnverified {
-                    id: raw_id.to_owned(),
-                    reason,
-                });
+                found
+                    .unverified
+                    .push(BackgroundUnverified::new(raw_id.to_owned(), reason));
                 found.failed.push(format!("{}: {error}", path.display()));
             }
         }
@@ -620,14 +611,7 @@ impl Background {
         };
         let signal = child.signal_handle();
         let output = child.output();
-        let status = BackgroundStatus {
-            state: BackgroundState::Running,
-            truncated: false,
-            log: log_path,
-            started_at_ms: now_ms(),
-            ended_at_ms: None,
-            unverified: None,
-        };
+        let status = BackgroundStatus::new(BackgroundState::Running, log_path, now_ms());
         let job = Arc::new(Job::new(status.clone(), signal.clone()));
         self.jobs
             .lock()
@@ -738,7 +722,7 @@ impl Background {
             // teardown, and no wake may land after it returns.
             WakePlan::Settled { deliver, report } => {
                 if let Some(listener) = &state.listener {
-                    listener(BackgroundWakeEvent { jobs: deliver });
+                    listener(BackgroundWakeEvent::new(deliver));
                 }
                 Ok(report)
             }
@@ -813,7 +797,7 @@ async fn dispatch_wake(
     // session that has cleared its listener is never called after it returned.
     let state = wake.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(listener) = &state.listener {
-        listener(BackgroundWakeEvent { jobs });
+        listener(BackgroundWakeEvent::new(jobs));
     }
 }
 
@@ -945,12 +929,10 @@ impl BackgroundProcesses for Background {
         match reap_offloaded(executor, guard_path.clone()).await {
             Ok(Reaped::Stopped { .. }) | Ok(Reaped::Gone) => {
                 let _ = std::fs::remove_file(&guard_path);
-                let status = BackgroundStatus {
-                    state: BackgroundState::Killed(reaped_kill_status()),
-                    ended_at_ms: Some(now_ms()),
-                    unverified: None,
-                    ..current
-                };
+                let mut status = current;
+                status.state = BackgroundState::Killed(reaped_kill_status());
+                status.ended_at_ms = Some(now_ms());
+                status.unverified = None;
                 job.status.send_replace(status.clone());
                 Ok(status)
             }
@@ -996,10 +978,9 @@ impl BackgroundProcesses for Background {
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter_map(|(id, job)| {
-                job.status().unverified.map(|reason| BackgroundUnverified {
-                    id: id.clone(),
-                    reason,
-                })
+                job.status()
+                    .unverified
+                    .map(|reason| BackgroundUnverified::new(id.clone(), reason))
             })
             .collect()
     }

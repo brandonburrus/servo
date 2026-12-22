@@ -1499,11 +1499,9 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
     );
     assert!(manager.resumed().is_empty(), "nothing was resumed");
 
-    let named = FrontendStart {
-        resume: Some(ResumeTarget::Id("5a1b".to_owned())),
-        model: Some("a/model".to_owned()),
-        ..FrontendStart::default()
-    };
+    let named = FrontendStart::default()
+        .with_resume(Some(ResumeTarget::Id("5a1b".to_owned())))
+        .with_model(Some("a/model".to_owned()));
     let opened = open(&manager, &named, Path::new("/work"))
         .await
         .expect("the named session resumes");
@@ -1519,10 +1517,7 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
     assert_eq!(resumed[0].model.as_deref(), Some("a/model"));
     assert_eq!(manager.created().len(), 1, "a resume creates nothing");
 
-    let unset = FrontendStart {
-        resume: Some(ResumeTarget::Latest),
-        ..FrontendStart::default()
-    };
+    let unset = FrontendStart::default().with_resume(Some(ResumeTarget::Latest));
     open(&manager, &unset, Path::new("/work"))
         .await
         .expect("the newest session resumes");

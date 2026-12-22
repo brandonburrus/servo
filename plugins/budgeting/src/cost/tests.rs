@@ -93,10 +93,10 @@ fn cache_writes_are_clamped_to_the_input_the_cached_tokens_left() {
 /// $1 in and $10 out, then $2 in and $15 out for a request whose input is more
 /// than 200,000 tokens.
 fn tiered() -> Pricing {
-    Pricing::new(Rates::per_mtok(1.0, 10.0, None, None).unwrap()).with_tiers([Tier {
-        over_input_tokens: 200_000,
-        rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
-    }])
+    Pricing::new(Rates::per_mtok(1.0, 10.0, None, None).unwrap()).with_tiers([Tier::new(
+        200_000,
+        Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+    )])
 }
 
 /// "More than" is the provider's wording, so a prompt of exactly the threshold
@@ -117,10 +117,7 @@ fn a_request_exactly_at_a_tier_threshold_pays_the_base_and_one_token_more_pays_t
 fn a_tier_prices_the_whole_request_including_its_output_and_cache_counts() {
     let tier = Rates::per_mtok(2.0, 15.0, Some(0.5), Some(3.0)).unwrap();
     let price = Pricing::new(Rates::per_mtok(1.0, 10.0, Some(0.1), Some(1.25)).unwrap())
-        .with_tiers([Tier {
-            over_input_tokens: 200_000,
-            rates: tier,
-        }]);
+        .with_tiers([Tier::new(200_000, tier)]);
 
     let units = of_usage(
         cache_usage(1_000_000, 100_000, Some(400_000), Some(100_000)),
@@ -138,10 +135,10 @@ fn a_tier_prices_the_whole_request_including_its_output_and_cache_counts() {
 #[test]
 fn a_projection_prices_all_the_input_at_its_tiers_input_rate_ignoring_cache_rates() {
     let price = Pricing::new(Rates::per_mtok(1.0, 10.0, Some(0.1), Some(1.25)).unwrap())
-        .with_tiers([Tier {
-            over_input_tokens: 200_000,
-            rates: Rates::per_mtok(2.0, 15.0, Some(0.2), None).unwrap(),
-        }]);
+        .with_tiers([Tier::new(
+            200_000,
+            Rates::per_mtok(2.0, 15.0, Some(0.2), None).unwrap(),
+        )]);
 
     assert_eq!(of_input(200_000, &price), 200_000_000_000, "the base rate");
     assert_eq!(
@@ -186,12 +183,11 @@ fn a_reply_with_no_input_costs_only_its_output_whatever_the_cache_counts_say() {
 
 #[test]
 fn the_cache_counts_at_the_top_of_their_range_saturate_instead_of_wrapping() {
-    let top = Pricing::new(Rates {
-        input_micros_per_mtok: u64::MAX,
-        output_micros_per_mtok: u64::MAX,
-        cache_read_micros_per_mtok: Some(u64::MAX),
-        cache_write_micros_per_mtok: Some(u64::MAX),
-    });
+    let top = Pricing::new(
+        Rates::new(u64::MAX, u64::MAX)
+            .with_cache_read_micros_per_mtok(Some(u64::MAX))
+            .with_cache_write_micros_per_mtok(Some(u64::MAX)),
+    );
     let max = u128::from(u64::MAX);
 
     // The three parts of the input are one `u64`'s worth of tokens together.
@@ -219,12 +215,7 @@ fn a_limit_is_rounded_to_the_nearest_unit_not_truncated() {
 
 #[test]
 fn counts_and_rates_at_the_top_of_their_range_saturate_instead_of_wrapping() {
-    let top = Pricing::new(Rates {
-        input_micros_per_mtok: u64::MAX,
-        output_micros_per_mtok: u64::MAX,
-        cache_read_micros_per_mtok: None,
-        cache_write_micros_per_mtok: None,
-    });
+    let top = Pricing::new(Rates::new(u64::MAX, u64::MAX));
 
     assert_eq!(
         of_input(u64::MAX, &top),

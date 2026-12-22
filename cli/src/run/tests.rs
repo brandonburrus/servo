@@ -1146,7 +1146,7 @@ impl Held {
     async fn hold(&self, wakes: usize, waiting: bool) -> Finished {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         for _ in 0..wakes {
-            send.send(BackgroundWakeEvent { jobs: Vec::new() })
+            send.send(BackgroundWakeEvent::new(Vec::new()))
                 .expect("open");
         }
         tokio::time::timeout(

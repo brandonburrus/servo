@@ -2189,16 +2189,12 @@ fn settings_layers(layers: &Value) -> Vec<SettingsLayer> {
                 "project" => ConfigScope::Project,
                 _ => return None,
             };
-            let file = layer.get("file")?.as_str()?.into();
+            let file = layer.get("file")?.as_str()?;
             let mut settings = layer.get("settings")?.as_object()?.clone();
             for key in RESERVED.iter().chain(&[crate::config::PLUGIN_LAYERS_KEY]) {
                 settings.remove(*key);
             }
-            Some(SettingsLayer {
-                scope,
-                file,
-                settings,
-            })
+            Some(SettingsLayer::new(scope, file, settings))
         })
         .collect()
 }

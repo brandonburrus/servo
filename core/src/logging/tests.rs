@@ -440,16 +440,10 @@ fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
     .as_object()
     .expect("object")
     .clone();
-    let endpoint = servo_agent_sdk::ProviderEndpoint {
-            api: "chat_completions".to_owned(),
-            base_url: Some(
+    let endpoint = servo_agent_sdk::ProviderEndpoint::new("chat_completions").with_base_url(Some(
                 "https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret#endpoint-fragment-secret"
                     .to_owned(),
-            ),
-            api_key: Some("sk-endpoint-api-key".to_owned()),
-            extra_body,
-            headers,
-        };
+            )).with_api_key(Some("sk-endpoint-api-key".to_owned())).with_extra_body(extra_body).with_headers(headers);
     servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint)
 }
 

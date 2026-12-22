@@ -47,6 +47,7 @@ pub type Fold = fn(Vec<Event>) -> SessionSnapshot;
 
 /// One turn a [`FakeSession`] was started with.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct FakeTurn {
     /// What was sent.
     pub input: String,
@@ -73,6 +74,8 @@ impl FakeTurn {
         self.reason = TurnReason::Interrupted;
         self
     }
+
+    with_fields!(with_reason => reason: TurnReason);
 }
 
 /// A turn a [`FakeSession`] was sent and has not finished yet.

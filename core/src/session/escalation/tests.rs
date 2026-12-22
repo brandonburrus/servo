@@ -495,10 +495,10 @@ impl servo_agent_sdk::Redactor for Hides {
     }
 
     fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-        servo_agent_sdk::Redaction {
-            count: text.matches("out").count(),
-            text: text.replace("out", "[redacted]"),
-        }
+        servo_agent_sdk::Redaction::new(
+            text.replace("out", "[redacted]"),
+            text.matches("out").count(),
+        )
     }
 }
 

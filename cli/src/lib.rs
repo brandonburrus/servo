@@ -217,10 +217,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
 /// a resume of another project's session reads that project's setting, so the
 /// reading cannot happen before the workspace is known.
 fn started(resume: Option<ResumeTarget>) -> FrontendStart {
-    FrontendStart {
-        resume,
-        ..FrontendStart::default()
-    }
+    FrontendStart::default().with_resume(resume)
 }
 
 /// One plugin command, run the way a shim would run it.

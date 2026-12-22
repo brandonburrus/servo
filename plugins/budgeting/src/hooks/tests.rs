@@ -478,10 +478,10 @@ async fn a_model_only_the_catalog_prices_counts_toward_the_cost_limit_without_a_
 /// before it is sent has to use the catalog's tier for a long prompt.
 #[tokio::test]
 async fn a_catalog_tier_raises_the_cost_projection_of_a_long_request() {
-    let tiered = Pricing::per_mtok(1.0, 4.0).unwrap().with_tiers([Tier {
-        over_input_tokens: 200_000,
-        rates: Rates::per_mtok(4.0, 8.0, None, None).unwrap(),
-    }]);
+    let tiered = Pricing::per_mtok(1.0, 4.0).unwrap().with_tiers([Tier::new(
+        200_000,
+        Rates::per_mtok(4.0, 8.0, None, None).unwrap(),
+    )]);
     let rig = Setup {
         limits: cost(1.0),
         prices: catalog_of(tiered),

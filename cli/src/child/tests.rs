@@ -32,10 +32,7 @@ impl servo_agent_sdk::Redactor for TestRedactor {
                 output = output.replace(needle, "[redacted]");
             }
         }
-        servo_agent_sdk::Redaction {
-            text: output,
-            count,
-        }
+        servo_agent_sdk::Redaction::new(output, count)
     }
 }
 

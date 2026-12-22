@@ -47,6 +47,7 @@ impl BackgroundState {
 
 /// What the host knows about one background job.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BackgroundStatus {
     /// Whether the job is running or how it ended.
     pub state: BackgroundState,
@@ -69,15 +70,46 @@ impl BackgroundStatus {
     pub fn is_running(&self) -> bool {
         self.state.is_running() && self.unverified.is_none()
     }
+
+    /// A job whose output is whole, has not ended and is verified.
+    #[must_use]
+    pub fn new(state: BackgroundState, log: impl Into<PathBuf>, started_at_ms: u64) -> Self {
+        Self {
+            state,
+            truncated: false,
+            log: log.into(),
+            started_at_ms,
+            ended_at_ms: None,
+            unverified: None,
+        }
+    }
+
+    with_fields!(
+        with_truncated => truncated: bool,
+        with_ended_at_ms => ended_at_ms: Option<u64>,
+        with_unverified => unverified: Option<String>,
+    );
 }
 
 /// A guard left from a previous host that reconciliation could not verify.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BackgroundUnverified {
     /// The job id named by the guard.
     pub id: String,
     /// Why the executor could not confirm whether the group stopped.
     pub reason: String,
+}
+
+impl BackgroundUnverified {
+    /// The job `id`, unverified because of `reason`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            reason: reason.into(),
+        }
+    }
 }
 
 /// Which running background jobs a wake request waits for.
@@ -97,6 +129,7 @@ pub enum BackgroundWake {
 /// A job may settle as unverified rather than terminal; the event says so in
 /// the status instead of leaving the wait hanging.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BackgroundWakeEvent {
     /// The settled jobs and their statuses, ordered by job id.
     pub jobs: Vec<(String, BackgroundStatus)>,
@@ -109,6 +142,12 @@ impl BackgroundWakeEvent {
         crate::WakeTrigger::BackgroundJobs {
             count: self.jobs.len(),
         }
+    }
+
+    /// A wake carrying the states of `jobs`.
+    #[must_use]
+    pub fn new(jobs: Vec<(String, BackgroundStatus)>) -> Self {
+        Self { jobs }
     }
 }
 

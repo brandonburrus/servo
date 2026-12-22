@@ -277,10 +277,7 @@ impl SecretStore for TestStore {
     }
 
     fn list(&self) -> Result<Vec<SecretEntry>> {
-        Ok(vec![SecretEntry {
-            name: "known".to_owned(),
-            updated_at: None,
-        }])
+        Ok(vec![SecretEntry::new("known")])
     }
 
     fn known_values(&self) -> Vec<String> {
@@ -311,10 +308,7 @@ impl Redactor for TestRedactor {
         if count > 0 {
             output.push_str(&format!("\n[redacted {count} secret(s)]"));
         }
-        Redaction {
-            text: output,
-            count,
-        }
+        Redaction::new(output, count)
     }
 }
 
@@ -1243,10 +1237,7 @@ async fn the_boundary_uses_only_already_resolved_store_values() {
                 .lock()
                 .expect("no test poisons the lock")
                 .keys()
-                .map(|name| SecretEntry {
-                    name: name.clone(),
-                    updated_at: None,
-                })
+                .map(|name| SecretEntry::new(name.clone()))
                 .collect())
         }
 
@@ -1384,10 +1375,7 @@ fn json_arguments_keep_key_context_for_every_string_value() {
 
         fn redact(&self, text: &str, _known: &[String]) -> Redaction {
             if text.contains("password") && text.contains("hunterhunter2") {
-                Redaction {
-                    text: text.replace("hunterhunter2", "[redacted]"),
-                    count: 1,
-                }
+                Redaction::new(text.replace("hunterhunter2", "[redacted]"), 1)
             } else {
                 Redaction::unchanged(text)
             }
@@ -1749,19 +1737,19 @@ fn a_plugin_sees_its_layers_and_never_the_hosts_layers_key() {
     assert_eq!(
         seen.layers(),
         vec![
-            SettingsLayer {
-                scope: ConfigScope::User,
-                file: "/home/u/.servo/config.json".into(),
-                settings: json!({"mode": "slow", "kept": 1})
+            SettingsLayer::new(
+                ConfigScope::User,
+                "/home/u/.servo/config.json",
+                json!({"mode": "slow", "kept": 1})
                     .as_object()
                     .cloned()
-                    .unwrap(),
-            },
-            SettingsLayer {
-                scope: ConfigScope::Project,
-                file: "/repo/.servo.json".into(),
-                settings: json!({"mode": "fast"}).as_object().cloned().unwrap(),
-            },
+                    .unwrap()
+            ),
+            SettingsLayer::new(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({"mode": "fast"}).as_object().cloned().unwrap()
+            ),
         ],
         "each layer lost the reserved keys too, and kept its own order"
     );

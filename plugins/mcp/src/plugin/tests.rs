@@ -16,14 +16,14 @@ const USER_FILE: &str = "/home/me/.servo/config.json";
 const PROJECT_FILE: &str = "/repo/.servo.json";
 
 fn layer(scope: ConfigScope, file: &str, servers: Value) -> SettingsLayer {
-    SettingsLayer {
+    SettingsLayer::new(
         scope,
-        file: PathBuf::from(file),
-        settings: json!({ "servers": servers })
+        PathBuf::from(file),
+        json!({ "servers": servers })
             .as_object()
             .cloned()
             .expect("an object"),
-    }
+    )
 }
 
 fn test_host() -> servo_agent_sdk::HostContext {

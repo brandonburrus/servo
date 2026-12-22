@@ -150,13 +150,7 @@ async fn a_block_names_the_context_files_it_loaded() {
         .unwrap();
     assert_eq!(
         block.instructions,
-        [InstructionSource {
-            path: "AGENTS.md".to_owned(),
-            contribution: "files".to_owned(),
-            kind: "context_file".to_owned(),
-            bytes: 9000,
-            truncated: true,
-        }]
+        [InstructionSource::new("AGENTS.md", "files", "context_file", 9000).with_truncated(true)]
     );
 }
 

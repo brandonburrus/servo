@@ -140,6 +140,7 @@ impl fmt::Debug for SecretsHandle {
 /// Holds only the rewritten text and a count. It never carries the matched
 /// value, its prefix, or the line around it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Redaction {
     /// The text after redaction.
     pub text: String,
@@ -156,6 +157,15 @@ impl Redaction {
             count: 0,
         }
     }
+
+    /// The redacted `text`, after `count` replacements.
+    #[must_use]
+    pub fn new(text: impl Into<String>, count: usize) -> Self {
+        Self {
+            text: text.into(),
+            count,
+        }
+    }
 }
 
 /// A redacted prefix of streamed text that is safe to show while more chunks
@@ -165,6 +175,7 @@ impl Redaction {
 /// drops those bytes and hands the rest back with the next chunk, so a match
 /// split across chunks is never emitted before it can be recognized.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StreamRedaction {
     /// The redacted prefix, empty when nothing is safe to emit yet.
     pub text: String,
@@ -172,16 +183,41 @@ pub struct StreamRedaction {
     pub consumed: usize,
 }
 
+impl StreamRedaction {
+    /// The redacted `text` standing for the first `consumed` bytes of input.
+    #[must_use]
+    pub fn new(text: impl Into<String>, consumed: usize) -> Self {
+        Self {
+            text: text.into(),
+            consumed,
+        }
+    }
+}
+
 /// A stored secret's logical name and when it was last written.
 ///
 /// The store returns these from [`SecretStore::list`]; values are never part of
 /// an entry. A store that cannot report a time leaves `updated_at` absent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct SecretEntry {
     pub name: String,
     /// RFC 3339 UTC timestamp of the last write, when the store records one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+}
+
+impl SecretEntry {
+    /// A secret with no recorded update time.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            updated_at: None,
+        }
+    }
+
+    with_fields!(with_updated_at => updated_at: Option<String>);
 }
 
 /// A place named secrets are kept.

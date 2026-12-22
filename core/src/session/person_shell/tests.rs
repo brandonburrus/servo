@@ -501,10 +501,10 @@ impl Redactor for Masks {
     }
 
     fn redact(&self, text: &str, _: &[String]) -> Redaction {
-        Redaction {
-            count: text.matches("hunter2").count(),
-            text: text.replace("hunter2", "[redacted]"),
-        }
+        Redaction::new(
+            text.replace("hunter2", "[redacted]"),
+            text.matches("hunter2").count(),
+        )
     }
 }
 
@@ -596,10 +596,10 @@ async fn a_secret_split_across_live_pieces_is_not_shown() {
             "splits"
         }
         fn redact(&self, text: &str, _: &[String]) -> Redaction {
-            Redaction {
-                count: text.matches("hunter2").count(),
-                text: text.replace("hunter2", "[redacted]"),
-            }
+            Redaction::new(
+                text.replace("hunter2", "[redacted]"),
+                text.matches("hunter2").count(),
+            )
         }
         fn redact_stream(&self, text: &str, known: &[String]) -> servo_agent_sdk::StreamRedaction {
             // Holds back a tail that could still become the secret.
@@ -608,10 +608,7 @@ async fn a_secret_split_across_live_pieces_is_not_shown() {
                 .find(|n| text.len() >= *n && "hunter2".starts_with(&text[text.len() - n..]))
                 .unwrap_or(0);
             let safe = &text[..text.len() - keep];
-            servo_agent_sdk::StreamRedaction {
-                text: self.redact(safe, known).text,
-                consumed: safe.len(),
-            }
+            servo_agent_sdk::StreamRedaction::new(self.redact(safe, known).text, safe.len())
         }
     }
 

@@ -813,11 +813,11 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         .is_none_or(Vec::is_empty)
         && !config.settings().is_empty()
     {
-        stand_in = [servo_agent_sdk::SettingsLayer {
-            scope: ConfigScope::User,
-            file: PathBuf::new(),
-            settings: config.settings().clone(),
-        }];
+        stand_in = [servo_agent_sdk::SettingsLayer::new(
+            ConfigScope::User,
+            PathBuf::new(),
+            config.settings().clone(),
+        )];
         &stand_in[..]
     } else {
         config

@@ -69,6 +69,26 @@ The crate root re-exports three areas:
   The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
   the theme comes from the host.
 
+## Building and matching SDK types
+
+The SDK's public structs with public fields, and its public enums, are
+`#[non_exhaustive]`, so a field or variant added later does not break a plugin.
+Outside the SDK a struct literal does not compile, with or without `..base`.
+Build a value with `new(required fields)`, or `Default` where every field is
+optional, then set the rest with `with_<field>(value)` or by assigning the public
+field:
+
+```rust
+let spec = SpawnSpec::new("bash", cwd).with_args(vec!["-c".into(), script]);
+```
+
+A `match` on an SDK enum needs a wildcard arm, and a pattern over an SDK struct
+needs `..`.
+
+The exceptions stay closed: the JSON-RPC envelopes (`Request`, `Notification`,
+and `Response`), `HostPort`, and the palette's `Role`, `Code`, `Tone`, `Paint`,
+and `Ground`.
+
 ## SDK pages
 
 | Page | Covers |

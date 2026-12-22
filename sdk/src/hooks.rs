@@ -33,6 +33,7 @@ use crate::session::SessionOps;
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BashCall {
     /// The call as the model asked for it. A hook may rewrite any of it: the
     /// command that runs is the one this holds when the last hook returns.
@@ -43,6 +44,14 @@ pub struct BashCall {
     /// the next request pairs a result with a call the model never made. Core keeps
     /// its own copy and records the call under that.
     pub call_id: CallId,
+}
+
+impl BashCall {
+    /// The call `call_id`, running `args`.
+    #[must_use]
+    pub fn new(args: BashArgs, call_id: CallId) -> Self {
+        Self { args, call_id }
+    }
 }
 
 /// What a command produced, as a [`HookPoint::ToolAfter`] hook sees it.
@@ -734,6 +743,7 @@ fn model_label(model: Option<&Value>) -> Option<String> {
 
 /// An MCP elicitation request offered to a hook or the owner.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ElicitationRequest {
     pub server: String,
     pub request_id: String,
@@ -743,6 +753,31 @@ pub struct ElicitationRequest {
     pub requested_schema: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+}
+
+impl ElicitationRequest {
+    /// A request with no schema and no URL.
+    #[must_use]
+    pub fn new(
+        server: impl Into<String>,
+        request_id: impl Into<String>,
+        mode: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            server: server.into(),
+            request_id: request_id.into(),
+            mode: mode.into(),
+            message: message.into(),
+            requested_schema: None,
+            url: None,
+        }
+    }
+
+    with_fields!(
+        with_requested_schema => requested_schema: Option<Value>,
+        with_url => url: Option<String>,
+    );
 }
 
 /// The resolution of an MCP elicitation.

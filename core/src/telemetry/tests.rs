@@ -776,16 +776,16 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
     .as_object()
     .expect("object")
     .clone();
-    let endpoint = servo_agent_sdk::ProviderEndpoint {
-        api: "chat_completions".to_owned(),
-        base_url: Some(endpoint_url.to_owned()),
-        api_key: Some("sk-endpoint-api-key".to_owned()),
-        extra_body,
-        headers: headers
-            .into_iter()
-            .map(|(key, value)| (key.to_owned(), value.to_owned()))
-            .collect(),
-    };
+    let endpoint = servo_agent_sdk::ProviderEndpoint::new("chat_completions")
+        .with_base_url(Some(endpoint_url.to_owned()))
+        .with_api_key(Some("sk-endpoint-api-key".to_owned()))
+        .with_extra_body(extra_body)
+        .with_headers(
+            headers
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect(),
+        );
     let endpoint_secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&endpoint);
     let collector = Collector::default();
     let telemetry =

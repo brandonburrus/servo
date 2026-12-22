@@ -299,10 +299,10 @@ fn chain_of(
 }
 
 fn bash_call(command: &str) -> BashCall {
-    BashCall {
-        args: BashArgs::new(command.to_owned(), "a command".to_owned(), None, None),
-        call_id: CallId::from("call_1"),
-    }
+    BashCall::new(
+        BashArgs::new(command.to_owned(), "a command".to_owned(), None, None),
+        CallId::from("call_1"),
+    )
 }
 
 fn bash_output(text: &str) -> BashOutput {
@@ -1301,10 +1301,7 @@ impl servo_agent_sdk::Redactor for Redactor {
                 output = output.replace(needle, "[redacted]");
             }
         }
-        servo_agent_sdk::Redaction {
-            text: output,
-            count,
-        }
+        servo_agent_sdk::Redaction::new(output, count)
     }
 }
 

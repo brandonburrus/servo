@@ -130,6 +130,9 @@ pub(crate) fn read(path: &Path) -> Result<Ledger, LedgerError> {
             Err(LedgerError::Line { line, reason })
         }
         Err(servo_agent_sdk::LogReadError::Visitor(error)) => Err(error),
+        // A failure the SDK names later still leaves the spend uncounted, so it
+        // is reported in the reader's own words rather than read past.
+        Err(other) => Err(LedgerError::Io(io::Error::other(other.to_string()))),
     }
 }
 

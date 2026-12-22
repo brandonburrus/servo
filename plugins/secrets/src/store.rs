@@ -49,12 +49,12 @@ pub(crate) fn normalize_name(raw: &str) -> Result<String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/'))
     {
-        return Err(SecretError {
-            problem: "the secret name is not valid".to_owned(),
-            hint: "use 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the \
+        return Err(SecretError::new(
+            "the secret name is not valid",
+            "use 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the \
                    leading `servo-agent/` is optional"
                 .to_owned(),
-        }
+        )
         .into());
     }
     Ok(stripped.to_owned())
@@ -68,17 +68,17 @@ pub(crate) fn account_for(logical: &str) -> String {
 fn validate_value(value: &SecretValue) -> Result<()> {
     let text = value.expose_secret();
     if text.is_empty() {
-        return Err(SecretError {
-            problem: "the secret value is empty".to_owned(),
-            hint: "provide the value on standard input".to_owned(),
-        }
+        return Err(SecretError::new(
+            "the secret value is empty",
+            "provide the value on standard input",
+        )
         .into());
     }
     if text.chars().any(char::is_control) {
-        return Err(SecretError {
-            problem: "the secret value contains a control character".to_owned(),
-            hint: "store plain text without newlines or control characters".to_owned(),
-        }
+        return Err(SecretError::new(
+            "the secret value contains a control character",
+            "store plain text without newlines or control characters",
+        )
         .into());
     }
     Ok(())
@@ -98,10 +98,10 @@ pub(crate) fn default_index_path() -> Result<PathBuf> {
 fn index_path_for_home(home: Option<&OsStr>) -> Result<PathBuf> {
     match home {
         Some(home) => Ok(PathBuf::from(home).join(".servo").join(INDEX_FILE)),
-        None => Err(SecretError {
-            problem: "the user home directory is not set".to_owned(),
-            hint: "set HOME so the secret names index has a place to live".to_owned(),
-        }
+        None => Err(SecretError::new(
+            "the user home directory is not set",
+            "set HOME so the secret names index has a place to live",
+        )
         .into()),
     }
 }
@@ -378,15 +378,15 @@ impl StoreInner {
     }
 
     fn index_error_at(&self, index_path: &Path, action: &str, error: &impl fmt::Display) -> Error {
-        SecretError {
-            problem: format!(
+        SecretError::new(
+            format!(
                 "the secret names index at {} {action}",
                 index_path.display()
             ),
-            hint: format!(
+            format!(
                 "check that the directory is writable ({error}); the keychain values are unaffected"
             ),
-        }
+        )
         .into()
     }
 }
@@ -472,15 +472,15 @@ fn restore_value(
 
 fn rollback_error(index_error: Error, rollback: Error) -> Error {
     match SecretError::try_from(index_error) {
-        Ok(secret) => SecretError {
-            problem: format!(
+        Ok(secret) => SecretError::new(
+            format!(
                 "{}; the keychain change could not be rolled back",
                 secret.problem
             ),
-            hint: format!(
+            format!(
                 "remove the stored secret and try again, or check the keychain access ({rollback})"
             ),
-        }
+        )
         .into(),
         Err(other) => other,
     }
@@ -599,7 +599,7 @@ impl SecretStore for KeychainStore {
             let index = self.read_index()?;
             Ok(index
                 .into_iter()
-                .map(|(name, updated_at)| SecretEntry { name, updated_at })
+                .map(|(name, updated_at)| SecretEntry::new(name).with_updated_at(updated_at))
                 .collect())
         })
     }

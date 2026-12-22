@@ -156,20 +156,20 @@ fn bad_entries_are_refused_and_name_the_key() {
 
 #[test]
 fn layers_concatenate_and_untrusted_project_layers_are_skipped() {
-    let user = SettingsLayer {
-        scope: ConfigScope::User,
-        file: "/home/u/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [
+    let user = SettingsLayer::new(
+        ConfigScope::User,
+        "/home/u/.servo.json",
+        object(serde_json::json!({"handlers": [
             {"event": "session_start", "type": "command", "command": "/bin/true"}
         ]})),
-    };
-    let project = SettingsLayer {
-        scope: ConfigScope::Project,
-        file: "/repo/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [
+    );
+    let project = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [
             {"event": "tool_before", "type": "command", "command": "/bin/true"}
         ]})),
-    };
+    );
     let make = |trusted| {
         let mut registry = Registry::new(PLUGIN_ID);
         let config = PluginConfig::new(Map::new())
@@ -186,13 +186,13 @@ fn layers_concatenate_and_untrusted_project_layers_are_skipped() {
 
 #[test]
 fn untrusted_project_layer_is_skipped_without_a_project_root() {
-    let layer = SettingsLayer {
-        scope: ConfigScope::Project,
-        file: "/repo/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [
             {"event": "tool_before", "type": "command", "command": "/bin/true"}
         ]})),
-    };
+    );
     let mut registry = Registry::new(PLUGIN_ID);
     let config = PluginConfig::new(Map::new())
         .with_extension(vec![layer])
@@ -205,11 +205,11 @@ fn untrusted_project_layer_is_skipped_without_a_project_root() {
 
 #[test]
 fn invalid_untrusted_project_layer_is_skipped() {
-    let layer = SettingsLayer {
-        scope: ConfigScope::Project,
-        file: "/repo/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [{"event": "bogus"}]})),
-    };
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [{"event": "bogus"}]})),
+    );
     let mut registry = Registry::new(PLUGIN_ID);
     let config = PluginConfig::new(Map::new())
         .with_extension(vec![layer])

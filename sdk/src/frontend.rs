@@ -25,6 +25,7 @@ use crate::theme::{Role, Theme};
 
 /// What a frontend is asked to start on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FrontendStart {
     /// The session to bring back rather than start, when the command line named one.
     pub resume: Option<ResumeTarget>,
@@ -37,6 +38,16 @@ pub struct FrontendStart {
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
+}
+
+impl FrontendStart {
+    with_fields!(
+        with_resume => resume: Option<ResumeTarget>,
+        with_model => model: Option<String>,
+        with_task => task: Option<String>,
+        with_presentation => presentation: Presentation,
+        with_theme => theme: Theme,
+    );
 }
 
 /// What a line sent while a turn is running does: join that turn, or wait for the
@@ -229,6 +240,7 @@ impl fmt::Display for PromptAdornmentSlot {
 /// Text is a single line of printable characters. A surface may flatten control
 /// characters to spaces so an adornment cannot draw outside the row it was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PromptAdornmentSpan {
     /// What the span says.
     pub text: String,
@@ -254,6 +266,7 @@ impl PromptAdornmentSpan {
 /// same environment renders the same spans, and nothing changes just because a
 /// surface drew a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PromptAdornmentEnv<'a> {
     /// The workspace the session runs in.
     pub cwd: &'a str,
@@ -269,6 +282,30 @@ pub struct PromptAdornmentEnv<'a> {
     pub background_jobs: usize,
     /// The surface's animation tick, advancing while a surface redraws.
     pub tick: u64,
+}
+
+impl<'a> PromptAdornmentEnv<'a> {
+    /// An idle frame with no effort level and no background jobs.
+    #[must_use]
+    pub fn new(cwd: &'a str, model: &'a str) -> Self {
+        Self {
+            cwd,
+            model,
+            effort: None,
+            busy: false,
+            turn_ms: None,
+            background_jobs: 0,
+            tick: 0,
+        }
+    }
+
+    with_fields!(
+        with_effort => effort: Option<&'a str>,
+        with_busy => busy: bool,
+        with_turn_ms => turn_ms: Option<u64>,
+        with_background_jobs => background_jobs: usize,
+        with_tick => tick: u64,
+    );
 }
 
 /// One item a plugin draws around the prompt input, such as a background-job

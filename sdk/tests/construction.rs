@@ -4,14 +4,19 @@
 
 use std::path::PathBuf;
 
+use servo_agent_sdk::protocol::Change;
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ConfigApply, ConfigChange, ConfigEntry, ConfigScope,
-    ContextEntry, ContextInfo, ExecutorContext, ExitStatus, HookListing, Listing, ModelInfo,
+    ApprovalPolicy, ApprovalReport, BackgroundState, BackgroundStatus, BackgroundUnverified,
+    BackgroundWakeEvent, BashArgs, BashCall, CallId, CommandSpec, ConfigApply, ConfigChange,
+    ConfigEntry, ConfigScope, ContextEntry, ContextInfo, ElicitationRequest, ExecutorContext,
+    ExitStatus, ExternalCommand, FrontendStart, HookListing, InstructionSource, Listing, ModelInfo,
     ModelRef, NetworkDenial, NetworkMode, NetworkPolicy, OpenOptions, PluginAdornmentListing,
-    PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
-    PluginStatusListing, PluginToggle, Presentation, PromptAdornmentSlot, ReasoningInfo,
-    SessionView, SettingChange, SettingEdit, SettingEditReport, SpawnSpec, StartupAnswer,
-    SubmitWhileRunning, Summary, ThemeEntry, ThemeList, WorktreeRemoved,
+    PluginApply, PluginContributionsListing, PluginError, PluginListing, PluginPromptListing,
+    PluginRuntimeView, PluginStatusListing, PluginToggle, PluginWarning, Presentation,
+    PromptAdornmentEnv, PromptAdornmentSlot, ProviderEndpoint, ReasoningInfo, Redaction,
+    SecretEntry, SecretError, SessionView, SettingChange, SettingEdit, SettingEditReport,
+    SettingsLayer, SpawnSpec, StartupAnswer, StreamRedaction, SubmitWhileRunning, Summary,
+    ThemeEntry, ThemeList, WorktreeRemoved,
 };
 
 #[test]
@@ -178,4 +183,89 @@ fn execution_types_are_built_from_their_required_fields() {
         .with_audit_path(Some(PathBuf::from("/a.jsonl")));
     assert_eq!(context.policy.mode, NetworkMode::Open);
     assert!(context.read_deny.is_empty() && context.audit.is_none());
+}
+
+#[test]
+fn job_and_failure_records_are_built_from_their_required_fields() {
+    let status = BackgroundStatus::new(BackgroundState::Running, "/tmp/1.log", 100);
+    assert!(!status.truncated && status.ended_at_ms.is_none() && status.unverified.is_none());
+    let status = status.with_truncated(true).with_ended_at_ms(Some(200));
+    assert_eq!((status.truncated, status.ended_at_ms), (true, Some(200)));
+    let wake = BackgroundWakeEvent::new(vec![("1".to_owned(), status)]);
+    assert_eq!(wake.jobs.len(), 1);
+    assert_eq!(BackgroundUnverified::new("1", "gone").reason, "gone");
+
+    assert_eq!(SecretError::new("no key", "set one").hint, "set one");
+    let failed = PluginError::new("guard", "boom");
+    assert_eq!(failed.point, None);
+    let failed = failed.with_point(Some("tool.before".to_owned()));
+    assert_eq!(failed.point.as_deref(), Some("tool.before"));
+
+    let call = BashCall::new(
+        BashArgs::new("ls".to_owned(), String::new(), None, None),
+        CallId::new("call_1"),
+    );
+    assert_eq!(call.call_id, CallId::new("call_1"));
+    let asked = ElicitationRequest::new("github", "req_1", "url", "sign in");
+    assert!(asked.requested_schema.is_none() && asked.url.is_none());
+    let asked = asked.with_url(Some("https://example.com".to_owned()));
+    assert!(asked.url.is_some());
+}
+
+#[test]
+fn plugin_inputs_are_built_from_their_required_fields() {
+    let layer = SettingsLayer::new(ConfigScope::User, "/h/.servo.json", Default::default());
+    assert!(layer.settings.is_empty());
+    assert_eq!(PluginWarning::new("p", "careful").message, "careful");
+    let external = ExternalCommand::new(
+        CommandSpec::new("deploy", "ship", "ship help"),
+        "/bin/deploy",
+    );
+    assert_eq!(external.spec.name, "deploy");
+
+    let source = InstructionSource::new("AGENTS.md", "files", "context_file", 10);
+    assert!(!source.truncated && source.with_truncated(true).truncated);
+
+    let endpoint = ProviderEndpoint::new("chat_completions");
+    assert!(endpoint.base_url.is_none() && endpoint.api_key.is_none());
+    let endpoint = endpoint.with_base_url(Some("https://example.com".to_owned()));
+    assert!(endpoint.base_url.is_some() && endpoint.headers.is_empty());
+
+    assert_eq!(SecretEntry::new("token").updated_at, None);
+    assert_eq!(Redaction::new("x", 1).count, 1);
+    assert_eq!(StreamRedaction::new("x", 1).consumed, 1);
+}
+
+#[test]
+fn frontend_inputs_are_built_from_their_required_fields() {
+    let start = FrontendStart::default().with_task(Some("fix".to_owned()));
+    assert!(start.resume.is_none() && start.model.is_none());
+    assert_eq!(start.task.as_deref(), Some("fix"));
+
+    let env = PromptAdornmentEnv::new("~/src", "model");
+    assert_eq!(
+        (env.effort, env.busy, env.background_jobs, env.tick),
+        (None, false, 0, 0)
+    );
+    assert_eq!(env.with_background_jobs(2).with_tick(3).tick, 3);
+
+    let change = Change::default()
+        .with_appended(2)
+        .with_first_changed(Some(0));
+    assert!(!change.session_changed && !change.history_changed && change.appended == 2);
+}
+
+#[cfg(feature = "pricing")]
+#[test]
+fn prices_are_built_from_their_required_fields() {
+    use servo_agent_sdk::{CacheRates, Rates, Tier};
+
+    let rates = Rates::new(u64::MAX, 2).with_cache_read_micros_per_mtok(Some(1));
+    assert_eq!(rates.cache_write_micros_per_mtok, None);
+    assert_eq!(Tier::new(200_000, rates).over_input_tokens, 200_000);
+    let cache = CacheRates::default().with_write_micros_per_mtok(Some(1));
+    assert_eq!(
+        (cache.read_micros_per_mtok, cache.write_micros_per_mtok),
+        (None, Some(1))
+    );
 }

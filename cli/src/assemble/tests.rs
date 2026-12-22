@@ -2264,10 +2264,7 @@ impl servo_agent_sdk::Redactor for LeakyRedactor {
 
     fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
         let count = text.matches("cli-secret").count();
-        servo_agent_sdk::Redaction {
-            text: text.replace("cli-secret", "[redacted]"),
-            count,
-        }
+        servo_agent_sdk::Redaction::new(text.replace("cli-secret", "[redacted]"), count)
     }
 }
 

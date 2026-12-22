@@ -6,11 +6,11 @@ fn parse(entry: Value) -> Result<ServerDef, McpError> {
 }
 
 fn layer(scope: ConfigScope, file: &str, settings: Value) -> SettingsLayer {
-    SettingsLayer {
+    SettingsLayer::new(
         scope,
-        file: file.into(),
-        settings: settings.as_object().cloned().expect("an object"),
-    }
+        file,
+        settings.as_object().cloned().expect("an object"),
+    )
 }
 
 fn problem(result: Result<ServerDef, McpError>) -> String {

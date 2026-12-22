@@ -964,15 +964,15 @@ fn cost_from_catalog(cost: &RawCost) -> Option<Pricing> {
                     return None;
                 }
                 let size = spec.size.0.filter(|size| *size > 0)?;
-                Some(Tier {
-                    over_input_tokens: size,
-                    rates: rates_from_parts(
+                Some(Tier::new(
+                    size,
+                    rates_from_parts(
                         tier.input.0,
                         tier.output.0,
                         tier.cache_read.as_ref().map(|rate| rate.0),
                         tier.cache_write.as_ref().map(|rate| rate.0),
                     )?,
-                })
+                ))
             })
             .collect::<Option<Vec<_>>>()?,
     };
@@ -1280,15 +1280,15 @@ fn cost_from_saved(cost: &RawSavedCost) -> Option<Pricing> {
         Some(SavedTiers(Some(tiers))) => tiers
             .iter()
             .map(|tier| {
-                Some(Tier {
-                    over_input_tokens: tier.over.0?,
-                    rates: rates_from_parts(
+                Some(Tier::new(
+                    tier.over.0?,
+                    rates_from_parts(
                         tier.input.0,
                         tier.output.0,
                         tier.cache_read.as_ref().map(|rate| rate.0),
                         tier.cache_write.as_ref().map(|rate| rate.0),
                     )?,
-                })
+                ))
             })
             .collect::<Option<Vec<_>>>()?,
     };

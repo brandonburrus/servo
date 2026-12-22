@@ -133,30 +133,30 @@ pub fn resolve_key(
             .filter(|value| !value.is_empty())
             .map(SecretValue::new)
             .ok_or_else(|| {
-                Error::from(SecretError {
-                    problem: format!(
+                Error::from(SecretError::new(
+                    format!(
                         "the environment variable `{name}` is not set, so the provider has no key"
                     ),
-                    hint: format!(
+                    format!(
                         "export {name} with your key, or configure providers.<name>.api_key_secret"
                     ),
-                })
+                ))
             }),
         KeySource::Secret(name) => {
             let Some(store) = store else {
-                return Err(Error::from(SecretError {
-                    problem: format!(
+                return Err(Error::from(SecretError::new(
+                    format!(
                         "the key for this provider is the secret `{name}`, but no secret store is enabled"
                     ),
-                    hint: "enable the `secrets` plugin, or set an `api_key_env` for this provider"
+                    "enable the `secrets` plugin, or set an `api_key_env` for this provider"
                         .to_owned(),
-                }));
+                )));
             };
             store.get(name)?.ok_or_else(|| {
-                Error::from(SecretError {
-                    problem: format!("the secret `{name}` is not in the keychain"),
-                    hint: format!("store it with `servo secret set {name}`"),
-                })
+                Error::from(SecretError::new(
+                    format!("the secret `{name}` is not in the keychain"),
+                    format!("store it with `servo secret set {name}`"),
+                ))
             })
         }
     }
@@ -307,13 +307,11 @@ impl ConfiguredProviders {
         self.redaction.add_seeds([key.expose_secret()]);
         create_provider(
             target.factory.as_ref(),
-            &ProviderEndpoint {
-                api: target.endpoint.api.clone(),
-                base_url: Some(target.endpoint.base_url.clone()),
-                api_key: Some(key.expose_secret().to_owned()),
-                extra_body: target.endpoint.extra_body.clone(),
-                headers: target.endpoint.headers.clone(),
-            },
+            &ProviderEndpoint::new(target.endpoint.api.clone())
+                .with_base_url(Some(target.endpoint.base_url.clone()))
+                .with_api_key(Some(key.expose_secret().to_owned()))
+                .with_extra_body(target.endpoint.extra_body.clone())
+                .with_headers(target.endpoint.headers.clone()),
             &target.model,
         )
     }

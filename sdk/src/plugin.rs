@@ -369,6 +369,7 @@ impl ConfigScope {
 /// plugin's block produce one entry neither file wrote. A plugin that must apply
 /// its own precedence, such as naming which file won, reads these instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SettingsLayer {
     /// Whether the file is the user's or a project's.
     pub scope: ConfigScope,
@@ -376,6 +377,18 @@ pub struct SettingsLayer {
     pub file: PathBuf,
     /// The plugin's block in that file, minus the keys the host reserves.
     pub settings: Map<String, Value>,
+}
+
+impl SettingsLayer {
+    /// The `settings` that `file` contributes at `scope`.
+    #[must_use]
+    pub fn new(scope: ConfigScope, file: impl Into<PathBuf>, settings: Map<String, Value>) -> Self {
+        Self {
+            scope,
+            file: file.into(),
+            settings,
+        }
+    }
 }
 
 impl PluginConfig {
@@ -925,6 +938,7 @@ impl Contributions {
 
 /// A warning a plugin reported through [`Registry::warning`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginWarning {
     /// The reporting plugin's id.
     pub plugin: String,
@@ -932,13 +946,36 @@ pub struct PluginWarning {
     pub message: String,
 }
 
+impl PluginWarning {
+    /// `message`, from `plugin`.
+    #[must_use]
+    pub fn new(plugin: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            message: message.into(),
+        }
+    }
+}
+
 /// An external executable command's declaration, independent of the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExternalCommand {
     /// Name, summary, help, and environment allowlist.
     pub spec: CommandSpec,
     /// Absolute path to the executable.
     pub program: PathBuf,
+}
+
+impl ExternalCommand {
+    /// The command `spec`, run by `program`.
+    #[must_use]
+    pub fn new(spec: CommandSpec, program: impl Into<PathBuf>) -> Self {
+        Self {
+            spec,
+            program: program.into(),
+        }
+    }
 }
 
 /// One registration, tagged with the plugin that made it and its priority.

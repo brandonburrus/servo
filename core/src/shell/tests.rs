@@ -1034,10 +1034,10 @@ async fn a_saved_binary_output_without_a_secret_is_unchanged_under_a_redactor() 
             "masks"
         }
         fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
-            servo_agent_sdk::Redaction {
-                count: text.matches("hunter2").count(),
-                text: text.replace("hunter2", "[redacted]"),
-            }
+            servo_agent_sdk::Redaction::new(
+                text.replace("hunter2", "[redacted]"),
+                text.matches("hunter2").count(),
+            )
         }
     }
 

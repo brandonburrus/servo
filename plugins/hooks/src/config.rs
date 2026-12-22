@@ -54,11 +54,11 @@ impl Settings {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let layers: Vec<SettingsLayer> = if supplied.is_empty() {
-            vec![SettingsLayer {
-                scope: ConfigScope::User,
-                file: PathBuf::new(),
-                settings: config.settings().clone(),
-            }]
+            vec![SettingsLayer::new(
+                ConfigScope::User,
+                PathBuf::new(),
+                config.settings().clone(),
+            )]
         } else {
             supplied.to_vec()
         };

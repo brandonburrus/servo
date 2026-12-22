@@ -40,6 +40,7 @@ impl fmt::Debug for Attachment {
 
 /// The kinds of file a session accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Kind {
     Png,
     Jpeg,
@@ -135,6 +136,7 @@ fn is_mp3_frame(bytes: &[u8]) -> bool {
 
 /// Why a file was not taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AttachmentError {
     Empty { name: String },
     TooLarge { name: String, bytes: usize },
@@ -251,6 +253,7 @@ mod tests;
 /// A plugin hands back the same shape a frontend submits, so a send made
 /// through a handle carries attachments without a second path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Input {
     /// The text of the message.
     pub text: String,
