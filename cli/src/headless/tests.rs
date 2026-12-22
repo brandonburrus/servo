@@ -129,7 +129,7 @@ impl SessionOps for LocalSession {
         Err(Error::Invalid("a local session has no ask".to_owned()))
     }
 
-    async fn send(&self, input: &str) -> Result<TurnId> {
+    async fn send(&self, input: servo_agent_sdk::Input) -> Result<TurnId> {
         let mut state = self.state.lock().unwrap();
         if let Some(reason) = state.closed {
             return Err(Error::Invalid(format!(
@@ -138,7 +138,7 @@ impl SessionOps for LocalSession {
             )));
         }
         match &state.plan {
-            Some(plan) if plan.input == input => {}
+            Some(plan) if plan.input == input.text => {}
             Some(plan) => {
                 return Err(Error::Invalid(format!(
                     "session {} was sent {input:?} but its script answers {:?}",

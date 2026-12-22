@@ -258,9 +258,9 @@ pub trait SessionHandle: Send + Sync {
     }
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     async fn ask(&self, task: &str) -> Result<String>;
-    async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn send(&self, input: Input) -> Result<TurnId>;
     async fn steer(&self, input: &str) -> Result<Delivery> {
-        self.send(input).await.map(Delivery::Queued)
+        self.send(Input::new(input)).await.map(Delivery::Queued)
     }
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
@@ -327,6 +327,11 @@ pub trait SessionHandle: Send + Sync {
     }
 }
 ```
+
+`send` takes an `Input`: the message `text` and any `attachments`. Each
+attachment is a file read with `Attachment::new`; `Input::new(text)` is a
+message with none, and `with_attachments` adds them. The same shape reaches the
+session whether a frontend or a plugin sends it.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`

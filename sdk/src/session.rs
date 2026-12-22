@@ -281,7 +281,7 @@ pub trait SessionOps: SessionRef {
     /// press twice. The answer arrives
     /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
-    async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn send(&self, input: crate::Input) -> Result<TurnId>;
     /// Deliver input to the turn that is running, or queue it when none can take it.
     ///
     /// A steered input joins the running turn: it is committed as a
@@ -294,7 +294,9 @@ pub trait SessionOps: SessionRef {
     /// The default queues, which is honest for a handle that cannot steer: it
     /// reports [`Delivery::Queued`] rather than claiming a delivery it did not make.
     async fn steer(&self, input: &str) -> Result<Delivery> {
-        self.send(input).await.map(Delivery::Queued)
+        self.send(crate::Input::new(input))
+            .await
+            .map(Delivery::Queued)
     }
     /// Name the session, replacing what a listing shows for it.
     ///

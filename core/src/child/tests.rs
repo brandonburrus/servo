@@ -6,16 +6,16 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
+    ContentPart, EventPayload, FinishReason, Input, Message, ModelDelta, ModelRequest, PromptEnv,
     ReasoningEffort, TranscriptEntry, TurnReason,
 };
 use servo_agent_sdk::{Contributions, EndReason, Provider};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, EXECUTING, Hosting, Lineage,
-    ModelSelector, SessionDriver, SessionHandle, SessionOps, SessionRef, answer_since, answered,
-    commands_from, end_reason, granted_from, spec_json, turn,
+    ChildHost, ChildRequest, Children, CurrentSession, EXECUTING, Hosting, Lineage, ModelSelector,
+    SessionDriver, SessionHandle, SessionOps, SessionRef, answer_since, answered, commands_from,
+    end_reason, granted_from, spec_json, turn,
 };
 use crate::plugins::RedactionBoundary;
 use crate::{
@@ -903,6 +903,28 @@ async fn a_shutdown_interrupts_the_turn_a_child_is_running() {
         "a turn that was interrupted is not a failure"
     );
     assert!(interrupt.is_cancelled(), "the child was told to stop");
+}
+
+/// A driver that ends without returning leaves a JoinError, and a shutdown
+/// reports it rather than treating the missing result as a clean ending.
+#[tokio::test]
+async fn a_shutdown_reports_a_driver_that_ended_unexpectedly() {
+    let children = Children::new();
+    let interrupt = CancellationToken::new();
+    let driver = children.spawn_driver(async {
+        panic!("driver fell over");
+    });
+    children.started(driver, interrupt);
+
+    let failure = children.shutdown().await.expect("the driver failure");
+    assert!(
+        failure.to_string().contains("ended unexpectedly"),
+        "{failure}"
+    );
+    assert!(
+        failure.to_string().contains("driver fell over"),
+        "{failure}"
+    );
 }
 
 /// A plugin that gives up on a spawn (its hook timed out, its turn was
@@ -1902,7 +1924,7 @@ async fn a_handle_inside_a_command_names_its_session_and_cannot_drive_it() {
     );
 
     for refusal in [
-        reentrant(current.send("hi").await),
+        reentrant(current.send(Input::new("hi")).await),
         reentrant(current.subscribe(None).await),
         reentrant(current.snapshot().await),
         reentrant(current.interrupt().await),
@@ -2337,11 +2359,12 @@ fn a_published_transcript_follows_the_session_and_starts_over_when_it_diverges()
 #[tokio::test]
 async fn a_child_handle_neither_reports_nor_edits_its_context() {
     let dir = tempdir("child-context-none");
-    let (asks, _kept) = tokio::sync::mpsc::unbounded_channel();
-    let child = ChildSession {
-        lineage: lineage(&dir),
-        asks,
-    };
+    let (handle, _host) = handle(&dir, 0);
+    let spawned = handle
+        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .await
+        .expect("the child starts");
+    let child = spawned.session;
 
     assert!(child.context().await.is_err());
     assert!(
@@ -2358,20 +2381,22 @@ async fn a_child_handle_neither_reports_nor_edits_its_context() {
 #[tokio::test]
 async fn a_child_handle_is_no_surface_to_drive() {
     let dir = tempdir("child-surface");
-    let (asks, _kept) = tokio::sync::mpsc::unbounded_channel();
-    let child = ChildSession {
-        lineage: lineage(&dir),
-        asks,
-    };
-    assert_eq!(child.id().as_str(), "sess_parent");
+    let (handle, _host) = handle(&dir, 0);
+    let spawned = handle
+        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .await
+        .expect("the child starts");
+    let child = spawned.session;
     assert_eq!(child.depth(), 1);
-    assert_eq!(
-        format!("{child:?}"),
-        "ChildSession { id: SessionId(\"sess_parent\"), depth: 1, .. }"
+    let rendered = format!("{child:?}");
+    assert!(
+        rendered.contains(&format!("{:?}", child.id())),
+        "{rendered}"
     );
+    assert!(rendered.contains("depth: 1"), "{rendered}");
 
     for message in [
-        not_a_surface(child.send("hi").await),
+        not_a_surface(child.send(Input::new("hi")).await),
         not_a_surface(child.subscribe(None).await),
         not_a_surface(child.snapshot().await),
         not_a_surface(child.interrupt().await),
@@ -2392,32 +2417,16 @@ async fn a_child_handle_is_no_surface_to_drive() {
 #[tokio::test]
 async fn an_ask_nobody_answers_says_the_session_is_gone() {
     let dir = tempdir("child-gone");
-    let (asks, mut rx) = tokio::sync::mpsc::unbounded_channel::<super::Ask>();
-    let child = ChildSession {
-        lineage: lineage(&dir),
-        asks,
-    };
-    let answering = tokio::spawn(async move {
-        let super::Ask::User { reply, .. } = rx.recv().await.expect("the ask arrives") else {
-            panic!("an ask is queued as a user ask");
-        };
-        drop(reply);
-    });
+    let (handle, _host, children) = handle_with(&dir, 0, Children::new());
+    let spawned = handle
+        .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+        .await
+        .expect("the child starts");
+    let child = spawned.session;
+    assert!(children.shutdown().await.is_none(), "the child shuts down");
     assert_eq!(
         child.ask("anybody there").await.unwrap_err().to_string(),
-        "session sess_parent is gone"
-    );
-    answering.await.expect("the task finishes");
-
-    let (gone, closed) = tokio::sync::mpsc::unbounded_channel();
-    drop(closed);
-    let closed = ChildSession {
-        lineage: lineage(&dir),
-        asks: gone,
-    };
-    assert_eq!(
-        closed.ask("anybody there").await.unwrap_err().to_string(),
-        "session sess_parent is gone",
+        format!("session {} is gone", child.id()),
         "a child that is already over answers nothing"
     );
     std::fs::remove_dir_all(&dir).ok();

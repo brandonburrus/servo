@@ -251,7 +251,7 @@ async fn a_persons_command_runs_through_the_handle_and_the_model_reads_it_next()
 
     let turn = rig
         .session
-        .send("what did that print?")
+        .send(servo_agent_sdk::Input::new("what did that print?"))
         .await
         .expect("a turn");
     let outcome = rig.session.wait_idle().await.expect("the turn ends");
@@ -307,10 +307,13 @@ async fn a_turn_sent_while_a_command_runs_waits_for_it() {
         .await
         .expect("the command starts");
 
-    let turn = tokio::time::timeout(Duration::from_secs(5), rig.session.send("go"))
-        .await
-        .expect("a send is queued, not held for the command")
-        .expect("a turn");
+    let turn = tokio::time::timeout(
+        Duration::from_secs(5),
+        rig.session.send(servo_agent_sdk::Input::new("go")),
+    )
+    .await
+    .expect("a send is queued, not held for the command")
+    .expect("a turn");
     assert!(
         !rig.committed_types().contains(&"turn.started".to_owned()),
         "the turn has not begun while the command holds the session"
@@ -340,7 +343,10 @@ async fn a_command_is_refused_while_a_turn_runs() {
         vec![Script::Gated(text_reply("slow"), Arc::clone(&gate))],
     )
     .await;
-    rig.session.send("one").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("one"))
+        .await
+        .expect("a turn");
 
     let refused = rig
         .session
@@ -526,7 +532,10 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
         context.entries
     );
 
-    rig.session.send("first").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("first"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     assert!(
         rig.provider.requests()[0].messages[0]
@@ -539,11 +548,17 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
         .edit_context(ContextEdit::drop_messages(vec![msg_id]))
         .await
         .expect("the edit is accepted");
-    rig.session.send("second").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("second"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     // What a new process would find on disk before the third question is asked.
     let log = rig.sink.committed();
-    rig.session.send("third").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("third"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     let live = rig.provider.requests().last().unwrap().messages.clone();
     assert!(
@@ -644,7 +659,10 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
         "{output_inline}"
     );
 
-    rig.session.send("carry on").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("carry on"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     let messages = &rig.provider.requests()[0].messages;
     assert_eq!(messages.len(), 2, "{messages:?}");

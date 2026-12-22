@@ -78,7 +78,7 @@ impl SessionOps for Session {
         Err(Error::Other("no asking".to_owned()))
     }
 
-    async fn send(&self, _: &str) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("a skill sends through the surface".to_owned()))
     }
 }

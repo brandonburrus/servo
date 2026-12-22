@@ -482,7 +482,11 @@ async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
         fanout,
     );
 
-    let first = started.session.send("hello").await.expect("it starts");
+    let first = started
+        .session
+        .send(servo_agent_sdk::Input::new("hello"))
+        .await
+        .expect("it starts");
     let delivery = started
         .session
         .steer("use the v2 api")

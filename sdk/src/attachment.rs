@@ -1,0 +1,253 @@
+//! Files a person attaches to a message: what each one is, and whether to take it.
+//!
+//! The kind comes from the file's own first bytes and never from its name, so a
+//! PDF called `photo.png` is still a PDF and a text file called `scan.pdf` is
+//! refused instead of sent to an endpoint that would reject it.
+
+use std::fmt;
+
+use crate::protocol::{BlobRef, ContentPart};
+
+/// The most one attachment may hold, in bytes.
+///
+/// Endpoints enforce tighter limits of their own; this one only keeps a mistaken
+/// path (a disk image, a video) from being read whole into memory and base64'd
+/// into a request.
+pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// The longest name kept for an attachment, in characters.
+const MAX_NAME_CHARS: usize = 120;
+
+/// What an attachment is called when its name has nothing usable in it.
+const FALLBACK_NAME: &str = "attachment";
+
+/// A file read and ready to attach, before the session has stored it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Attachment {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// Prints the name and the size, never the bytes.
+impl fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Attachment")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// The kinds of file a session accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Pdf,
+}
+
+impl Kind {
+    /// The kind `bytes` begin as, from its signature.
+    ///
+    /// A PDF must start with its header: the format allows a little junk before
+    /// it, and a file that does is one an endpoint is likely to refuse too.
+    #[must_use]
+    pub fn sniff(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if bytes.starts_with(b"\xff\xd8\xff") {
+            Some(Self::Jpeg)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            Some(Self::Webp)
+        } else if bytes.starts_with(b"%PDF-") {
+            Some(Self::Pdf)
+        } else {
+            None
+        }
+    }
+
+    /// The media type the log records and the wire names.
+    #[must_use]
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+            Self::Pdf => "application/pdf",
+        }
+    }
+
+    /// The part a message holds for this file once its bytes are stored as `blob`.
+    #[must_use]
+    pub fn content_part(self, blob: BlobRef, name: &str) -> ContentPart {
+        match self {
+            Self::Pdf => ContentPart::Document {
+                media_type: self.media_type().to_owned(),
+                blob,
+                name: name.to_owned(),
+            },
+            Self::Png | Self::Jpeg | Self::Gif | Self::Webp => ContentPart::Image {
+                media_type: self.media_type().to_owned(),
+                blob,
+                name: Some(name.to_owned()),
+            },
+        }
+    }
+}
+
+/// Why a file was not taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentError {
+    Empty { name: String },
+    TooLarge { name: String, bytes: usize },
+    Unrecognized { name: String },
+}
+
+impl AttachmentError {
+    /// What to do about it.
+    #[must_use]
+    pub fn hint(&self) -> &'static str {
+        match self {
+            Self::Empty { .. } => "attach a file that has content",
+            Self::TooLarge { .. } => "attach a smaller file, or cut the pages you need into one",
+            Self::Unrecognized { .. } => {
+                "attach a PNG, JPEG, GIF, or WebP image, or a PDF; the type is read from \
+                 the file's contents, not its name"
+            }
+        }
+    }
+}
+
+impl fmt::Display for AttachmentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty { name } => write!(f, "`{name}` is empty"),
+            Self::TooLarge { name, bytes } => write!(
+                f,
+                "`{name}` is {} MiB, over the {} MiB limit for one attachment",
+                bytes.div_ceil(1024 * 1024),
+                MAX_BYTES / (1024 * 1024)
+            ),
+            Self::Unrecognized { name } => {
+                write!(f, "`{name}` is not a PNG, JPEG, GIF, WebP, or PDF file")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AttachmentError {}
+
+impl Attachment {
+    /// A file called `name` holding `bytes`.
+    ///
+    /// The name is what the endpoint is told and a surface shows, so it is cut
+    /// down to one line of printable characters: a file name can hold anything a
+    /// shell let through.
+    #[must_use]
+    pub fn new(name: &str, bytes: Vec<u8>) -> Self {
+        Self {
+            name: clean_name(name),
+            bytes,
+        }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// What this file is, or why it cannot be attached.
+    ///
+    /// # Errors
+    ///
+    /// The file is empty, over [`MAX_BYTES`], or none of the kinds a session
+    /// accepts.
+    pub fn kind(&self) -> Result<Kind, AttachmentError> {
+        let name = || self.name.clone();
+        if self.bytes.is_empty() {
+            return Err(AttachmentError::Empty { name: name() });
+        }
+        if self.bytes.len() > MAX_BYTES {
+            return Err(AttachmentError::TooLarge {
+                name: name(),
+                bytes: self.bytes.len(),
+            });
+        }
+        Kind::sniff(&self.bytes).ok_or_else(|| AttachmentError::Unrecognized { name: name() })
+    }
+}
+
+/// `name` as one line of printable characters, cut to a length a row can hold.
+fn clean_name(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { '_' } else { c })
+        .take(MAX_NAME_CHARS)
+        .collect();
+    if cleaned.trim().is_empty() {
+        FALLBACK_NAME.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// What a person sends as one turn: text and the files attached to it.
+///
+/// A plugin hands back the same shape a frontend submits, so a send made
+/// through a handle carries attachments without a second path.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Input {
+    /// The text of the message.
+    pub text: String,
+    /// Files attached to it.
+    pub attachments: Vec<Attachment>,
+}
+
+impl Input {
+    /// A message with `text` and nothing attached.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            attachments: Vec::new(),
+        }
+    }
+
+    /// The same message with `attachments`.
+    #[must_use]
+    pub fn with_attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = attachments;
+        self
+    }
+}
+
+impl From<&str> for Input {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<String> for Input {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}

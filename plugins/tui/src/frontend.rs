@@ -297,7 +297,7 @@ impl Interactive {
             // session that has run a turn must not be moved to a worktree after it.
             app.placed = true;
             app.sent(task.to_owned());
-            session.send(task).await?;
+            session.send(servo_agent_sdk::Input::new(task)).await?;
         }
 
         trace::install();
@@ -557,7 +557,7 @@ impl Interactive {
                                         for turn in submitted {
                                             shared.app().clear_startup_warnings();
                                             shared.app().sent_by_command(line.clone());
-                                            if let Err(error) = session.send(&turn).await {
+                                            if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
                                                 shared.app().failed(error.to_string(), None);
                                                 break;
                                             }
@@ -957,7 +957,7 @@ async fn deliver(
     shared.app().clear_startup_warnings();
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
-    if let Err(error) = session.send(&wire).await {
+    if let Err(error) = session.send(servo_agent_sdk::Input::new(wire)).await {
         shared.app().failed(error.to_string(), None);
         return Ok(Delivered::Held);
     }

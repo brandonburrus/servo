@@ -701,7 +701,7 @@ fn check_declared_parts(
     attachments: &[Attachment],
 ) -> Result<(), Fail> {
     for attachment in attachments {
-        let part = attachment.kind().map_err(refused)?.part();
+        let part = servo_agent_core::attachment_part(attachment.kind().map_err(refused)?);
         if !profile.accepts(part) {
             return Err(Fail::new(
                 format!(

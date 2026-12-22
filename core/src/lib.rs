@@ -54,9 +54,7 @@ mod trust;
 pub mod fuzz_api;
 
 pub use actor::{Closer, Started, start};
-pub use attachment::{
-    Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
-};
+pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
@@ -116,6 +114,7 @@ pub use recover::{
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
+pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
     BlobStore, Identity, Ids, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION, Session,

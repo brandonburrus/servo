@@ -53,7 +53,7 @@ impl SessionOps for Session {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Invalid("not here".to_owned()))
     }
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
 }

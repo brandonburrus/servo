@@ -587,7 +587,7 @@ impl SessionOps for FakeSession {
         // A fake turn is answered at once: this is the whole round trip, for a
         // test that does not care when the turn ends. A test that does uses
         // `send` and `finish_turn` instead.
-        let turn = self.send(task).await?;
+        let turn = self.send(crate::Input::new(task)).await?;
         // Another caller may end this turn first — an interrupt, a
         // `finish_turn` from the test thread, or the close a manager does — and
         // that is a race the script allows rather than a test that asked for
@@ -603,7 +603,13 @@ impl SessionOps for FakeSession {
         Ok(ended.text)
     }
 
-    async fn send(&self, input: &str) -> Result<TurnId> {
+    async fn send(&self, input: crate::Input) -> Result<TurnId> {
+        if !input.attachments.is_empty() {
+            return Err(Error::Invalid(
+                "a fake session stores no attachments".to_owned(),
+            ));
+        }
+        let input = input.text;
         // A handle outlives the close a manager did with it, so a closed session
         // is refused here rather than accepting a turn nothing would ever end.
         //

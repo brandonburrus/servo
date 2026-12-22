@@ -45,7 +45,7 @@ impl SessionOps for Named {
         Err(Error::Invalid("a named session answers nothing".to_owned()))
     }
 
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("a named session takes no turns".to_owned()))
     }
 }

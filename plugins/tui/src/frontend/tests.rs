@@ -263,7 +263,7 @@ impl SessionOps for Finished {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 }
@@ -1191,11 +1191,11 @@ impl SessionOps for Taking {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, input: &str) -> Result<TurnId> {
+    async fn send(&self, input: servo_agent_sdk::Input) -> Result<TurnId> {
         self.sent
             .lock()
             .expect("the record is not poisoned")
-            .push(input.to_owned());
+            .push(input.text);
         Ok(TurnId::new("turn"))
     }
 }

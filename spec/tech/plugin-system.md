@@ -526,7 +526,7 @@ pub trait SessionHandle: Send + Sync {
     async fn ask(&self, task: &str) -> Result<String>;
 
     // What a frontend drives a session with.
-    async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments }
     async fn steer(&self, input: &str) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;

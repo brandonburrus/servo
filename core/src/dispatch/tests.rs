@@ -2,7 +2,9 @@ use async_trait::async_trait;
 use servo_agent_sdk::EventPayload;
 use std::sync::atomic::AtomicUsize;
 
-use servo_agent_sdk::{CommittedPayload, Event, SessionDriver, SessionId, SessionOps, SessionRef};
+use servo_agent_sdk::{
+    CommittedPayload, Event, Input, SessionDriver, SessionId, SessionOps, SessionRef,
+};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -194,7 +196,7 @@ impl SessionOps for Scoped {
         Ok(executing.map_or_else(|| "none".to_owned(), |id| id.to_string()))
     }
 
-    async fn send(&self, _input: &str) -> Result<servo_agent_sdk::TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
         Err(self.undrivable())
     }
 }
@@ -2439,7 +2441,7 @@ async fn a_scoped_handle_answers_only_for_what_a_command_may_ask() {
         Err(servo_agent_sdk::Error::Other(_))
     ));
     assert!(matches!(
-        scoped.send("go on").await,
+        scoped.send(Input::new("go on")).await,
         Err(servo_agent_sdk::Error::Reentrant(_))
     ));
     assert!(matches!(

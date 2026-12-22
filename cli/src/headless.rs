@@ -116,7 +116,7 @@ impl Frontend for Headless {
         // only a `warning` to say what went wrong, and a frontend that never reads
         // one leaves a caller with an exit code and nothing else.
         let warned = warnings(&session).await.len();
-        if let Err(error) = session.send(task).await {
+        if let Err(error) = session.send(servo_agent_sdk::Input::new(task)).await {
             // The session is open and its log is what a resume reads, so a turn
             // that could not be sent is this run's failure rather than the
             // process's: it is closed and named instead of raised, which would

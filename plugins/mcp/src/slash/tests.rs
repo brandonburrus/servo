@@ -632,7 +632,7 @@ impl SessionOps for Idle {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _: &str) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
 }

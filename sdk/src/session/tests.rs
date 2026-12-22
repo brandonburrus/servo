@@ -29,7 +29,7 @@ impl SessionOps for Rooted {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: crate::Input) -> Result<TurnId> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
 }
@@ -166,7 +166,7 @@ impl SessionOps for Bare {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(crate::Error::Other("no asking".to_owned()))
     }
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: crate::Input) -> Result<TurnId> {
         Err(crate::Error::Other("no sending".to_owned()))
     }
 }

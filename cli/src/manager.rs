@@ -292,8 +292,9 @@ impl Manager {
         process_wide.extend(shadowed);
         let fresh = self.unannounced(process_wide);
         warnings.extend(fresh.iter().cloned());
-        let Started { session, closer } =
-            servo_agent_core::start(session, hosted, children, fanout);
+        let Started {
+            session, closer, ..
+        } = servo_agent_core::start(session, hosted, children, fanout);
         self.registry()?.insert(
             session.id(),
             Registered {

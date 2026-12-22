@@ -233,7 +233,7 @@ impl SessionOps for Fake {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
     async fn rename(&self, title: &str) -> Result<()> {

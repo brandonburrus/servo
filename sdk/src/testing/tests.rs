@@ -76,7 +76,7 @@ fn test_fold(events: Vec<Event>) -> SessionSnapshot {
 #[tokio::test]
 async fn a_scripted_turn_answers_with_its_id() {
     let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
-    let sent = session.send("hi").await.unwrap();
+    let sent = session.send(crate::Input::new("hi")).await.unwrap();
     let outcome = session.finish_turn();
     assert_eq!(outcome.turn_id, sent);
     assert_eq!(outcome.text, "hello");
@@ -98,7 +98,7 @@ async fn a_handle_that_cannot_steer_queues_the_input_and_says_so() {
 #[tokio::test]
 async fn a_turn_starts_when_it_is_sent_and_ends_when_it_is_finished() {
     let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
-    session.send("hi").await.unwrap();
+    session.send(crate::Input::new("hi")).await.unwrap();
     session.finish_turn();
     let events: Vec<Event> = FakeSession::lock(&session.events).clone();
     assert_eq!(events.len(), 5);
@@ -251,8 +251,8 @@ async fn two_sends_are_answered_in_the_order_they_were_made() {
             FakeTurn::new("two", "second"),
         ],
     );
-    let first = session.send("one").await.unwrap();
-    let second = session.send("two").await.unwrap();
+    let first = session.send(crate::Input::new("one")).await.unwrap();
+    let second = session.send(crate::Input::new("two")).await.unwrap();
     let ended = session.finish_turn();
     assert_eq!(ended.turn_id, first);
     assert_eq!(ended.text, "first");
@@ -266,7 +266,7 @@ async fn two_sends_are_answered_in_the_order_they_were_made() {
 #[tokio::test]
 async fn a_snapshot_folds_the_events_the_session_committed() {
     let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
-    session.send("hi").await.unwrap();
+    session.send(crate::Input::new("hi")).await.unwrap();
     session.finish_turn();
     let snapshot = session.snapshot().await.unwrap();
     assert_eq!(snapshot.turns.len(), 1);
@@ -276,7 +276,7 @@ async fn a_snapshot_folds_the_events_the_session_committed() {
 #[tokio::test]
 async fn interrupting_a_busy_session_ends_its_turn() {
     let session = FakeSession::with_script(test_fold, [FakeTurn::new("hi", "hello")]);
-    session.send("hi").await.unwrap();
+    session.send(crate::Input::new("hi")).await.unwrap();
     session.interrupt().await.unwrap();
     assert_eq!(session.interrupts(), 1);
     assert!(!session.is_busy());
@@ -314,7 +314,7 @@ async fn an_ask_answers_its_own_turn_and_leaves_the_one_before_it_open() {
             FakeTurn::new("two", "second"),
         ],
     );
-    session.send("one").await.unwrap();
+    session.send(crate::Input::new("one")).await.unwrap();
     // The answer belongs to the turn this send started, not to the head of a
     // queue that another frontend's turn is still sitting at.
     assert_eq!(session.ask("two").await.unwrap(), "second");
@@ -332,8 +332,8 @@ async fn a_waiter_woken_by_one_turn_reads_the_outcome_that_turn_recorded() {
             FakeTurn::new("two", "second"),
         ],
     ));
-    session.send("one").await.unwrap();
-    session.send("two").await.unwrap();
+    session.send(crate::Input::new("one")).await.unwrap();
+    session.send(crate::Input::new("two")).await.unwrap();
     let waiting = {
         let session = Arc::clone(&session);
         tokio::spawn(async move { session.wait_idle().await })
@@ -521,7 +521,7 @@ fn a_finish_cannot_publish_a_reply_before_the_prompt_it_answers() {
             barrier.wait();
             for n in 0..200 {
                 runtime
-                    .block_on(session.send(&format!("in-{n}")))
+                    .block_on(session.send(crate::Input::new(format!("in-{n}"))))
                     .expect("the script answers");
             }
             sent_all.store(true, Ordering::Release);
@@ -810,7 +810,7 @@ async fn a_listing_reports_the_model_and_the_state_the_session_is_in() {
         .unwrap();
     let session = manager.opened().remove(0);
     session.set_model("fake/fast").await.unwrap();
-    session.send("hi").await.unwrap();
+    session.send(crate::Input::new("hi")).await.unwrap();
     let listed = manager.list(ListFilter::default()).await.unwrap().entries;
     assert_eq!(listed[0].model, "fast");
     assert_eq!(listed[0].status, SessionStatus::Active);
@@ -825,7 +825,7 @@ async fn a_subscriber_that_joined_before_the_log_opened_is_still_told_what_sessi
     // Nothing has happened to it, so the log the session event opens with does
     // not exist yet and no replay can carry it.
     let mut stream = session.subscribe(Some(0)).await.unwrap();
-    session.send("hi").await.unwrap();
+    session.send(crate::Input::new("hi")).await.unwrap();
     let StreamItem::Event { event, .. } = stream.next().await.expect("still subscribed") else {
         panic!("nothing was dropped, so the first item is the event");
     };
@@ -853,7 +853,9 @@ fn a_send_holds_the_close_until_the_turn_it_admits_is_published() {
                 .enable_all()
                 .build()
                 .expect("a runtime");
-            runtime.block_on(session.send("hi")).map(|_| ())
+            runtime
+                .block_on(session.send(crate::Input::new("hi")))
+                .map(|_| ())
         })
     };
     // The input in the log is the send past its admission, parked on the queue
@@ -895,7 +897,7 @@ async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
         .await
         .unwrap();
     let session = manager.opened().remove(0);
-    session.send("hi").await.unwrap();
+    session.send(crate::Input::new("hi")).await.unwrap();
     manager
         .close(Arc::clone(&opened.session), EndReason::Completed)
         .await
@@ -905,7 +907,7 @@ async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
         .await
         .expect("closing settles the turn the session had in flight");
     assert_eq!(settled.reason, TurnReason::Interrupted);
-    assert!(session.send("again").await.is_err());
+    assert!(session.send(crate::Input::new("again")).await.is_err());
     assert!(session.set_model("fake/fast").await.is_err());
     assert!(
         manager

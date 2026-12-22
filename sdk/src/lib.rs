@@ -24,6 +24,8 @@
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod attachment;
+#[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
 mod command;
@@ -89,6 +91,10 @@ pub use admin::{
     ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
     PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
     PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+};
+#[cfg(feature = "plugin")]
+pub use attachment::{
+    Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
 #[cfg(feature = "plugin")]
 pub use background::{

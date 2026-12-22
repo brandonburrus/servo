@@ -45,8 +45,8 @@ use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use turn_state::TurnState;
 
+use crate::Attachment;
 use crate::aside::{AsideSeed, Seed};
-use crate::attachment::Attachment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
@@ -2225,11 +2225,15 @@ impl Session {
             let kind = attachment
                 .kind()
                 .map_err(|error| Error::Invalid(error.to_string()))?;
-            if !self.settings.reasoning.accepts(kind.part()) {
+            if !self
+                .settings
+                .reasoning
+                .accepts(crate::attachment::part(kind))
+            {
                 return Err(Error::Invalid(self.settings.reasoning.part_refusal(
                     &self.settings.provider,
                     &self.settings.model,
-                    kind.part(),
+                    crate::attachment::part(kind),
                 )));
             }
             kinds.push(kind);

@@ -83,7 +83,7 @@ impl SessionOps for Fake {
         self.answer.clone().map_err(Error::Other)
     }
 
-    async fn send(&self, _: &str) -> Result<TurnId> {
+    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("no sending".to_owned()))
     }
 

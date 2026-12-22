@@ -172,7 +172,7 @@ impl SessionOps for Stub {
 
     // This stub is only ever asked for children, so the surface half refuses
     // the way a session no frontend is driving does.
-    async fn send(&self, _input: &str) -> Result<servo_agent_sdk::TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
         Err(self.not_a_surface())
     }
 }

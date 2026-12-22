@@ -12,20 +12,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use std::panic::AssertUnwindSafe;
-
 use async_trait::async_trait;
-use futures::FutureExt;
 use servo_agent_sdk::{
     BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
-    ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError, SessionHandle, SessionOps,
-    SessionRef, Spawned, TurnOutcome, WakeTrigger,
+    ReasoningInfo, Result, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef,
+    Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{
     ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Message, MsgId,
     SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
 };
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -955,7 +952,7 @@ impl SessionOps for CurrentSession {
     // Driving is for the surface that owns the session. A command runs inside the
     // turn it would have to queue behind, so every one of these is the same
     // reentrancy the ask is refused for.
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(self.cannot_drive())
     }
 }
@@ -997,23 +994,10 @@ impl CurrentSession {
     }
 }
 
-/// A turn queued for a child: an ask from a plugin, or a developer turn a
-/// settled background job woke it for.
-enum Ask {
-    User {
-        task: String,
-        reply: oneshot::Sender<Result<String>>,
-    },
-    Wake {
-        input: String,
-        trigger: WakeTrigger,
-    },
-}
-
 /// A session a plugin started, driven one turn at a time by the task that owns it.
 pub struct ChildSession {
     lineage: Lineage,
-    asks: mpsc::UnboundedSender<Ask>,
+    driver: crate::actor::Started,
 }
 
 impl fmt::Debug for ChildSession {
@@ -1087,23 +1071,17 @@ impl SessionOps for ChildSession {
             ))
             .into());
         }
-        let (reply, answer) = oneshot::channel();
-        self.asks
-            .send(Ask::User {
-                task: task.to_owned(),
-                reply,
-            })
-            .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?;
-        answer
+        self.driver
+            .ask_detailed(task)
             .await
-            .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?
+            .map(|answered| answered.text)
     }
 
     // A child is driven by the plugin that started it, one ask at a time: it has
     // no surface, so there is nothing to stream to, nothing to interrupt from
     // outside its own turn, and no owner watching a model change land. The
     // session a frontend shows is the one the manager opened for it, not this.
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(self.not_a_surface())
     }
 }
@@ -1250,290 +1228,66 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     }
 
     let background = session.background();
-    // The opening turn runs inside the driver task, so that every turn of the
-    // child is serialized by the task that owns it. Its outcome comes back
-    // through its own channel: `spawn` reports it, no `ask` does.
-    let (asks, rx) = mpsc::unbounded_channel();
-    let (opening, started) = oneshot::channel::<Result<(String, ReplyEnd)>>();
+    let hosting = Hosting {
+        id,
+        depth,
+        cwd,
+        dir,
+        // What the child resolved for itself: its own model, and the
+        // commands its own filter left it, which its children inherit.
+        commands: Arc::new(Mutex::new(commands)),
+        model,
+        reasoning,
+        // The plugin drives a child with asks and never edits its
+        // context through this handle, so nothing publishes here.
+        context: SharedContext::default(),
+        identity,
+        redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
+        posture: None,
+        faults,
+        background: BackgroundSlot::from_option(
+            background.map(|service| service as Arc<dyn BackgroundProcesses>),
+        ),
+    };
+    let child_lineage = Lineage {
+        hosting: hosting.clone(),
+        host: host.clone(),
+        emitter: emitter.clone(),
+        children: lineage.children.clone(),
+    };
+    let hosted = CurrentSession::handle(hosting, host, emitter, lineage.children.clone());
     // A shutdown cancels this, so the turn the child is running -- the opening one
     // included -- is interrupted rather than waited for.
     let interrupt = CancellationToken::new();
-    let driver = lineage.children.spawn_driver(drive(ChildDriver {
+    // The opening turn runs inside the driver task, so that every turn of the
+    // child is serialized by the task that owns it. Its outcome comes back
+    // through the ask: `spawn` reports it, no `ask` does.
+    let (driver, task) = crate::actor::launch(
         session,
-        opening: spec.task.clone(),
-        started: opening,
-        asks: rx,
-        wake_sender: asks.downgrade(),
-        children: lineage.children.clone(),
-        interrupt: interrupt.clone(),
-    }));
+        hosted,
+        lineage.children.clone(),
+        None,
+        false,
+        Some(interrupt.clone()),
+    );
     // A caller that stops waiting (its hook timed out, its own turn was interrupted)
     // drops this future; the child's opening turn is then interrupted rather than
     // run to the end for an answer nobody will read.
     let stop_if_abandoned = CancelOnDrop(Some(interrupt.clone()));
-    lineage.children.started(driver, interrupt);
+    lineage.children.started(task, interrupt);
     drop(building);
-    let reply = started
-        .await
-        .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")));
+    let answered = driver.ask_detailed(&spec.task).await;
     stop_if_abandoned.disarm();
-    let (reply, end) = reply??;
+    let answered = answered?;
 
     Ok(Spawned {
-        end,
+        end: answered.end,
         session: Arc::new(ChildSession {
-            lineage: Lineage {
-                hosting: Hosting {
-                    id,
-                    depth,
-                    cwd,
-                    dir,
-                    // What the child resolved for itself: its own model, and the
-                    // commands its own filter left it, which its children inherit.
-                    commands: Arc::new(Mutex::new(commands)),
-                    model,
-                    reasoning,
-                    // The plugin drives a child with asks and never edits its
-                    // context through this handle, so nothing publishes here.
-                    context: SharedContext::default(),
-                    identity,
-                    redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
-                    posture: None,
-                    faults,
-                    background: BackgroundSlot::from_option(
-                        background.map(|service| service as Arc<dyn BackgroundProcesses>),
-                    ),
-                },
-                host,
-                emitter,
-                children: lineage.children.clone(),
-            },
-            asks,
+            lineage: child_lineage,
+            driver,
         }),
-        reply,
+        reply: answered.text,
     })
-}
-
-/// Clears a child's background wake listener on teardown, including an unwind.
-struct WakeListenerGuard(Arc<crate::Background>);
-
-impl Drop for WakeListenerGuard {
-    fn drop(&mut self) {
-        self.0.set_wake_listener(None);
-    }
-}
-
-/// Run the child's turns one at a time until every handle on it is gone.
-///
-/// The task it was started with is the first turn, and its outcome goes to the
-/// caller waiting in `spawn`. Dropping the last handle ends the session, which is
-/// where its `session.end` hooks run.
-struct ChildDriver {
-    session: Session,
-    opening: String,
-    started: oneshot::Sender<Result<(String, ReplyEnd)>>,
-    asks: mpsc::UnboundedReceiver<Ask>,
-    wake_sender: mpsc::WeakUnboundedSender<Ask>,
-    children: Children,
-    interrupt: CancellationToken,
-}
-
-async fn drive(driver: ChildDriver) -> Option<Error> {
-    let ChildDriver {
-        mut session,
-        opening,
-        started,
-        mut asks,
-        wake_sender,
-        children,
-        interrupt,
-    } = driver;
-    // Background jobs a child starts can wake it into a developer turn too. The
-    // weak sender is what keeps the listener from holding the queue open after
-    // the last handle is dropped, so the child still ends when its plugin lets go.
-    let background = session.background();
-    let wake_listener = background.as_ref().map(|background| {
-        let guard = WakeListenerGuard(Arc::clone(background));
-        background.set_wake_listener(Some(Arc::new(move |event| {
-            let Some(asks) = wake_sender.upgrade() else {
-                return;
-            };
-            let _ = asks.send(Ask::Wake {
-                input: crate::background::wake_prompt(&event),
-                trigger: event.trigger(),
-            });
-        })));
-        guard
-    });
-    let mut started = Some(started);
-    let mut last = TurnReason::Completed;
-    // Same unwind boundary as a top-level session: a provider or hook panic leaves
-    // an open turn behind, which is closed before the child ends on an error rather
-    // than leaving its log and handles to guess what happened.
-    let panicked = {
-        let mut turns = ChildTurns {
-            session: &mut session,
-            started: &mut started,
-            asks: &mut asks,
-            children: &children,
-            interrupt: &interrupt,
-            last: &mut last,
-        };
-        let serving = serve_child(&mut turns, &opening);
-        futures::pin_mut!(serving);
-        AssertUnwindSafe(serving).catch_unwind().await.is_err()
-    };
-    drop(wake_listener);
-    let reason = if panicked {
-        if let Some(started) = started.take() {
-            let _ = started.send(Err(Error::Other(format!(
-                "session {} panicked during its turn",
-                session.id()
-            ))));
-        }
-        if std::panic::catch_unwind(AssertUnwindSafe(|| session.abandon_turn())).is_err() {
-            session.emitter().release();
-        }
-        EndReason::Error
-    } else {
-        end_reason(last)
-    };
-    // A child whose last turn failed ended on an error, and its `session.end` hooks
-    // are the one place that can see it: the plugin that asked already got the error.
-    // Ending the session stops the commands it hosts and lets go of its writer, so
-    // a handle the plugin still holds does not keep the log locked.
-    let stopped = match AssertUnwindSafe(session.end(reason)).catch_unwind().await {
-        Ok(stopped) => stopped,
-        Err(_) => {
-            // `end` marks the session ended before its hooks, so an unwind there
-            // still leaves the log writer to be let go of.
-            session.emitter().release();
-            Err(Error::Other(format!(
-                "session {} panicked while ending",
-                session.id()
-            )))
-        }
-    };
-    let failure = match session.log_failure() {
-        // A hook at that end that could not be written leaves the child's log short,
-        // and only the frontend can report it: the answer to the plugin is already sent.
-        Some(error) => Some(crate::actor::unlogged(error)),
-        None => stopped.err(),
-    };
-    failure.or_else(|| {
-        panicked.then(|| {
-            Error::Other(format!(
-                "session {} panicked during a turn and ended on an error",
-                session.id()
-            ))
-        })
-    })
-}
-
-/// What a child's turns borrow from its driver, so an unwind leaves the session
-/// and teardown state where the driver can finish them.
-struct ChildTurns<'a> {
-    session: &'a mut Session,
-    started: &'a mut Option<oneshot::Sender<Result<(String, ReplyEnd)>>>,
-    asks: &'a mut mpsc::UnboundedReceiver<Ask>,
-    children: &'a Children,
-    interrupt: &'a CancellationToken,
-    last: &'a mut TurnReason,
-}
-
-/// The turns a child serves, through the driver's borrowed state.
-async fn serve_child(turns: &mut ChildTurns<'_>, opening: &str) {
-    let ChildTurns {
-        session,
-        started,
-        asks,
-        children,
-        interrupt,
-        last,
-    } = turns;
-    {
-        let cancel = interrupt.child_token();
-        let (outcome, reason) = turn(session, opening, &cancel).await;
-        **last = reason;
-        // How the reply ended travels with it: a reply the output limit cut off, or
-        // an interrupt stopped, is text the caller must not take for the answer.
-        let end = match reason {
-            TurnReason::Completed if session.last_reply_truncated() => ReplyEnd::Truncated,
-            TurnReason::Completed => ReplyEnd::Complete,
-            TurnReason::Interrupted | TurnReason::Stopped | TurnReason::Error => {
-                ReplyEnd::Interrupted
-            }
-            _ => ReplyEnd::Interrupted,
-        };
-        if let Some(started) = started.take() {
-            let _ = started.send(outcome.map(|text| (text, end)));
-        }
-    }
-    let mut stopping = children.stopping.subscribe();
-    loop {
-        // A shutdown that arrived during the opening turn is already the answer:
-        // waiting on `changed` would wait for a second notification that never
-        // comes, and `Children::shutdown` waits on this driver.
-        if *stopping.borrow_and_update() {
-            break;
-        }
-        let ask = tokio::select! {
-            biased;
-            // Between turns, so the last thing a child was asked is answered.
-            _ = stopping.changed() => break,
-            ask = asks.recv() => match ask {
-                Some(ask) => ask,
-                None => break,
-            },
-        };
-        let (task, mut reply) = match ask {
-            Ask::User { task, reply } => (task, reply),
-            Ask::Wake { input, trigger } => {
-                // A wake has no caller to answer: its failure belongs in the
-                // child's own log, as it does when a frontend session wakes.
-                let cancel = interrupt.child_token();
-                **last = match session.send_developer(&input, Some(trigger), &cancel).await {
-                    Ok(ran) => ran.reason,
-                    Err(error) => {
-                        session.emitter().commit(CommittedPayload::Warning {
-                            code: "turn.failed".to_owned(),
-                            message: error.to_string(),
-                        });
-                        TurnReason::Error
-                    }
-                };
-                continue;
-            }
-        };
-        // An ask given up on while it queued behind another turn is not started:
-        // the turn would be run, and written to the log, for nobody.
-        if reply.is_closed() {
-            continue;
-        }
-        let cancel = interrupt.child_token();
-        let running = turn(session, &task, &cancel);
-        tokio::pin!(running);
-        // Biased, with the turn first: the driver can be woken with the turn done
-        // and its asker gone in the same poll. A random order would sometimes try
-        // `reply.closed()` first, and the cancel it raises would end a turn the
-        // model had already finished as interrupted, in the log and in the
-        // child's `session.end` reason. A turn that is done is reported as it ended.
-        let (outcome, reason) = tokio::select! {
-            biased;
-            ran = &mut running => ran,
-            // The caller dropped its ask (its hook timed out, its own turn was
-            // interrupted), so nobody will read the answer. Only this turn's own
-            // token is cancelled, never `interrupt`: that one outlives the turn
-            // and every later ask is a child of it. The turn is still awaited, so
-            // the log closes it and the session is whole for the next one.
-            () = reply.closed() => {
-                cancel.cancel();
-                running.await
-            }
-        };
-        **last = reason;
-        let _ = reply.send(outcome);
-    }
 }
 
 /// How a child that ended on `last` ended, for the hooks at its end.
@@ -1550,6 +1304,7 @@ pub(crate) fn end_reason(last: TurnReason) -> EndReason {
 ///
 /// The reason is passed on rather than dropped, because the turn that ends a child
 /// decides how its `session.end` hooks are told it ended.
+#[cfg(test)]
 async fn turn(
     session: &mut Session,
     task: &str,

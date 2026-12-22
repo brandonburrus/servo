@@ -5,7 +5,7 @@ use futures::StreamExt;
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Error;
 use servo_agent_sdk::{
-    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, TurnId, TurnReason,
+    Input, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, TurnId, TurnReason,
 };
 
 use servo_agent_sdk::{ChildSpec, EventStream, ModelInfo, Result, Spawned, TurnOutcome};
@@ -58,16 +58,18 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::clone(&idle),
     };
     let refused = crate::child::EXECUTING
-        .scope(hosted.clone(), async { driven.send("again").await })
+        .scope(hosted.clone(), async {
+            driven.send(Input::new("again")).await
+        })
         .await;
     assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     assert_eq!(idle.busy(), 0, "the refused turn was not counted");
@@ -248,12 +250,12 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::new(Idle::default()),
         aside: AsideSeed::default(),
     };
@@ -274,12 +276,12 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted)),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::new(Idle::default()),
         aside: AsideSeed::default(),
     };
@@ -483,7 +485,7 @@ impl SessionOps for Hosted {
         Err(Error::Other("nothing to ask".to_owned()))
     }
 
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("nothing to send".to_owned()))
     }
 }
@@ -550,7 +552,7 @@ async fn a_driver_that_unwinds_still_ends_the_session() {
     let mut stream = fanout.subscribe(None);
     drop(LastWords {
         idle: Arc::clone(&idle),
-        fanout: Arc::clone(&fanout),
+        fanout: Some(Arc::clone(&fanout)),
         background: None,
     });
     let waited = idle.wait(&id).await;
@@ -580,7 +582,7 @@ async fn dropping_the_driver_guard_clears_the_background_wake_listener() {
     );
     drop(LastWords {
         idle,
-        fanout,
+        fanout: Some(fanout),
         background: Some(Arc::clone(&background)),
     });
     let error = background
@@ -621,12 +623,12 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
             crate::child::Children::new(),
         ),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         aside: AsideSeed::default(),
@@ -652,12 +654,12 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
             crate::child::Children::new(),
         ),
         calls: calls.clone(),
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         aside: AsideSeed::default(),
@@ -697,12 +699,12 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         aside: AsideSeed::default(),
         hosted,
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
     };
@@ -763,12 +765,12 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         aside: AsideSeed::default(),
         hosted,
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle,
         approvals: Arc::default(),
     };
@@ -797,12 +799,12 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle,
     };
     let refused = crate::child::EXECUTING
@@ -823,12 +825,12 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle,
     };
     let refused = crate::child::EXECUTING
@@ -849,12 +851,12 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle,
     };
     let refused = crate::child::EXECUTING
@@ -875,12 +877,12 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::clone(&idle),
     };
     let refused = crate::child::EXECUTING
@@ -959,7 +961,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
         queue[0].turn, turn,
         "the id handed back names the queued turn"
     );
-    assert_eq!(queue[0].input, "one more thing");
+    assert_eq!(queue[0].input.text, "one more thing");
     assert_eq!(idle.busy(), 2, "the queued turn is waited for");
 }
 
@@ -981,7 +983,7 @@ async fn a_hosted_handle_is_a_name_for_a_session_and_not_a_way_into_it() {
     assert_eq!(hosted.depth(), 0, "a hosted session is nobody's child");
     assert!(hosted.interrupt().await.is_ok(), "nothing was running");
     let refused = [
-        hosted.send("hello").await.err(),
+        hosted.send(Input::new("hello")).await.err(),
         hosted.ask("hello").await.err(),
         hosted.subscribe(None).await.err(),
         hosted.snapshot().await.err(),
@@ -1014,8 +1016,8 @@ mod through_a_driver {
     use futures::stream::BoxStream;
     use servo_agent_sdk::{
         BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake,
-        BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, Message, ModelDelta,
-        ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
+        BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, Input, Message,
+        ModelDelta, ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
     };
     use servo_agent_sdk::{
         Provider, SessionDriver, SessionHandle, SessionOps, SessionRef, StreamItem,
@@ -1503,7 +1505,10 @@ mod through_a_driver {
             Err(servo_agent_sdk::Error::Other("nothing to ask".to_owned()))
         }
 
-        async fn send(&self, _input: &str) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
+        async fn send(
+            &self,
+            _input: servo_agent_sdk::Input,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
             Err(servo_agent_sdk::Error::Other("nothing to send".to_owned()))
         }
     }
@@ -1561,7 +1566,7 @@ mod through_a_driver {
 
         driven
             .session
-            .send("hello")
+            .send(Input::new("hello"))
             .await
             .expect("the turn is queued");
         // The turn has asked the model, so it is running rather than queued.
@@ -1585,7 +1590,7 @@ mod through_a_driver {
         // runs, and the close it did not ask for does not happen.
         driven
             .session
-            .send("again")
+            .send(Input::new("again"))
             .await
             .expect("the session takes it");
         let ran = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
@@ -1638,7 +1643,7 @@ mod through_a_driver {
                 }),
             )],
         );
-        let mut sending = Box::pin(driven.session.send("hello"));
+        let mut sending = Box::pin(driven.session.send(Input::new("hello")));
         tokio::select! {
             biased;
             answer = &mut sending => panic!("the send was answered before its turn started: {answer:?}"),
@@ -1707,7 +1712,7 @@ mod through_a_driver {
         );
         driven
             .session
-            .send("hello")
+            .send(Input::new("hello"))
             .await
             .expect("the turn is queued");
         let outcome = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
@@ -1738,7 +1743,11 @@ mod through_a_driver {
             Scripted::new([Reply::SaysThenFails, Reply::Answers]),
             Arc::new(Ended::default()),
         );
-        driven.session.send("hello").await.expect("queued");
+        driven
+            .session
+            .send(Input::new("hello"))
+            .await
+            .expect("queued");
         let failed = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
             .await
             .expect("the failed turn ends")
@@ -1746,7 +1755,11 @@ mod through_a_driver {
         assert_eq!(failed.reason, TurnReason::Error);
         assert_eq!(failed.stopped_by, None);
 
-        driven.session.send("again").await.expect("queued");
+        driven
+            .session
+            .send(Input::new("again"))
+            .await
+            .expect("queued");
         let finished = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
             .await
             .expect("the second turn ends")
@@ -1768,7 +1781,7 @@ mod through_a_driver {
 
         driven
             .session
-            .send("hello")
+            .send(Input::new("hello"))
             .await
             .expect("the turn is queued");
         entered.notified().await;
@@ -1843,7 +1856,7 @@ mod through_a_driver {
 
         driven
             .session
-            .send("hello")
+            .send(Input::new("hello"))
             .await
             .expect("the turn is queued");
         entered.notified().await;
@@ -1901,7 +1914,7 @@ mod through_a_driver {
         );
         driven
             .session
-            .send("hello")
+            .send(Input::new("hello"))
             .await
             .expect("the turn is queued");
         let closer = driven.closer.clone();
@@ -1991,7 +2004,7 @@ mod through_a_driver {
         assert_eq!(hosted.depth(), 0);
         assert!(hosted.interrupt().await.is_ok(), "nothing was running");
         let refused = [
-            hosted.send("hello").await.err(),
+            hosted.send(Input::new("hello")).await.err(),
             hosted.ask("hello").await.err(),
             hosted.subscribe(None).await.err(),
             hosted.snapshot().await.err(),
@@ -2217,7 +2230,7 @@ mod through_a_driver {
         let background = driven.background();
         let entered = provider.entered();
         let asked = entered.notified();
-        driven.session.send("first").await.unwrap();
+        driven.session.send(Input::new("first")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), asked)
             .await
             .expect("the first turn reaches the model");
@@ -2313,12 +2326,12 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         approvals: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
-        fanout: Fanout::new(
+        fanout: Some(Fanout::new(
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             8,
             Vec::new(),
-        ),
+        )),
         idle: Arc::clone(&idle),
     };
     idle.begin();
