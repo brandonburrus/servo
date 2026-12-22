@@ -1,0 +1,831 @@
+//! The one incremental transcript reducer.
+//!
+//! Live sessions, resumed logs, frontends, and snapshot readers all fold the
+//! same committed events through [`Transcript`]. Nothing here reads a clock,
+//! touches the filesystem, or talks to a provider: it is a pure state machine
+//! from events to conversation state, and [`Transcript::apply`] reports what
+//! changed so a view can patch only the affected suffix.
+
+use std::collections::{BTreeSet, HashSet};
+
+use crate::protocol::{
+    ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
+    EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionInfo,
+    SessionSnapshot, ToolCall, TurnRecord, display_safe,
+};
+
+/// One entry in the conversation. Tool results have no message id of their own:
+/// the log addresses them by `tool_call_id`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct TranscriptEntry {
+    pub id: Option<MsgId>,
+    pub message: Message,
+}
+
+impl TranscriptEntry {
+    #[must_use]
+    pub fn new(id: Option<MsgId>, message: Message) -> Self {
+        Self { id, message }
+    }
+}
+
+/// What one [`Transcript::apply`] changed.
+///
+/// `first_changed` is the lowest entry index whose message or id changed, or
+/// where an appended entry starts. History-only events leave it `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub first_changed: Option<usize>,
+    pub appended: usize,
+    pub session_changed: bool,
+    pub history_changed: bool,
+}
+
+impl Change {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.first_changed.is_none() && !self.session_changed && !self.history_changed
+    }
+}
+
+/// A conversation folded from committed events.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Transcript {
+    session: Option<SessionInfo>,
+    entries: Vec<TranscriptEntry>,
+    last_message_id: Option<MsgId>,
+    turns: Vec<TurnRecord>,
+    warnings: Vec<String>,
+    model_errors: Vec<String>,
+    retries: Vec<String>,
+    reaped: Vec<ReapedRecord>,
+    edits: Vec<ContextEdit>,
+    approvals: Vec<ApprovalRecord>,
+    questions: Vec<QuestionRecord>,
+    /// Calls that have a result. A reply cut short keeps only these.
+    #[serde(skip)]
+    answered: HashSet<CallId>,
+    /// Messages steered into a running turn, which a context view marks.
+    #[serde(default)]
+    steered: BTreeSet<MsgId>,
+    /// Interrupted replies waiting for results that may still arrive, as
+    /// `(entry index, original blocks)`.
+    #[serde(skip)]
+    cut_short: Vec<(usize, Vec<AssistantBlock>)>,
+}
+
+impl Transcript {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fold a log, including unnumbered repairs. Callers that have a live
+    /// stream of transient deltas filter to committed events first.
+    #[must_use]
+    pub fn from_events(events: impl IntoIterator<Item = Event>) -> Self {
+        let mut transcript = Self::new();
+        for event in events {
+            transcript.apply(&event.payload);
+        }
+        transcript.finish();
+        transcript
+    }
+
+    /// Rebuild from a materialized snapshot, keeping its ids and history.
+    #[must_use]
+    pub fn from_snapshot(snapshot: SessionSnapshot) -> Self {
+        Self {
+            session: snapshot.session,
+            entries: snapshot
+                .ids
+                .into_iter()
+                .zip(snapshot.messages)
+                .map(|(id, message)| TranscriptEntry::new(id, message))
+                .collect(),
+            last_message_id: snapshot.last_message_id,
+            turns: snapshot.turns,
+            warnings: snapshot.warnings,
+            model_errors: snapshot.model_errors,
+            retries: snapshot.retries,
+            reaped: snapshot.reaped,
+            edits: snapshot.edits,
+            approvals: snapshot.approvals,
+            questions: snapshot.questions,
+            ..Self::default()
+        }
+    }
+
+    /// Append one entry directly. Only for constructing a partial transcript in
+    /// tests or a read-only view; live and replayed logs go through [`Self::apply`].
+    #[doc(hidden)]
+    pub fn push_entry(&mut self, id: Option<MsgId>, message: Message) {
+        if let Some(id) = &id {
+            self.last_message_id = Some(id.clone());
+        }
+        self.entries.push(TranscriptEntry::new(id, message));
+    }
+
+    /// Append one identified message. Only for constructing a partial transcript
+    /// in tests or a read-only view; live and replayed logs go through [`Self::apply`].
+    #[doc(hidden)]
+    pub fn push(&mut self, (id, message): (MsgId, Message)) {
+        self.push_entry(Some(id), message);
+    }
+
+    /// The ids a log or request can cite, in transcript order.
+    pub fn logged_ids(&self) -> impl Iterator<Item = &MsgId> {
+        self.entries.iter().filter_map(|entry| entry.id.as_ref())
+    }
+
+    /// The calls the latest assistant reply announced, or an empty list when
+    /// there is no assistant reply.
+    #[must_use]
+    pub fn last_reply_calls(&self) -> Vec<ToolCall> {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.message {
+                Message::Assistant { .. } => Some(entry.message.tool_calls()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Tool results that follow the latest assistant reply.
+    #[must_use]
+    pub fn results_after_last_reply(&self) -> Vec<&CallId> {
+        let start = self
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry.message, Message::Assistant { .. }))
+            .map_or(0, |index| index + 1);
+        self.entries[start..]
+            .iter()
+            .filter_map(|entry| match &entry.message {
+                Message::Tool { tool_call_id, .. } => Some(tool_call_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Apply one payload and report what moved.
+    pub fn apply(&mut self, payload: &EventPayload) -> Change {
+        let mut change = Change::default();
+        match payload {
+            EventPayload::SessionCreated {
+                session_id,
+                cwd,
+                model,
+                provider,
+                api,
+                executor,
+                servo_version,
+                system_prompt_sha256,
+                reasoning_effort,
+                ..
+            } => {
+                self.session = Some(SessionInfo::new(
+                    session_id.clone(),
+                    safe_string(cwd.clone()),
+                    safe_string(model.clone()),
+                    safe_string(provider.clone()),
+                    safe_string(api.clone()),
+                    safe_string(executor.clone()),
+                    safe_string(servo_version.clone()),
+                    system_prompt_sha256.clone(),
+                    reasoning_effort.clone(),
+                ));
+                change.session_changed = true;
+            }
+            EventPayload::SessionResumed {
+                servo_version,
+                system_prompt_sha256,
+                model,
+                provider,
+                reasoning_effort,
+                ..
+            } => {
+                if let Some(session) = self.session.as_mut() {
+                    session.servo_version = safe_string(servo_version.clone());
+                    session.system_prompt_sha256 = system_prompt_sha256.clone();
+                    if let Some(model) = model {
+                        session.model = safe_string(model.clone());
+                    }
+                    if let Some(provider) = provider {
+                        session.provider = safe_string(provider.clone());
+                    }
+                    if let Some(reasoning_effort) = reasoning_effort {
+                        session.reasoning_effort = Some(reasoning_effort.clone());
+                    }
+                    change.session_changed = true;
+                }
+            }
+            EventPayload::ReasoningChanged { reasoning_effort } => {
+                if let Some(session) = self.session.as_mut() {
+                    session.reasoning_effort = reasoning_effort.clone();
+                    change.session_changed = true;
+                }
+            }
+            EventPayload::SessionReloaded {
+                system_prompt_sha256,
+                api,
+                executor,
+                reasoning_effort_cleared,
+                ..
+            } => {
+                if let Some(session) = self.session.as_mut() {
+                    session.system_prompt_sha256 = system_prompt_sha256.clone();
+                    if *reasoning_effort_cleared {
+                        session.reasoning_effort = None;
+                    }
+                    if let Some(api) = api {
+                        session.api = safe_string(api.clone());
+                    }
+                    if let Some(executor) = executor {
+                        session.executor = safe_string(executor.clone());
+                    }
+                    change.session_changed = true;
+                }
+            }
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } => {
+                if let Some(session) = self.session.as_mut() {
+                    session.model = safe_string(model.clone());
+                    session.provider = safe_string(provider.clone());
+                    session.api = safe_string(api.clone());
+                    change.session_changed = true;
+                }
+            }
+            EventPayload::UserMessage {
+                msg_id,
+                content,
+                steered,
+            } => {
+                if *steered {
+                    self.steered.insert(msg_id.clone());
+                }
+                self.last_message_id = Some(msg_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.entries.push(TranscriptEntry {
+                    id: Some(msg_id.clone()),
+                    message: Message::User {
+                        content: safe_content(content.clone()),
+                    },
+                });
+                change.appended += 1;
+            }
+            EventPayload::DeveloperMessage {
+                msg_id, content, ..
+            } => {
+                self.last_message_id = Some(msg_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.entries.push(TranscriptEntry {
+                    id: Some(msg_id.clone()),
+                    message: Message::Developer {
+                        content: content.clone(),
+                    },
+                });
+                change.appended += 1;
+            }
+            EventPayload::ModelResponse {
+                msg_id,
+                blocks,
+                interrupted,
+                ..
+            } => {
+                let original = safe_blocks(blocks.clone());
+                let visible = if *interrupted {
+                    let visible: Vec<_> = original
+                        .iter()
+                        .filter(|block| match block {
+                            AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
+                            _ => true,
+                        })
+                        .cloned()
+                        .collect();
+                    self.cut_short.push((self.entries.len(), original));
+                    visible
+                } else {
+                    original
+                };
+                self.last_message_id = Some(msg_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.entries.push(TranscriptEntry {
+                    id: Some(msg_id.clone()),
+                    message: Message::assistant_blocks(visible),
+                });
+                change.appended += 1;
+            }
+            EventPayload::ShellFinished {
+                msg_id,
+                command,
+                outcome,
+                ..
+            } => {
+                self.last_message_id = Some(msg_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.entries.push(TranscriptEntry {
+                    id: Some(msg_id.clone()),
+                    message: Message::user(shell_message_text(
+                        command,
+                        outcome.exit_code,
+                        outcome.signal,
+                        outcome.timed_out,
+                        outcome.interrupted,
+                        outcome.duration_ms,
+                        &outcome.output_inline,
+                    )),
+                });
+                change.appended += 1;
+            }
+            EventPayload::ToolFinished {
+                call_id, outcome, ..
+            } => {
+                self.answered.insert(call_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.entries.push(TranscriptEntry {
+                    id: None,
+                    message: Message::tool(
+                        call_id.clone(),
+                        vec![ContentPart::Text {
+                            text: tool_result_text(
+                                outcome.exit_code,
+                                outcome.signal,
+                                outcome.timed_out,
+                                outcome.interrupted,
+                                outcome.duration_ms,
+                                &outcome.output_inline,
+                            ),
+                        }],
+                        outcome.is_error(),
+                    ),
+                });
+                change.appended += 1;
+                self.refresh_cut_short(&mut change);
+            }
+            EventPayload::ToolVetoed {
+                call_id,
+                plugin,
+                reason,
+                ..
+            } => {
+                self.answered.insert(call_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.entries.push(TranscriptEntry {
+                    id: None,
+                    message: Message::tool(
+                        call_id.clone(),
+                        vec![ContentPart::Text {
+                            text: format!(
+                                "denied by {}: {}",
+                                display_safe(plugin),
+                                display_safe(reason)
+                            ),
+                        }],
+                        true,
+                    ),
+                });
+                change.appended += 1;
+                self.refresh_cut_short(&mut change);
+            }
+            payload => {
+                if self.record(payload) {
+                    change.history_changed = true;
+                }
+            }
+        }
+        change
+    }
+
+    fn refresh_cut_short(&mut self, change: &mut Change) {
+        for (index, original) in &self.cut_short {
+            let visible: Vec<_> = original
+                .iter()
+                .filter(|block| match block {
+                    AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
+                    _ => true,
+                })
+                .cloned()
+                .collect();
+            let message = Message::assistant_blocks(visible);
+            if self.entries[*index].message != message {
+                self.entries[*index].message = message;
+                change.first_changed =
+                    Some(change.first_changed.map_or(*index, |at| at.min(*index)));
+            }
+        }
+    }
+
+    /// Drop calls an interrupted reply never got a result for. Called after a
+    /// complete log is folded; a live session calls it before reading state.
+    pub fn finish(&mut self) {
+        let cut_short = std::mem::take(&mut self.cut_short);
+        for (index, original) in cut_short {
+            let visible: Vec<_> = original
+                .into_iter()
+                .filter(|block| match block {
+                    AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
+                    _ => true,
+                })
+                .collect();
+            self.entries[index].message = Message::assistant_blocks(visible);
+        }
+    }
+
+    /// Add what a payload says about the session's history. Returns whether
+    /// anything changed.
+    fn record(&mut self, payload: &EventPayload) -> bool {
+        match payload {
+            EventPayload::TurnStarted { turn_id } => {
+                self.turns.push(TurnRecord::new(turn_id.clone(), None));
+                true
+            }
+            EventPayload::TurnFinished {
+                turn_id, reason, ..
+            } => {
+                if let Some(turn) = self
+                    .turns
+                    .iter_mut()
+                    .rev()
+                    .find(|turn| turn.turn_id == *turn_id)
+                {
+                    turn.reason = Some(reason.clone());
+                }
+                true
+            }
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+                session_id,
+            } => {
+                self.reaped.push(ReapedRecord::new(
+                    *pid,
+                    outcome.clone(),
+                    reason.clone().map(safe_string),
+                    session_id
+                        .as_ref()
+                        .map(|id| display_safe(id.as_str()).into_owned().into()),
+                ));
+                true
+            }
+            EventPayload::Warning { message, .. } => {
+                self.warnings.push(safe_string(message.clone()));
+                true
+            }
+            EventPayload::ContextEdit { edit } => {
+                self.edits.push(ContextEdit::new(
+                    edit.op,
+                    edit.msg_ids.clone(),
+                    edit.text.clone().map(safe_string),
+                ));
+                true
+            }
+            EventPayload::ApprovalRequested {
+                approval_id,
+                call_id,
+                detail,
+                ..
+            } => {
+                self.approvals.push(ApprovalRecord::new(
+                    approval_id.clone(),
+                    call_id.clone(),
+                    safe_escalation(detail.clone()),
+                    None,
+                ));
+                true
+            }
+            EventPayload::ApprovalResolved {
+                approval_id,
+                decision,
+                by,
+            } => {
+                if let Some(record) = self
+                    .approvals
+                    .iter_mut()
+                    .rev()
+                    .find(|record| record.approval_id == *approval_id)
+                {
+                    record.resolution = Some((decision.clone(), by.clone()));
+                }
+                true
+            }
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+            } => {
+                self.questions.push(QuestionRecord::new(
+                    question_id.clone(),
+                    call_id.clone(),
+                    question.clone(),
+                    title.clone(),
+                    choices.clone(),
+                    *multiple,
+                    None,
+                ));
+                true
+            }
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome,
+            } => {
+                if let Some(record) = self
+                    .questions
+                    .iter_mut()
+                    .rev()
+                    .find(|record| record.question_id == *question_id)
+                {
+                    record.outcome = Some(outcome.clone());
+                }
+                true
+            }
+            EventPayload::ModelError {
+                error_kind: kind,
+                message,
+                ..
+            } => {
+                self.model_errors
+                    .push(format!("{}: {}", kind.as_str(), display_safe(message)));
+                true
+            }
+            EventPayload::ModelRetry {
+                error_kind: kind,
+                attempt,
+                ..
+            } => {
+                self.retries
+                    .push(format!("{} after attempt {attempt}", kind.as_str()));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[must_use]
+    pub fn session(&self) -> Option<&SessionInfo> {
+        self.session.as_ref()
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[TranscriptEntry] {
+        &self.entries
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[must_use]
+    pub fn messages(&self) -> Vec<Message> {
+        self.entries
+            .iter()
+            .map(|entry| entry.message.clone())
+            .collect()
+    }
+
+    #[must_use]
+    pub fn last_message_id(&self) -> Option<&MsgId> {
+        self.last_message_id.as_ref()
+    }
+
+    #[must_use]
+    pub fn is_steered(&self, id: &MsgId) -> bool {
+        self.steered.contains(id)
+    }
+
+    #[must_use]
+    pub fn steered(&self) -> &BTreeSet<MsgId> {
+        &self.steered
+    }
+
+    /// Build a snapshot, dropping calls an interrupted reply never answered.
+    #[must_use]
+    pub fn snapshot(&self) -> SessionSnapshot {
+        let mut transcript = self.clone();
+        transcript.finish();
+        transcript.into_snapshot()
+    }
+
+    /// Consume the transcript into the wire-facing snapshot.
+    #[must_use]
+    pub fn into_snapshot(self) -> SessionSnapshot {
+        let (messages, ids) = self
+            .entries
+            .into_iter()
+            .map(|entry| (entry.message, entry.id))
+            .unzip();
+        SessionSnapshot::new(
+            self.session,
+            messages,
+            ids,
+            self.turns,
+            self.last_message_id,
+            self.warnings,
+            self.model_errors,
+            self.retries,
+            self.reaped,
+            self.edits,
+            self.approvals,
+            self.questions,
+        )
+    }
+}
+
+/// The text a tool result carries.
+#[must_use]
+pub fn tool_result_text(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    timed_out: bool,
+    interrupted: bool,
+    duration_ms: u64,
+    output: &str,
+) -> String {
+    let output = display_safe(output);
+    let output = output.as_ref();
+    if interrupted {
+        let mut text = "interrupted by user".to_owned();
+        if !output.is_empty() {
+            text.push('\n');
+            text.push_str(output);
+        }
+        return text;
+    }
+    let code = match (exit_code, signal) {
+        (Some(code), _) => code,
+        (None, Some(signal)) => 128 + signal,
+        (None, None) => return output.to_owned(),
+    };
+    let mut text = result_header(code, signal, timed_out, duration_ms);
+    if !output.is_empty() {
+        text.push('\n');
+        text.push_str(output);
+    }
+    text
+}
+
+/// The header a tool result starts with: the exit code, the signal when there
+/// was one, whether it timed out, and how long it took.
+#[must_use]
+pub fn result_header(
+    exit_code: i32,
+    signal: Option<i32>,
+    timed_out: bool,
+    duration_ms: u64,
+) -> String {
+    let mut header = format!("exit={exit_code}");
+    if let Some(signal) = signal {
+        header.push_str(&format!(" signal={signal}"));
+    }
+    if timed_out {
+        header.push_str(" timeout");
+    }
+    header.push_str(&format!(" {:.1}s", duration_ms as f64 / 1000.0));
+    header
+}
+
+/// The message a command a person ran becomes.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn shell_message_text(
+    command: &str,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    timed_out: bool,
+    interrupted: bool,
+    duration_ms: u64,
+    output: &str,
+) -> String {
+    let result = tool_result_text(
+        exit_code,
+        signal,
+        timed_out,
+        interrupted,
+        duration_ms,
+        output,
+    );
+    let result = neutralised(result.trim_end_matches('\n'));
+    let command = display_safe(command);
+    let command = command
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;");
+    format!("<shell command=\"{command}\">\n{result}\n</shell>")
+}
+
+/// `text` with the tags of a `shell` block turned into text that is not one.
+#[must_use]
+pub fn neutralised(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at..];
+        let starts = |name: &str| {
+            tag.get(..name.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(name))
+        };
+        if starts("</shell") {
+            out.push_str("<\\/");
+            rest = &tag[2..];
+        } else if starts("<shell") {
+            out.push_str("<\\");
+            rest = &tag[1..];
+        } else {
+            out.push('<');
+            rest = &tag[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn safe(value: &mut String) {
+    if let std::borrow::Cow::Owned(clean) = display_safe(value) {
+        *value = clean;
+    }
+}
+
+/// Replace one recorded string with the text a surface may safely draw.
+#[must_use]
+pub fn safe_string(value: String) -> String {
+    display_safe(&value).into_owned()
+}
+
+fn safe_content(mut content: Vec<ContentPart>) -> Vec<ContentPart> {
+    for part in &mut content {
+        match part {
+            ContentPart::Text { text } => safe(text),
+            ContentPart::Image {
+                media_type, name, ..
+            } => {
+                safe(media_type);
+                if let Some(name) = name {
+                    safe(name);
+                }
+            }
+            ContentPart::Document {
+                media_type, name, ..
+            } => {
+                safe(media_type);
+                safe(name);
+            }
+        }
+    }
+    content
+}
+
+fn safe_call(mut call: ToolCall) -> ToolCall {
+    safe(&mut call.name);
+    safe(&mut call.arguments_raw);
+    call
+}
+
+fn safe_blocks(blocks: Vec<AssistantBlock>) -> Vec<AssistantBlock> {
+    blocks
+        .into_iter()
+        .map(|block| match block {
+            AssistantBlock::Text { text } => AssistantBlock::text(safe_string(text)),
+            AssistantBlock::Reasoning { text, opaque } => {
+                AssistantBlock::reasoning(safe_string(text), opaque)
+            }
+            AssistantBlock::ToolCall(call) => AssistantBlock::ToolCall(safe_call(call)),
+        })
+        .collect()
+}
+
+fn safe_escalation(mut detail: Escalation) -> Escalation {
+    for denial in &mut detail.denials {
+        safe(&mut denial.operation);
+        safe(&mut denial.target);
+    }
+    if let Some(grant) = &mut detail.grant {
+        for path in &mut grant.write {
+            safe(path);
+        }
+        if let Some(NetworkGrant::Hosts(hosts)) = &mut grant.network {
+            for host in hosts {
+                safe(host);
+            }
+        }
+    }
+    detail
+}

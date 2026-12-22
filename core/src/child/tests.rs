@@ -7,7 +7,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
     ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
-    ReasoningEffort, TurnReason,
+    ReasoningEffort, TranscriptEntry, TurnReason,
 };
 use servo_agent_sdk::{Contributions, EndReason, Provider};
 use tokio_util::sync::CancellationToken;
@@ -1529,7 +1529,7 @@ fn a_reply_is_read_from_the_current_turn_only() {
                         });
                     }
                 }
-                let text = "old".to_owned() ;
+                let text = "old".to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -1553,7 +1553,7 @@ fn a_reply_is_read_from_the_current_turn_only() {
                         });
                     }
                 }
-                let text = "new".to_owned() ;
+                let text = "new".to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -2176,23 +2176,15 @@ async fn a_name_the_log_cannot_take_is_an_error_not_a_silent_success() {
 
 /// A conversation the session published: a task, a reply that ran one command,
 /// its result, and a later question.
-fn published_transcript() -> Vec<(servo_agent_sdk::MsgId, Message)> {
+fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
     vec![
-        ("msg_2".into(), Message::user("fix the build")),
-        (
-            "msg_4".into(),
+        TranscriptEntry::new(Some("msg_2".into()), Message::user("fix the build")),
+        TranscriptEntry::new(
+            Some("msg_4".into()),
             Message::Assistant {
                 blocks: {
                     let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                    if let Some(reasoning) = None::<String> {
-                        if !reasoning.is_empty() {
-                            blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                                text: reasoning,
-                                opaque: None,
-                            });
-                        }
-                    }
-                    let text = "running it".to_owned() ;
+                    let text = "running it".to_owned();
                     if !text.is_empty() {
                         blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                     }
@@ -2209,8 +2201,8 @@ fn published_transcript() -> Vec<(servo_agent_sdk::MsgId, Message)> {
                 },
             },
         ),
-        (
-            "msg_5".into(),
+        TranscriptEntry::new(
+            None,
             Message::Tool {
                 tool_call_id: "call_1".into(),
                 content: vec![ContentPart::Text {
@@ -2219,7 +2211,7 @@ fn published_transcript() -> Vec<(servo_agent_sdk::MsgId, Message)> {
                 is_error: false,
             },
         ),
-        ("msg_6".into(), Message::user("and the tests?")),
+        TranscriptEntry::new(Some("msg_6".into()), Message::user("and the tests?")),
     ]
 }
 
@@ -2270,44 +2262,26 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
     assert!(refused.to_string().contains("msg_99"), "{refused}");
 
     let shared = super::SharedContext::default();
-    shared.sync_transcript(&[
-        ("msg_2".into(), Message::user("go")),
-        (
-            "msg_3".into(),
+    let entries = vec![
+        TranscriptEntry::new(Some("msg_2".into()), Message::user("go")),
+        TranscriptEntry::new(
+            Some("msg_3".into()),
             Message::developer("a background job settled"),
         ),
-        (
-            "msg_4".into(),
+        TranscriptEntry::new(
+            Some("msg_4".into()),
             Message::Assistant {
-                blocks: {
-                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                    if let Some(reasoning) = None::<String> {
-                        if !reasoning.is_empty() {
-                            blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                                text: reasoning,
-                                opaque: None,
-                            });
-                        }
-                    }
-                    let text = String::new() ;
-                    if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
-                    }
-                    blocks.extend(
-                        (vec![servo_agent_sdk::ToolCall::new(
-                            "call_1".into(),
-                            "bash".to_owned(),
-                            "{}".to_owned(),
-                        )])
-                        .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
-                    );
-                    blocks
-                },
+                blocks: vec![servo_agent_sdk::AssistantBlock::ToolCall(
+                    servo_agent_sdk::ToolCall::new(
+                        "call_1".into(),
+                        "bash".to_owned(),
+                        "{}".to_owned(),
+                    ),
+                )],
             },
         ),
-        (
-            "msg_5".into(),
+        TranscriptEntry::new(
+            None,
             Message::Tool {
                 tool_call_id: "call_1".into(),
                 content: vec![ContentPart::Text {
@@ -2316,7 +2290,8 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
                 is_error: false,
             },
         ),
-    ]);
+    ];
+    shared.sync_transcript(&entries);
     let long = CurrentSession {
         lineage: Lineage {
             hosting: Hosting::new("sess_parent".into(), 0, &dir).with_context(shared),

@@ -13,7 +13,6 @@ id_type! {
 
 /// How the owner answered a question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum QuestionOutcome {
@@ -60,7 +59,6 @@ pub enum QuestionReply {
 /// one-line choices. A choice question answers with offered choices and may
 /// include optional free-form context.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct QuestionRequest {
     pub question: String,
@@ -146,7 +144,7 @@ impl QuestionRequest {
 }
 
 /// One question as the log tells it. The answer is never stored here.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct QuestionRecord {
     pub question_id: QuestionId,

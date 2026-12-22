@@ -25,8 +25,8 @@ use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload,
     FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef,
     ProviderOpaque, ReapOutcome, ReasoningEffort, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
-    WakeTrigger,
+    Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -44,7 +44,7 @@ use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
-use crate::fold::{fold, tool_result_text};
+use crate::fold::fold;
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
@@ -589,7 +589,7 @@ pub struct Session {
     provider: Arc<dyn Provider>,
     shell: Shell,
     emitter: Emitter,
-    transcript: Vec<(MsgId, Message)>,
+    transcript: Transcript,
     /// The bytes of every attachment this session has sent or read back, by blob,
     /// so a round that cites one does not read the store again.
     ///
@@ -600,11 +600,6 @@ pub struct Session {
     /// Whether this turn already said it left attachments out of a request, so a
     /// turn of many rounds says it once.
     degrade_noted: AtomicBool,
-    /// The ids a `user.message`, `developer.message`, or `model.response`
-    /// committed: the ones a reader of the log can resolve, and so the only ones
-    /// a request may cite. A tool message carries its `tool_call_id` instead and
-    /// is not among them.
-    logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
     /// The host boundary that scrubs secrets before anything is stored, shown,
@@ -675,9 +670,6 @@ pub struct Session {
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
-    /// The user messages that were steered into a turn rather than opening one,
-    /// which the log says and the transcript does not.
-    steered: BTreeSet<MsgId>,
     /// Told once the running turn's start is in the log, or with why it could
     /// not be. A driver installs it before a turn so the send that opens it is
     /// answered only after `turn.started` is recorded.
@@ -769,10 +761,10 @@ impl Session {
             provider,
             shell,
             emitter,
-            transcript: Vec::new(),
+            transcript: Transcript::new(),
             media: Mutex::new(Media::default()),
             degrade_noted: AtomicBool::new(false),
-            logged: Vec::new(),
+
             identity,
             announced: false,
             ended: false,
@@ -791,7 +783,7 @@ impl Session {
             tools_disabled: false,
             tools_refused: false,
             last_reply_truncated: false,
-            steered: BTreeSet::new(),
+
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
@@ -966,20 +958,7 @@ impl Session {
                     .map(servo_agent_sdk::Event::transient),
             )
             .collect();
-        // Which messages were steered into a turn is the log's to say: the folded
-        // transcript keeps them as the user messages they are.
-        let steered: BTreeSet<MsgId> = repaired
-            .iter()
-            .filter_map(|event| match &event.payload {
-                EventPayload::UserMessage {
-                    msg_id,
-                    steered: true,
-                    ..
-                } => Some(msg_id.clone()),
-                _ => None,
-            })
-            .collect();
-        let snapshot = fold(repaired);
+        let transcript = Transcript::from_events(repaired);
 
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
         let mut session = Self {
@@ -994,10 +973,10 @@ impl Session {
             provider,
             shell,
             emitter,
-            transcript: Vec::new(),
+            transcript: Transcript::new(),
             media: Mutex::new(Media::default()),
             degrade_noted: AtomicBool::new(false),
-            logged: Vec::new(),
+
             identity,
             announced: false,
             ended: false,
@@ -1016,7 +995,7 @@ impl Session {
             tools_disabled: false,
             tools_refused: false,
             last_reply_truncated: false,
-            steered: BTreeSet::new(),
+
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
@@ -1024,21 +1003,7 @@ impl Session {
             steering: Steering::default(),
             aside: AsideSeed::default(),
         };
-        session.steered = steered;
-        for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
-            match id {
-                Some(id) => {
-                    session.logged.push(id.clone());
-                    session.transcript.push((id, message));
-                }
-                // A tool result is cited by its `tool_call_id`, never by a message
-                // id, so a fresh one is enough to keep the pair whole.
-                None => {
-                    let id = MsgId::from(session.mint("msg"));
-                    session.transcript.push((id, message));
-                }
-            }
-        }
+        session.transcript = transcript;
         session.publish_aside();
         session
     }
@@ -1312,7 +1277,7 @@ impl Session {
             depth: self.settings.depth,
         });
         if let Some(shared) = &self.context_share {
-            shared.sync_transcript(&self.transcript);
+            shared.sync_transcript(self.transcript.entries());
             shared.set(ContextInfo {
                 entries: self.context_entries(),
                 last_input_tokens: self.last_input_tokens,
@@ -1328,18 +1293,16 @@ impl Session {
     fn context_entries(&self) -> Vec<ContextEntry> {
         let mut entries: Vec<ContextEntry> = Vec::new();
         let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
-        let mut logged = 0;
-        for (id, message) in &self.transcript {
+        for TranscriptEntry { id, message, .. } in self.transcript.entries() {
             if let Message::Tool { tool_call_id, .. } = message {
                 if let Some(owner) = owners.get(tool_call_id) {
                     entries[*owner].bytes += message.text().len();
                 }
                 continue;
             }
-            if self.logged.get(logged) != Some(id) {
+            let Some(id) = id else {
                 continue;
-            }
-            logged += 1;
+            };
             let (role, bytes) = match message {
                 Message::User { .. } => ("user", message.text().len()),
                 Message::Developer { .. } => ("developer", message.text().len()),
@@ -1360,7 +1323,7 @@ impl Session {
                 id: id.clone(),
                 role,
                 bytes,
-                steered: self.steered.contains(id),
+                steered: self.transcript.is_steered(id),
             });
         }
         entries
@@ -1621,10 +1584,7 @@ impl Session {
     /// The transcript a provider would be sent next.
     #[must_use]
     pub fn messages(&self) -> Vec<Message> {
-        self.transcript
-            .iter()
-            .map(|(_, message)| message.clone())
-            .collect()
+        self.transcript.messages()
     }
 
     /// Install the host-selected context policy.
@@ -1654,21 +1614,16 @@ impl Session {
 
     /// The snapshot a context policy sees for the current transcript.
     fn context_snapshot(&self) -> servo_agent_sdk::SessionSnapshot {
-        let mut ids = Vec::with_capacity(self.transcript.len());
-        let mut logged = 0;
-        for (id, _) in &self.transcript {
-            if self.logged.get(logged) == Some(id) {
-                ids.push(Some(id.clone()));
-                logged += 1;
-            } else {
-                ids.push(None);
-            }
-        }
         let mut snapshot = self.emitter.history();
         snapshot.session = Some(self.info());
-        snapshot.messages = self.messages();
-        snapshot.ids = ids;
-        snapshot.last_message_id = self.logged.last().cloned();
+        snapshot.messages = self.transcript.messages();
+        snapshot.ids = self
+            .transcript
+            .entries()
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        snapshot.last_message_id = self.transcript.last_message_id().cloned();
         snapshot
     }
 
@@ -2251,16 +2206,7 @@ impl Session {
         // though nothing in memory holds them yet.
         let announcing = self.announcing.take();
         let just_announcing = std::mem::take(&mut self.just_announcing);
-        let calls = announcing.unwrap_or_else(|| {
-            self.transcript
-                .iter()
-                .rev()
-                .find_map(|(_, message)| match message {
-                    Message::Assistant { .. } => Some(message.tool_calls()),
-                    _ => None,
-                })
-                .unwrap_or_default()
-        });
+        let calls = announcing.unwrap_or_else(|| self.transcript.last_reply_calls());
         // Both a call that never ran and one that was running when the provider
         // panicked produce nothing the log can vouch for, which is what the
         // synthesized result says.
@@ -2334,16 +2280,13 @@ impl Session {
         let msg_id = MsgId::from(self.mint("msg"));
         let mut content = attachments;
         content.push(ContentPart::Text { text: text.clone() });
-        self.emitter.commit(EventPayload::UserMessage {
-            msg_id: msg_id.clone(),
-            content: content.clone(),
+        let payload = EventPayload::UserMessage {
+            msg_id,
+            content,
             steered,
-        });
-        if steered {
-            self.steered.insert(msg_id.clone());
-        }
-        self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::User { content }));
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&payload);
         text
     }
 
@@ -2359,18 +2302,13 @@ impl Session {
             pass.text(&mut text);
         }
         let msg_id = MsgId::from(self.mint("msg"));
-        self.emitter.commit(EventPayload::DeveloperMessage {
-            msg_id: msg_id.clone(),
+        let payload = EventPayload::DeveloperMessage {
+            msg_id,
             content: text.clone(),
             trigger,
-        });
-        self.logged.push(msg_id.clone());
-        self.transcript.push((
-            msg_id,
-            Message::Developer {
-                content: text.clone(),
-            },
-        ));
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&payload);
         text
     }
 
@@ -2574,8 +2512,9 @@ impl Session {
                 // brings a person's history with it and keeps the title it has.
                 let first = !self
                     .transcript
+                    .entries()
                     .iter()
-                    .any(|(_, message)| matches!(message, Message::User { .. }));
+                    .any(|entry| matches!(entry.message, Message::User { .. }));
                 let text = self.record_user_message(text, attachments, false);
                 if first {
                     self.title_from(&text);
@@ -2763,7 +2702,7 @@ impl Session {
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
         // sent changes what the model reads rather than what the log says it read.
-        let message_ids = self.logged.clone();
+        let message_ids: Vec<MsgId> = self.transcript.logged_ids().cloned().collect();
         // Asked once per round rather than per attempt: a hook that describes the
         // request is describing the round, and a retry is the same round sent again.
         if self.hooks.has(HookPoint::ModelRequest) {
@@ -3111,7 +3050,6 @@ impl Session {
                 .await;
         }
         let msg_id = MsgId::from(self.mint("msg"));
-        self.logged.push(msg_id.clone());
         // Set before the commit and cleared once the transcript holds the reply:
         // the sink the commit hands the event to can panic, and a log that names
         // these calls with no transcript behind them is what `abandon_turn` has to
@@ -3119,25 +3057,25 @@ impl Session {
         let blocks = reply.blocks();
         self.announcing = Some(calls.clone());
         self.just_announcing = true;
-        self.emitter.commit(EventPayload::ModelResponse {
+        let payload = EventPayload::ModelResponse {
             req_id: reply.req_id,
-            msg_id: msg_id.clone(),
-            blocks: blocks.clone(),
+            msg_id,
+            blocks,
             finish_reason: finish,
             usage: reply.usage,
             latency_ms: reply.latency_ms,
             thought_ms: reply.thought_ms,
             reply_blob: blob,
             interrupted,
-        });
+        };
+        self.emitter.commit(payload.clone());
         // A reply that reports no usage (zero, or an interrupted one) says nothing
         // about the context's size, so the last reading stands.
         if reply.usage.input_tokens > 0 {
             self.last_input_tokens = Some(reply.usage.input_tokens);
             self.last_usage = Some(reply.usage);
         }
-        self.transcript
-            .push((msg_id, Message::assistant_blocks(blocks)));
+        self.transcript.apply(&payload);
         self.announcing = None;
         self.just_announcing = false;
         Ok(original_calls)
@@ -3223,29 +3161,20 @@ impl Session {
                 if let Some(pass) = self.redaction.pass() {
                     pass.text(&mut note);
                 }
-                // The model's copy goes through the same rule a command's output
-                // does, because a resumed transcript is built by folding what was
-                // recorded: a note kept verbatim here and stripped there would
-                // make the next replayed request disagree with the bytes sent.
-                let content = tool_result_text(None, None, false, false, 0, &note);
-                self.finish_tool(
-                    &call.call_id,
-                    EventPayload::ToolFinished {
-                        call_id: call.call_id.clone(),
-                        shell_reset: false,
-                        cwd: None,
-                        outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
-                            .with_exit_code(None)
-                            .with_signal(None)
-                            .with_timed_out(false)
-                            .with_interrupted(false)
-                            .with_output_path(None)
-                            .with_output_bytes(note.len() as u64)
-                            .with_output_lines(1)
-                            .with_binary(false),
-                    },
-                    content,
-                );
+                self.finish_tool(EventPayload::ToolFinished {
+                    call_id: call.call_id.clone(),
+                    shell_reset: false,
+                    cwd: None,
+                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
+                        .with_exit_code(None)
+                        .with_signal(None)
+                        .with_timed_out(false)
+                        .with_interrupted(false)
+                        .with_output_path(None)
+                        .with_output_bytes(note.len() as u64)
+                        .with_output_lines(1)
+                        .with_binary(false),
+                });
                 return;
             }
         };
@@ -3274,16 +3203,11 @@ impl Session {
                 // A refused call never ran, so it gets no `tool.started`: what it
                 // would have run is in the reply that asked for it, and the model is
                 // told who refused and why.
-                let note = format!("denied by {plugin}: {reason}");
-                self.finish_tool(
-                    &call_id,
-                    EventPayload::ToolVetoed {
-                        call_id: call_id.clone(),
-                        plugin,
-                        reason,
-                    },
-                    note,
-                );
+                self.finish_tool(EventPayload::ToolVetoed {
+                    call_id: call_id.clone(),
+                    plugin,
+                    reason,
+                });
                 return;
             }
         }
@@ -3369,14 +3293,14 @@ impl Session {
         }
         tap.finish();
 
-        let (payload, content) = match outcome {
+        let payload = match outcome {
             Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
             Err(error) => {
                 let mut note = error.to_string();
                 if let Some(pass) = self.redaction.pass() {
                     pass.text(&mut note);
                 }
-                let payload = EventPayload::ToolFinished {
+                EventPayload::ToolFinished {
                     call_id: call_id.clone(),
                     shell_reset: false,
                     cwd: None,
@@ -3389,16 +3313,10 @@ impl Session {
                         .with_output_bytes(note.len() as u64)
                         .with_output_lines(1)
                         .with_binary(false),
-                };
-                // A shell error carries the path or command the shell refused, and
-                // a path can hold a carriage return or an escape sequence: the log
-                // keeps the note as it was made and the model's copy is stripped,
-                // which is what a fold of that record builds on a resume.
-                let content = tool_result_text(None, None, false, false, 0, &note);
-                (payload, content)
+                }
             }
         };
-        self.finish_tool(&call_id, payload, content);
+        self.finish_tool(payload);
     }
 
     /// The record of a command that ran, and the text the model reads for it.
@@ -3412,18 +3330,10 @@ impl Session {
         outcome: Outcome,
         note: Option<&str>,
         cancel: &CancellationToken,
-    ) -> (EventPayload, String) {
+    ) -> EventPayload {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
         self.keep_output(&mut output, note);
-        let content = tool_result_text(
-            output.exit_code,
-            output.signal,
-            output.timed_out,
-            output.interrupted,
-            output.duration_ms,
-            &output.text,
-        );
-        let payload = EventPayload::ToolFinished {
+        EventPayload::ToolFinished {
             call_id: call_id.clone(),
             shell_reset: false,
             cwd: Some(outcome.cwd.display().to_string()),
@@ -3444,8 +3354,7 @@ impl Session {
             .with_output_bytes(output.output_bytes)
             .with_output_lines(output.output_lines)
             .with_binary(output.binary),
-        };
-        (payload, content)
+        }
     }
 
     /// Put the sandbox's note ahead of a command's output, and redact it.
@@ -3491,20 +3400,8 @@ impl Session {
     /// records it and then unwinds would otherwise leave the log with a result
     /// the transcript never took, and the abandonment would synthesize a second
     /// one for the same call.
-    fn finish_tool(&mut self, call_id: &CallId, payload: EventPayload, content: String) {
-        let is_error = match &payload {
-            EventPayload::ToolVetoed { .. } => true,
-            EventPayload::ToolFinished { outcome, .. } => outcome.is_error(),
-            _ => false,
-        };
-        self.transcript.push((
-            MsgId::from(self.mint("msg")),
-            Message::tool(
-                call_id.clone(),
-                vec![ContentPart::Text { text: content }],
-                is_error,
-            ),
-        ));
+    fn finish_tool(&mut self, payload: EventPayload) {
+        self.transcript.apply(&payload);
         self.emitter.commit(payload);
     }
 
@@ -3537,25 +3434,20 @@ impl Session {
             }
         }
         for call_id in unrun {
-            let content = tool_result_text(None, None, false, true, 0, "");
-            self.finish_tool(
-                call_id,
-                EventPayload::ToolFinished {
-                    call_id: call_id.clone(),
-                    shell_reset: false,
-                    cwd: None,
-                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, String::new())
-                        .with_exit_code(None)
-                        .with_signal(None)
-                        .with_timed_out(false)
-                        .with_interrupted(true)
-                        .with_output_path(None)
-                        .with_output_bytes(0)
-                        .with_output_lines(0)
-                        .with_binary(false),
-                },
-                content,
-            );
+            self.finish_tool(EventPayload::ToolFinished {
+                call_id: call_id.clone(),
+                shell_reset: false,
+                cwd: None,
+                outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, String::new())
+                    .with_exit_code(None)
+                    .with_signal(None)
+                    .with_timed_out(false)
+                    .with_interrupted(true)
+                    .with_output_path(None)
+                    .with_output_bytes(0)
+                    .with_output_lines(0)
+                    .with_binary(false),
+            });
         }
     }
 
@@ -3570,18 +3462,7 @@ impl Session {
     /// current call unanswered in a turn that is finished. With no reply in the
     /// transcript there is nothing to scope to, so the whole of it is used.
     fn results_after_current_reply(&self) -> Vec<&CallId> {
-        let start = self
-            .transcript
-            .iter()
-            .rposition(|(_, message)| matches!(message, Message::Assistant { .. }))
-            .map_or(0, |index| index + 1);
-        self.transcript[start..]
-            .iter()
-            .filter_map(|(_, message)| match message {
-                Message::Tool { tool_call_id, .. } => Some(tool_call_id),
-                _ => None,
-            })
-            .collect()
+        self.transcript.results_after_last_reply()
     }
 
     fn mint(&self, prefix: &str) -> String {

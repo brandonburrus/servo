@@ -54,7 +54,7 @@ impl SessionInfo {
 }
 
 /// One turn, ended or in flight.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct TurnRecord {
     pub turn_id: TurnId,
@@ -69,7 +69,7 @@ impl TurnRecord {
 }
 
 /// One process group a previous run left behind, as the log recorded it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ReapedRecord {
     pub pid: u32,
@@ -100,7 +100,6 @@ impl ReapedRecord {
 
 /// One `context.edit` the log recorded, in the shape a context policy reads it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ContextEdit {
     pub op: ContextOp,

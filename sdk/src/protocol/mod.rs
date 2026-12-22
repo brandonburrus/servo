@@ -27,6 +27,7 @@ mod session;
 mod snapshot;
 mod text;
 mod tool;
+mod transcript;
 
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
@@ -60,6 +61,10 @@ pub use text::{display_safe, without_escapes};
 pub use tool::{
     BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
     bash_tool_description, bash_tool_schema, resolve_dir,
+};
+pub use transcript::{
+    Change, Transcript, TranscriptEntry, neutralised, result_header, safe_string,
+    shell_message_text, tool_result_text,
 };
 
 /// Generates an opaque string id with a distinguishable type, so a tool call id

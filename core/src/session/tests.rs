@@ -1778,8 +1778,9 @@ async fn a_model_switch_seeds_redaction_with_the_new_providers_credentials() {
     let transcript = serde_json::to_string(
         &session
             .transcript
+            .entries()
             .iter()
-            .map(|(_, message)| message.clone())
+            .map(|entry| entry.message.clone())
             .collect::<Vec<_>>(),
     )
     .expect("the transcript serializes");
@@ -2308,9 +2309,10 @@ fn a_repeated_call_id_still_gets_one_result_per_occurrence() {
 
     let results: Vec<_> = session
         .transcript
+        .entries()
         .iter()
-        .filter_map(|(_, message)| match message {
-            Message::Tool { .. } => Some(message.clone()),
+        .filter_map(|entry| match &entry.message {
+            Message::Tool { .. } => Some(entry.message.clone()),
             _ => None,
         })
         .collect();
@@ -2349,7 +2351,7 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
                         });
                     }
                 }
-                let text = String::new() ;
+                let text = String::new();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -2385,7 +2387,7 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
                         });
                     }
                 }
-                let text = String::new() ;
+                let text = String::new();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -2403,9 +2405,10 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
 
     let results: Vec<_> = session
         .transcript
+        .entries()
         .iter()
-        .filter_map(|(_, message)| match message {
-            Message::Tool { .. } => Some(message.clone()),
+        .filter_map(|entry| match &entry.message {
+            Message::Tool { .. } => Some(entry.message.clone()),
             _ => None,
         })
         .collect();
@@ -2724,8 +2727,9 @@ async fn a_reply_the_sink_refused_after_recording_it_is_still_answered() {
     assert!(
         !session
             .transcript
+            .entries()
             .iter()
-            .any(|(_, message)| matches!(message, Message::Assistant { .. })),
+            .any(|entry| matches!(entry.message, Message::Assistant { .. })),
         "the reply never reached the transcript"
     );
 
@@ -3025,10 +3029,11 @@ async fn a_result_the_sink_refused_after_recording_it_is_not_answered_twice() {
     assert_eq!(results.len(), 1, "one result for the one call: {results:?}");
     let held = session
         .transcript
+        .entries()
         .iter()
-        .filter(|(_, message)| {
+        .filter(|entry| {
             matches!(
-                message,
+                &entry.message,
                 Message::Tool { tool_call_id, .. } if tool_call_id == &CallId::from("call_a")
             )
         })
@@ -3122,7 +3127,7 @@ async fn an_abandoned_turn_answers_the_calls_nobody_reached() {
                         });
                     }
                 }
-                let text = String::new() ;
+                let text = String::new();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -3993,8 +3998,9 @@ async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
     );
     let thought = session
         .transcript
+        .entries()
         .iter()
-        .find_map(|(_, message)| message.reasoning());
+        .find_map(|entry| entry.message.reasoning());
     assert_eq!(
         thought.as_deref(),
         Some("look first"),
@@ -5368,7 +5374,7 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
                         });
                     }
                 }
-                let text = String::new() ;
+                let text = String::new();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -6063,8 +6069,9 @@ async fn an_interrupted_command_is_redacted_before_the_log_keeps_it() {
     let transcript = serde_json::to_string(
         &session
             .transcript
+            .entries()
             .iter()
-            .map(|(_, message)| message.clone())
+            .map(|entry| entry.message.clone())
             .collect::<Vec<_>>(),
     )
     .expect("the transcript serializes");
@@ -6986,7 +6993,6 @@ async fn a_resumed_session_reads_an_attachment_back_from_the_store() {
             content: vec![png_part(), text_part("what is this?")],
         },
     ));
-    session.logged.push(earlier);
 
     session
         .send("and its colors?", &CancellationToken::new())
@@ -7023,7 +7029,6 @@ async fn an_attachment_whose_stored_copy_changed_is_not_sent() {
             content: vec![png_part(), text_part("what is this?")],
         },
     ));
-    session.logged.push(earlier);
 
     let error = session
         .send("and its colors?", &CancellationToken::new())
@@ -7054,7 +7059,6 @@ async fn an_attachment_the_store_no_longer_holds_fails_the_round_naming_it() {
             content: vec![png_part(), text_part("what is this?")],
         },
     ));
-    session.logged.push(earlier);
 
     let error = session
         .send("and its colors?", &CancellationToken::new())
@@ -7173,7 +7177,6 @@ async fn a_pdf_a_model_cannot_take_is_left_out_naming_pdfs() {
             ],
         },
     ));
-    session.logged.push(earlier);
 
     session
         .send("and?", &CancellationToken::new())
@@ -7335,8 +7338,9 @@ async fn original_and_post_hook_arguments_run_while_recorded_copies_are_redacted
     let transcript = serde_json::to_string(
         &session
             .transcript
+            .entries()
             .iter()
-            .map(|(_, message)| message.clone())
+            .map(|entry| entry.message.clone())
             .collect::<Vec<_>>(),
     )
     .expect("the transcript serializes");
@@ -8549,6 +8553,48 @@ async fn a_resumed_session_shows_its_context_policy_the_earlier_history() {
 
     let all = earlier.into_iter().chain(committed(&resumed_log)).collect();
     assert_history_matches(&resumed.context_snapshot(), all);
+}
+
+#[tokio::test]
+async fn a_resumed_transcript_matches_the_live_one() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let first = session_with_settings(
+        cwd.path(),
+        &keeps,
+        settings(cwd.path()),
+        Arc::new(UnusedProvider),
+    );
+    assert!(first.identity().ensure_created(first.emitter()));
+    commit_history(first.emitter());
+    let live = first.context_snapshot();
+    let earlier = committed(&keeps);
+    drop(first);
+
+    let resumed = Session::resume(
+        settings(cwd.path()),
+        reload_prompt("resumed"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+        &crate::recover::StoredLog::new(earlier),
+        ResumeFindings::default(),
+    );
+    let replayed = resumed.context_snapshot();
+    assert_eq!(replayed.messages, live.messages);
+    assert_eq!(replayed.ids, live.ids);
+    assert_eq!(replayed.last_message_id, live.last_message_id);
+    assert_eq!(replayed.turns, live.turns);
+    assert_eq!(replayed.warnings, live.warnings);
+    assert_eq!(replayed.model_errors, live.model_errors);
+    assert_eq!(replayed.retries, live.retries);
+    assert_eq!(replayed.reaped, live.reaped);
+    assert_eq!(replayed.edits, live.edits);
+    assert_eq!(replayed.approvals, live.approvals);
+    assert_eq!(replayed.questions, live.questions);
 }
 
 #[tokio::test]

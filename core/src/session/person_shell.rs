@@ -9,12 +9,11 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{CallId, EventPayload, Message, MsgId, Result};
+use servo_agent_sdk::{CallId, EventPayload, MsgId, Result};
 use tokio_util::sync::CancellationToken;
 
 use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
-use crate::fold::shell_message_text;
 use crate::shell::ShellCall;
 
 impl Session {
@@ -132,21 +131,9 @@ impl Session {
             }
         };
 
-        // The same text the fold of the record builds, from the same fields, so a
-        // resume reads what the live request carried.
-        let msg_id = MsgId::from(self.mint("msg"));
-        let text = shell_message_text(
-            &recorded,
-            finished.exit_code,
-            finished.signal,
-            finished.timed_out,
-            finished.interrupted,
-            finished.duration_ms,
-            &finished.output_inline,
-        );
-        self.emitter.commit(EventPayload::ShellFinished {
+        let payload = EventPayload::ShellFinished {
             shell_id: shell_id.clone(),
-            msg_id: msg_id.clone(),
+            msg_id: MsgId::from(self.mint("msg")),
             command: recorded,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(
                 finished.duration_ms,
@@ -160,9 +147,9 @@ impl Session {
             .with_output_bytes(finished.output_bytes)
             .with_output_lines(finished.output_lines)
             .with_binary(finished.binary),
-        });
-        self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::user(text)));
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&payload);
         // An edit can name the message from here, and a command reads it.
         self.sync_context();
         match self.emitter.failure() {

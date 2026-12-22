@@ -11,8 +11,8 @@ fn a_shell_tag_is_neutralised_whatever_its_case() {
 }
 
 use servo_agent_sdk::{
-    BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReqId, SessionId,
-    Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
+    BlobRef, CallId, ContentPart, ErrorKind, FinishReason, Message, MsgId, ReapOutcome, ReqId,
+    SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
 };
 
 use super::*;

@@ -23,7 +23,7 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{
     ChildKind, ChildSpawnSpec, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId,
-    SessionSnapshot, TurnId, TurnReason,
+    SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -347,7 +347,7 @@ struct Published {
     info: Mutex<ContextInfo>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
-    transcript: Mutex<Vec<(MsgId, Message)>>,
+    transcript: Mutex<Vec<TranscriptEntry>>,
 }
 
 /// The most characters of one message's text, call arguments, or result a reader of
@@ -377,7 +377,7 @@ impl SharedContext {
 
     /// Bring the published transcript up to `transcript`: append what is new, or
     /// start over when `transcript` does not extend what was published.
-    pub fn sync_transcript(&self, transcript: &[(MsgId, Message)]) {
+    pub fn sync_transcript(&self, transcript: &[TranscriptEntry]) {
         let mut held = self
             .0
             .transcript
@@ -385,9 +385,7 @@ impl SharedContext {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let extends = match held.last() {
             None => true,
-            Some((last, _)) => {
-                held.len() <= transcript.len() && transcript[held.len() - 1].0 == *last
-            }
+            Some(last) => held.len() <= transcript.len() && transcript[held.len() - 1] == *last,
         };
         if !extends {
             held.clear();
@@ -421,7 +419,7 @@ impl SharedContext {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(unknown) = ids
             .iter()
-            .find(|id| !held.iter().any(|(held, _)| held == *id))
+            .find(|id| !held.iter().any(|entry| entry.id.as_ref() == Some(*id)))
         {
             return Err(Error::Invalid(format!(
                 "`{unknown}` is not a message in this session"
@@ -429,7 +427,7 @@ impl SharedContext {
         }
         let mut text = String::new();
         let mut reading = false;
-        for (id, message) in held.iter() {
+        for TranscriptEntry { id, message, .. } in held.iter() {
             match message {
                 Message::Tool { .. } => {
                     if reading {
@@ -437,6 +435,10 @@ impl SharedContext {
                     }
                 }
                 Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
+                    let Some(id) = id else {
+                        reading = false;
+                        continue;
+                    };
                     reading = ids.contains(id);
                     if !reading {
                         continue;

@@ -16,7 +16,6 @@ pub const ESCALATION_KIND: &str = "sandbox.escalation";
 
 /// One thing the sandbox refused a command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Denial {
     /// The executor's name for the refused operation, e.g. `file-write-create`.
@@ -36,7 +35,6 @@ impl Denial {
 
 /// Network access added to one run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum NetworkGrant {
@@ -48,7 +46,6 @@ pub enum NetworkGrant {
 
 /// What one run may do on top of the executor's policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Capabilities {
     /// Paths that become writable, with everything under them.
@@ -82,7 +79,6 @@ pub enum Grant {
 
 /// Why a rerun is being asked about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Escalation {
     /// How the denied run ended.
@@ -107,7 +103,6 @@ impl Escalation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ApprovalDecision {
@@ -132,7 +127,6 @@ impl ApprovalDecision {
 
 /// Who decided: the person asked, or the standing headless policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ApprovalBy {
@@ -152,7 +146,6 @@ impl ApprovalBy {
 
 /// How a session with nobody to ask answers a request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ApprovalPolicy {
@@ -184,7 +177,7 @@ impl ApprovalPolicy {
 }
 
 /// One approval as the log tells it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ApprovalRecord {
     pub approval_id: ApprovalId,
