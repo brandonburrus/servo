@@ -10,7 +10,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 
 # ADR-0012: Publish crates from a GitHub Release with crates.io Trusted Publishing
 
-**Status**: Proposed
+**Status**: Superseded by [ADR-0014](0014-local-releases-with-the-release-skill.md)
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
 **Depends on**: [ADR-0010](0010-publishable-crates.md)

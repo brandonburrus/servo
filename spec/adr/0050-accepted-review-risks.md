@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0050: Review findings accepted as recorded risks"
-description: "Six architecture findings and one part of a correctness finding are left as they are, each with the reason and the event that reopens it."
+description: "Six architecture findings, one part of a correctness finding, and one part of a build finding are left as they are, each with the reason and the event that reopens it."
 tags: [spec, adr, architecture, quality]
 status: stable
 generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
@@ -34,6 +34,7 @@ decide it.
 | `ARCH-42` | The MCP plugin keeps its fork of rmcp's reqwest client. | Removing it means moving the workspace to reqwest 0.13. | The next `rmcp` version bump, when the fork has to be re-diffed anyway. |
 | `ARCH-27`, what is left | TUI commands and CLI verbs each format the same reports. | Sharing the renderers needs new SDK API. | A third surface needs a report, or two renderings disagree. |
 | `COR-18`, one part | A `Retry-After` above the 60s ceiling is cut down to it and the request is retried, not failed. | This is deliberate: an hour-long hint is worth one maximum wait and no more, and the attempt limit bounds the cost. | A provider penalizes the early retry, or a turn's retries run out against such a hint in normal use. |
+| `BLD-1`, what is left | The `Dependency audit`, `macOS`, and `Docs` CI jobs stay advisory: the ruleset on `main` requires only `Format`, `Lint`, `Test`, and `End-to-end`. | The owner decided on 2026-12-20 to leave them advisory ([section 9.1](../CODE_REVIEW.md#91-spec-drift)). | The owner decides otherwise; no other trigger was recorded. |
 
 ## Consequences
 

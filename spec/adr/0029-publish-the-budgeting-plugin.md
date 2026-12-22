@@ -9,7 +9,7 @@ generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0029: Publish the budgeting plugin, and let it rebuild its totals from the session log
 
-**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md) and [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
+**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md), [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md), and [ADR-0051](0051-stop-kind-and-plugin-cli-verbs.md), which amends the exit-code rule: `servo run` maps the stop kind, not the `budgeting` plugin id
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)

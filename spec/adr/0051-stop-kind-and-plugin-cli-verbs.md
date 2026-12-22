@@ -12,7 +12,7 @@ generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md)
+**Amends**: [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md)
 
 ## Context
 
