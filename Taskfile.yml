@@ -216,9 +216,16 @@ tasks:
       - python3 scripts/check-plugin-deps.py
 
   spec:validate:
-    desc: Check the spec bundle conforms to OKF v0.3 (needs PyYAML; task spec:validate -- --strict)
+    desc: Check OKF v0.3 conformance and the roadmap (needs PyYAML; task spec:validate -- --strict)
     cmds:
       - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
+      - python3 scripts/roadmap.py --check spec
+      - python3 -m unittest discover -s scripts/tests
+
+  spec:roadmap:
+    desc: Rewrite the tables in spec/ROADMAP.md from spec/roadmap/, and print the next free IDs
+    cmds:
+      - python3 scripts/roadmap.py spec
 
   docs:dev:
     desc: Run the documentation site dev server

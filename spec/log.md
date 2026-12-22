@@ -2,6 +2,12 @@
 
 ## 2026-12-22
 
+- Split the [roadmap](ROADMAP.md) into an index and one file per epic under
+  [roadmap/](roadmap/index.md), with open and delivered features apart, so a reader
+  loads only the part it needs. No deliverable text changed. `scripts/roadmap.py`
+  generates the index tables, and `task spec:validate` checks them. The
+  configuration ownership notes moved to
+  [config](tech/config.md#config-keys-by-roadmap-feature).
 - Corrected roadmap drift. The MCP elicitation slice is `S510`, because `S478` had
   been issued twice. `S474`, `S476`, and `S477` are checked, and `F33` and `F52` with
   them: the btw, checkpoints, and jobs plugins are on crates.io as of 0.10.0.

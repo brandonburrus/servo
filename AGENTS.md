@@ -108,7 +108,8 @@ task verify           # everything CI runs; for gate or toolchain changes
 task run -- ...       # run the binary
 task test:e2e         # end-to-end only
 task coverage         # line coverage + the per-crate floors
-task spec:validate    # OKF conformance for the spec bundle (needs PyYAML)
+task spec:validate    # OKF conformance and roadmap checks (needs PyYAML)
+task spec:roadmap     # rewrite the tables in spec/ROADMAP.md, print the next free IDs
 task docs:check       # Astro types, docs tooling tests, build, and link check
 task docs:dev         # docs site dev server
 task docs:archive -- <version>   # freeze the tagged docs as /v/<version>/
@@ -168,7 +169,11 @@ gitignored.
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
   nothing; do not leave a panicking placeholder.
-- Feature work has a deliverable ID in `spec/ROADMAP.md` before it reaches
+- `spec/ROADMAP.md` is an index with generated tables; the features are in
+  `spec/roadmap/open/` and `spec/roadmap/delivered/`, one file per epic. Read the
+  index and the one file you need, not the directory. After editing a file there,
+  run `task spec:roadmap`; a finished feature's block moves to `delivered/`.
+- Feature work has a deliverable ID in `spec/roadmap/` before it reaches
   `main`. If it is outside the Terminal MVP milestone, say so in the PR
   description.
 - Update the spec in the same change that makes it false, whether or not the
