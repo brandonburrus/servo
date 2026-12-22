@@ -361,6 +361,7 @@ pub fn tool_calls_reply(calls: &[(&str, &str, &str)]) -> Vec<ModelDelta> {
             id: Some(CallId::from(*call_id)),
             name: Some((*name).to_owned()),
             arguments: Some((*arguments).to_owned()),
+            opaque: None,
         })
         .collect();
     deltas.push(ModelDelta::Finish {

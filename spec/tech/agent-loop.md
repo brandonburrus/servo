@@ -106,7 +106,7 @@ on user input:
        the last: an input offered after this point queues as a turn of its own, and
        one accepted before it keeps the turn going. A reply with calls is never last.)
     hooks.model_response(&resp)     (read-only, before the reply is committed)
-    emit model.response{text, reasoning?, tool_calls, usage, raw_blob}
+    emit model.response{blocks, usage, reply_blob}
     (a reply that breaks off commits the text it did produce, then fails the turn)
     if resp.tool_calls is empty:
       if last: emit turn.finished(completed); return

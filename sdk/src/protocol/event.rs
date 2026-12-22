@@ -6,8 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, ForkedFrom,
-    HookPoint, QuestionId, QuestionOutcome, ReasoningEffort, ToolCall, Usage, id_type,
+    ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Escalation,
+    FinishReason, ForkedFrom, HookPoint, ProviderOpaque, QuestionId, QuestionOutcome,
+    ReasoningEffort, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -539,7 +540,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 2;
+pub const EVENT_SCHEMA_VERSION: u32 = 3;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -698,6 +699,38 @@ macro_rules! event_payload {
                         if let Some(tools) = spec.remove("tools") {
                             if tools.as_bool() == Some(false) {
                                 spec.insert("no_tools".to_owned(), Value::Bool(true));
+                            }
+                        }
+                    }
+                }
+                // Schema v2 and earlier wrote `model.response` in the Chat
+                // Completions shape: `text`, `tool_calls`, and `reasoning`.
+                // Upgrade it to ordered blocks on read.
+                if tag == "model.response" {
+                    if let Some(object) = value.as_object_mut() {
+                        if !object.contains_key("blocks") {
+                            let text = object
+                                .remove("text")
+                                .and_then(|value| value.as_str().map(str::to_owned))
+                                .unwrap_or_default();
+                            let reasoning = object
+                                .remove("reasoning")
+                                .and_then(|value| value.as_str().map(str::to_owned))
+                                .filter(|text| !text.is_empty());
+                            let calls = object
+                                .remove("tool_calls")
+                                .and_then(|value| serde_json::from_value::<Vec<ToolCall>>(value).ok())
+                                .unwrap_or_default();
+                            let mut blocks = Vec::new();
+                            if let Some(reasoning) = reasoning {
+                                blocks.push(AssistantBlock::reasoning(reasoning, None));
+                            }
+                            if !text.is_empty() {
+                                blocks.push(AssistantBlock::text(text));
+                            }
+                            blocks.extend(calls.into_iter().map(AssistantBlock::ToolCall));
+                            if let Ok(blocks) = serde_json::to_value(blocks) {
+                                object.insert("blocks".to_owned(), blocks);
                             }
                         }
                     }
@@ -947,6 +980,10 @@ event_payload! {
         text: Option<String>,
         @serde(default, skip_serializing_if = "Option::is_none")
         tool_call_delta: Option<ToolCallDelta>,
+        /// Provider metadata for the chunk that carried this delta, returned
+        /// untouched on a later request.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        opaque: Option<ProviderOpaque>,
     },
     ModelRetry("model.retry") {
         req_id: ReqId,
@@ -959,13 +996,8 @@ event_payload! {
     ModelResponse("model.response") {
         req_id: ReqId,
         msg_id: MsgId,
-        text: String,
-        tool_calls: Vec<ToolCall>,
-        /// The reasoning this reply carried, recorded so a resumed surface draws
-        /// the thought the live one drew, and so the next request can carry it
-        /// back to an endpoint that expects it.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        reasoning: Option<String>,
+        /// The reply's ordered blocks, with any provider metadata each carries.
+        blocks: Vec<AssistantBlock>,
         /// How long the model spent reasoning, in milliseconds: the window
         /// between its first thought and the first thing it said after thinking.
         /// `None` when the reply carried no reasoning at all, or when it was read
@@ -1250,6 +1282,14 @@ impl ExecOutcome {
     pub fn with_binary(mut self, binary: bool) -> Self {
         self.binary = binary;
         self
+    }
+
+    /// Whether this outcome is a tool failure, as a dialect's error flag means.
+    /// A clean exit is the only non-error outcome; a signal, timeout, interrupt,
+    /// or missing exit (a call that never ran) is an error.
+    #[must_use]
+    pub fn is_error(&self) -> bool {
+        self.interrupted || self.timed_out || self.signal.is_some() || self.exit_code != Some(0)
     }
 }
 

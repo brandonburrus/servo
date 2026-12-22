@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Message",
-  "description": "A message in the canonical transcript.\n\nThere is no system variant: the system prompt is a field of\n[`ModelRequest`] and never part of the message list. A developer message is\ninstruction text the harness added on its own, such as a background job's\nwake-up: it is conversation the model reads, but not words a person typed.",
+  "description": "A message in the canonical transcript.\n\nThere is no system variant: the system prompt is a field of\n[`ModelRequest`] and never part of the message list. A developer message is\ninstruction text the harness added on its own, such as a background job's\nwake-up: it is conversation the model reads, but not words a person typed.\n\nAn assistant message is an ordered list of [`AssistantBlock`]s because the\nprovider decides what order its blocks came in and what metadata it needs\nback. A tool result is a list of [`ContentPart`]s plus an error flag so a\ndialect can carry images or a failure a string cannot express.",
   "oneOf": [
     {
       "type": "object",
@@ -41,37 +41,33 @@
     {
       "type": "object",
       "properties": {
-        "content": {
-          "type": "string"
-        },
-        "reasoning": {
-          "description": "What the model thought before it said this, when the provider streams\nits reasoning.\n\nIt is part of the message rather than of the event log alone because a\ntools request has to carry it back: an endpoint that reasons before it\ncalls a tool expects the reasoning of every earlier turn in the\nrequest and rejects the call without it, and a tool result is the\ncontinuation of one turn's reasoning rather than the start of another.\nThe encoder decides whether its own endpoint wants it, so a provider\nthat never reasons is never sent a field it did not produce.",
-          "type": [
-            "string",
-            "null"
-          ]
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssistantBlock"
+          }
         },
         "role": {
           "type": "string",
           "const": "assistant"
-        },
-        "tool_calls": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ToolCall"
-          }
         }
       },
       "required": [
         "role",
-        "content"
+        "blocks"
       ]
     },
     {
       "type": "object",
       "properties": {
         "content": {
-          "type": "string"
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "is_error": {
+          "type": "boolean"
         },
         "role": {
           "type": "string",
@@ -89,6 +85,67 @@
     }
   ],
   "$defs": {
+    "AssistantBlock": {
+      "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "opaque": {
+              "description": "Provider metadata for this thought, such as a signature or an\nencrypted reasoning item.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProviderOpaque"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "reasoning"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "tool_call"
+            }
+          },
+          "$ref": "#/$defs/ToolCall",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
@@ -171,6 +228,9 @@
         }
       ]
     },
+    "ProviderOpaque": {
+      "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
+    },
     "ToolCall": {
       "description": "A tool call the assistant made, with its arguments unparsed on purpose: a\nparse failure is reported back to the model instead of failing the turn.",
       "type": "object",
@@ -183,6 +243,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "opaque": {
+          "description": "Provider metadata attached to this call, returned untouched.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

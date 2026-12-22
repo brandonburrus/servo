@@ -687,6 +687,7 @@ fn thought(text: &str) -> StreamItem {
         reasoning: Some(text.to_owned()),
         text: None,
         tool_call_delta: None,
+        opaque: None,
     })
 }
 
@@ -701,6 +702,7 @@ fn fragment(index: u32, id: Option<&str>, arguments: &str) -> StreamItem {
             id.map(|_| "bash".to_owned()),
             Some(arguments.to_owned()),
         )),
+        opaque: None,
     })
 }
 
@@ -710,6 +712,7 @@ fn delta(text: &str) -> StreamItem {
         reasoning: None,
         text: Some(text.to_owned()),
         tool_call_delta: None,
+        opaque: None,
     })
 }
 
@@ -2524,9 +2527,27 @@ fn reply_payload(text: &str) -> EventPayload {
     EventPayload::ModelResponse {
         req_id: ReqId::from("r1".to_owned()),
         msg_id: MsgId::from("m1".to_owned()),
-        reasoning: None,
-        text: text.to_owned(),
-        tool_calls: Vec::new(),
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = text.to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 1,
@@ -4742,6 +4763,7 @@ fn opening_a_reply_or_command_closes_the_other_one() {
             running: false,
             thought: Some(Duration::from_secs(1)),
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(tool("ls")),
     ];
@@ -4789,6 +4811,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             running: false,
             thought: Some(Duration::from_secs(1)),
             thinking: false,
+            reasoning_tokens: None,
         }))
         .collect();
     let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");
@@ -4871,14 +4894,41 @@ fn condensed() -> App {
 }
 
 fn reply_event(reasoning: Option<&str>, text: &str, thought_ms: Option<u64>) -> StreamItem {
+    reply_event_with_tokens(reasoning, text, thought_ms, None)
+}
+
+fn reply_event_with_tokens(
+    reasoning: Option<&str>,
+    text: &str,
+    thought_ms: Option<u64>,
+    reasoning_tokens: Option<u64>,
+) -> StreamItem {
     event(EventPayload::ModelResponse {
         req_id: ReqId::from("r1".to_owned()),
         msg_id: MsgId::from("m1".to_owned()),
-        reasoning: reasoning.map(ToOwned::to_owned),
-        text: text.to_owned(),
-        tool_calls: Vec::new(),
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = reasoning.map(ToOwned::to_owned)  {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = text.to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         finish_reason: FinishReason::new(FinishReason::STOP),
-        usage: Usage::default(),
+        usage: Usage::default().with_reasoning_tokens(reasoning_tokens),
         latency_ms: 1,
         thought_ms,
         reply_blob: BlobRef::new(""),
@@ -5061,6 +5111,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             questions: 0,
             background_jobs: 0,
             skills: 0,
+            reasoning_tokens: None,
         })
     );
     assert!(matches!(
@@ -5071,6 +5122,96 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             ..
         }) if *thought == Duration::from_millis(576)
     ));
+}
+
+/// A response's reasoning count lands on both the status line's usage and
+/// the reply it belongs to, and a later response with no split clears it
+/// rather than leaving the previous attempt's count behind.
+#[test]
+fn a_response_records_its_reasoning_tokens_on_the_usage_and_the_reply() {
+    let mut app = condensed();
+    app.apply(turn_started("t1"));
+    app.apply(reply_event_with_tokens(
+        Some("weigh it"),
+        "answer",
+        Some(1_200),
+        Some(120),
+    ));
+    assert_eq!(app.usage.expect("usage").reasoning_tokens, Some(120));
+    assert!(matches!(
+        app.blocks.first(),
+        Some(Block::Reply {
+            reasoning_tokens: Some(120),
+            ..
+        })
+    ));
+
+    app.apply(reply_event_with_tokens(None, "retried", None, None));
+    assert_eq!(app.usage.expect("usage").reasoning_tokens, None);
+    assert_eq!(app.blocks.len(), 2);
+    assert!(matches!(
+        app.blocks.last(),
+        Some(Block::Reply {
+            reasoning_tokens: None,
+            ..
+        })
+    ));
+}
+
+/// A folded group adds the reasoning tokens its replies reported, leaving
+/// the total absent only when no folded reply reported any.
+#[test]
+fn a_group_summary_adds_reasoning_tokens_and_keeps_a_reported_zero() {
+    let blocks = vec![
+        Block::Reply {
+            reasoning: "first".to_owned(),
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(1_200)),
+            thinking: false,
+            reasoning_tokens: Some(100),
+        },
+        Block::Reply {
+            reasoning: "second".to_owned(),
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(600)),
+            thinking: false,
+            reasoning_tokens: Some(20),
+        },
+        Block::Reply {
+            reasoning: "third".to_owned(),
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(500)),
+            thinking: false,
+            reasoning_tokens: None,
+        },
+    ];
+    assert_eq!(
+        summary_stats(&blocks).expect("something to say").reasoning_tokens,
+        Some(120)
+    );
+    assert_eq!(
+        summary_stats(&blocks[..1]).expect("something to say").reasoning_tokens,
+        Some(100)
+    );
+    assert_eq!(
+        summary_stats(&blocks[2..]).expect("something to say").reasoning_tokens,
+        None
+    );
+    let zero = vec![Block::Reply {
+        reasoning: "first".to_owned(),
+        text: String::new(),
+        running: false,
+        thought: Some(Duration::from_millis(1_200)),
+        thinking: false,
+        reasoning_tokens: Some(0),
+    }];
+    assert_eq!(
+        summary_stats(&zero).expect("something to say").reasoning_tokens,
+        Some(0)
+    );
 }
 
 #[test]
@@ -5105,6 +5246,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             questions: 2,
             background_jobs: 0,
             skills: 0,
+            reasoning_tokens: None,
         }),
         "questions have their own count and the asking call is not a command"
     );
@@ -5239,6 +5381,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             questions: 1,
             background_jobs: 0,
             skills: 0,
+            reasoning_tokens: None,
         })
     );
 }

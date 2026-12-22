@@ -6,26 +6,19 @@ fn id(n: u32) -> MsgId {
 }
 
 fn call(call_id: &str) -> ToolCall {
-    ToolCall {
-        call_id: CallId::from(call_id),
-        name: "bash".to_owned(),
-        arguments_raw: "{}".to_owned(),
-    }
+    ToolCall::new(CallId::from(call_id), "bash".to_owned(), "{}".to_owned())
 }
 
 fn tool(call_id: &str, text: &str) -> Message {
-    Message::Tool {
-        tool_call_id: CallId::from(call_id),
-        content: text.to_owned(),
-    }
+    Message::tool_text(CallId::from(call_id), text.to_owned())
 }
 
 fn assistant(text: &str, calls: Vec<ToolCall>) -> Message {
-    Message::Assistant {
-        content: text.to_owned(),
-        tool_calls: calls,
-        reasoning: None,
-    }
+    Message::assistant_blocks(
+        std::iter::once(crate::AssistantBlock::text(text))
+            .chain(calls.into_iter().map(crate::AssistantBlock::tool_call))
+            .collect(),
+    )
 }
 
 /// q1, a1 (calls c1) with its result, q2, a2. A result has no id.

@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    CallId, ChildSpec, Event, FinishReason, ModelDelta, ModelRequest, PromptEnv, Provider,
-    SessionHandle, ToolDefinition, Usage, WireRequest,
+    CallId, ChildSpec, ContentPart, Event, FinishReason, ModelDelta, ModelRequest, PromptEnv,
+    Provider, SessionHandle, ToolDefinition, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Message};
 use tokio::sync::Notify;
@@ -216,6 +216,7 @@ fn calling(command: &str) -> Vec<ModelDelta> {
             id: Some(CallId::from("call_1")),
             name: Some("bash".to_owned()),
             arguments: Some(arguments.to_string()),
+            opaque: None,
         },
         finishing(FinishReason::TOOL_CALLS),
     ]
@@ -540,7 +541,10 @@ async fn a_call_the_fork_makes_is_refused_unrun_and_the_model_then_answers_in_te
         asked[2].messages.last(),
         Some(&Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "tools are disabled in this session; reply in text".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "tools are disabled in this session; reply in text".to_owned()
+            }],
+            is_error: true
         })
     );
     assert_eq!(parent.record(), before, "the session never saw the call");

@@ -56,3 +56,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0042 | [Triage of the unverified review leads](0042-unverified-review-leads-triage.md) | Accepted | 2026-12-21 |
 | 0043 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0043-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0041 | 2026-12-21 |
 | 0044 | [Feature-gated SDK crate](0044-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
+| 0045 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0045-canonical-content-blocks-and-protocol-v3.md) | Accepted | 2026-12-21 |

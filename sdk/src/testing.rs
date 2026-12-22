@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use crate::{
-    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, QuestionId,
-    QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps, SessionRef,
-    SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
+    AssistantBlock, BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef,
+    QuestionId, QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps,
+    SessionRef, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
 };
 use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
@@ -510,9 +510,9 @@ impl FakeSession {
                 self.commit(EventPayload::ModelResponse {
                     req_id: ReqId::from(format!("req-{}", turn.id.as_str())),
                     msg_id: MsgId::from(format!("msg-{}", turn.id.as_str())),
-                    reasoning: None,
-                    text: turn.reply.clone(),
-                    tool_calls: Vec::new(),
+                    blocks: vec![AssistantBlock::Text {
+                        text: turn.reply.clone(),
+                    }],
                     finish_reason: FinishReason::new(FinishReason::STOP),
                     usage: Usage::default(),
                     latency_ms: 0,

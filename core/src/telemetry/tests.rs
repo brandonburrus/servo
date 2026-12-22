@@ -139,13 +139,31 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
     EventPayload::ModelResponse {
         req_id: ReqId::from(req),
         msg_id: MsgId::from("msg-2"),
-        text: text.into(),
-        tool_calls: vec![ToolCall::new(
-            CallId::from("call-1"),
-            "bash".into(),
-            "{\"command\":\"echo\"}".into(),
-        )],
-        reasoning: Some(reasoning.into()),
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = Some(reasoning.to_owned()) {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = text.to_owned();
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (vec![ToolCall::new(
+                    CallId::from("call-1"),
+                    "bash".into(),
+                    "{\"command\":\"echo\"}".into(),
+                )])
+                .into_iter()
+                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: Some(25),
         finish_reason: FinishReason::new("tool_calls"),
         usage: Usage::new(7, 5, Some(3), None),
@@ -886,9 +904,27 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
         trace.observe(&EventPayload::ModelResponse {
             req_id: ReqId::from("req-1"),
             msg_id: MsgId::from("msg-2"),
-            text: "PARTIAL_VISIBLE".into(),
-            tool_calls: vec![],
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = "PARTIAL_VISIBLE".to_owned();
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
             thought_ms: None,
             finish_reason: FinishReason::new("error"),
             usage: Usage::new(7, 5, None, None),

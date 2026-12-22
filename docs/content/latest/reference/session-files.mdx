@@ -121,13 +121,18 @@ intact record from an edited one.
   the hash, and reports a mismatch as a failure. Replay covers only the built-in
   `chat_completions` encoder, so a request a plugin's provider encoded is refused.
   Replay keeps a frozen encoder for each historical version (versions `1`
-  through `4`), so an older request reproduces the bytes its version wrote; a
+  through `6`), so an older request reproduces the bytes its version wrote; a
   version it does not support is refused rather than re-encoded with current
   rules. Version `4` writes the canonical effort overriding `params` and
   `extra_body` for that key and removes a configured `reasoning_effort` when
-  none is asked for.
-- `model.response` carries `raw_blob`, a content-addressed parsed reply in
-  `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
+  none is asked for. Version `5` refuses a request with `n` above 1, and version
+  `6` writes a tool result's text parts as one flattened string, ignoring its
+  error flag.
+- `model.response` carries `reply_blob`, a content-addressed parsed reply in
+  `blobs/<sha256>` holding the ordered assistant blocks (with any provider
+  metadata), finish reason, and usage including `reasoning_tokens` when the
+  provider reports the split. Schema v1 and v2 wrote this key as `raw_blob`,
+  which still reads. `inspect response` reads that blob, verifies it against its
   address, and reports `fidelity: "parsed_reply"` with
   `raw_wire_bytes: false` unless raw wire bytes were recorded.
 

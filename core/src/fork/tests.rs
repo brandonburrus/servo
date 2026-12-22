@@ -330,12 +330,32 @@ fn said(calls: &[&str]) -> EventPayload {
     EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_reply"),
-        text: String::new(),
-        tool_calls: calls
-            .iter()
-            .map(|call| ToolCall::new(CallId::from(*call), "bash".to_owned(), "{}".to_owned()))
-            .collect(),
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = String::new() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (calls
+                    .iter()
+                    .map(|call| {
+                        ToolCall::new(CallId::from(*call), "bash".to_owned(), "{}".to_owned())
+                    })
+                    .collect::<Vec<_>>())
+                .into_iter()
+                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: None,
         finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
         usage: Usage::default(),

@@ -13,15 +13,16 @@ use std::fmt;
 /// This is the SDK-owned authority for plugin compatibility: the host compares
 /// a manifest against [`negotiate_api_version`], never against a copy of this
 /// number kept in another crate.
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 
 /// The oldest `servo-agent-sdk` major this host still accepts.
 ///
-/// Schema v2 made breaking wire and contract changes, so API 1 is refused until
-/// a compatibility shim exists. Negotiation still checks the range rather than
-/// only equality, so a future major may keep the previous major compatible by
-/// lowering this floor without changing call sites.
-pub const MIN_API_VERSION: u32 = 2;
+/// Schema v3 moved assistant messages to ordered content blocks and added
+/// reasoning-token usage, so API 2 is refused until a compatibility shim
+/// exists. Negotiation still checks the range rather than only equality, so a
+/// future major may keep the previous major compatible by lowering this floor
+/// without changing call sites.
+pub const MIN_API_VERSION: u32 = 3;
 
 /// Why a plugin's declared SDK major is incompatible with this host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +63,7 @@ impl ApiVersionError {
     pub const fn hint(&self) -> &'static str {
         match self {
             Self::PluginTooOld { min, .. } => match *min {
-                2 => "rebuild the plugin against servo-agent-sdk 2",
+                3 => "rebuild the plugin against servo-agent-sdk 3",
                 _ => "rebuild the plugin against the servo-agent-sdk this servo ships",
             },
             Self::PluginTooNew { .. } => {

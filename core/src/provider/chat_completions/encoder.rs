@@ -9,12 +9,13 @@ mod v2;
 mod v3;
 mod v4;
 mod v5;
+mod v6;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
 
-pub(crate) const ENCODER_VERSION: u32 = 5;
-pub(crate) const SUPPORTED_ENCODER_VERSIONS: &[u32] = &[1, 2, 3, 4, 5];
+pub(crate) const ENCODER_VERSION: u32 = 6;
+pub(crate) const SUPPORTED_ENCODER_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6];
 
 #[cfg(test)]
 pub(crate) use v4::MAX_CACHE_MARKERS;
@@ -56,6 +57,7 @@ pub(crate) fn encode_body_at(
         3 => v3::encode_body(model, extra_body, req),
         4 => v4::encode_body(model, extra_body, req),
         5 => v5::encode_body(model, extra_body, req),
+        6 => v6::encode_body(model, extra_body, req),
         other => return Err(EncodeError::UnsupportedVersion(other)),
     };
     encoded.map_err(EncodeError::Encode)

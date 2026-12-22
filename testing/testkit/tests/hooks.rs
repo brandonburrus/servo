@@ -425,12 +425,14 @@ async fn a_denied_call_never_runs_and_the_model_is_told_who_refused_it() {
     assert!(
         matches!(
             &last.messages[2],
-            Message::Tool { tool_call_id, content }
-                if tool_call_id.as_str() == "call_1"
-                    && content == "denied by guard: that is the whole filesystem"
+            Message::Tool { tool_call_id, .. } if tool_call_id.as_str() == "call_1"
         ),
         "{:?}",
         last.messages
+    );
+    assert_eq!(
+        last.messages[2].text(),
+        "denied by guard: that is the whole filesystem"
     );
 }
 
@@ -795,10 +797,10 @@ async fn a_tool_after_hook_rewrites_the_output_the_model_reads() {
     // rewritten text, or a resume would replay the other one.
     let last = provider.requests().pop().expect("two requests");
     assert!(
-        matches!(
-            last.messages.last(),
-            Some(Message::Tool { content, .. }) if content.ends_with("hi (redacted)")
-        ),
+        last.messages
+            .last()
+            .is_some_and(|message| matches!(message, Message::Tool { .. })
+                && message.text().ends_with("hi (redacted)")),
         "{:?}",
         last.messages
     );

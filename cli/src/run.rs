@@ -796,7 +796,7 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
         .iter()
         .rev()
         .find_map(|message| match message {
-            Message::Assistant { content, .. } => Some(content.clone()),
+            Message::Assistant { .. } => Some(message.text()),
             _ => None,
         })
 }

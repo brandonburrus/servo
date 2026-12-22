@@ -720,8 +720,11 @@ fn waiting_on(ids: &[&str], outcome: Outcome) -> String {
 fn calls(events: &[&Event]) -> Vec<CallId> {
     let mut calls = Vec::new();
     for event in events {
-        if let EventPayload::ModelResponse { tool_calls, .. } = &event.payload {
-            calls.extend(tool_calls.iter().map(|call| call.call_id.clone()));
+        if let EventPayload::ModelResponse { blocks, .. } = &event.payload {
+            calls.extend(blocks.iter().filter_map(|block| match block {
+                servo_agent_sdk::AssistantBlock::ToolCall(call) => Some(call.call_id.clone()),
+                _ => None,
+            }));
         }
     }
     calls

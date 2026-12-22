@@ -94,9 +94,27 @@ fn model_response(
     EventPayload::ModelResponse {
         req_id: ReqId::from("req_test"),
         msg_id: MsgId::from("msg_test"),
-        text: String::new(),
-        tool_calls,
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = String::new() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                tool_calls
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: None,
         finish_reason: servo_agent_sdk::FinishReason::new(finish_reason),
         usage: Usage::new(1, 1, None, None),
@@ -532,6 +550,7 @@ fn transient_deltas_and_tool_output_are_ignored() {
             reasoning: Some("think".to_owned()),
             text: Some("hello".to_owned()),
             tool_call_delta: None,
+            opaque: None,
         },
     );
     handle.observe(
@@ -551,13 +570,31 @@ fn model_response_and_user_message_respect_content_opt_in() {
     let response = EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
-        text: "private answer".to_owned(),
-        tool_calls: vec![ToolCall::new(
-            CallId::from("call_1"),
-            "bash".to_owned(),
-            "{}".to_owned(),
-        )],
-        reasoning: Some("private thought".to_owned()),
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = Some("private thought".to_owned())  {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = "private answer".to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (vec![ToolCall::new(
+                    CallId::from("call_1"),
+                    "bash".to_owned(),
+                    "{}".to_owned(),
+                )])
+                .into_iter()
+                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: Some(12),
         finish_reason: servo_agent_sdk::FinishReason::new("stop"),
         usage: Usage::new(10, 5, Some(2), None),

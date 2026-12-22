@@ -112,33 +112,35 @@ impl ModelRequestHook for RedactionHook {
                         *content = redaction.text;
                     }
                 }
-                Message::Assistant {
-                    content,
-                    reasoning,
-                    tool_calls,
-                } => {
-                    let redaction = redactor.redact(content, &known);
-                    if redaction.count > 0 {
-                        *content = redaction.text;
-                    }
-                    if let Some(reasoning) = reasoning {
-                        let redaction = redactor.redact(reasoning, &known);
-                        if redaction.count > 0 {
-                            *reasoning = redaction.text;
-                        }
-                    }
-                    for call in tool_calls {
-                        if let Some(redacted) =
-                            redactor.redact_tool_call_arguments(&call.arguments_raw, &known)
-                        {
-                            call.arguments_raw = redacted;
+                Message::Assistant { blocks } => {
+                    for block in blocks {
+                        match block {
+                            servo_agent_sdk::AssistantBlock::Text { text }
+                            | servo_agent_sdk::AssistantBlock::Reasoning { text, .. } => {
+                                let redaction = redactor.redact(text, &known);
+                                if redaction.count > 0 {
+                                    *text = redaction.text;
+                                }
+                            }
+                            servo_agent_sdk::AssistantBlock::ToolCall(call) => {
+                                if let Some(redacted) =
+                                    redactor.redact_tool_call_arguments(&call.arguments_raw, &known)
+                                {
+                                    call.arguments_raw = redacted;
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
                 Message::Tool { content, .. } => {
-                    let redaction = redactor.redact(content, &known);
-                    if redaction.count > 0 {
-                        *content = redaction.text;
+                    for part in content {
+                        if let ContentPart::Text { text } = part {
+                            let redaction = redactor.redact(text, &known);
+                            if redaction.count > 0 {
+                                *text = redaction.text;
+                            }
+                        }
                     }
                 }
                 _ => {}

@@ -37,18 +37,36 @@ fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> EventPayload {
     EventPayload::ModelResponse {
         req_id: ReqId::from(req_id),
         msg_id: MsgId::from(msg_id),
-        reasoning: None,
-        text: String::new(),
-        tool_calls: calls
-            .iter()
-            .map(|call_id| {
-                ToolCall::new(
-                    CallId::from(*call_id),
-                    "bash".to_owned(),
-                    r#"{"command":"ls","description":"list"}"#.to_owned(),
-                )
-            })
-            .collect(),
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = String::new() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (calls
+                    .iter()
+                    .map(|call_id| {
+                        ToolCall::new(
+                            CallId::from(*call_id),
+                            "bash".to_owned(),
+                            r#"{"command":"ls","description":"list"}"#.to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>())
+                .into_iter()
+                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
         usage: Usage::default(),
         latency_ms: 5,
@@ -712,9 +730,10 @@ fn the_folded_transcript_pairs_every_call_with_one_result() {
         .messages
         .iter()
         .flat_map(|message| match message {
-            Message::Assistant { tool_calls, .. } => tool_calls
-                .iter()
-                .map(|call| call.call_id.clone())
+            Message::Assistant { .. } => message
+                .tool_calls()
+                .into_iter()
+                .map(|call| call.call_id)
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
         })
@@ -1645,9 +1664,11 @@ proptest! {
         let mut results = std::collections::BTreeMap::<String, usize>::new();
         for message in snapshot.messages {
             match message {
-                Message::Assistant { tool_calls, .. } => {
-                    for call in tool_calls {
-                        *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
+                Message::Assistant { blocks, .. } => {
+                    for block in blocks {
+                        if let servo_agent_sdk::AssistantBlock::ToolCall(call) = block {
+                            *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
+                        }
                     }
                 }
                 Message::Tool { tool_call_id, .. } => {

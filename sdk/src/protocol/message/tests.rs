@@ -3,36 +3,42 @@ use super::*;
 #[test]
 fn assistant_tool_calls_round_trip() {
     let message = Message::Assistant {
-        content: "checking".to_owned(),
-        tool_calls: vec![ToolCall {
-            call_id: CallId::from("call_1"),
-            name: "bash".to_owned(),
-            arguments_raw: r#"{"command":"ls"}"#.to_owned(),
-        }],
-        reasoning: None,
+        blocks: vec![
+            AssistantBlock::text("checking"),
+            AssistantBlock::tool_call(ToolCall::new(
+                CallId::from("call_1"),
+                "bash".to_owned(),
+                r#"{"command":"ls"}"#.to_owned(),
+            )),
+        ],
     };
     let json = serde_json::to_value(&message).unwrap();
     assert_eq!(
         json,
         serde_json::json!({
             "role": "assistant",
-            "content": "checking",
-            "tool_calls": [{
-                "call_id": "call_1",
-                "name": "bash",
-                "arguments_raw": "{\"command\":\"ls\"}"
-            }]
+            "blocks": [
+                { "type": "text", "text": "checking" },
+                {
+                    "type": "tool_call",
+                    "call_id": "call_1",
+                    "name": "bash",
+                    "arguments_raw": "{\"command\":\"ls\"}"
+                }
+            ]
         })
     );
     assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
 }
 
-/// A text-only assistant message must not grow an empty `tool_calls` key,
-/// because that changes the encoded bytes.
+/// A text-only assistant message carries just its text block.
 #[test]
-fn assistant_without_tool_calls_omits_the_key() {
+fn assistant_without_tool_calls_has_only_a_text_block() {
     let json = serde_json::to_value(Message::assistant("done")).unwrap();
-    assert!(json.get("tool_calls").is_none());
+    assert_eq!(
+        json["blocks"],
+        serde_json::json!([{ "type": "text", "text": "done" }])
+    );
 }
 
 #[test]
@@ -106,6 +112,7 @@ fn deltas_round_trip() {
         id: Some(CallId::from("call_1")),
         name: Some("bash".to_owned()),
         arguments: None,
+        opaque: None,
     };
     let json = serde_json::to_value(&delta).unwrap();
     assert_eq!(
@@ -124,6 +131,7 @@ fn deltas_round_trip() {
 fn reasoning_delta_is_its_own_kind() {
     let delta = ModelDelta::Reasoning {
         text: "weighing it".to_owned(),
+        opaque: None,
     };
     let json = serde_json::to_value(&delta).unwrap();
     assert_eq!(
@@ -238,18 +246,20 @@ fn request_effort_is_optional_and_round_trips() {
 #[test]
 fn assistant_reasoning_round_trips_and_is_omitted_when_absent() {
     let thought = Message::Assistant {
-        content: "done".to_owned(),
-        tool_calls: Vec::new(),
-        reasoning: Some("weighing it".to_owned()),
+        blocks: vec![
+            AssistantBlock::reasoning("weighing it", None),
+            AssistantBlock::text("done"),
+        ],
     };
     let json = serde_json::to_value(&thought).unwrap();
-    assert_eq!(json["reasoning"], "weighing it");
+    assert_eq!(json["blocks"][0]["type"], "reasoning");
+    assert_eq!(json["blocks"][0]["text"], "weighing it");
     assert_eq!(serde_json::from_value::<Message>(json).unwrap(), thought);
 
     let plain = serde_json::to_value(Message::assistant("done")).unwrap();
-    assert!(plain.get("reasoning").is_none());
+    assert_eq!(plain["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(Message::assistant("done").reasoning(), None);
-    assert_eq!(thought.reasoning(), Some("weighing it"));
+    assert_eq!(thought.reasoning().as_deref(), Some("weighing it"));
 }
 
 fn image(name: Option<&str>) -> ContentPart {

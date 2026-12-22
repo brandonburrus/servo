@@ -89,9 +89,27 @@ fn said_in_turn(text: &str) -> EventPayload {
     EventPayload::ModelResponse {
         req_id: servo_agent_sdk::ReqId::from("req"),
         msg_id: servo_agent_sdk::MsgId::from("msg"),
-        text: text.to_owned(),
-        tool_calls: Vec::new(),
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = text.to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: None,
         finish_reason: servo_agent_sdk::FinishReason::new(servo_agent_sdk::FinishReason::STOP),
         usage: servo_agent_sdk::Usage::default(),

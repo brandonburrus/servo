@@ -9,7 +9,7 @@ Every plugin describes itself with a manifest and registers its contributions in
 ## Manifest
 
 ```rust
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 3;
 
 pub enum NarrowCheck {
     Limit,
@@ -37,7 +37,7 @@ impl Manifest {
 | `id` | `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2 to 32 characters: lower-case words joined by underscores, because the id is also the plugin's top-level config key. |
 | `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
 | `description` | One sentence naming what the plugin adds. |
-| `api_version` | `API_VERSION` (`1`). |
+| `api_version` | `API_VERSION` (`3`). |
 | `priority` | Load order; lower runs first. Defaults to `0`. |
 | `hook_timeout_s` | Optional per-plugin hook timeout, set with `with_hook_timeout_s`. |
 | `narrow` | Optional manifest-declared rules a project layer may only keep or tighten, set with `with_narrow`. Defaults to none. |

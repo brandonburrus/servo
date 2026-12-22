@@ -173,8 +173,11 @@ pub(crate) fn settled(events: &[Event]) -> usize {
     let mut settled = 0;
     for (index, event) in events.iter().enumerate() {
         match &event.payload {
-            EventPayload::ModelResponse { tool_calls, .. } => {
-                unanswered.extend(tool_calls.iter().map(|call| &call.call_id));
+            EventPayload::ModelResponse { blocks, .. } => {
+                unanswered.extend(blocks.iter().filter_map(|block| match block {
+                    servo_agent_sdk::AssistantBlock::ToolCall(call) => Some(&call.call_id),
+                    _ => None,
+                }));
             }
             // A command a person ran is the model's to read once it has finished, so
             // one still running is a result the next request does not carry yet.

@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::protocol::{CallId, ContextEdit, ContextOp, Message, MsgId, SessionSnapshot};
+use crate::protocol::{
+    AssistantBlock, CallId, ContextEdit, ContextOp, Message, MsgId, SessionSnapshot,
+};
 use crate::{Error, Result};
 
 /// The id of the host's default context policy.
@@ -121,9 +123,11 @@ impl ContextPolicy for EditContextPolicy {
         let mut view = Vec::with_capacity(snapshot.messages.len());
         for (index, message) in snapshot.messages.iter().enumerate() {
             let governing = match message {
-                Message::Assistant { tool_calls, .. } => {
-                    for call in tool_calls {
-                        call_owner.insert(&call.call_id, index);
+                Message::Assistant { blocks } => {
+                    for block in blocks {
+                        if let AssistantBlock::ToolCall(call) = block {
+                            call_owner.insert(&call.call_id, index);
+                        }
                     }
                     id_of(index)
                 }

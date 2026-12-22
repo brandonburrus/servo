@@ -1151,6 +1151,7 @@ mod through_a_driver {
                         id: Some(servo_agent_sdk::CallId::from("call_1")),
                         name: Some("bash".to_owned()),
                         arguments: Some(r#"{"command":"true","description":"check"}"#.to_owned()),
+                        opaque: None,
                     }),
                     Ok(ModelDelta::Finish {
                         finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),

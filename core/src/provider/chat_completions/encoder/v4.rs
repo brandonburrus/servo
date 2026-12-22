@@ -142,11 +142,9 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 Some(marked) => json!([text_part(content, marked)]),
             },
         }),
-        Message::Assistant {
-            content,
-            tool_calls,
-            reasoning,
-        } => {
+        Message::Assistant { .. } => {
+            let content = message.text();
+            let tool_calls = message.tool_calls();
             let mut object = Map::new();
             object.insert("role".to_owned(), json!("assistant"));
             object.insert(
@@ -154,10 +152,10 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 if content.is_empty() {
                     Value::Null
                 } else {
-                    Value::String(content.clone())
+                    Value::String(content)
                 },
             );
-            if let Some(reasoning) = reasoning {
+            if let Some(reasoning) = message.reasoning() {
                 object.insert("reasoning_content".to_owned(), json!(reasoning));
             }
             if !tool_calls.is_empty() {
@@ -171,14 +169,18 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
         Message::Tool {
             tool_call_id,
             content,
-        } => json!({
-            "role": "tool",
-            "tool_call_id": &tool_call_id,
-            "content": match marking {
-                None => json!(content),
-                Some(marked) => json!([text_part(content, marked)]),
-            },
-        }),
+            ..
+        } => {
+            let content = tool_text(content)?;
+            json!({
+                "role": "tool",
+                "tool_call_id": &tool_call_id,
+                "content": match marking {
+                    None => json!(content),
+                    Some(marked) => json!([text_part(&content, marked)]),
+                },
+            })
+        }
         _ => {
             return Err(Error::Invalid(
                 "this kind of message is not supported by this encoder".to_owned(),
@@ -223,6 +225,15 @@ fn attached<'a>(media: &'a Media, blob: &BlobRef) -> Result<&'a [u8]> {
 
 fn data_url(media_type: &str, bytes: &[u8]) -> String {
     format!("data:{media_type};base64,{}", BASE64.encode(bytes))
+}
+
+fn tool_text(content: &[ContentPart]) -> Result<String> {
+    match content {
+        [ContentPart::Text { text }] => Ok(text.clone()),
+        _ => Err(Error::Invalid(
+            "this encoder version writes a tool result as one text part".to_owned(),
+        )),
+    }
 }
 
 fn wire_tool_call(call: &ToolCall) -> Value {

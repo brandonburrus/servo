@@ -14,7 +14,7 @@ use super::{
     read_attachment, read_attachments, read_task, reconcile, report_teardown_failure, same_pid,
     split_pending, stop_lines, torn_log_warning, turn_answer,
 };
-use servo_agent_sdk::{CallId, Message, TurnReason};
+use servo_agent_sdk::{CallId, ContentPart, Message, TurnReason};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
@@ -845,7 +845,10 @@ fn a_tool_result_left_after_the_reply_is_not_the_answer() {
         Message::assistant("the answer"),
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "the output".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "the output".to_owned(),
+            }],
+            is_error: false,
         },
     ];
     assert_eq!(turn_answer(&transcript).as_deref(), Some("the answer"));

@@ -70,7 +70,7 @@
   roadmap, requirements, plugin system, extensions, executors, sessions, config,
   surfaces, and quality specs, the architecture, the ADR index, and the docs.
 - Recorded the owner's decisions on the review's open drift in
-  [the code review](CODE_REVIEW.md). None is implemented yet.
+  the 2026-12-19 code review. None is implemented yet.
 
 ## 2026-12-19
 
@@ -89,7 +89,7 @@
   answers the open question about `/btw` fitting in a plugin.
 - Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,
   and recorded which checks the ruleset on `main` requires.
-- Resolved the spec drift that [the code review](CODE_REVIEW.md) confirmed. Four slice
+- Resolved the spec drift that the 2026-12-19 code review confirmed. Four slice
   IDs that were issued twice are unique again (`S469` to `S472`), `F48`, `F50`, `S467`,
   and three `M4` exit-gate items are checked against their evidence, the benches,
   testkit, `jobs`, hook-priority, and ADR-0022 lines now say what is built, and the

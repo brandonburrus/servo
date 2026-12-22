@@ -254,6 +254,11 @@ pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json:
             })
         })
         .collect();
+    let blocks: Vec<serde_json::Value> = reply
+        .blocks
+        .iter()
+        .map(|block| serde_json::to_value(block).unwrap_or(serde_json::Value::Null))
+        .collect();
     serde_json::json!({
         "session": session,
         "seq": reply.seq,
@@ -267,6 +272,7 @@ pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json:
             "verified": true,
         },
         "response": {
+            "blocks": blocks,
             "text": reply.text,
             "reasoning": reply.reasoning,
             "thought_ms": reply.thought_ms,
@@ -277,6 +283,7 @@ pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json:
                 "output_tokens": reply.usage.output_tokens,
                 "cached_tokens": reply.usage.cached_tokens,
                 "cache_write_tokens": reply.usage.cache_write_tokens,
+                "reasoning_tokens": reply.usage.reasoning_tokens,
             },
             "latency_ms": reply.latency_ms,
             "interrupted": reply.interrupted,
@@ -353,11 +360,12 @@ pub(crate) fn human_response(reply: &StoredReply) -> String {
     let count = |tokens: Option<u64>| tokens.map_or_else(|| "-".to_owned(), |n| n.to_string());
     let _ = writeln!(
         out,
-        "usage:     input {}  output {}  cached {}  cache written {}",
+        "usage:     input {}  output {}  cached {}  cache written {}  thinking {}",
         reply.usage.input_tokens,
         reply.usage.output_tokens,
         count(reply.usage.cached_tokens),
         count(reply.usage.cache_write_tokens),
+        count(reply.usage.reasoning_tokens),
     );
     out
 }

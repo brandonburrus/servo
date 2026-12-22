@@ -2027,27 +2027,37 @@ fn group_summary_text(
 /// thought, ran commands, and loaded skills reads `Thought for 10s, ran 4
 /// commands, loaded 2 skills`.
 fn summary_text(summary: Summary, hide_timers: bool) -> String {
-    let count = |count: usize, one: &str, many: &str| match count {
+    let how_many = |count: usize, one: &str, many: &str| match count {
         0 => None,
         1 => Some(format!("1 {one}")),
         count => Some(format!("{count} {many}")),
     };
     let mut parts: Vec<String> = Vec::new();
-    let thought = summary.thought.map(|wait| match hide_timers {
-        true => "Thought".to_owned(),
-        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+    let thought = summary.thought.map(|wait| {
+        let base = match hide_timers {
+            true => "Thought".to_owned(),
+            false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+        };
+        match summary.reasoning_tokens {
+            Some(tokens) => format!("{base} ({} thinking)", count(tokens)),
+            None => base,
+        }
     });
     let has_thought = thought.is_some();
     parts.extend(thought);
-    parts.extend(count(summary.commands, "command", "commands").map(|said| format!("ran {said}")));
     parts.extend(
-        count(summary.background_jobs, "background job", "background jobs")
+        how_many(summary.commands, "command", "commands").map(|said| format!("ran {said}")),
+    );
+    parts.extend(
+        how_many(summary.background_jobs, "background job", "background jobs")
             .map(|said| format!("started {said}")),
     );
     parts.extend(
-        count(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
+        how_many(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
     );
-    parts.extend(count(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
+    parts.extend(
+        how_many(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")),
+    );
     // A sentence starts with a capital, and the thought already has one.
     if !has_thought && let Some(first) = parts.first_mut() {
         first.get_mut(..1).map(str::make_ascii_uppercase);
@@ -3012,13 +3022,20 @@ fn field_edge(left: char, right: char, width: usize, style: Style) -> Line<'stat
     ))
 }
 
-/// What the last reply cost, in the two numbers that move.
+/// What the last reply cost, in the numbers the provider reported.
+///
+/// The reasoning count is one of those numbers only when the provider splits
+/// output tokens: an absent split stays absent rather than reading as zero.
 fn tokens(usage: Usage) -> String {
-    format!(
+    let mut said = format!(
         "{} in · {} out",
         count(usage.input_tokens),
         count(usage.output_tokens)
-    )
+    );
+    if let Some(reasoning) = usage.reasoning_tokens {
+        said.push_str(&format!(" · {} thinking", count(reasoning)));
+    }
+    said
 }
 
 /// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
@@ -3640,6 +3657,7 @@ fn block_lines_stream(
             reasoning,
             running,
             thought,
+            reasoning_tokens,
             thinking: active,
         } => {
             // The turn is one object down one column: the mark sits in the cell the
@@ -3683,9 +3701,13 @@ fn block_lines_stream(
                 )),
                 false if suppress_thought && !expanded => None,
                 false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
-                    let label = match hide_timers {
+                    let base = match hide_timers {
                         true => "Thought".to_owned(),
                         false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+                    };
+                    let label = match *reasoning_tokens {
+                        Some(tokens) => format!("{base} ({} thinking)", count(tokens)),
+                        None => base,
                     };
                     heading(&label, None, width, ink)
                 }),

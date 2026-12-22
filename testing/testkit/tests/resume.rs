@@ -147,18 +147,15 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     let messages = resumed.messages();
     assert_eq!(messages.len(), 3, "{messages:?}");
     assert_eq!(messages[0], Message::user("say hello"));
-    assert!(matches!(&messages[1], Message::Assistant { tool_calls, .. } if tool_calls.len() == 1));
-    let Message::Tool {
-        tool_call_id,
-        content,
-    } = &messages[2]
-    else {
+    assert_eq!(messages[1].tool_calls().len(), 1);
+    let Message::Tool { tool_call_id, .. } = &messages[2] else {
         panic!(
             "the unanswered call is closed with a result: {:?}",
             messages[2]
         );
     };
     assert_eq!(tool_call_id, &CallId::from("call_1"));
+    let content = messages[2].text();
     assert!(content.starts_with("interrupted by user"), "{content}");
     assert!(content.contains("outcome is unknown"), "{content}");
 
@@ -213,7 +210,7 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     let calls: Vec<_> = sent
         .iter()
         .filter_map(|message| match message {
-            Message::Assistant { tool_calls, .. } => Some(tool_calls.iter()),
+            Message::Assistant { .. } => Some(message.tool_calls().into_iter()),
             _ => None,
         })
         .flatten()

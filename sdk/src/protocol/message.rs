@@ -41,6 +41,35 @@ pub enum ContentPart {
     },
 }
 
+/// Provider-owned metadata attached to one message block.
+///
+/// The harness never interprets it: a provider stores whatever its dialect
+/// needs to carry a block back on a later request, such as a thinking
+/// signature or an encrypted reasoning item, and returns it unchanged. It is
+/// part of the log because a resumed session must be able to replay the same
+/// bytes the live one sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct ProviderOpaque(Value);
+
+impl ProviderOpaque {
+    #[must_use]
+    pub fn new(value: Value) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub fn value(&self) -> &Value {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+}
+
 /// A tool call the assistant made, with its arguments unparsed on purpose: a
 /// parse failure is reported back to the model instead of failing the turn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +79,9 @@ pub struct ToolCall {
     pub call_id: CallId,
     pub name: String,
     pub arguments_raw: String,
+    /// Provider metadata attached to this call, returned untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque: Option<ProviderOpaque>,
 }
 
 impl ToolCall {
@@ -59,6 +91,65 @@ impl ToolCall {
             call_id,
             name,
             arguments_raw,
+            opaque: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_opaque(mut self, opaque: Option<ProviderOpaque>) -> Self {
+        self.opaque = opaque;
+        self
+    }
+}
+
+/// One ordered piece of an assistant message.
+///
+/// The order is the provider's: a reasoning block may follow or precede text,
+/// and a tool call sits where the provider emitted it. Each block carries the
+/// provider metadata its dialect needs to return it on a later request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AssistantBlock {
+    Text {
+        text: String,
+    },
+    Reasoning {
+        text: String,
+        /// Provider metadata for this thought, such as a signature or an
+        /// encrypted reasoning item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
+    },
+    ToolCall(ToolCall),
+}
+
+impl AssistantBlock {
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn reasoning(text: impl Into<String>, opaque: Option<ProviderOpaque>) -> Self {
+        Self::Reasoning {
+            text: text.into(),
+            opaque,
+        }
+    }
+
+    #[must_use]
+    pub fn tool_call(call: ToolCall) -> Self {
+        Self::ToolCall(call)
+    }
+
+    #[must_use]
+    pub fn opaque(&self) -> Option<&ProviderOpaque> {
+        match self {
+            Self::Reasoning { opaque, .. } => opaque.as_ref(),
+            Self::ToolCall(call) => call.opaque.as_ref(),
+            Self::Text { .. } => None,
         }
     }
 }
@@ -69,7 +160,12 @@ impl ToolCall {
 /// [`ModelRequest`] and never part of the message list. A developer message is
 /// instruction text the harness added on its own, such as a background job's
 /// wake-up: it is conversation the model reads, but not words a person typed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+///
+/// An assistant message is an ordered list of [`AssistantBlock`]s because the
+/// provider decides what order its blocks came in and what metadata it needs
+/// back. A tool result is a list of [`ContentPart`]s plus an error flag so a
+/// dialect can carry images or a failure a string cannot express.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "role", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -81,26 +177,107 @@ pub enum Message {
         content: String,
     },
     Assistant {
-        content: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tool_calls: Vec<ToolCall>,
-        /// What the model thought before it said this, when the provider streams
-        /// its reasoning.
-        ///
-        /// It is part of the message rather than of the event log alone because a
-        /// tools request has to carry it back: an endpoint that reasons before it
-        /// calls a tool expects the reasoning of every earlier turn in the
-        /// request and rejects the call without it, and a tool result is the
-        /// continuation of one turn's reasoning rather than the start of another.
-        /// The encoder decides whether its own endpoint wants it, so a provider
-        /// that never reasons is never sent a field it did not produce.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        reasoning: Option<String>,
+        blocks: Vec<AssistantBlock>,
     },
     Tool {
         tool_call_id: CallId,
-        content: String,
+        content: Vec<ContentPart>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_error: bool,
     },
+}
+
+impl<'de> Deserialize<'de> for Message {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        let role = value
+            .get("role")
+            .and_then(Value::as_str)
+            .ok_or_else(|| serde::de::Error::missing_field("role"))?
+            .to_owned();
+        let mut object = value.as_object().cloned().unwrap_or_default();
+        match role.as_str() {
+            "user" => {
+                let content = object
+                    .remove("content")
+                    .ok_or_else(|| serde::de::Error::missing_field("content"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                Ok(Self::User { content })
+            }
+            "developer" => {
+                let content = object
+                    .remove("content")
+                    .ok_or_else(|| serde::de::Error::missing_field("content"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                Ok(Self::Developer { content })
+            }
+            "assistant" => {
+                if let Some(blocks) = object.remove("blocks") {
+                    let blocks =
+                        serde_json::from_value(blocks).map_err(serde::de::Error::custom)?;
+                    return Ok(Self::Assistant { blocks });
+                }
+                // Schema v2 and earlier wrote the Chat Completions shape:
+                // `content`, `tool_calls`, and an optional `reasoning` string.
+                let text = object
+                    .remove("content")
+                    .and_then(|value| serde_json::from_value::<String>(value).ok())
+                    .unwrap_or_default();
+                let reasoning = object
+                    .remove("reasoning")
+                    .and_then(|value| serde_json::from_value::<Option<String>>(value).ok())
+                    .flatten()
+                    .filter(|text| !text.is_empty());
+                let calls = object
+                    .remove("tool_calls")
+                    .and_then(|value| serde_json::from_value::<Vec<ToolCall>>(value).ok())
+                    .unwrap_or_default();
+                let mut blocks = Vec::new();
+                if let Some(reasoning) = reasoning {
+                    blocks.push(AssistantBlock::reasoning(reasoning, None));
+                }
+                if !text.is_empty() {
+                    blocks.push(AssistantBlock::text(text));
+                }
+                blocks.extend(calls.into_iter().map(AssistantBlock::ToolCall));
+                Ok(Self::Assistant { blocks })
+            }
+            "tool" => {
+                let tool_call_id: CallId = object
+                    .remove("tool_call_id")
+                    .ok_or_else(|| serde::de::Error::missing_field("tool_call_id"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                let content = match object.remove("content") {
+                    None => Vec::new(),
+                    Some(Value::String(text)) => vec![ContentPart::Text { text }],
+                    Some(value) => {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)?
+                    }
+                };
+                let is_error = object
+                    .remove("is_error")
+                    .and_then(|value| serde_json::from_value::<bool>(value).ok())
+                    .unwrap_or(false);
+                Ok(Self::Tool {
+                    tool_call_id,
+                    content,
+                    is_error,
+                })
+            }
+            other => Err(serde::de::Error::custom(format!(
+                "unknown message role `{other}`"
+            ))),
+        }
+    }
 }
 
 impl Message {
@@ -121,37 +298,88 @@ impl Message {
     #[must_use]
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::Assistant {
-            content: text.into(),
-            tool_calls: Vec::new(),
-            reasoning: None,
+            blocks: vec![AssistantBlock::text(text)],
         }
+    }
+
+    #[must_use]
+    pub fn assistant_blocks(blocks: Vec<AssistantBlock>) -> Self {
+        Self::Assistant { blocks }
+    }
+
+    #[must_use]
+    pub fn tool(tool_call_id: CallId, content: Vec<ContentPart>, is_error: bool) -> Self {
+        Self::Tool {
+            tool_call_id,
+            content,
+            is_error,
+        }
+    }
+
+    #[must_use]
+    pub fn tool_text(tool_call_id: CallId, text: impl Into<String>) -> Self {
+        Self::tool(
+            tool_call_id,
+            vec![ContentPart::Text { text: text.into() }],
+            false,
+        )
+    }
+
+    /// The ordered blocks of an assistant message, or an empty slice for any
+    /// other role.
+    #[must_use]
+    pub fn blocks(&self) -> &[AssistantBlock] {
+        match self {
+            Self::Assistant { blocks } => blocks,
+            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => &[],
+        }
+    }
+
+    /// The tool calls an assistant message made, in block order.
+    #[must_use]
+    pub fn tool_calls(&self) -> Vec<ToolCall> {
+        self.blocks()
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What the model thought before this message, when its provider streams
     /// reasoning.
     #[must_use]
-    pub fn reasoning(&self) -> Option<&str> {
-        match self {
-            Self::Assistant { reasoning, .. } => reasoning.as_deref(),
-            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => None,
+    pub fn reasoning(&self) -> Option<String> {
+        let mut text = String::new();
+        for block in self.blocks() {
+            if let AssistantBlock::Reasoning { text: part, .. } = block {
+                text.push_str(part);
+            }
         }
+        (!text.is_empty()).then_some(text)
     }
 
     /// The text of a message. Attachments contribute nothing, since there is no
-    /// faithful text rendering of them.
+    /// faithful text rendering of them, and reasoning is not answer text.
     #[must_use]
     pub fn text(&self) -> String {
         match self {
-            Self::User { content } => content
+            Self::User { content } | Self::Tool { content, .. } => content
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
                     ContentPart::Image { .. } | ContentPart::Document { .. } => None,
                 })
                 .collect(),
-            Self::Assistant { content, .. } => content.clone(),
             Self::Developer { content } => content.clone(),
-            Self::Tool { content, .. } => content.clone(),
+            Self::Assistant { blocks } => blocks
+                .iter()
+                .filter_map(|block| match block {
+                    AssistantBlock::Text { text } => Some(text.as_str()),
+                    AssistantBlock::Reasoning { .. } | AssistantBlock::ToolCall(_) => None,
+                })
+                .collect(),
         }
     }
 }
@@ -166,7 +394,12 @@ impl Message {
 #[non_exhaustive]
 pub struct Usage {
     pub input_tokens: u64,
+    /// All output tokens the provider reports, including any of them spent
+    /// reasoning or writing tool arguments.
     pub output_tokens: u64,
+    /// Output tokens spent reasoning, when the provider reports the split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
     /// Input tokens the provider read from its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
@@ -186,9 +419,16 @@ impl Usage {
         Self {
             input_tokens,
             output_tokens,
+            reasoning_tokens: None,
             cached_tokens,
             cache_write_tokens,
         }
+    }
+
+    #[must_use]
+    pub fn with_reasoning_tokens(mut self, reasoning_tokens: Option<u64>) -> Self {
+        self.reasoning_tokens = reasoning_tokens;
+        self
     }
 }
 
@@ -410,14 +650,15 @@ impl ModelRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ModelReply {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tool_calls: Vec<ToolCall>,
+    /// The ordered blocks the model produced, with any provider metadata.
+    pub blocks: Vec<AssistantBlock>,
     pub finish_reason: FinishReason,
     pub usage: Usage,
 }
 
 impl ModelReply {
+    /// Build a reply with one text block followed by one block per tool call.
+    /// A non-streaming or Chat Completions-shaped reply needs no more.
     #[must_use]
     pub fn new(
         text: String,
@@ -425,12 +666,63 @@ impl ModelReply {
         finish_reason: FinishReason,
         usage: Usage,
     ) -> Self {
+        let mut blocks = Vec::new();
+        if !text.is_empty() {
+            blocks.push(AssistantBlock::text(text));
+        }
+        blocks.extend(tool_calls.into_iter().map(AssistantBlock::ToolCall));
         Self {
-            text,
-            tool_calls,
+            blocks,
             finish_reason,
             usage,
         }
+    }
+
+    #[must_use]
+    pub fn from_blocks(
+        blocks: Vec<AssistantBlock>,
+        finish_reason: FinishReason,
+        usage: Usage,
+    ) -> Self {
+        Self {
+            blocks,
+            finish_reason,
+            usage,
+        }
+    }
+
+    /// The reply's answer text, with reasoning and tool calls omitted.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::Text { text } => Some(text.as_str()),
+                AssistantBlock::Reasoning { .. } | AssistantBlock::ToolCall(_) => None,
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn tool_calls(&self) -> Vec<ToolCall> {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn reasoning(&self) -> Option<String> {
+        let mut text = String::new();
+        for block in &self.blocks {
+            if let AssistantBlock::Reasoning { text: part, .. } = block {
+                text.push_str(part);
+            }
+        }
+        (!text.is_empty()).then_some(text)
     }
 }
 
@@ -470,6 +762,10 @@ pub enum ModelDelta {
     /// it, and so a turn's answer is what the transcript's text is.
     Reasoning {
         text: String,
+        /// Provider metadata for this thought, such as a signature or an
+        /// encrypted reasoning item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
     },
     Text {
         text: String,
@@ -482,6 +778,9 @@ pub enum ModelDelta {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arguments: Option<String>,
+        /// Provider metadata for this call, such as a thought signature.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
     },
     Finish {
         finish_reason: FinishReason,

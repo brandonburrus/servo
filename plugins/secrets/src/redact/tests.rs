@@ -1,8 +1,8 @@
 use super::*;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId, Sha256Hex,
-    ToolCall,
+    AssistantBlock, BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId,
+    Sha256Hex, ToolCall,
 };
 use servo_agent_sdk::{ModelRequestHook, SessionStartHook, ToolAfterHook, UserMessageHook};
 use servo_agent_sdk::{Redaction, StreamRedaction};
@@ -349,13 +349,34 @@ async fn user_message_and_model_request_are_scrubbed() {
                 }],
             },
             Message::Assistant {
-                content: "assistant stored-secret-value".to_owned(),
-                tool_calls: vec![],
-                reasoning: Some("reasoning stored-secret-value".to_owned()),
+                blocks: {
+                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    if let Some(reasoning) = Some("reasoning stored-secret-value".to_owned())  {
+                        if !reasoning.is_empty() {
+                            blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                                text: reasoning,
+                                opaque: None,
+                            });
+                        }
+                    }
+                    let text = "assistant stored-secret-value".to_owned() ;
+                    if !text.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    }
+                    blocks.extend(
+                        (vec![])
+                            .into_iter()
+                            .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    );
+                    blocks
+                },
             },
             Message::Tool {
                 tool_call_id: CallId::from("call_1"),
-                content: "tool stored-secret-value".to_owned(),
+                content: vec![ContentPart::Text {
+                    text: "tool stored-secret-value".to_owned(),
+                }],
+                is_error: false,
             },
         ],
         Vec::new(),
@@ -377,13 +398,12 @@ async fn user_message_and_model_request_are_scrubbed() {
         panic!("text")
     };
     assert!(!text.contains("stored-secret-value"), "{text}");
-    let Message::Assistant {
-        content, reasoning, ..
-    } = &request.messages[1]
-    else {
+    let Message::Assistant { .. } = &request.messages[1] else {
         panic!("assistant")
     };
-    assert!(!content.contains("stored-secret-value"), "{content}");
+    let assistant = &request.messages[1];
+    assert!(!assistant.text().contains("stored-secret-value"));
+    let reasoning = assistant.reasoning();
     assert!(
         !reasoning
             .as_deref()
@@ -391,10 +411,10 @@ async fn user_message_and_model_request_are_scrubbed() {
             .contains("stored-secret-value"),
         "{reasoning:?}"
     );
-    let Message::Tool { content, .. } = &request.messages[2] else {
+    let Message::Tool { .. } = &request.messages[2] else {
         panic!("tool")
     };
-    assert!(!content.contains("stored-secret-value"), "{content}");
+    assert!(!request.messages[2].text().contains("stored-secret-value"));
 }
 
 #[tokio::test]
@@ -598,21 +618,50 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
     let (_state, ctx) = context();
 
     let clean_raw = r#"{"z":1,"command":"echo clean"}"#;
-    let mut request = ModelRequest::new("system".to_owned(), vec![Message::Assistant {
-                content: "running".to_owned(),
-                reasoning: None,
-                tool_calls: vec![
+    let mut request = ModelRequest::new(
+        "system".to_owned(),
+        vec![Message::Assistant {
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = "running".to_owned() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend((vec![
                     ToolCall::new(CallId::from("call_secret"), "bash".to_owned(), r#"{"command":"curl -H 'Authorization: Bearer 1234567890abcdef' stored-secret-value","nested":{"token":"password=hunterhunter2","list":["plain","sk-abcdefghijklmnopqrstuvwxyz"]},"count":3,"flag":true}"#.to_owned()),
                     ToolCall::new(CallId::from("call_clean"), "bash".to_owned(), clean_raw.to_owned()),
                     ToolCall::new(CallId::from("call_malformed"), "bash".to_owned(), "not-json sk-abcdefghijklmnopqrstuvwxyz".to_owned()),
-                ],
-            }], Vec::new(), serde_json::Map::new(), None, false, servo_agent_sdk::Media::default());
+                ]).into_iter().map(servo_agent_sdk::AssistantBlock::ToolCall));
+                blocks
+            },
+        }],
+        Vec::new(),
+        serde_json::Map::new(),
+        None,
+        false,
+        servo_agent_sdk::Media::default(),
+    );
     run_model_request(&hook, &mut request, &ctx).await;
 
-    let Message::Assistant { tool_calls, .. } = &request.messages[0] else {
+    let Message::Assistant { blocks, .. } = &request.messages[0] else {
         panic!("assistant")
     };
-    let scrubbed = &tool_calls[0];
+    let tool_calls: Vec<_> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            AssistantBlock::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .collect();
+    let scrubbed = tool_calls[0];
     assert_eq!(scrubbed.call_id, CallId::from("call_secret"));
     assert_eq!(scrubbed.name, "bash");
     assert!(

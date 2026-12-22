@@ -54,11 +54,9 @@ fn wire_message(message: &Message) -> Result<Value> {
             ])),
         },
         Message::Developer { content } => json!({ "role": "developer", "content": content }),
-        Message::Assistant {
-            content,
-            tool_calls,
-            ..
-        } => {
+        Message::Assistant { .. } => {
+            let content = message.text();
+            let tool_calls = message.tool_calls();
             let mut object = Map::new();
             object.insert("role".to_owned(), json!("assistant"));
             object.insert(
@@ -66,7 +64,7 @@ fn wire_message(message: &Message) -> Result<Value> {
                 if content.is_empty() {
                     Value::Null
                 } else {
-                    Value::String(content.clone())
+                    Value::String(content)
                 },
             );
             if !tool_calls.is_empty() {
@@ -80,10 +78,11 @@ fn wire_message(message: &Message) -> Result<Value> {
         Message::Tool {
             tool_call_id,
             content,
+            ..
         } => json!({
             "role": "tool",
             "tool_call_id": &tool_call_id,
-            "content": content,
+            "content": tool_text(content)?,
         }),
         _ => {
             return Err(Error::Invalid(
@@ -101,6 +100,15 @@ fn wire_part(part: &ContentPart) -> Result<Value> {
         ))),
         _ => Err(Error::Invalid(
             "this kind of content is not supported by this encoder version".to_owned(),
+        )),
+    }
+}
+
+fn tool_text(content: &[ContentPart]) -> Result<String> {
+    match content {
+        [ContentPart::Text { text }] => Ok(text.clone()),
+        _ => Err(Error::Invalid(
+            "this encoder version writes a tool result as one text part".to_owned(),
         )),
     }
 }

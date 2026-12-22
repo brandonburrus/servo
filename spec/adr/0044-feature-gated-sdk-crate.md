@@ -20,7 +20,7 @@ The plugin dependency rule keeps every plugin on one MIT crate, `servo-agent-sdk
 that only terminal surfaces, the host, or pricing consumers need: the
 host-process executor with its `nix` and tokio process/network dependencies,
 model pricing arithmetic, terminal palette resolution, and host-only
-construction ([ARCH-6](../CODE_REVIEW.md)). A JSON-RPC client, schema tool, or
+construction (ARCH-6 from the 2026-12-19 code review). A JSON-RPC client, schema tool, or
 log reader had no way to depend on the wire types without compiling all of it.
 
 Splitting the crate into several would reopen ADR-0010 and the plugin dependency
@@ -50,7 +50,7 @@ features.
 - `testing` — the SDK test harness fakes for plugins (implies `plugin`). It
   exports `FakeSession`, `FakeManager`, and `FakeTurn`, so a plugin's own tests can
   drive a session without depending on `servo-agent-testkit` or core
-  ([ARCH-12](../CODE_REVIEW.md)). The fakes do not fold event logs themselves:
+  (ARCH-12 from the 2026-12-19 code review). The fakes do not fold event logs themselves:
   the host or test harness passes a `Fold` function, and the real implementation
   is `servo_agent_core::fold`.
 

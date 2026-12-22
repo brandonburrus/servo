@@ -609,8 +609,10 @@ impl Events {
             // Thought comes before words, and only thinking-mode endpoints send
             // it at all: an endpoint that does not reason leaves the field absent.
             if let Some(thought) = reasoning_content.filter(|t| !t.is_empty()) {
-                self.ready
-                    .push_back(Ok(ModelDelta::Reasoning { text: thought }));
+                self.ready.push_back(Ok(ModelDelta::Reasoning {
+                    text: thought,
+                    opaque: None,
+                }));
             }
             if let Some(text) = content.filter(|text| !text.is_empty()) {
                 self.ready.push_back(Ok(ModelDelta::Text { text }));
@@ -637,6 +639,7 @@ impl Events {
                                 id: call.id.map(CallId::new),
                                 name: call.function.as_ref().and_then(|f| f.name.clone()),
                                 arguments: call.function.and_then(|f| f.arguments),
+                                opaque: None,
                             }));
                         }
                     }
@@ -654,6 +657,7 @@ impl Events {
                                 id: named.then(|| CallId::new(LEGACY_CALL_ID)),
                                 name: named.then(|| self.legacy_name.clone()),
                                 arguments: call.arguments,
+                                opaque: None,
                             }));
                         }
                     }
@@ -913,7 +917,10 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         .reasoning_content
         .filter(|text| !text.is_empty())
     {
-        deltas.push(ModelDelta::Reasoning { text: thought });
+        deltas.push(ModelDelta::Reasoning {
+            text: thought,
+            opaque: None,
+        });
     }
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
         deltas.push(ModelDelta::Text { text });
@@ -925,6 +932,7 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
             id: call.id.map(CallId::new),
             name: Some(call.function.name),
             arguments: Some(call.function.arguments),
+            opaque: None,
         });
     }
     // The older single-call shape is the same call under another spelling. The
@@ -936,6 +944,7 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
             id: Some(CallId::new(LEGACY_CALL_ID)),
             name: Some(call.name),
             arguments: Some(call.arguments.unwrap_or_default()),
+            opaque: None,
         });
     }
     deltas.push(ModelDelta::Finish {
@@ -1148,6 +1157,8 @@ struct WireUsage {
     #[serde(default)]
     prompt_tokens_details: Option<PromptDetails>,
     #[serde(default)]
+    completion_tokens_details: Option<CompletionDetails>,
+    #[serde(default)]
     prompt_cache_hit_tokens: Option<u64>,
     #[serde(default)]
     cache_creation_input_tokens: Option<u64>,
@@ -1159,6 +1170,12 @@ struct PromptDetails {
     cached_tokens: Option<u64>,
     #[serde(default)]
     cache_write_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CompletionDetails {
+    #[serde(default)]
+    reasoning_tokens: Option<u64>,
 }
 
 impl WireUsage {
@@ -1174,6 +1191,10 @@ impl WireUsage {
             details
                 .and_then(|details| details.cache_write_tokens)
                 .or(self.cache_creation_input_tokens),
+        )
+        .with_reasoning_tokens(
+            self.completion_tokens_details
+                .and_then(|details| details.reasoning_tokens),
         )
     }
 }

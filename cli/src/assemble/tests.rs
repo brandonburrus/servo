@@ -1128,13 +1128,31 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::EventPayload> {
         EventPayload::ModelResponse {
             req_id: ReqId::from("req_2"),
             msg_id: MsgId::from("msg_3"),
-            reasoning: None,
-            text: String::new(),
-            tool_calls: vec![servo_agent_sdk::ToolCall::new(
-                CallId::from("call_a"),
-                "bash".to_owned(),
-                r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
-            )],
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = String::new() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (vec![servo_agent_sdk::ToolCall::new(
+                        CallId::from("call_a"),
+                        "bash".to_owned(),
+                        r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
+                    )])
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
             finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
             usage: servo_agent_sdk::Usage::default(),
             latency_ms: 5,

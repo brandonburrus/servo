@@ -127,9 +127,27 @@ fn response(
     EventPayload::ModelResponse {
         req_id: ReqId::from(req_id),
         msg_id: MsgId::from(msg_id),
-        reasoning: None,
-        text: text.to_owned(),
-        tool_calls,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = text.to_owned();
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                tool_calls
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 5,
@@ -240,16 +258,37 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
     assert_eq!(
         snapshot.messages[1],
         Message::Assistant {
-            content: "checking".to_owned(),
-            tool_calls: vec![call("call_1")],
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = "checking".to_owned();
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (vec![call("call_1")])
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            }
         }
     );
     assert_eq!(
         snapshot.messages[2],
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "exit=0 1.2s\na.txt".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "exit=0 1.2s\na.txt".to_owned()
+            }],
+            is_error: false
         }
     );
     assert_eq!(snapshot.last_assistant_text().as_deref(), Some("done"));
@@ -300,16 +339,37 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
     assert_eq!(
         snapshot.messages[1],
         Message::Assistant {
-            content: String::new(),
-            tool_calls: vec![call("call_1")],
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = String::new();
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (vec![call("call_1")])
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            }
         }
     );
     assert_eq!(
         snapshot.messages[2],
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "interrupted by user".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "interrupted by user".to_owned()
+            }],
+            is_error: true
         }
     );
     assert_eq!(snapshot.messages.len(), 3);
@@ -341,7 +401,10 @@ fn a_vetoed_call_folds_to_a_result_that_names_the_plugin() {
         snapshot.messages[2],
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "denied by guard: not that".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "denied by guard: not that".to_owned()
+            }],
+            is_error: true
         }
     );
     // Recovery and the transcript agree on what is answered, so a resume does
@@ -902,7 +965,10 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
         snapshot.messages[1],
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "exit=0 0.0s\nokay red left".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "exit=0 0.0s\nokay red left".to_owned()
+            }],
+            is_error: false
         }
     );
     assert_eq!(snapshot.warnings, ["warn here"]);

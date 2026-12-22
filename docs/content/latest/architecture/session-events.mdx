@@ -48,7 +48,8 @@ the result: the parsed reply in `model.response` and the bounded output in
 `tool.finished`. Reconnecting to `events.jsonl` never replays token deltas or
 partial command output.
 
-Records name schema version `1` and carry the fields listed in the reference.
+Records name schema version `3` and carry the fields listed in the reference.
+Servo reads versions 1 through 3, upgrading older records on read.
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is
 refused with an error naming the schema version and writer, and the CLI tells
@@ -73,8 +74,8 @@ The default view maps each event to at most one message:
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
 | `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. |
-| `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
-| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
+| `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
+| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed or a hook vetoed it. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
 | `question.requested`, `question.resolved` | No message. These record a model-authored question to the owner and its outcome on a plane separate from approvals; the answer and context reach the model only as the hosting command's output. |
@@ -125,8 +126,8 @@ sequence with `developer.message` in place of `user.message`:
    redacted after the attempt).
    Retries append `model.retry` between attempts. A final failure appends
    `model.error`.
-4. `model.response` records the parsed reply, its tool calls, finish reason,
-   usage, latency, and the content-addressed blob that holds the parsed reply.
+4. `model.response` records the parsed reply blocks, finish reason, usage,
+   latency, and the content-addressed `reply_blob` that holds the parsed reply.
 5. Each requested tool call records `tool.started`, transient `tool.output`,
    and a committed ending: `tool.finished` with exit details and bounded output,
    `tool.vetoed` when a hook denies the call, or `tool.finished` with the
@@ -188,11 +189,15 @@ unverified body is never printed. Replay covers only the built-in
 `chat_completions` encoder: a request a plugin's provider encoded is refused.
 
 For a reply, Servo writes the parsed reply to a blob before committing the
-`model.response` that cites it. The stored shape holds text, reasoning when
-present, tool calls, the effective finish reason, and usage. Raw provider wire
-bytes and server-sent event frames are not stored; the event carries
-`interrupted` instead, and `servo session inspect response --json` reports
-`raw_wire_bytes: false` to make the distinction explicit.
+`model.response` that cites it. The stored shape holds the ordered assistant blocks
+(text, reasoning with any provider `opaque` metadata, and tool calls), the
+effective finish reason, and usage including `reasoning_tokens` when the
+provider reports the split. Raw provider wire bytes and server-sent event
+frames are not stored; the event carries `interrupted` instead, and
+`servo session inspect response --json` reports `raw_wire_bytes: false` to make
+the distinction explicit. Schema v1 and v2 wrote `text`, `reasoning`, and
+`tool_calls` separately and named the reference `raw_blob`; both older shapes
+are read and upgraded.
 `servo session inspect response` reads the cited blob, verifies its SHA-256 and
 shape, and reconciles every field against the event. A mismatch fails without
 printing the response.
@@ -209,12 +214,13 @@ body, unless the only extra field was `reasoning_effort`: that key is stripped
 when no canonical effort is set and replaced by the canonical effort when one
 is, so replay reproduces the body exactly. For the same key, request params
 override `extra_body`, so a request that set that key in params replays exactly.
-Encoder version 4 added the canonical `reasoning_effort` behavior, and version
-5 refuses a request that asks for more than one choice (`n` above 1). Replay
-keeps frozen encoders for versions 1 through 5, so logs written by older versions
-of the same API still verify; an unsupported version is refused. A request `n`
-above 1 is refused from version 5; earlier versions encoded it while decoding
-only the first choice.
+Encoder version 4 added the canonical `reasoning_effort` behavior, version 5
+refuses a request that asks for more than one choice (`n` above 1), and version
+6 flattens a tool result's text parts into one string while ignoring its error
+flag. Replay keeps frozen encoders for versions 1 through 6, so logs written by
+older versions of the same API still verify; an unsupported version is refused.
+A request `n` above 1 is refused from version 5; earlier versions encoded it
+while decoding only the first choice.
 
 ## Recovery closes an open turn
 

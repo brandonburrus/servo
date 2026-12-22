@@ -116,17 +116,38 @@ fn the_wire_body_has_the_dialect_shape() {
 fn an_assistant_turn_with_tool_calls_encodes_as_the_dialect_expects() {
     let mut request = request();
     request.messages.push(Message::Assistant {
-        content: String::new(),
-        reasoning: None,
-        tool_calls: vec![ToolCall::new(
-            CallId::new("call_7"),
-            "bash".to_owned(),
-            r#"{"command":"touch notes.txt","description":"Create notes"}"#.to_owned(),
-        )],
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = String::new() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (vec![ToolCall::new(
+                    CallId::new("call_7"),
+                    "bash".to_owned(),
+                    r#"{"command":"touch notes.txt","description":"Create notes"}"#.to_owned(),
+                )])
+                .into_iter()
+                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
     });
     request.messages.push(Message::Tool {
         tool_call_id: CallId::new("call_7"),
-        content: "exit=0 0.0s\n".to_owned(),
+        content: vec![ContentPart::Text {
+            text: "exit=0 0.0s\n".to_owned(),
+        }],
+        is_error: false,
     });
     let body = body(&request);
     let assistant = &body["messages"][2];
@@ -339,6 +360,7 @@ fn the_reply_decodes_into_text_tool_calls_usage_and_a_finish() {
             id: Some(CallId::new("call_1")),
             name: Some("bash".into()),
             arguments: Some(r#"{"command":"ls"}"#.into()),
+            opaque: None,
         }
     );
     assert_eq!(
@@ -372,6 +394,7 @@ fn the_deprecated_function_call_decodes_as_one_call() {
                 id: Some(CallId::new(LEGACY_CALL_ID)),
                 name: Some("bash".into()),
                 arguments: Some(r#"{"command":"ls"}"#.into()),
+                opaque: None,
             },
             ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
@@ -482,6 +505,7 @@ fn a_function_call_without_arguments_still_decodes_the_call() {
             id: Some(CallId::new(LEGACY_CALL_ID)),
             name: Some("bash".into()),
             arguments: Some(String::new()),
+            opaque: None,
         }
     );
 }
@@ -549,7 +573,8 @@ fn a_reasoning_content_becomes_a_delta_before_the_text() {
     assert_eq!(
         deltas[0],
         ModelDelta::Reasoning {
-            text: "counting".into()
+            text: "counting".into(),
+            opaque: None,
         }
     );
     assert_eq!(
@@ -584,7 +609,8 @@ async fn a_streamed_thought_arrives_before_the_words() {
     assert_eq!(
         deltas[0],
         ModelDelta::Reasoning {
-            text: "thinking".into()
+            text: "thinking".into(),
+            opaque: None,
         }
     );
     assert_eq!(deltas[1], ModelDelta::Text { text: "hi".into() });
@@ -940,6 +966,7 @@ async fn a_tool_call_arrives_in_pieces_and_the_usage_comes_last() {
             id: Some("call_1".into()),
             name: Some("bash".into()),
             arguments: Some(String::new()),
+            opaque: None,
         }
     );
     assert_eq!(
@@ -949,6 +976,7 @@ async fn a_tool_call_arrives_in_pieces_and_the_usage_comes_last() {
             id: None,
             name: None,
             arguments: Some("{\"command\":".into()),
+            opaque: None,
         }
     );
     assert_eq!(
@@ -958,6 +986,7 @@ async fn a_tool_call_arrives_in_pieces_and_the_usage_comes_last() {
             id: None,
             name: None,
             arguments: Some("\"ls\"}".into()),
+            opaque: None,
         }
     );
     // One ending, with the reason from one chunk and the counts from another.
@@ -1022,6 +1051,7 @@ async fn a_streamed_function_call_arrives_in_pieces_and_ends_as_a_tool_call() {
             id: Some(CallId::new(LEGACY_CALL_ID)),
             name: Some("bash".into()),
             arguments: Some(String::new()),
+            opaque: None,
         }
     );
     assert_eq!(
@@ -1031,6 +1061,7 @@ async fn a_streamed_function_call_arrives_in_pieces_and_ends_as_a_tool_call() {
             id: None,
             name: None,
             arguments: Some("{\"command\":".into()),
+            opaque: None,
         }
     );
     assert_eq!(
@@ -1040,6 +1071,7 @@ async fn a_streamed_function_call_arrives_in_pieces_and_ends_as_a_tool_call() {
             id: None,
             name: None,
             arguments: Some("\"ls\"}".into()),
+            opaque: None,
         }
     );
     assert!(
@@ -1075,6 +1107,7 @@ async fn a_streamed_function_call_name_arrives_in_pieces() {
             id: Some(CallId::new(LEGACY_CALL_ID)),
             name: Some("ba".into()),
             arguments: None,
+            opaque: None,
         }
     );
     assert_eq!(
@@ -1084,6 +1117,7 @@ async fn a_streamed_function_call_name_arrives_in_pieces() {
             id: Some(CallId::new(LEGACY_CALL_ID)),
             name: Some("bash".into()),
             arguments: None,
+            opaque: None,
         }
     );
     server.await.expect("the server finishes");
@@ -2065,7 +2099,7 @@ fn credentials_in_the_url_or_extra_body_stay_out_of_debug_output() {
 fn the_encoder_version_is_pinned() {
     // Changing this without changing the bytes, or the other way round, makes
     // stored `body_sha256` values uninterpretable.
-    assert_eq!(subject(Map::new()).encoder_version(), 5);
+    assert_eq!(subject(Map::new()).encoder_version(), 6);
     assert_eq!(subject(Map::new()).id(), "chat_completions");
 }
 
@@ -2096,9 +2130,27 @@ fn a_key_that_is_not_in_the_environment_names_the_variable_it_came_from() {
 fn an_assistant_turn_echoes_its_reasoning() {
     let mut request = request();
     request.messages.push(Message::Assistant {
-        content: "three".to_owned(),
-        tool_calls: Vec::new(),
-        reasoning: Some("counting".to_owned()),
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = Some("counting".to_owned())  {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = "three".to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
     });
     let body = body(&request);
     assert_eq!(body["messages"][2]["reasoning_content"], "counting");
@@ -2110,9 +2162,27 @@ fn an_assistant_turn_echoes_its_reasoning() {
 fn a_turn_that_did_not_reason_carries_no_reasoning_field() {
     let mut request = request();
     request.messages.push(Message::Assistant {
-        content: "on it".to_owned(),
-        tool_calls: Vec::new(),
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = "on it".to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
     });
     let body = body(&request);
     assert_eq!(body["messages"][2].get("reasoning_content"), None);
@@ -2122,9 +2192,27 @@ fn a_turn_that_did_not_reason_carries_no_reasoning_field() {
 fn an_assistant_turn_with_text_encodes_that_text() {
     let mut request = request();
     request.messages.push(Message::Assistant {
-        content: "on it".to_owned(),
-        tool_calls: Vec::new(),
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = "on it".to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
     });
     let body = body(&request);
     assert_eq!(body["messages"][2]["content"], "on it");
@@ -2244,20 +2332,41 @@ async fn a_key_straddling_the_failure_body_limit_does_not_leak_its_prefix() {
 /// A tool call with one result, the shape every tool round has.
 fn call(id: &str) -> Message {
     Message::Assistant {
-        content: String::new(),
-        reasoning: None,
-        tool_calls: vec![ToolCall::new(
-            CallId::new(id),
-            "bash".to_owned(),
-            r#"{"command":"true","description":"Run"}"#.to_owned(),
-        )],
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = String::new() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (vec![ToolCall::new(
+                    CallId::new(id),
+                    "bash".to_owned(),
+                    r#"{"command":"true","description":"Run"}"#.to_owned(),
+                )])
+                .into_iter()
+                .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
     }
 }
 
 fn result(id: &str, text: &str) -> Message {
     Message::Tool {
         tool_call_id: CallId::new(id),
-        content: text.to_owned(),
+        content: vec![ContentPart::Text {
+            text: text.to_owned(),
+        }],
+        is_error: false,
     }
 }
 
@@ -2365,10 +2474,11 @@ fn a_tool_round_marks_where_the_last_request_ended_and_where_this_one_does() {
 
 #[test]
 fn several_results_after_one_call_mark_the_task_and_the_last_result_only() {
-    let mut two_calls = call("c1");
-    if let Message::Assistant { tool_calls, .. } = &mut two_calls {
-        tool_calls.push(tool_calls[0].clone());
-    }
+    let calls = call("c1").tool_calls();
+    let two_calls = Message::assistant_blocks(vec![
+        servo_agent_sdk::AssistantBlock::ToolCall(calls[0].clone()),
+        servo_agent_sdk::AssistantBlock::ToolCall(calls[0].clone()),
+    ]);
     let body = body(&marked(vec![
         Message::user("task"),
         two_calls,

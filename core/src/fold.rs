@@ -7,9 +7,9 @@
 //! purpose rather than guessed.
 
 use servo_agent_sdk::{
-    ApprovalRecord, ContentPart, ContextEdit, Escalation, Event, EventPayload, Message,
-    NetworkGrant, QuestionRecord, ReapedRecord, SessionInfo, SessionSnapshot, ToolCall, TurnRecord,
-    answered_calls, display_safe,
+    ApprovalRecord, AssistantBlock, ContentPart, ContextEdit, Escalation, Event, EventPayload,
+    Message, NetworkGrant, QuestionRecord, ReapedRecord, SessionInfo, SessionSnapshot, ToolCall,
+    TurnRecord, answered_calls, display_safe,
 };
 
 use crate::shell::result_header;
@@ -163,12 +163,24 @@ fn safe_content(mut content: Vec<ContentPart>) -> Vec<ContentPart> {
     content
 }
 
-fn safe_calls(mut calls: Vec<ToolCall>) -> Vec<ToolCall> {
-    for call in &mut calls {
-        safe(&mut call.name);
-        safe(&mut call.arguments_raw);
-    }
-    calls
+fn safe_call(mut call: ToolCall) -> ToolCall {
+    safe(&mut call.name);
+    safe(&mut call.arguments_raw);
+    call
+}
+
+fn safe_blocks(blocks: Vec<AssistantBlock>) -> Vec<AssistantBlock> {
+    blocks
+        .into_iter()
+        .map(|block| match block {
+            AssistantBlock::Text { text } => AssistantBlock::text(safe_string(text)),
+            AssistantBlock::Reasoning { text, opaque } => {
+                AssistantBlock::reasoning(safe_string(text), opaque)
+            }
+            AssistantBlock::ToolCall(call) => AssistantBlock::ToolCall(safe_call(call)),
+            _ => block,
+        })
+        .collect()
 }
 
 fn safe_escalation(mut detail: Escalation) -> Escalation {
@@ -307,27 +319,26 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             }
             EventPayload::ModelResponse {
                 msg_id,
-                reasoning,
-                text,
-                tool_calls,
+                blocks,
                 interrupted,
                 ..
             } => {
-                let tool_calls = if interrupted {
-                    tool_calls
+                let blocks = if interrupted {
+                    blocks
                         .into_iter()
-                        .filter(|call| answered.contains(&call.call_id))
+                        .filter(|block| match block {
+                            AssistantBlock::ToolCall(call) => answered.contains(&call.call_id),
+                            _ => true,
+                        })
                         .collect()
                 } else {
-                    tool_calls
+                    blocks
                 };
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
-                snapshot.messages.push(Message::Assistant {
-                    content: safe_string(text),
-                    tool_calls: safe_calls(tool_calls),
-                    reasoning: reasoning.map(safe_string),
-                });
+                snapshot
+                    .messages
+                    .push(Message::assistant_blocks(safe_blocks(blocks)));
             }
             // A person's command has no call to answer, so it is a message of its
             // own, addressed like any other. `shell.started` alone says nothing the
@@ -360,46 +371,42 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 )));
             }
             EventPayload::ToolFinished {
-                call_id,
-                outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
-                        exit_code,
-                        signal,
-                        timed_out,
-                        interrupted,
-                        duration_ms,
-                        output_inline,
-                        ..
-                    },
-                ..
+                call_id, outcome, ..
             } => {
                 snapshot.ids.push(None);
-                snapshot.messages.push(Message::Tool {
-                    tool_call_id: call_id,
-                    content: tool_result_text(
-                        exit_code,
-                        signal,
-                        timed_out,
-                        interrupted,
-                        duration_ms,
-                        &output_inline,
-                    ),
-                });
+                snapshot.messages.push(Message::tool(
+                    call_id,
+                    vec![ContentPart::Text {
+                        text: tool_result_text(
+                            outcome.exit_code,
+                            outcome.signal,
+                            outcome.timed_out,
+                            outcome.interrupted,
+                            outcome.duration_ms,
+                            &outcome.output_inline,
+                        ),
+                    }],
+                    outcome.is_error(),
+                ));
             }
             EventPayload::ToolVetoed {
                 call_id,
                 plugin,
                 reason,
+                ..
             } => {
                 snapshot.ids.push(None);
-                snapshot.messages.push(Message::Tool {
-                    tool_call_id: call_id,
-                    content: format!(
-                        "denied by {}: {}",
-                        display_safe(&plugin),
-                        display_safe(&reason)
-                    ),
-                });
+                snapshot.messages.push(Message::tool(
+                    call_id,
+                    vec![ContentPart::Text {
+                        text: format!(
+                            "denied by {}: {}",
+                            display_safe(&plugin),
+                            display_safe(&reason)
+                        ),
+                    }],
+                    true,
+                ));
             }
             payload => record(&mut snapshot, payload),
         }

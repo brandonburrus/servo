@@ -240,6 +240,7 @@ async fn reasoning_and_tool_calls_are_not_the_title() {
     let provider = Scripted::with(vec![
         Ok(ModelDelta::Reasoning {
             text: "thinking about it".to_owned(),
+            opaque: None,
         }),
         Ok(ModelDelta::Text {
             text: "The title".to_owned(),
@@ -249,6 +250,7 @@ async fn reasoning_and_tool_calls_are_not_the_title() {
             id: None,
             name: Some("bash".to_owned()),
             arguments: None,
+            opaque: None,
         }),
         Ok(finish()),
     ]);

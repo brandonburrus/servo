@@ -750,9 +750,9 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
   - [ ] **F122 — SDK contract pass** (M9) (after `F79`, before `F53`, `F65`, `F80`, `F82`, `F83`)
-    - [ ] **S503** — Make the protocol and plugin contracts additive and wire-safe before external plugins and RPC build on them: `#[non_exhaustive]` across wire types, unknown events preserved, `API_VERSION` bumped with compatibility checks, schema derivation and a CI snapshot, owned serde-able hook and session contracts, a split `SessionHandle` and `SessionManager`, an SDK `testing` feature, and error/priority/phase cleanups. See `spec/CODE_REVIEW.md` §6.
+    - [ ] **S503** — Make the protocol and plugin contracts additive and wire-safe before external plugins and RPC build on them: `#[non_exhaustive]` across wire types, unknown events preserved, `API_VERSION` bumped with compatibility checks, schema derivation and a CI snapshot, owned serde-able hook and session contracts, a split `SessionHandle` and `SessionManager`, an SDK `testing` feature, and error/priority/phase cleanups. See [ADR-0043](adr/0043-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0044](adr/0044-feature-gated-sdk-crate.md), and [ADR-0045](adr/0045-canonical-content-blocks-and-protocol-v3.md).
 - [ ] **E12 — Code review remediation**
-  - [ ] **F121 — Code review remediation** (P1) ([review](CODE_REVIEW.md))
+  - [ ] **F121 — Code review remediation** (P1)
     - [x] **S477** — Re-verify every finding at current HEAD, close fixed findings with evidence, and record the BLD-1 owner decision that `Dependency audit`, `macOS`, and `Docs` stay advisory.
     - [x] **S478** — Add nextest containment, invariant checks in blocking CI and an `Invariants` job, supply-chain hardening, resolved-edge plugin dependency checks, an `otlp` feature, an e2e library harness without the unused testkit dependency, and CI job-duration review.
     - [x] **S479** — Make the manifests define the published set, derive and pre-flight publishing, add the `dist` profile, mark shipped ADRs Accepted, scope the Docs archive rebuild, and pin tool versions and deny targets.

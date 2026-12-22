@@ -1162,7 +1162,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":3,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":4,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1170,7 +1170,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 3,
+                    schema_version: 4,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1179,7 +1179,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 3"), "{text}");
+        assert!(text.contains("version 4"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -1199,7 +1199,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta, SyncMode::Data).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":3,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":4,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -1225,7 +1225,7 @@ fn a_torn_newer_header_is_not_a_schema_error() {
     let (id, dir) = leftover(&store);
     append(
         &dir,
-        b"{\"type\":\"session.created\",\"schema_version\":3,\"servo_version\":\"9.9.9\"",
+        b"{\"type\":\"session.created\",\"schema_version\":4,\"servo_version\":\"9.9.9\"",
     );
     assert!(store.committed(&id).expect("torn tail ignored").is_empty());
 }
@@ -4031,9 +4031,27 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
             EventPayload::ModelResponse {
                 req_id: servo_agent_sdk::ReqId::from(format!("req_{batch}")),
                 msg_id: MsgId::from(format!("msg_{batch}")),
-                reasoning: None,
-                text: String::new(),
-                tool_calls: calls,
+                blocks: {
+                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    if let Some(reasoning) = None::<String> {
+                        if !reasoning.is_empty() {
+                            blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                                text: reasoning,
+                                opaque: None,
+                            });
+                        }
+                    }
+                    let text = String::new() ;
+                    if !text.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    }
+                    blocks.extend(
+                        (calls)
+                            .into_iter()
+                            .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    );
+                    blocks
+                },
                 finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
                 usage: Usage::default(),
                 latency_ms: 5,
@@ -4078,9 +4096,11 @@ fn assert_fold_pairs(events: Vec<Event>) {
     let mut results = std::collections::BTreeMap::<String, usize>::new();
     for message in snapshot.messages {
         match message {
-            servo_agent_sdk::Message::Assistant { tool_calls, .. } => {
-                for call in tool_calls {
-                    *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
+            servo_agent_sdk::Message::Assistant { blocks, .. } => {
+                for block in blocks {
+                    if let servo_agent_sdk::AssistantBlock::ToolCall(call) = block {
+                        *calls.entry(call.call_id.as_str().to_owned()).or_default() += 1;
+                    }
                 }
             }
             servo_agent_sdk::Message::Tool { tool_call_id, .. } => {

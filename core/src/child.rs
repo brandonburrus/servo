@@ -431,9 +431,9 @@ impl SharedContext {
         let mut reading = false;
         for (id, message) in held.iter() {
             match message {
-                Message::Tool { content, .. } => {
+                Message::Tool { .. } => {
                     if reading {
-                        let _ = writeln!(text, "result: {}", shortened(content));
+                        let _ = writeln!(text, "result: {}", shortened(&message.text()));
                     }
                 }
                 Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
@@ -452,13 +452,10 @@ impl SharedContext {
                             let _ =
                                 writeln!(text, "[{id} developer]\n{}", shortened(&message.text()));
                         }
-                        Message::Assistant {
-                            content,
-                            tool_calls,
-                            ..
-                        } => {
-                            let _ = writeln!(text, "[{id} assistant]\n{}", shortened(content));
-                            for call in tool_calls {
+                        Message::Assistant { .. } => {
+                            let _ =
+                                writeln!(text, "[{id} assistant]\n{}", shortened(&message.text()));
+                            for call in message.tool_calls() {
                                 let _ = writeln!(
                                     text,
                                     "called {}: {}",
@@ -1593,7 +1590,7 @@ pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String
         .iter()
         .rev()
         .find_map(|message| match message {
-            Message::Assistant { content, .. } => Some(content.clone()),
+            Message::Assistant { .. } => Some(message.text()),
             _ => None,
         })
 }

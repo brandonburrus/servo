@@ -259,19 +259,22 @@ pub(crate) fn said(stream: &mut EventStream) -> Vec<String> {
 /// reads the log.
 pub(crate) fn replies(payloads: &[EventPayload]) -> Vec<String> {
     let mut replies = Vec::new();
-    let mut last: Option<&str> = None;
+    let mut last: Option<String> = None;
     for payload in payloads {
         match payload {
             EventPayload::TurnStarted { .. } => {
-                replies.extend(last.take().map(str::to_owned));
+                replies.extend(last.take());
             }
-            EventPayload::ModelResponse { text, .. } if !text.trim().is_empty() => {
-                last = Some(text);
+            EventPayload::ModelResponse { blocks, .. } => {
+                let text = servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text();
+                if !text.trim().is_empty() {
+                    last = Some(text);
+                }
             }
             _ => {}
         }
     }
-    replies.extend(last.map(str::to_owned));
+    replies.extend(last);
     replies
 }
 

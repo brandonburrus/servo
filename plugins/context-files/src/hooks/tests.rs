@@ -3,8 +3,8 @@ use crate::Settings;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::protocol::{BashArgs, ModelRequest, SessionId};
 use servo_agent_sdk::{
-    BashCall, BashOutput, ModelRequestAnswer, ModelRequestInput, ToolAfterAnswer, ToolAfterHook,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
+    BashCall, BashOutput, ContentPart, ModelRequestAnswer, ModelRequestInput, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
 };
 use std::fs;
 
@@ -182,7 +182,8 @@ async fn a_resumed_session_does_not_attach_what_the_transcript_already_shows() {
         Message::user("go"),
         Message::Tool {
             tool_call_id: CallId::new("call_1"),
-            content: first,
+            content: vec![ContentPart::Text { text: first }],
+            is_error: false,
         },
     ];
 
@@ -214,7 +215,10 @@ async fn a_file_no_longer_in_the_transcript_is_attached_again() {
 fn tool_message(content: &str) -> Message {
     Message::Tool {
         tool_call_id: CallId::new("c"),
-        content: content.to_owned(),
+        content: vec![ContentPart::Text {
+            text: content.to_owned(),
+        }],
+        is_error: false,
     }
 }
 

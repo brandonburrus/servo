@@ -536,6 +536,7 @@ fn a_thoughts_clock_moves_without_rebuilding_its_rows() {
         running: true,
         thought: Some(Duration::from_millis(ms)),
         thinking: true,
+        reasoning_tokens: None,
     };
     let mut rendered = Rendered::default();
     let first: Vec<String> = rendered
@@ -634,6 +635,7 @@ fn a_scripted_reply_stream_draws_each_delta_through_its_cache() {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         }];
         rows = rendered
             .lines(&blocks, 40, 0, ink(), level(), 10, None)
@@ -666,6 +668,7 @@ fn a_large_transcript_reuses_its_prefix_when_the_tail_changes() {
         running: false,
         thought: None,
         thinking: false,
+        reasoning_tokens: None,
     };
     let mut blocks: Vec<Block> = (0..3_000).map(make).collect();
     let mut rendered = Rendered::default();
@@ -705,6 +708,7 @@ fn a_live_height_change_keeps_the_quiet_history_above_it() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(finished("tail\n")),
     ];
@@ -796,6 +800,7 @@ fn a_settled_stream_does_not_move_rows_above_it_back_down() {
         running: true,
         thought: None,
         thinking: true,
+        reasoning_tokens: None,
     });
     screen = view(&blocks, &thinking);
     screen.transcript = TranscriptVerbosity::Condensed;
@@ -857,6 +862,7 @@ fn a_folded_thought_does_not_hide_the_answer_that_arrived_below() {
         running: true,
         thought: Some(Duration::from_millis(900)),
         thinking: true,
+        reasoning_tokens: None,
     });
     let mut live = view(&blocks, &Status::Thinking);
     let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -995,6 +1001,7 @@ fn a_frozen_reader_keeps_their_rows_and_sees_what_arrived_below() {
         running: true,
         thought: None,
         thinking: false,
+        reasoning_tokens: None,
     });
     let mut live = view(&blocks, &Status::Thinking);
     let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -1131,6 +1138,7 @@ fn a_reply_streams_as_markdown_beside_the_command_it_ran() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(finished("all tests passed\n")),
     ];
@@ -1149,6 +1157,7 @@ fn the_turns_still_queued_wait_above_the_field() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let queued = ["fix both, then run them again".to_owned()];
@@ -1658,6 +1667,7 @@ fn a_scrolled_view_still_turns_the_mark() {
         running: true,
         thought: None,
         thinking: false,
+        reasoning_tokens: None,
     });
     let mut view = view(&blocks, &Status::Thinking);
     for height in 8..14 {
@@ -1784,6 +1794,7 @@ fn a_turn_is_a_band_of_its_own_with_page_rows_around_it() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         turn("and check the retry budget"),
     ];
@@ -1821,6 +1832,7 @@ fn exactly_one_blank_row_separates_any_two_blocks() {
         running: false,
         thought,
         thinking: false,
+        reasoning_tokens: None,
     };
     let cases: Vec<(&str, Vec<Block>, usize)> = vec![
         (
@@ -1906,6 +1918,7 @@ fn description_level_joins_successive_tool_calls_without_a_blank_row() {
         running: false,
         thought: None,
         thinking: false,
+        reasoning_tokens: None,
     };
     let call = |name: &str| {
         let mut tool = finished("");
@@ -2237,6 +2250,7 @@ fn the_title_and_status_rows_at_80_columns() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(finished("all tests passed\n")),
     ];
@@ -2328,6 +2342,7 @@ fn unstyled_text_takes_the_themes_ink_where_the_page_is_painted() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let status = Status::Idle;
@@ -2503,6 +2518,7 @@ fn conversation() -> Vec<Block> {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         turn("and a semaphore"),
     ]
@@ -2990,6 +3006,7 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let status = Status::Working;
@@ -3011,6 +3028,7 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     // Cut from the same block as the turn's `◆` and at the same size, so the
@@ -3233,6 +3251,7 @@ fn a_reply_with_no_words_draws_no_mark() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(finished("ok\n")),
     ];
@@ -3264,6 +3283,7 @@ fn a_reply_with_no_words_draws_no_mark() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Reply {
             reasoning: String::new(),
@@ -3271,6 +3291,7 @@ fn a_reply_with_no_words_draws_no_mark() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let frame = probe_at(&view(&mixed, &status), 80, 16);
@@ -3293,6 +3314,7 @@ fn a_reply_with_no_words_draws_no_mark() {
         running: false,
         thought: Some(Duration::from_millis(1_500)),
         thinking: false,
+        reasoning_tokens: None,
     }];
     let drawn = drawn_at(&view(&waited, &status), 80, 16);
     assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
@@ -3312,6 +3334,7 @@ fn a_thought_is_drawn_while_the_model_is_having_it() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let thinking = Status::Thinking;
     let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
@@ -3350,6 +3373,7 @@ fn a_thought_is_drawn_with_a_mark_of_its_own() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let blocks = [blocks];
     let mut rendered = Rendered::default();
@@ -3385,6 +3409,7 @@ fn a_thought_the_answer_followed_reports_its_window_and_stops_ticking() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
+        reasoning_tokens: None,
     }];
     let working = Status::Working;
     let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -3405,6 +3430,91 @@ fn a_thought_the_answer_followed_reports_its_window_and_stops_ticking() {
     assert!(drawn.contains("Running it quiet now."), "{drawn}");
 }
 
+/// The status line reports the split only when the provider gave one: a
+/// reported zero is still reported, and an absent split stays absent.
+#[test]
+fn the_title_row_reports_reasoning_tokens_only_when_the_provider_splits_them() {
+    let blocks = [];
+    let status = Status::Idle;
+    let mut shown = view(&blocks, &status);
+    shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(Some(120)));
+    let drawn = drawn_at(&shown, 80, 6);
+    let title = drawn.lines().next().expect("the title row");
+    assert!(
+        title.contains("1.2k in · 340 out · 120 thinking"),
+        "{title}"
+    );
+
+    shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(Some(0)));
+    let drawn = drawn_at(&shown, 80, 6);
+    let title = drawn.lines().next().expect("the title row");
+    assert!(
+        title.contains("1.2k in · 340 out · 0 thinking"),
+        "a reported zero is still a split: {title}"
+    );
+
+    shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(None));
+    let drawn = drawn_at(&shown, 80, 6);
+    let title = drawn.lines().next().expect("the title row");
+    assert!(title.contains("1.2k in · 340 out"), "{title}");
+    assert!(!title.contains("thinking"), "{title}");
+}
+
+/// The finished thought names the tokens it spent beside its window, and a
+/// provider that reports no split leaves the heading as it was.
+#[test]
+fn a_finished_thought_reports_its_reasoning_tokens_beside_its_duration() {
+    let blocks = vec![Block::Reply {
+        reasoning: "The suite is slow.".to_owned(),
+        text: "Running it quiet now.".to_owned(),
+        running: false,
+        thought: Some(Duration::from_millis(1_200)),
+        thinking: false,
+        reasoning_tokens: Some(120),
+    }];
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 70, 12);
+    assert!(drawn.contains("Thought for 1.2s (120 thinking)"), "{drawn}");
+
+    let mut blocks = blocks;
+    let Block::Reply { reasoning_tokens, .. } = &mut blocks[0] else {
+        panic!("a reply");
+    };
+    *reasoning_tokens = None;
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 70, 12);
+    assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+    assert!(!drawn.contains("thinking"), "{drawn}");
+}
+
+/// A folded group summary carries the reasoning tokens of every thought it
+/// folded, keeps a reported zero, and drops only the timers when they hide.
+#[test]
+fn a_summary_carries_reasoning_tokens_beside_its_thought() {
+    let summary = |reasoning_tokens| Summary {
+        thought: Some(Duration::from_millis(1_200)),
+        reasoning_tokens,
+        commands: 1,
+        questions: 0,
+        background_jobs: 0,
+        skills: 0,
+    };
+    assert_eq!(
+        summary_text(summary(Some(120)), false),
+        "Thought for 1.2s (120 thinking) and ran 1 command"
+    );
+    assert_eq!(
+        summary_text(summary(Some(0)), false),
+        "Thought for 1.2s (0 thinking) and ran 1 command"
+    );
+    assert_eq!(
+        summary_text(summary(Some(120)), true),
+        "Thought (120 thinking) and ran 1 command"
+    );
+    assert_eq!(
+        summary_text(summary(None), false),
+        "Thought for 1.2s and ran 1 command"
+    );
+}
+
 /// A finished thought is one heading until the reader asks for it; opening
 /// the reply brings the whole reasoning back, not a live-clamped tail.
 #[test]
@@ -3416,6 +3526,7 @@ fn an_expanded_reply_brings_back_the_whole_finished_thought() {
         running: false,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
+        reasoning_tokens: None,
     };
     let folded = |expanded| {
         let mut lines = Vec::new();
@@ -3454,6 +3565,7 @@ fn a_live_thought_never_draws_past_the_live_cap() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: true,
+        reasoning_tokens: None,
     };
     let mut lines = Vec::new();
     block_lines(&mut lines, &block, 60, ink(), level(), THOUGHT_ROWS, false);
@@ -3490,6 +3602,7 @@ fn a_second_thought_after_the_answer_is_still_thinking() {
         running: true,
         thought: Some(Duration::from_millis(900)),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let working = Status::Working;
     let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -3561,6 +3674,7 @@ fn a_thought_too_long_for_the_transcript_keeps_its_newest_rows() {
         running: true,
         thought: Some(Duration::from_millis(4_000)),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let thinking = Status::Thinking;
     let drawn = drawn_at(&view(&blocks, &thinking), 60, 24);
@@ -3583,6 +3697,7 @@ fn a_thought_that_runs_to_thousands_of_rows_keeps_its_newest_rows() {
         running: true,
         thought: Some(Duration::from_millis(4_000)),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let thinking = Status::Thinking;
     let drawn = drawn_at(&view(&blocks, &thinking), 60, 40);
@@ -3621,6 +3736,7 @@ fn a_long_fenced_thought_keeps_the_fence_it_was_cut_inside() {
         running: true,
         thought: Some(Duration::from_millis(4_000)),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Thinking), 80, 30);
     let rows: Vec<&str> = drawn.lines().filter(|row| row.contains("value_")).collect();
@@ -3689,6 +3805,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         running: true,
         thought: Some(Duration::from_millis(1_000)),
         thinking: true,
+        reasoning_tokens: None,
     };
     let mut stream = ThoughtStream::default();
     let mut rows = Vec::new();
@@ -4390,6 +4507,7 @@ fn every_mark_shares_one_column() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(finished("ok\n")),
         Block::Note {
@@ -4457,6 +4575,7 @@ fn a_reply_reports_the_wait_once_it_is_over() {
         running: false,
         thought: Some(Duration::from_millis(50)),
         thinking: false,
+        reasoning_tokens: None,
     }];
     let none = vec![Block::Reply {
         reasoning: String::new(),
@@ -4464,6 +4583,7 @@ fn a_reply_reports_the_wait_once_it_is_over() {
         running: false,
         thought: None,
         thinking: false,
+        reasoning_tokens: None,
     }];
     let waited = vec![Block::Reply {
         reasoning: String::new(),
@@ -4471,6 +4591,7 @@ fn a_reply_reports_the_wait_once_it_is_over() {
         running: false,
         thought: Some(Duration::from_millis(1_500)),
         thinking: false,
+        reasoning_tokens: None,
     }];
     let status = Status::Idle;
     let view_waited = view(&waited, &status);
@@ -4499,6 +4620,7 @@ fn the_wait_is_separated_from_the_reply_by_one_blank_row() {
         running: false,
         thought: Some(Duration::from_millis(1_500)),
         thinking: false,
+        reasoning_tokens: None,
     }];
     let frame = probe_at(&view(&blocks, &Status::Idle), 80, 12);
     let waited = (0..12)
@@ -5275,6 +5397,7 @@ fn pure_thought(ms: u64, reasoning: &str) -> Block {
         running: false,
         thought: Some(Duration::from_millis(ms)),
         thinking: false,
+        reasoning_tokens: None,
     }
 }
 
@@ -5449,6 +5572,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 skills,
                 background_jobs: 0,
+                reasoning_tokens: None,
             },
             false,
         )
@@ -5488,6 +5612,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 background_jobs,
                 skills,
+                reasoning_tokens: None,
             },
             false,
         )
@@ -5604,6 +5729,7 @@ fn a_streaming_action_stays_visible_across_cached_draws() {
         running: true,
         thought: Some(Duration::ZERO),
         thinking: true,
+        reasoning_tokens: None,
     }];
     let draw = |blocks: &[Block], status: &Status, cache| {
         let mut screen = view(blocks, status);
@@ -5627,6 +5753,7 @@ fn a_streaming_action_stays_visible_across_cached_draws() {
         running: false,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
+        reasoning_tokens: None,
     };
     blocks.push(Block::Tool(running_tool()));
     let executing = Status::Executing;
@@ -5716,6 +5843,7 @@ fn a_prose_replys_thought_folds_into_the_preceding_group() {
             running: false,
             thought: Some(Duration::from_millis(576)),
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let working = Status::Working;
@@ -5746,6 +5874,7 @@ fn a_carried_thought_invalidates_the_cached_group_summary() {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let draw = |blocks: &[Block], dirty: usize, cache| {
@@ -5786,6 +5915,7 @@ fn a_streaming_thought_settles_from_live_to_the_group_summary() {
             running: true,
             thought: Some(Duration::ZERO),
             thinking: true,
+            reasoning_tokens: None,
         },
     ];
     let draw = |blocks: &[Block], status: &Status, dirty: usize, cache| {
@@ -5810,6 +5940,7 @@ fn a_streaming_thought_settles_from_live_to_the_group_summary() {
             running: false,
             thought: Some(Duration::from_millis(576)),
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let working = Status::Working;
@@ -5895,6 +6026,7 @@ fn an_expanded_group_keeps_the_carried_thought_visible() {
             running: false,
             thought: Some(Duration::from_millis(576)),
             thinking: false,
+            reasoning_tokens: None,
         },
     ];
     let working = Status::Working;
@@ -6624,6 +6756,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         },
         Block::Tool(running),
     ];

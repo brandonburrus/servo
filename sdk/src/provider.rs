@@ -271,6 +271,27 @@ pub trait ProviderFactory: Send + Sync {
 /// The same implementation serves many endpoints. `providers.<name>.api` in the
 /// config picks the implementation, and `id` returns the `api` value, so two
 /// configured endpoints sharing a dialect share an `id` but not a `base_url`.
+///
+/// # Canonical content
+///
+/// The request is dialect-neutral: a user or tool message is a list of
+/// [`crate::protocol::ContentPart`]s, an assistant message is an ordered list of
+/// [`crate::protocol::AssistantBlock`]s, and blocks can carry
+/// [`crate::protocol::ProviderOpaque`] metadata. A provider encodes what its
+/// dialect supports and returns an error rather than dropping a part it cannot
+/// send; it returns familiar opaque metadata unchanged on later requests. A
+/// dialect without an error flag or multi-part tool result still accepts the
+/// canonical request, flattening text parts and ignoring the flag only when its
+/// wire format has no place for them.
+///
+/// # Usage normalization
+///
+/// A provider reports [`crate::protocol::Usage`] on one rule across dialects:
+/// `input_tokens` is the whole prompt, including `cached_tokens` and
+/// `cache_write_tokens` rather than in addition to them; `output_tokens` is all
+/// output tokens, including `reasoning_tokens` when reported. A provider that
+/// reports a separate reasoning count sets `reasoning_tokens`; one that reports
+/// no split leaves it `None`, never zero.
 #[async_trait]
 pub trait Provider: Send + Sync {
     /// The `api` value this implementation answers to, e.g. `chat_completions`.
@@ -302,6 +323,12 @@ pub trait Provider: Send + Sync {
     /// stop the request promptly, and a stream that is simply dropped must not
     /// leave a task running. `'static` on the stream lets the caller hold it
     /// across turns without borrowing the provider.
+    ///
+    /// Reasoning and tool-call deltas carry any provider metadata for that
+    /// chunk in `opaque`; the harness records it on the corresponding block and
+    /// hands it back on a later encode. A provider that emits opaque metadata
+    /// without text must still emit the reasoning or tool-call delta it belongs
+    /// to, so the block exists to attach it to.
     async fn send(
         &self,
         wire: WireRequest,

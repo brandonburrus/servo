@@ -27,7 +27,7 @@ taking the *highest* priority while prompts and commands took the lowest. One
 no stable code or wire form. Plugin-specific needs appeared as general seams:
 `HostContext::pricing`, `Registry::secrets`, `PluginConfig::layers`, and
 `SessionCtx`'s separate model and context-window cells. These are
-[ARCH-2, ARCH-7, ARCH-8, ARCH-9, and ARCH-10](../CODE_REVIEW.md) from the
+ARCH-2, ARCH-7, ARCH-8, ARCH-9, and ARCH-10 from the 2026-12-19 code
 review.
 
 ## Decision

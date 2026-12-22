@@ -1,8 +1,8 @@
 use super::*;
 use servo_agent_core::{PluginSet, PluginSettings, render};
 use servo_agent_sdk::{
-    BlobRef, CallId, FinishReason, MsgId, PromptEnv, ReqId, SessionId, Sha256Hex, ToolCall, TurnId,
-    Usage, bash_tool_schema,
+    AssistantBlock, BlobRef, CallId, FinishReason, MsgId, PromptEnv, ReqId, SessionId, Sha256Hex,
+    ToolCall, TurnId, Usage, bash_tool_schema,
 };
 
 use crate::plugins;
@@ -262,20 +262,26 @@ fn a_command_index_shows_up_as_its_own_contribution() {
 }
 
 fn stored_reply() -> StoredReply {
+    let call = ToolCall::new(
+        CallId::from("call_1"),
+        "bash".to_owned(),
+        "{\"command\":\"ls\"}".to_owned(),
+    );
     StoredReply {
         seq: 12,
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
+        blocks: vec![
+            AssistantBlock::reasoning("check first", None),
+            AssistantBlock::text("all done"),
+            AssistantBlock::tool_call(call.clone()),
+        ],
         text: "all done".to_owned(),
         reasoning: Some("check first".to_owned()),
         thought_ms: Some(40),
-        tool_calls: vec![ToolCall::new(
-            CallId::from("call_1"),
-            "bash".to_owned(),
-            "{\"command\":\"ls\"}".to_owned(),
-        )],
+        tool_calls: vec![call],
         finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
-        usage: Usage::new(20, 5, Some(4), Some(6)),
+        usage: Usage::new(20, 5, Some(4), Some(6)).with_reasoning_tokens(Some(3)),
         latency_ms: 90,
         interrupted: false,
         blob: BlobRef::new("sha256:abc"),
@@ -295,6 +301,12 @@ fn the_response_json_report_states_fidelity_and_verified_blob() {
     assert_eq!(report["blob"]["ref"], "sha256:abc");
     assert_eq!(report["blob"]["bytes"], 123);
     assert_eq!(report["blob"]["verified"], true);
+    assert_eq!(report["response"]["blocks"][0]["type"], "reasoning");
+    assert_eq!(report["response"]["blocks"][0]["text"], "check first");
+    assert_eq!(report["response"]["blocks"][1]["type"], "text");
+    assert_eq!(report["response"]["blocks"][1]["text"], "all done");
+    assert_eq!(report["response"]["blocks"][2]["type"], "tool_call");
+    assert_eq!(report["response"]["blocks"][2]["call_id"], "call_1");
     assert_eq!(report["response"]["text"], "all done");
     assert_eq!(report["response"]["reasoning"], "check first");
     assert_eq!(report["response"]["thought_ms"], 40);
@@ -309,6 +321,7 @@ fn the_response_json_report_states_fidelity_and_verified_blob() {
     assert_eq!(report["response"]["usage"]["output_tokens"], 5);
     assert_eq!(report["response"]["usage"]["cached_tokens"], 4);
     assert_eq!(report["response"]["usage"]["cache_write_tokens"], 6);
+    assert_eq!(report["response"]["usage"]["reasoning_tokens"], 3);
     assert_eq!(report["response"]["latency_ms"], 90);
     assert_eq!(report["response"]["interrupted"], false);
 }
@@ -333,7 +346,7 @@ fn the_human_response_prints_content_then_accounting() {
     );
     assert!(text.contains("latency 90 ms  thought 40 ms"), "{text}");
     assert!(
-        text.contains("input 20  output 5  cached 4  cache written 6"),
+        text.contains("input 20  output 5  cached 4  cache written 6  thinking 3"),
         "{text}"
     );
 }
@@ -346,6 +359,7 @@ fn the_human_response_marks_absent_optional_fields() {
     reply.tool_calls.clear();
     reply.usage.cached_tokens = None;
     reply.usage.cache_write_tokens = None;
+    reply.usage.reasoning_tokens = None;
     reply.interrupted = true;
     let text = human_response(&reply);
     assert!(!text.contains("reasoning:"), "{text}");
@@ -355,7 +369,10 @@ fn the_human_response_marks_absent_optional_fields() {
         "{text}"
     );
     assert!(text.contains("thought -"), "{text}");
-    assert!(text.contains("cached -  cache written -"), "{text}");
+    assert!(
+        text.contains("cached -  cache written -  thinking -"),
+        "{text}"
+    );
 }
 
 /// A provider that reports no cache counts leaves the JSON field null rather
@@ -365,12 +382,20 @@ fn an_unreported_cache_count_is_null_in_the_json_report_and_zero_stays_zero() {
     let mut reply = stored_reply();
     reply.usage.cached_tokens = None;
     reply.usage.cache_write_tokens = Some(0);
+    reply.usage.reasoning_tokens = None;
     let report = response_report("01ABC", &reply);
     assert_eq!(
         report["response"]["usage"]["cached_tokens"],
         serde_json::Value::Null
     );
     assert_eq!(report["response"]["usage"]["cache_write_tokens"], 0);
+    assert_eq!(
+        report["response"]["usage"]["reasoning_tokens"],
+        serde_json::Value::Null
+    );
+    reply.usage.reasoning_tokens = Some(0);
+    let report = response_report("01ABC", &reply);
+    assert_eq!(report["response"]["usage"]["reasoning_tokens"], 0);
 }
 
 /// A stored reply is data a provider wrote, so its lines are escaped: text

@@ -62,10 +62,28 @@ impl Seeded {
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
-            text: text.to_owned(),
-            reasoning: reasoning.map(str::to_owned),
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = reasoning.map(str::to_owned)  {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = text.to_owned() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
             thought_ms: Some(7),
-            tool_calls: Vec::new(),
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::new(11, 13, Some(5), None),
             latency_ms: 42,
@@ -132,10 +150,28 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
     seeded.emitter.commit(EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
-        text: "the answer".to_owned(),
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = "the answer".to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: None,
-        tool_calls: Vec::new(),
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 1,
@@ -211,6 +247,7 @@ fn a_response_lookup_refuses_a_missing_reasoning_when_the_event_recorded_one() {
 #[test]
 fn a_parsed_reply_blob_serializes_reasoning_and_the_effective_finish_reason() {
     let reply = ParsedReply {
+        blocks: Vec::new(),
         text: "the answer".to_owned(),
         reasoning: Some("the thought".to_owned()),
         tool_calls: Vec::new(),
@@ -404,10 +441,28 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
     seeded.emitter.commit(EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
-        text: "partial".to_owned(),
-        reasoning: None,
+        blocks: {
+            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+            if let Some(reasoning) = None::<String> {
+                if !reasoning.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
+                }
+            }
+            let text = "partial".to_owned() ;
+            if !text.is_empty() {
+                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+            }
+            blocks.extend(
+                (Vec::<servo_agent_sdk::ToolCall>::new())
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+            );
+            blocks
+        },
         thought_ms: None,
-        tool_calls: Vec::new(),
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 9,

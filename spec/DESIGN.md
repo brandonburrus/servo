@@ -319,7 +319,9 @@ Nothing is ever larger than one cell tall.
 - **Every word the surface writes about itself starts with a capital.** The
   readout's `Thinking`, `Working`, `Executing` and `Stopping`, the send control's
   `Steer` and `Queue`, a retry's
-  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`, a
+  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`
+  (`Thought for 1.5s (120 thinking)` when the provider reports the reasoning
+  split), a
   command's `Running` and `Stopped`, a picker's group heading, a hint's verb.
   These are the surface speaking in its own voice, and its voice is the one that
   makes a command's answer a sentence — a label that is a fragment is still the
@@ -624,7 +626,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   because from that point the model is no longer thinking and a clock still
   counting would bill the answer to the thought. From there the heading settles
   to `Thought for 1.5s`, the window it measured, with the clock stopped where it
-  was, so the two forms never read as one state (`S396`, `S430`).
+  was, so the two forms never read as one state (`S396`, `S430`). When the
+  provider reports a reasoning-token split, the settled heading and a folded
+  summary append the count beside the duration — `Thought for 1.5s (120
+  thinking)`, or `Thought (120 thinking)` while duration timers are hidden — and
+  leave it off when the split is absent (`S417`).
   **A turn may think more than once.** The model thinks, answers, and thinks
   again over the answer it just gave; each stretch of reasoning is its own
   window, so the second stretch reopens the live form and restarts its clock

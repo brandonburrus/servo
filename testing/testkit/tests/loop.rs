@@ -860,10 +860,10 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
         .find_map(|payload| match payload {
             EventPayload::ModelResponse {
                 reply_blob,
-                text,
+                blocks,
                 interrupted: false,
                 ..
-            } => Some((reply_blob, text)),
+            } => Some((reply_blob, Message::assistant_blocks(blocks).text())),
             _ => None,
         })
         .expect("a recorded response");
@@ -900,6 +900,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
     let reply = vec![
         ModelDelta::Reasoning {
             text: "think first".to_owned(),
+            opaque: None,
         },
         ModelDelta::Text {
             text: "answer".to_owned(),
@@ -935,8 +936,13 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
         .expect("a recorded response");
     let bytes = open.read_blob(&reply_blob).expect("the blob the log cites");
     let reply: serde_json::Value = serde_json::from_slice(&bytes).expect("parsed reply json");
-    assert_eq!(reply["text"], "answer");
-    assert_eq!(reply["reasoning"], "think first");
+    assert_eq!(
+        reply["blocks"],
+        serde_json::json!([
+            {"type": "reasoning", "text": "think first"},
+            {"type": "text", "text": "answer"},
+        ])
+    );
     assert_eq!(reply["finish_reason"], "stop");
     assert_eq!(reply["usage"]["input_tokens"], 3);
 }
@@ -997,7 +1003,7 @@ async fn a_resume_says_what_became_of_a_started_command() {
         .messages()
         .iter()
         .find_map(|message| match message {
-            Message::Tool { content, .. } => Some(content.clone()),
+            Message::Tool { .. } => Some(message.text()),
             _ => None,
         })
         .expect("the interrupted call has a result");
@@ -1012,7 +1018,7 @@ async fn a_resume_says_what_became_of_a_started_command() {
     let tool_text = sent
         .iter()
         .find_map(|message| match message {
-            Message::Tool { content, .. } => Some(content.clone()),
+            Message::Tool { .. } => Some(message.text()),
             _ => None,
         })
         .expect("the note is in the request, not just the log");

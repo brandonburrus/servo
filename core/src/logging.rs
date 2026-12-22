@@ -19,8 +19,8 @@ use std::time::{Duration, Instant, SystemTime};
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::{
-    ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, ReapOutcome, SessionId, ToolCall,
-    TurnReason,
+    ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message, ReapOutcome, SessionId,
+    ToolCall, TurnReason,
 };
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
@@ -677,9 +677,7 @@ impl LocalLogHandle {
             EventPayload::ModelResponse {
                 req_id,
                 msg_id,
-                text,
-                tool_calls,
-                reasoning,
+                blocks,
                 finish_reason,
                 usage,
                 latency_ms,
@@ -687,6 +685,8 @@ impl LocalLogHandle {
                 thought_ms,
                 ..
             } => {
+                let message = Message::assistant_blocks(blocks.clone());
+                let tool_calls = message.tool_calls();
                 let mut fields = fields()
                     .string("req_id", req_id.as_str())
                     .string("msg_id", msg_id.as_str())
@@ -699,15 +699,19 @@ impl LocalLogHandle {
                 if let Some(cached) = usage.cached_tokens {
                     fields = fields.uint("cached_tokens", cached);
                 }
+                if let Some(reasoning_tokens) = usage.reasoning_tokens {
+                    fields = fields.uint("reasoning_tokens", reasoning_tokens);
+                }
                 if let Some(thought_ms) = thought_ms {
                     fields = fields.uint("thought_ms", *thought_ms);
                 }
                 if self.include_content {
-                    fields = fields.string("text", text);
-                    if let Some(reasoning) = reasoning {
-                        fields = fields.string("reasoning", reasoning);
+                    let text = message.text();
+                    fields = fields.string("text", &text);
+                    if let Some(reasoning) = message.reasoning() {
+                        fields = fields.string("reasoning", &reasoning);
                     }
-                    if let Some(calls) = sanitize_tool_calls(tool_calls, &self.redactions) {
+                    if let Some(calls) = sanitize_tool_calls(&tool_calls, &self.redactions) {
                         fields = fields.string("calls", &calls);
                     }
                 }

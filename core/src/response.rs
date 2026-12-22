@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    BlobRef, EventPayload, FinishReason, MsgId, ReqId, SessionId, ToolCall, Usage,
+    AssistantBlock, BlobRef, EventPayload, FinishReason, Message, MsgId, ReqId, SessionId,
+    ToolCall, Usage,
 };
 
 use crate::hash::sha256_hex;
@@ -18,6 +19,8 @@ pub struct StoredReply {
     pub seq: u64,
     pub req_id: ReqId,
     pub msg_id: MsgId,
+    /// The ordered blocks the model produced, with any provider metadata.
+    pub blocks: Vec<AssistantBlock>,
     pub text: String,
     pub reasoning: Option<String>,
     pub thought_ms: Option<u64>,
@@ -159,15 +162,18 @@ impl From<StoreError> for ResponseError {
 
 /// The parsed reply Servo records for a `model.response`.
 ///
-/// This is Servo's own decoded shape, not provider wire bytes. Old blobs
-/// serialized an optional finish reason and omitted `reasoning`; new blobs
-/// always record the event's effective finish reason and include reasoning when
-/// the model gave one.
+/// This is Servo's own decoded shape, not provider wire bytes. New blobs record
+/// the ordered assistant blocks, which carry provider metadata; older blobs
+/// serialized `text`, `reasoning`, `tool_calls`, and an optional finish reason.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ParsedReply {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) blocks: Vec<AssistantBlock>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tool_calls: Vec<ToolCall>,
     #[serde(default)]
     pub(crate) finish_reason: Option<FinishReason>,
@@ -175,6 +181,47 @@ pub(crate) struct ParsedReply {
 }
 
 impl ParsedReply {
+    pub(crate) fn from_reply(
+        blocks: Vec<AssistantBlock>,
+        finish_reason: FinishReason,
+        usage: Usage,
+    ) -> Self {
+        Self {
+            blocks,
+            text: String::new(),
+            reasoning: None,
+            tool_calls: Vec::new(),
+            finish_reason: Some(finish_reason),
+            usage,
+        }
+    }
+
+    /// The blocks this blob records, deriving them from the legacy fields when
+    /// the blob predates ordered blocks.
+    fn canonical_blocks(&self) -> Vec<AssistantBlock> {
+        if !self.blocks.is_empty() {
+            return self.blocks.clone();
+        }
+        let mut blocks = Vec::new();
+        if let Some(reasoning) = self.reasoning.as_ref().filter(|text| !text.is_empty()) {
+            blocks.push(AssistantBlock::reasoning(reasoning.clone(), None));
+        }
+        if !self.text.is_empty() {
+            blocks.push(AssistantBlock::text(self.text.clone()));
+        }
+        blocks.extend(
+            self.tool_calls
+                .iter()
+                .cloned()
+                .map(AssistantBlock::ToolCall),
+        );
+        blocks
+    }
+
+    fn assistant(&self) -> Message {
+        Message::assistant_blocks(self.canonical_blocks())
+    }
+
     #[must_use]
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("a parsed reply serializes")
@@ -221,10 +268,8 @@ pub fn response(
     let EventPayload::ModelResponse {
         req_id,
         msg_id,
-        text,
-        reasoning,
+        blocks,
         thought_ms,
-        tool_calls,
         finish_reason,
         usage,
         latency_ms,
@@ -259,23 +304,23 @@ pub fn response(
         })?;
     reconcile(
         &parsed,
-        text,
-        reasoning.as_deref(),
-        tool_calls,
+        blocks,
         finish_reason,
         usage,
         *interrupted,
         seq,
         &blob,
     )?;
+    let message = Message::assistant_blocks(blocks.clone());
     Ok(StoredReply {
         seq,
         req_id: req_id.clone(),
         msg_id: msg_id.clone(),
-        text: text.clone(),
-        reasoning: reasoning.clone(),
+        blocks: blocks.clone(),
+        text: message.text(),
+        reasoning: message.reasoning(),
         thought_ms: *thought_ms,
-        tool_calls: tool_calls.clone(),
+        tool_calls: message.tool_calls(),
         finish_reason: finish_reason.clone(),
         usage: *usage,
         latency_ms: *latency_ms,
@@ -285,12 +330,9 @@ pub fn response(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reconcile(
     parsed: &ParsedReply,
-    text: &str,
-    reasoning: Option<&str>,
-    tool_calls: &[ToolCall],
+    blocks: &[AssistantBlock],
     finish_reason: &FinishReason,
     usage: &Usage,
     interrupted: bool,
@@ -302,14 +344,19 @@ fn reconcile(
         blob: blob.clone(),
         field,
     };
-    if parsed.text != text {
+    let message = Message::assistant_blocks(blocks.to_vec());
+    let parsed_message = parsed.assistant();
+    if parsed_message.text() != message.text() {
         return Err(mismatch("text"));
     }
-    if parsed.reasoning.as_deref() != reasoning {
+    if parsed_message.reasoning() != message.reasoning() {
         return Err(mismatch("reasoning"));
     }
-    if parsed.tool_calls != tool_calls {
+    if parsed_message.tool_calls() != message.tool_calls() {
         return Err(mismatch("tool_calls"));
+    }
+    if parsed_message.blocks() != message.blocks() {
+        return Err(mismatch("blocks"));
     }
     match &parsed.finish_reason {
         Some(blob_finish) if blob_finish == finish_reason => {}

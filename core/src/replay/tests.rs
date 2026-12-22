@@ -152,10 +152,28 @@ impl Seeded {
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from(msg_id),
-            text: text.to_owned(),
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = text.to_owned() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
             thought_ms: None,
-            tool_calls: Vec::new(),
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),
             latency_ms: 1,
@@ -379,7 +397,7 @@ fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
 
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
-    assert_eq!(replayed.encoder_version, 5);
+    assert_eq!(replayed.encoder_version, 6);
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
 }
@@ -466,16 +484,37 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
     let transcript = vec![
         user("list the tree"),
         Message::Assistant {
-            content: "checking".to_owned(),
-            tool_calls: Vec::new(),
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = "checking".to_owned() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
         },
         // The folded result is the header plus the output, not the raw
         // output: a replay that skipped the header would send a different
         // message than the session did.
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: tool_result_text(Some(0), None, false, false, 1, "a.txt"),
+            content: vec![ContentPart::Text {
+                text: tool_result_text(Some(0), None, false, false, 1, "a.txt"),
+            }],
+            is_error: false,
         },
     ];
     let second = seeded.record(Recipe::new(PROMPT, transcript, &["msg_1", "msg_2"]));
@@ -1501,6 +1540,7 @@ fn tool_call(call_id: &str, arguments: &str) -> Vec<ModelDelta> {
             id: Some(CallId::from(call_id)),
             name: Some("bash".to_owned()),
             arguments: Some(arguments.to_owned()),
+            opaque: None,
         },
         ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),

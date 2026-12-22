@@ -22,10 +22,11 @@ use servo_agent_sdk::{
     TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
-    BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
-    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
+    AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload,
+    FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef,
+    ProviderOpaque, ReapOutcome, ReasoningEffort, ReasoningInfo, ReqId, SessionId, SessionInfo,
+    Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
+    WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -1329,13 +1330,9 @@ impl Session {
         let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
         let mut logged = 0;
         for (id, message) in &self.transcript {
-            if let Message::Tool {
-                tool_call_id,
-                content,
-            } = message
-            {
+            if let Message::Tool { tool_call_id, .. } = message {
                 if let Some(owner) = owners.get(tool_call_id) {
-                    entries[*owner].bytes += content.len();
+                    entries[*owner].bytes += message.text().len();
                 }
                 continue;
             }
@@ -1346,17 +1343,15 @@ impl Session {
             let (role, bytes) = match message {
                 Message::User { .. } => ("user", message.text().len()),
                 Message::Developer { .. } => ("developer", message.text().len()),
-                Message::Assistant {
-                    content,
-                    tool_calls,
-                    ..
-                } => {
-                    for call in tool_calls {
-                        owners.insert(&call.call_id, entries.len());
+                Message::Assistant { blocks } => {
+                    let mut arguments = 0;
+                    for block in blocks {
+                        if let AssistantBlock::ToolCall(call) = block {
+                            owners.insert(&call.call_id, entries.len());
+                            arguments += call.arguments_raw.len();
+                        }
                     }
-                    let arguments: usize =
-                        tool_calls.iter().map(|call| call.arguments_raw.len()).sum();
-                    ("assistant", content.len() + arguments)
+                    ("assistant", message.text().len() + arguments)
                 }
                 Message::Tool { .. } => continue,
                 _ => ("unknown", 0),
@@ -2261,7 +2256,7 @@ impl Session {
                 .iter()
                 .rev()
                 .find_map(|(_, message)| match message {
-                    Message::Assistant { tool_calls, .. } => Some(tool_calls.clone()),
+                    Message::Assistant { .. } => Some(message.tool_calls()),
                     _ => None,
                 })
                 .unwrap_or_default()
@@ -2616,7 +2611,7 @@ impl Session {
                     // A cancelled round that produced nothing is not a reply: the
                     // log records that the model was asked and nothing came back,
                     // not an empty message the transcript would have to carry.
-                    let calls = if !reply.text.is_empty() || !reply.calls().is_empty() {
+                    let calls = if !reply.text().is_empty() || !reply.calls().is_empty() {
                         self.record_response(reply, true, &turn_id, cancel).await?
                     } else {
                         Vec::new()
@@ -2643,8 +2638,14 @@ impl Session {
                     // broke off did not stop, so it does not record `stop`: the
                     // reason it ended with is the failure, and a reader of a
                     // transcript that only has the message still sees it.
-                    if !said.text.is_empty() {
+                    if !said.text().is_empty() {
+                        let blocks = said
+                            .blocks
+                            .into_iter()
+                            .filter(|block| !matches!(block, ReplyBlock::ToolCall { .. }))
+                            .collect();
                         let text_only = Reply {
+                            blocks,
                             calls: BTreeMap::new(),
                             finish: Some(FinishReason::new(FinishReason::ERROR)),
                             ..said
@@ -3079,8 +3080,14 @@ impl Session {
         let mut reply = reply;
         let original_calls = reply.calls();
         if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut reply.text);
-            pass.text(&mut reply.reasoning);
+            for block in &mut reply.blocks {
+                match block {
+                    ReplyBlock::Reasoning { text, .. } | ReplyBlock::Text { text } => {
+                        pass.text(text);
+                    }
+                    ReplyBlock::ToolCall { .. } => {}
+                }
+            }
             for call in reply.calls.values_mut() {
                 pass.optional(&mut call.name);
                 pass.arguments(&mut call.arguments);
@@ -3098,12 +3105,7 @@ impl Session {
         if self.hooks.has(HookPoint::ModelResponse) {
             // Read-only: the reply is what the model said, so a hook may watch it
             // and may not edit the transcript's account of it.
-            let seen = ModelReply::new(
-                reply.text.clone(),
-                calls.clone(),
-                finish.clone(),
-                reply.usage,
-            );
+            let seen = ModelReply::from_blocks(reply.blocks(), finish.clone(), reply.usage);
             self.hooks
                 .run_model_response(ModelResponseInput::new(seen), Some(cancel))
                 .await;
@@ -3114,14 +3116,13 @@ impl Session {
         // the sink the commit hands the event to can panic, and a log that names
         // these calls with no transcript behind them is what `abandon_turn` has to
         // answer for.
+        let blocks = reply.blocks();
         self.announcing = Some(calls.clone());
         self.just_announcing = true;
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
-            reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
-            text: reply.text.clone(),
-            tool_calls: calls.clone(),
+            blocks: blocks.clone(),
             finish_reason: finish,
             usage: reply.usage,
             latency_ms: reply.latency_ms,
@@ -3135,14 +3136,8 @@ impl Session {
             self.last_input_tokens = Some(reply.usage.input_tokens);
             self.last_usage = Some(reply.usage);
         }
-        self.transcript.push((
-            msg_id,
-            Message::Assistant {
-                content: reply.text,
-                tool_calls: calls.clone(),
-                reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
-            },
-        ));
+        self.transcript
+            .push((msg_id, Message::assistant_blocks(blocks)));
         self.announcing = None;
         self.just_announcing = false;
         Ok(original_calls)
@@ -3189,13 +3184,8 @@ impl Session {
     /// Resolve the parsed reply into the reference the log stores: written
     /// through the configured store when there is one, hashed in place otherwise.
     fn parsed_reply_blob_for(&self, reply: &Reply, finish: &FinishReason) -> Result<BlobRef> {
-        let parsed = crate::response::ParsedReply {
-            text: reply.text.clone(),
-            reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
-            tool_calls: reply.calls(),
-            finish_reason: Some(finish.clone()),
-            usage: reply.usage,
-        };
+        let parsed =
+            crate::response::ParsedReply::from_reply(reply.blocks(), finish.clone(), reply.usage);
         let bytes = parsed.to_bytes();
         match &self.settings.blobs {
             Some(store) => store.write(&bytes).map_err(|error| {
@@ -3502,12 +3492,18 @@ impl Session {
     /// the transcript never took, and the abandonment would synthesize a second
     /// one for the same call.
     fn finish_tool(&mut self, call_id: &CallId, payload: EventPayload, content: String) {
+        let is_error = match &payload {
+            EventPayload::ToolVetoed { .. } => true,
+            EventPayload::ToolFinished { outcome, .. } => outcome.is_error(),
+            _ => false,
+        };
         self.transcript.push((
             MsgId::from(self.mint("msg")),
-            Message::Tool {
-                tool_call_id: call_id.clone(),
-                content,
-            },
+            Message::tool(
+                call_id.clone(),
+                vec![ContentPart::Text { text: content }],
+                is_error,
+            ),
         ));
         self.emitter.commit(payload);
     }
@@ -4197,6 +4193,7 @@ impl StreamedField {
 #[derive(Default)]
 struct StreamedReply {
     reasoning: StreamedField,
+    reasoning_opaque: Option<ProviderOpaque>,
     text: StreamedField,
     deferred_text: String,
     tool_meta: StreamedToolMeta,
@@ -4211,11 +4208,29 @@ impl StreamedReply {
     ) -> Vec<EventPayload> {
         let mut events = Vec::new();
         match delta {
-            ModelDelta::Reasoning { text } => {
-                if let Some(text) = self.reasoning.push(text, pass)
-                    && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+            ModelDelta::Reasoning { text, opaque } => {
+                if opaque.is_some() {
+                    self.reasoning_opaque.clone_from(opaque);
+                }
+                if let Some(text) = self.reasoning.push(text, pass) {
+                    let opaque = self.reasoning_opaque.take();
+                    if let Some(event) =
+                        delta_event(req_id, &ModelDelta::Reasoning { text, opaque })
+                    {
+                        events.push(event);
+                    }
+                } else if !self.reasoning.has_pending()
+                    && let Some(opaque) = self.reasoning_opaque.take()
                 {
-                    events.push(event);
+                    if let Some(event) = delta_event(
+                        req_id,
+                        &ModelDelta::Reasoning {
+                            text: String::new(),
+                            opaque: Some(opaque),
+                        },
+                    ) {
+                        events.push(event);
+                    }
                 }
                 self.release_deferred_text(req_id, pass, &mut events);
             }
@@ -4262,8 +4277,19 @@ impl StreamedReply {
 
     fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<EventPayload> {
         let mut events = Vec::new();
-        if let Some(text) = self.reasoning.finish(pass)
-            && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+        let opaque = self.reasoning_opaque.take();
+        if let Some(text) = self.reasoning.finish(pass) {
+            if let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text, opaque }) {
+                events.push(event);
+            }
+        } else if let Some(opaque) = opaque
+            && let Some(event) = delta_event(
+                req_id,
+                &ModelDelta::Reasoning {
+                    text: String::new(),
+                    opaque: Some(opaque),
+                },
+            )
         {
             events.push(event);
         }
@@ -4288,7 +4314,7 @@ impl StreamedReply {
 /// its arguments arrive.
 #[derive(Default)]
 struct StreamedToolMeta {
-    seen: BTreeMap<u32, (Option<CallId>, Option<String>)>,
+    seen: BTreeMap<u32, (Option<CallId>, Option<String>, Option<ProviderOpaque>)>,
 }
 
 impl StreamedToolMeta {
@@ -4299,7 +4325,11 @@ impl StreamedToolMeta {
         pass: &RedactionPass,
     ) -> Option<EventPayload> {
         let ModelDelta::ToolCall {
-            index, id, name, ..
+            index,
+            id,
+            name,
+            opaque,
+            ..
         } = delta
         else {
             return None;
@@ -4311,7 +4341,8 @@ impl StreamedToolMeta {
         if name.as_deref().is_some_and(|name| name != BASH_TOOL_NAME) {
             return None;
         }
-        let (prior_id, prior_name) = self.seen.get(index).cloned().unwrap_or((None, None));
+        let (prior_id, prior_name, prior_opaque) =
+            self.seen.get(index).cloned().unwrap_or((None, None, None));
         let id = id.clone();
         let id_changed = id.is_some() && id != prior_id;
         let name = name.clone().map(|mut name| {
@@ -4319,7 +4350,8 @@ impl StreamedToolMeta {
             name
         });
         let name_changed = name.is_some() && name != prior_name;
-        if !id_changed && !name_changed {
+        let opaque_changed = opaque.is_some() && *opaque != prior_opaque;
+        if !id_changed && !name_changed && !opaque_changed {
             return None;
         }
         self.seen.insert(
@@ -4331,6 +4363,11 @@ impl StreamedToolMeta {
                 } else {
                     prior_name
                 },
+                if opaque_changed {
+                    opaque.clone()
+                } else {
+                    prior_opaque
+                },
             ),
         );
         let metadata = ModelDelta::ToolCall {
@@ -4338,6 +4375,7 @@ impl StreamedToolMeta {
             id: if id_changed { id } else { None },
             name: if name_changed { name } else { None },
             arguments: None,
+            opaque: if opaque_changed { opaque.clone() } else { None },
         };
         delta_event(req_id, &metadata)
     }
@@ -4364,6 +4402,7 @@ fn redacted_tool_call_events(
             id: call.call_id.clone(),
             name,
             arguments: (!arguments.is_empty()).then_some(arguments),
+            opaque: call.opaque.clone(),
         };
         if let Some(event) = delta_event(req_id, &delta) {
             events.push(event);
@@ -4373,14 +4412,15 @@ fn redacted_tool_call_events(
 }
 
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
-    let (reasoning, text, tool_call_delta) = match delta {
-        ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
-        ModelDelta::Text { text } => (None, Some(text.clone()), None),
+    let (reasoning, text, tool_call_delta, opaque) = match delta {
+        ModelDelta::Reasoning { text, opaque } => (Some(text.clone()), None, None, opaque.clone()),
+        ModelDelta::Text { text } => (None, Some(text.clone()), None, None),
         ModelDelta::ToolCall {
             index,
             id,
             name,
             arguments,
+            opaque,
         } => (
             None,
             None,
@@ -4390,6 +4430,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
                 name.clone(),
                 arguments.clone(),
             )),
+            opaque.clone(),
         ),
         ModelDelta::Finish { .. } => return None,
         _ => return None,
@@ -4399,6 +4440,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
         reasoning,
         text,
         tool_call_delta,
+        opaque,
     })
 }
 
@@ -4433,13 +4475,29 @@ fn store_error(error: SinkError) -> Error {
     Error::Other(format!("the session log could not be written: {error}"))
 }
 
+/// One block of a reply as it is assembled from deltas.
+#[derive(Clone, Debug)]
+enum ReplyBlock {
+    Reasoning {
+        text: String,
+        opaque: Option<ProviderOpaque>,
+    },
+    Text {
+        text: String,
+    },
+    ToolCall {
+        index: u32,
+    },
+}
+
 /// What the model said, assembled from its deltas.
+///
+/// Blocks stay in the order the provider emitted them, so a thought that follows
+/// text or a call that precedes a later thought is sent back the same way.
 #[derive(Clone, Debug)]
 struct Reply {
     req_id: ReqId,
-    /// What the model thought before it said anything, in the order it arrived.
-    reasoning: String,
-    text: String,
+    blocks: Vec<ReplyBlock>,
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
@@ -4454,8 +4512,7 @@ impl Default for Reply {
     fn default() -> Self {
         Self {
             req_id: ReqId::from("req_unknown"),
-            reasoning: String::new(),
-            text: String::new(),
+            blocks: Vec::new(),
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
@@ -4470,6 +4527,7 @@ struct PartialCall {
     call_id: Option<CallId>,
     name: Option<String>,
     arguments: String,
+    opaque: Option<ProviderOpaque>,
 }
 
 /// Assigns each streamed call an index no other call holds.
@@ -4498,6 +4556,7 @@ impl ToolCallSlots {
             id,
             name,
             arguments,
+            opaque,
         } = delta
         else {
             return delta;
@@ -4551,6 +4610,7 @@ impl ToolCallSlots {
             id,
             name,
             arguments,
+            opaque,
         }
     }
 }
@@ -4558,14 +4618,39 @@ impl ToolCallSlots {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Reasoning { text } => self.reasoning.push_str(&text),
-            ModelDelta::Text { text } => self.text.push_str(&text),
+            ModelDelta::Reasoning { text, opaque } => {
+                if let Some(ReplyBlock::Reasoning {
+                    text: last,
+                    opaque: last_opaque,
+                }) = self.blocks.last_mut()
+                {
+                    last.push_str(&text);
+                    if opaque.is_some() {
+                        *last_opaque = opaque;
+                    }
+                } else {
+                    self.blocks.push(ReplyBlock::Reasoning { text, opaque });
+                }
+            }
+            ModelDelta::Text { text } => {
+                if let Some(ReplyBlock::Text { text: last }) = self.blocks.last_mut() {
+                    last.push_str(&text);
+                } else {
+                    self.blocks.push(ReplyBlock::Text { text });
+                }
+            }
             ModelDelta::ToolCall {
                 index,
                 id,
                 name,
                 arguments,
+                opaque,
             } => {
+                if !self.blocks.iter().any(
+                    |block| matches!(block, ReplyBlock::ToolCall { index: other } if *other == index),
+                ) {
+                    self.blocks.push(ReplyBlock::ToolCall { index });
+                }
                 let call = self.calls.entry(index).or_default();
                 if let Some(id) = id {
                     call.call_id = Some(id);
@@ -4575,6 +4660,9 @@ impl Reply {
                 }
                 if let Some(arguments) = arguments {
                     call.arguments.push_str(&arguments);
+                }
+                if opaque.is_some() {
+                    call.opaque = opaque;
                 }
             }
             ModelDelta::Finish {
@@ -4588,19 +4676,59 @@ impl Reply {
         }
     }
 
+    /// The blocks in the order the model produced them.
+    fn blocks(&self) -> Vec<AssistantBlock> {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                ReplyBlock::Reasoning { text, opaque } => {
+                    Some(AssistantBlock::reasoning(text.clone(), opaque.clone()))
+                }
+                ReplyBlock::Text { text } => Some(AssistantBlock::text(text.clone())),
+                ReplyBlock::ToolCall { index } => self.calls.get(index).map(|call| {
+                    AssistantBlock::tool_call(
+                        ToolCall::new(
+                            call.call_id
+                                .clone()
+                                .unwrap_or_else(|| CallId::from("call_unknown")),
+                            call.name.clone().unwrap_or_default(),
+                            call.arguments.clone(),
+                        )
+                        .with_opaque(call.opaque.clone()),
+                    )
+                }),
+            })
+            .collect()
+    }
+
+    /// The answer text, without thoughts or calls.
+    fn text(&self) -> String {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                ReplyBlock::Text { text } => Some(text.as_str()),
+                ReplyBlock::Reasoning { .. } | ReplyBlock::ToolCall { .. } => None,
+            })
+            .collect()
+    }
+
     /// The calls in the order the model made them. A call that arrived without an
     /// id still counts, so the transcript keeps one result per call.
     fn calls(&self) -> Vec<ToolCall> {
-        self.calls
-            .values()
-            .map(|call| {
-                ToolCall::new(
-                    call.call_id
-                        .clone()
-                        .unwrap_or_else(|| CallId::from("call_unknown")),
-                    call.name.clone().unwrap_or_default(),
-                    call.arguments.clone(),
-                )
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                ReplyBlock::ToolCall { index } => self.calls.get(index).map(|call| {
+                    ToolCall::new(
+                        call.call_id
+                            .clone()
+                            .unwrap_or_else(|| CallId::from("call_unknown")),
+                        call.name.clone().unwrap_or_default(),
+                        call.arguments.clone(),
+                    )
+                    .with_opaque(call.opaque.clone())
+                }),
+                ReplyBlock::Reasoning { .. } | ReplyBlock::Text { .. } => None,
             })
             .collect()
     }

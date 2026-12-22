@@ -233,12 +233,10 @@ fn texts(messages: &[Message]) -> Vec<String> {
     messages
         .iter()
         .map(|message| match message {
-            Message::Tool { content, .. } => format!("[tool] {content}"),
-            Message::Assistant {
-                content,
-                tool_calls,
-                ..
-            } if !tool_calls.is_empty() => format!("[calls] {content}"),
+            Message::Tool { .. } => format!("[tool] {}", message.text()),
+            Message::Assistant { .. } if !message.tool_calls().is_empty() => {
+                format!("[calls] {}", message.text())
+            }
             other => other.text(),
         })
         .collect()

@@ -37,6 +37,7 @@ unicode-width.workspace = true
 nix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+servo-agent-sdk = { workspace = true, features = ["host"] }
 insta.workspace = true
 tempfile.workspace = true
 

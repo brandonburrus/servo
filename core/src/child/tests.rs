@@ -1519,15 +1519,51 @@ fn a_reply_is_read_from_the_current_turn_only() {
     let messages = vec![
         Message::user("first"),
         Message::Assistant {
-            content: "old".to_owned(),
-            tool_calls: Vec::new(),
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = "old".to_owned() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
         },
         Message::user("second"),
         Message::Assistant {
-            content: "new".to_owned(),
-            tool_calls: Vec::new(),
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = "new".to_owned() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (Vec::<servo_agent_sdk::ToolCall>::new())
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
         },
     ];
     assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));
@@ -2146,20 +2182,41 @@ fn published_transcript() -> Vec<(servo_agent_sdk::MsgId, Message)> {
         (
             "msg_4".into(),
             Message::Assistant {
-                content: "running it".to_owned(),
-                tool_calls: vec![servo_agent_sdk::ToolCall::new(
-                    "call_1".into(),
-                    "bash".to_owned(),
-                    r#"{"command":"cargo build"}"#.to_owned(),
-                )],
-                reasoning: None,
+                blocks: {
+                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    if let Some(reasoning) = None::<String> {
+                        if !reasoning.is_empty() {
+                            blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                                text: reasoning,
+                                opaque: None,
+                            });
+                        }
+                    }
+                    let text = "running it".to_owned() ;
+                    if !text.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    }
+                    blocks.extend(
+                        (vec![servo_agent_sdk::ToolCall::new(
+                            "call_1".into(),
+                            "bash".to_owned(),
+                            r#"{"command":"cargo build"}"#.to_owned(),
+                        )])
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    );
+                    blocks
+                },
             },
         ),
         (
             "msg_5".into(),
             Message::Tool {
                 tool_call_id: "call_1".into(),
-                content: "exit=0\nFinished".to_owned(),
+                content: vec![ContentPart::Text {
+                    text: "exit=0\nFinished".to_owned(),
+                }],
+                is_error: false,
             },
         ),
         ("msg_6".into(), Message::user("and the tests?")),
@@ -2222,20 +2279,41 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
         (
             "msg_4".into(),
             Message::Assistant {
-                content: String::new(),
-                tool_calls: vec![servo_agent_sdk::ToolCall::new(
-                    "call_1".into(),
-                    "bash".to_owned(),
-                    "{}".to_owned(),
-                )],
-                reasoning: None,
+                blocks: {
+                    let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                    if let Some(reasoning) = None::<String> {
+                        if !reasoning.is_empty() {
+                            blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                                text: reasoning,
+                                opaque: None,
+                            });
+                        }
+                    }
+                    let text = String::new() ;
+                    if !text.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    }
+                    blocks.extend(
+                        (vec![servo_agent_sdk::ToolCall::new(
+                            "call_1".into(),
+                            "bash".to_owned(),
+                            "{}".to_owned(),
+                        )])
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                    );
+                    blocks
+                },
             },
         ),
         (
             "msg_5".into(),
             Message::Tool {
                 tool_call_id: "call_1".into(),
-                content: "x".repeat(50_000),
+                content: vec![ContentPart::Text {
+                    text: "x".repeat(50_000),
+                }],
+                is_error: false,
             },
         ),
     ]);

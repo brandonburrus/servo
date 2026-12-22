@@ -10,9 +10,9 @@ use crossterm::event::{
 };
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
-    InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion,
-    ToolCallDelta, TurnId, TurnReason, Usage, WakeTrigger,
+    ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
+    EventPayload, InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome,
+    StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
@@ -150,6 +150,9 @@ pub(crate) enum Block {
         reasoning: String,
         running: bool,
         thought: Option<Duration>,
+        /// Output tokens the provider reported spending on reasoning, when it
+        /// reports the split. Absent stays absent rather than becoming zero.
+        reasoning_tokens: Option<u64>,
         /// Whether the clock is still counting, which is whether the model is
         /// thinking right now.
         ///
@@ -515,14 +518,17 @@ pub(crate) fn group_normal_start(
 /// The answer stays visible in condensed mode, but its closed thought belongs to
 /// the work that produced it. When the reply is collapsed, its own `Thought for`
 /// row is folded into the preceding group summary rather than repeating it.
-pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
+pub(crate) fn carried_thought(block: &Block) -> Option<(Duration, Option<u64>)> {
     match block {
         Block::Reply {
             text,
             thought: Some(wait),
+            reasoning_tokens,
             thinking: false,
             ..
-        } if !text.trim().is_empty() && *wait >= crate::view::THOUGHT_FLOOR => Some(*wait),
+        } if !text.trim().is_empty() && *wait >= crate::view::THOUGHT_FLOOR => {
+            Some((*wait, *reasoning_tokens))
+        }
         _ => None,
     }
 }
@@ -532,6 +538,8 @@ pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
 pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
+    /// Output tokens spent reasoning across the folded replies, when reported.
+    pub(crate) reasoning_tokens: Option<u64>,
     /// How many commands finished cleanly, not counting the ones that loaded a
     /// skill, asked the owner a question, or started background jobs.
     pub(crate) commands: usize,
@@ -568,9 +576,10 @@ pub(crate) fn group_summary_stats(
     let normal = group_normal_start(blocks, busy, turn_start, unit);
     let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
     if normal == end
-        && let Some(extra) = blocks.get(end).and_then(carried_thought)
+        && let Some((extra, tokens)) = blocks.get(end).and_then(carried_thought)
     {
         summary.thought = Some(summary.thought.unwrap_or_default() + extra);
+        add_reasoning_tokens(&mut summary.reasoning_tokens, tokens);
     }
     summary.says_something().then_some(summary)
 }
@@ -585,8 +594,12 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
         match block {
             Block::Reply {
                 thought: Some(wait),
+                reasoning_tokens,
                 ..
-            } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
+            } if *wait >= crate::view::THOUGHT_FLOOR => {
+                thought += *wait;
+                add_reasoning_tokens(&mut summary.reasoning_tokens, *reasoning_tokens);
+            }
             Block::Tool(tool) if tool.state == ToolState::Ok => {
                 let mut ordinary = true;
                 if tool.skill_load().is_some() {
@@ -611,6 +624,12 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     }
     summary.thought = (!thought.is_zero()).then_some(thought);
     summary.says_something().then_some(summary)
+}
+
+fn add_reasoning_tokens(total: &mut Option<u64>, tokens: Option<u64>) {
+    if let Some(tokens) = tokens {
+        *total = Some(total.unwrap_or_default() + tokens);
+    }
 }
 
 /// Whether a block is one `Ctrl+O` can open.
@@ -1916,17 +1935,18 @@ impl App {
                     Self::safe_option(&mut delta.arguments);
                 }
             }
-            EventPayload::ModelResponse {
-                text,
-                reasoning,
-                tool_calls,
-                ..
-            } => {
-                Self::safe(text);
-                Self::safe_option(reasoning);
-                for call in tool_calls {
-                    Self::safe(&mut call.name);
-                    Self::safe(&mut call.arguments_raw);
+            EventPayload::ModelResponse { blocks, .. } => {
+                for block in blocks {
+                    match block {
+                        AssistantBlock::Text { text } | AssistantBlock::Reasoning { text, .. } => {
+                            Self::safe(text)
+                        }
+                        AssistantBlock::ToolCall(call) => {
+                            Self::safe(&mut call.name);
+                            Self::safe(&mut call.arguments_raw);
+                        }
+                        _ => {}
+                    }
                 }
             }
             EventPayload::ModelError { message, .. } => Self::safe(message),
@@ -2222,13 +2242,15 @@ impl App {
                 changed
             }
             EventPayload::ModelResponse {
-                text,
-                reasoning,
+                blocks,
                 thought_ms,
                 usage,
                 ..
             } => {
                 self.usage = Some(usage);
+                let message = servo_agent_sdk::Message::assistant_blocks(blocks.clone());
+                let text = message.text();
+                let reasoning = message.reasoning();
                 // The reply is authoritative: a delta lost to a lag is made good by
                 // what the response says the message was, and a retry that ends
                 // with no text at all replaces what the attempt before it streamed.
@@ -2248,6 +2270,7 @@ impl App {
                         text: said,
                         reasoning: thought,
                         thought: clock,
+                        reasoning_tokens,
                         ..
                     }) = self.blocks.get_mut(at)
                     {
@@ -2259,6 +2282,7 @@ impl App {
                         if let Some(thought_ms) = thought_ms {
                             *clock = Some(Duration::from_millis(thought_ms));
                         }
+                        *reasoning_tokens = usage.reasoning_tokens;
                     }
                 }
                 // The response's measurement is the exact window; settling the
@@ -2784,12 +2808,14 @@ impl App {
                 reasoning,
                 running,
                 thought,
+                reasoning_tokens,
                 thinking,
                 ..
             } => {
                 *running = true;
                 if fresh {
                     *thought = Some(Duration::ZERO);
+                    *reasoning_tokens = None;
                 }
                 *thinking = true;
                 reasoning
@@ -3021,6 +3047,7 @@ impl App {
             reasoning,
             running,
             thought,
+            reasoning_tokens,
             thinking,
             ..
         }) = self.blocks.get_mut(at)
@@ -3032,6 +3059,7 @@ impl App {
             text.clear();
             reasoning.clear();
             *thought = None;
+            *reasoning_tokens = None;
             *thinking = false;
             *running = false;
             // A reply with no reasoning is not open to `Ctrl+O` any more.
@@ -3061,6 +3089,7 @@ impl App {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         });
         self.reply = Some(at);
         at

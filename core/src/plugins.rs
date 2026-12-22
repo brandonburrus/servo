@@ -20,10 +20,10 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext, Manifest, Message,
-    ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook, RegisteredProvider,
-    Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
+    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
+    Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
+    RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -1477,20 +1477,29 @@ impl RedactionPass {
                 }
                 changed
             }
-            Message::Assistant {
-                content,
-                reasoning,
-                tool_calls,
-            } => {
-                let mut changed = self.text(content);
-                changed |= self.optional(reasoning);
-                for call in tool_calls {
-                    changed |= self.tool_call(call);
+            Message::Assistant { blocks } => {
+                let mut changed = false;
+                for block in blocks {
+                    match block {
+                        AssistantBlock::Text { text } | AssistantBlock::Reasoning { text, .. } => {
+                            changed |= self.text(text)
+                        }
+                        AssistantBlock::ToolCall(call) => changed |= self.tool_call(call),
+                        _ => {}
+                    }
                 }
                 changed
             }
             Message::Developer { content } => self.text(content),
-            Message::Tool { content, .. } => self.text(content),
+            Message::Tool { content, .. } => {
+                let mut changed = false;
+                for part in content {
+                    if let ContentPart::Text { text } = part {
+                        changed |= self.text(text);
+                    }
+                }
+                changed
+            }
             _ => false,
         }
     }

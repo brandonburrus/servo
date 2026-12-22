@@ -1217,9 +1217,7 @@ impl SessionTrace {
             }
             EventPayload::ModelResponse {
                 req_id,
-                text,
-                tool_calls,
-                reasoning,
+                blocks,
                 finish_reason,
                 usage,
                 latency_ms,
@@ -1251,11 +1249,12 @@ impl SessionTrace {
                     ));
                 }
                 if content {
-                    attrs.push(KeyValue::new("servo.content.assistant", text.clone()));
-                    if let Some(reasoning) = reasoning {
-                        attrs.push(KeyValue::new("servo.content.reasoning", reasoning.clone()));
+                    let message = servo_agent_sdk::Message::assistant_blocks(blocks.clone());
+                    attrs.push(KeyValue::new("servo.content.assistant", message.text()));
+                    if let Some(reasoning) = message.reasoning() {
+                        attrs.push(KeyValue::new("servo.content.reasoning", reasoning));
                     }
-                    if let Ok(calls) = serde_json::to_string(tool_calls) {
+                    if let Ok(calls) = serde_json::to_string(&message.tool_calls()) {
                         attrs.push(KeyValue::new("servo.content.tool_calls", calls));
                     }
                 }
@@ -1710,6 +1709,12 @@ fn usage_attributes(usage: Usage) -> Vec<KeyValue> {
         attrs.push(KeyValue::new(
             "gen_ai.usage.cached_tokens",
             i64::try_from(cached).unwrap_or(i64::MAX),
+        ));
+    }
+    if let Some(reasoning) = usage.reasoning_tokens {
+        attrs.push(KeyValue::new(
+            "gen_ai.usage.reasoning_tokens",
+            i64::try_from(reasoning).unwrap_or(i64::MAX),
         ));
     }
     attrs

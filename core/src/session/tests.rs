@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_agent_sdk::{FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage, WireRequest};
+use servo_agent_sdk::{
+    ContentPart, FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage, WireRequest,
+};
 use servo_agent_sdk::{Provider, Reaped};
 use tokio_util::sync::CancellationToken;
 
@@ -2295,7 +2297,10 @@ fn a_repeated_call_id_still_gets_one_result_per_occurrence() {
         MsgId::from("msg_0"),
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "ran".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "ran".to_owned(),
+            }],
+            is_error: false,
         },
     ));
 
@@ -2314,14 +2319,13 @@ fn a_repeated_call_id_still_gets_one_result_per_occurrence() {
         results[0],
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "ran".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "ran".to_owned()
+            }],
+            is_error: false
         }
     );
-    assert!(
-        matches!(&results[1], Message::Tool { content, .. } if content == "interrupted by user"),
-        "{:?}",
-        results[1]
-    );
+    assert_eq!(results[1].text(), "interrupted by user", "{:?}", results[1]);
 }
 
 /// A turn can hold two replies, and the second may reuse the first's call id.
@@ -2335,24 +2339,63 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
     session.transcript.push((
         MsgId::from("msg_0"),
         Message::Assistant {
-            content: String::new(),
-            tool_calls: vec![call()],
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = String::new() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (vec![call()])
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
         },
     ));
     session.transcript.push((
         MsgId::from("msg_1"),
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "ran".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "ran".to_owned(),
+            }],
+            is_error: false,
         },
     ));
     session.transcript.push((
         MsgId::from("msg_2"),
         Message::Assistant {
-            content: String::new(),
-            tool_calls: vec![call()],
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = String::new() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (vec![call()])
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
         },
     ));
 
@@ -2371,14 +2414,13 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
         results[0],
         Message::Tool {
             tool_call_id: CallId::from("call_1"),
-            content: "ran".to_owned(),
+            content: vec![ContentPart::Text {
+                text: "ran".to_owned()
+            }],
+            is_error: false
         }
     );
-    assert!(
-        matches!(&results[1], Message::Tool { content, .. } if content == "interrupted by user"),
-        "{:?}",
-        results[1]
-    );
+    assert_eq!(results[1].text(), "interrupted by user", "{:?}", results[1]);
 }
 
 #[test]
@@ -2568,6 +2610,7 @@ impl Provider for CallsOut {
                 id: Some(CallId::from("call_a")),
                 name: Some("bash".to_owned()),
                 arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                opaque: None,
             }),
             Ok(ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
@@ -2741,6 +2784,7 @@ impl Provider for CallsOnce {
                     id: Some(CallId::from("call_a")),
                     name: Some("bash".to_owned()),
                     arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                    opaque: None,
                 }),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
@@ -2800,6 +2844,7 @@ impl Provider for ReusesTheId {
                     id: Some(CallId::from("call_a")),
                     name: Some("bash".to_owned()),
                     arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                    opaque: None,
                 }),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
@@ -3067,9 +3112,27 @@ async fn an_abandoned_turn_answers_the_calls_nobody_reached() {
     session.transcript.push((
         id,
         Message::Assistant {
-            content: String::new(),
-            tool_calls: calls,
-            reasoning: None,
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = String::new() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (calls)
+                        .into_iter()
+                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
         },
     ));
 
@@ -3307,6 +3370,7 @@ fn running(command: &str) -> Vec<super::Result<ModelDelta>> {
             id: Some(CallId::from("call_1")),
             name: Some("bash".to_owned()),
             arguments: Some(arguments),
+            opaque: None,
         }),
         finishing(FinishReason::TOOL_CALLS),
     ]
@@ -3823,7 +3887,7 @@ fn results_in(request: &ModelRequest) -> Vec<String> {
         .messages
         .iter()
         .filter_map(|message| match message {
-            Message::Tool { content, .. } => Some(content.clone()),
+            Message::Tool { .. } => Some(message.text()),
             _ => None,
         })
         .collect()
@@ -3902,6 +3966,7 @@ async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
     let keeps = Keeps::default();
     let mut first = vec![Ok(ModelDelta::Reasoning {
         text: "look first".to_owned(),
+        opaque: None,
     })];
     first.extend(running("printf 'ran'"));
     let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
@@ -3915,13 +3980,12 @@ async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
         matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
     });
     let servo_agent_sdk::EventPayload::ModelResponse {
-        reasoning,
-        thought_ms,
-        ..
+        blocks, thought_ms, ..
     } = &replies[0]
     else {
         panic!("a reply: {replies:?}");
     };
+    let reasoning = servo_agent_sdk::Message::assistant_blocks(blocks.clone()).reasoning();
     assert_eq!(reasoning.as_deref(), Some("look first"));
     assert!(
         thought_ms.is_some(),
@@ -3930,7 +3994,7 @@ async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
     let thought = session
         .transcript
         .iter()
-        .find_map(|(_, message)| message.reasoning().map(str::to_owned));
+        .find_map(|(_, message)| message.reasoning());
     assert_eq!(
         thought.as_deref(),
         Some("look first"),
@@ -3939,7 +4003,7 @@ async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
 
     let asked = provider.asked();
     let echoed = asked[1].messages.iter().find_map(|message| match message {
-        Message::Assistant { reasoning, .. } => reasoning.clone(),
+        Message::Assistant { .. } => message.reasoning(),
         _ => None,
     });
     assert_eq!(
@@ -3965,12 +4029,14 @@ async fn a_thought_is_timed_across_the_window_it_spans() {
             std::time::Duration::from_millis(220),
             Ok(ModelDelta::Reasoning {
                 text: "look first".to_owned(),
+                opaque: None,
             }),
         ),
         (
             std::time::Duration::from_millis(60),
             Ok(ModelDelta::Reasoning {
                 text: " then look again".to_owned(),
+                opaque: None,
             }),
         ),
         (
@@ -3994,13 +4060,12 @@ async fn a_thought_is_timed_across_the_window_it_spans() {
         matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
     });
     let servo_agent_sdk::EventPayload::ModelResponse {
-        reasoning,
-        thought_ms,
-        ..
+        blocks, thought_ms, ..
     } = &replies[0]
     else {
         panic!("a reply: {replies:?}");
     };
+    let reasoning = servo_agent_sdk::Message::assistant_blocks(blocks.clone()).reasoning();
     assert_eq!(
         reasoning.as_deref(),
         Some("look first then look again"),
@@ -4026,6 +4091,7 @@ async fn arguments_a_call_cannot_parse_become_the_calls_only_result() {
                 id: Some(CallId::from("call_1")),
                 name: Some("bash".to_owned()),
                 arguments: Some("this is not json".to_owned()),
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -4080,6 +4146,7 @@ async fn a_call_naming_another_tool_is_refused_and_never_runs() {
                 arguments: Some(
                     r#"{"command":"printf 'it ran'","description":"delegate"}"#.to_owned(),
                 ),
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -4134,6 +4201,7 @@ async fn a_call_that_does_not_say_what_it_does_does_not_run() {
                 id: Some(CallId::from("call_1")),
                 name: Some("bash".to_owned()),
                 arguments: Some(r#"{"command":"ls","description":"   "}"#.to_owned()),
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -4571,24 +4639,28 @@ async fn parallel_calls_with_one_index_and_distinct_ids_stay_separate() {
                 id: Some(CallId::from("call_a")),
                 name: Some("bash".to_owned()),
                 arguments: Some("first ".to_owned()),
+                opaque: None,
             }),
             Ok(ModelDelta::ToolCall {
                 index: 0,
                 id: Some(CallId::from("call_b")),
                 name: Some("bash".to_owned()),
                 arguments: Some("second ".to_owned()),
+                opaque: None,
             }),
             Ok(ModelDelta::ToolCall {
                 index: 0,
                 id: Some(CallId::from("call_a")),
                 name: None,
                 arguments: Some("arguments".to_owned()),
+                opaque: None,
             }),
             Ok(ModelDelta::ToolCall {
                 index: 0,
                 id: Some(CallId::from("call_b")),
                 name: None,
                 arguments: Some("arguments".to_owned()),
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -4601,9 +4673,10 @@ async fn parallel_calls_with_one_index_and_distinct_ids_stay_separate() {
         .expect("the turn runs");
 
     let replies = committed_of(&keeps, on_reply);
-    let servo_agent_sdk::EventPayload::ModelResponse { tool_calls, .. } = &replies[0] else {
+    let servo_agent_sdk::EventPayload::ModelResponse { blocks, .. } = &replies[0] else {
         panic!("one reply: {replies:?}");
     };
+    let tool_calls = servo_agent_sdk::Message::assistant_blocks(blocks.clone()).tool_calls();
     assert_eq!(tool_calls.len(), 2, "{tool_calls:?}");
     assert_eq!(tool_calls[0].call_id.as_str(), "call_a");
     assert_eq!(tool_calls[0].arguments_raw, "first arguments");
@@ -4663,7 +4736,7 @@ async fn a_model_response_hook_that_cancels_the_turn_ends_it_interrupted() {
                 };
                 seen.lock()
                     .expect("no test poisons the lock")
-                    .push(reply.text.clone());
+                    .push(reply.text());
                 cancel.cancel();
                 Ok(TestOutcome::Continue)
             }
@@ -4689,9 +4762,9 @@ async fn a_model_response_hook_that_cancels_the_turn_ends_it_interrupted() {
             &replies[0],
             servo_agent_sdk::EventPayload::ModelResponse {
                 interrupted: false,
-                text,
+                blocks,
                 ..
-            } if text == "a whole thought"
+            } if servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text() == "a whole thought"
         ),
         "the reply arrived whole, so only the turn was cut: {replies:?}"
     );
@@ -4768,6 +4841,7 @@ async fn calls_on_a_filtered_reply_get_interrupted_results_without_running() {
                 })
                 .to_string(),
             ),
+            opaque: None,
         }),
         finishing("content_filter"),
     ]]);
@@ -4857,10 +4931,11 @@ async fn a_reply_that_never_says_why_it_stopped_is_retried_and_then_fails_the_tu
             &replies[0],
             servo_agent_sdk::EventPayload::ModelResponse {
                 interrupted: true,
-                text,
+                blocks,
                 finish_reason,
                 ..
-            } if text == "half a thought" && finish_reason.as_str() == FinishReason::ERROR
+            } if servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text() == "half a thought"
+                && finish_reason.as_str() == FinishReason::ERROR
         ),
         "what arrived is recorded as the reply that failed: {replies:?}"
     );
@@ -4933,9 +5008,9 @@ async fn a_turn_cancelled_while_the_model_is_talking_keeps_what_it_said() {
             &replies[0],
             servo_agent_sdk::EventPayload::ModelResponse {
                 interrupted: true,
-                text,
+                blocks,
                 ..
-            } if text == "half a"
+            } if servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text() == "half a"
         ),
         "the part the model said is kept: {replies:?}"
     );
@@ -5283,13 +5358,31 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
         EventPayload::ModelResponse {
             req_id: ReqId::from("req_2"),
             msg_id: MsgId::from("msg_3"),
-            reasoning: None,
-            text: String::new(),
-            tool_calls: vec![ToolCall::new(
-                CallId::from("call_a"),
-                "bash".to_owned(),
-                r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
-            )],
+            blocks: {
+                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
+                if let Some(reasoning) = None::<String> {
+                    if !reasoning.is_empty() {
+                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                            text: reasoning,
+                            opaque: None,
+                        });
+                    }
+                }
+                let text = String::new() ;
+                if !text.is_empty() {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                }
+                blocks.extend(
+                    (vec![ToolCall::new(
+                        CallId::from("call_a"),
+                        "bash".to_owned(),
+                        r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
+                    )])
+                    .into_iter()
+                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
+                );
+                blocks
+            },
             finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
             usage: Usage::default(),
             latency_ms: 5,
@@ -5993,6 +6086,7 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
         vec![
             Ok(ModelDelta::Reasoning {
                 text: "session-secret thought".to_owned(),
+                opaque: None,
             }),
             Ok(ModelDelta::Text {
                 text: "session-secret answer".to_owned(),
@@ -6008,6 +6102,7 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
                     })
                     .to_string(),
                 ),
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -6047,17 +6142,15 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
     );
     let replies = committed_of(&keeps, on_reply);
     let servo_agent_sdk::EventPayload::ModelResponse {
-        text,
-        reasoning,
-        tool_calls,
-        reply_blob,
-        ..
+        blocks, reply_blob, ..
     } = &replies[0]
     else {
         panic!("one reply: {replies:?}");
     };
-    assert_eq!(text, "[redacted] answer");
-    assert_eq!(reasoning.as_deref(), Some("[redacted] thought"));
+    let message = servo_agent_sdk::Message::assistant_blocks(blocks.clone());
+    assert_eq!(message.text(), "[redacted] answer");
+    assert_eq!(message.reasoning().as_deref(), Some("[redacted] thought"));
+    let tool_calls = message.tool_calls();
     assert_eq!(
         tool_calls[0].arguments_raw,
         r#"{"command":"printf 'ok'","description":"[redacted] description"}"#
@@ -6154,10 +6247,13 @@ async fn a_secret_split_across_reply_deltas_is_redacted_before_it_is_streamed() 
         .collect();
     assert_eq!(streamed, vec!["[redacted] answer".to_owned()]);
     let replies = committed_of(&keeps, on_reply);
-    let servo_agent_sdk::EventPayload::ModelResponse { text, .. } = &replies[0] else {
+    let servo_agent_sdk::EventPayload::ModelResponse { blocks, .. } = &replies[0] else {
         panic!("one reply: {replies:?}");
     };
-    assert_eq!(text, "[redacted] answer");
+    assert_eq!(
+        servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text(),
+        "[redacted] answer"
+    );
     let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
     assert!(!all_events.contains("session-secret"), "{all_events}");
 }
@@ -6224,10 +6320,13 @@ async fn a_redactor_that_streams_emits_safe_deltas_before_the_reply_ends() {
         vec!["Hello there ".to_owned(), "[redacted] answer".to_owned()]
     );
     let replies = committed_of(&keeps, on_reply);
-    let servo_agent_sdk::EventPayload::ModelResponse { text, .. } = &replies[0] else {
+    let servo_agent_sdk::EventPayload::ModelResponse { blocks, .. } = &replies[0] else {
         panic!("one reply: {replies:?}");
     };
-    assert_eq!(text, "Hello there [redacted] answer");
+    assert_eq!(
+        servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text(),
+        "Hello there [redacted] answer"
+    );
     let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
     assert!(!all_events.contains("session-secret"), "{all_events}");
 }
@@ -6246,12 +6345,14 @@ async fn a_redacted_tool_call_name_streams_before_its_arguments_and_stream_ends(
                     id: Some(CallId::from("call_1")),
                     name: Some("bash".to_owned()),
                     arguments: Some("{\"description\":\"session-".to_owned()),
+                    opaque: None,
                 }),
                 Ok(ModelDelta::ToolCall {
                     index: 0,
                     id: None,
                     name: None,
                     arguments: Some("secret\",\"command\":\"true\"}".to_owned()),
+                    opaque: None,
                 }),
                 finishing(FinishReason::TOOL_CALLS),
             ],
@@ -6325,12 +6426,14 @@ async fn a_legacy_cumulative_tool_name_does_not_stream_before_whole_field_redact
                 id: Some(CallId::from("call_1")),
                 name: Some("https://alice:sess".to_owned()),
                 arguments: Some("{}".to_owned()),
+                opaque: None,
             }),
             Ok(ModelDelta::ToolCall {
                 index: 0,
                 id: None,
                 name: Some("https://alice:session-secret@host".to_owned()),
                 arguments: None,
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -6374,6 +6477,7 @@ async fn held_reasoning_tail_flushes_before_answer_text() {
     let provider = Plays::new([vec![
         Ok(ModelDelta::Reasoning {
             text: "thinking session-".to_owned(),
+            opaque: None,
         }),
         Ok(ModelDelta::Text {
             text: "answer".to_owned(),
@@ -6423,6 +6527,7 @@ async fn held_text_flushes_before_tool_metadata() {
                 id: Some(CallId::from("call_1")),
                 name: Some("bash".to_owned()),
                 arguments: Some("{\"command\":\"true\"}".to_owned()),
+                opaque: None,
             }),
             finishing(FinishReason::TOOL_CALLS),
         ],
@@ -8605,13 +8710,16 @@ async fn input_steered_while_the_model_answers_is_answered_inside_the_same_turn(
     let asked = provider.asked();
     let [
         Message::User { .. },
-        Message::Assistant { content, .. },
+        Message::Assistant { blocks, .. },
         Message::User { content: steered },
     ] = &asked[1].messages[..]
     else {
         panic!("the second request: {:?}", asked[1].messages);
     };
-    assert_eq!(content, "first");
+    assert_eq!(
+        servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text(),
+        "first"
+    );
     assert_eq!(
         steered,
         &[servo_agent_sdk::ContentPart::Text {
@@ -9089,9 +9197,10 @@ async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_
     assert_eq!(roles, ["user", "assistant", "assistant"]);
     let transcript = session.messages();
     let (arguments, result) = match (&transcript[1], &transcript[2]) {
-        (Message::Assistant { tool_calls, .. }, Message::Tool { content, .. }) => {
-            (tool_calls[0].arguments_raw.len(), content.len())
-        }
+        (Message::Assistant { .. }, Message::Tool { .. }) => (
+            transcript[1].tool_calls()[0].arguments_raw.len(),
+            transcript[2].text().len(),
+        ),
         other => panic!("a call and its result: {other:?}"),
     };
     assert_eq!(entries[0].bytes, "run it".len());

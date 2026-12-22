@@ -305,6 +305,7 @@ fn a_delta_of_thought_carries_no_text() {
         reasoning: Some("weighing it".to_owned()),
         text: None,
         tool_call_delta: None,
+        opaque: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(json["reasoning"], "weighing it");
@@ -323,9 +324,10 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
     let payload = EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
-        reasoning: Some("counting".to_owned()),
-        text: "done".to_owned(),
-        tool_calls: Vec::new(),
+        blocks: vec![
+            AssistantBlock::reasoning("counting", None),
+            AssistantBlock::text("done"),
+        ],
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 900,
@@ -334,7 +336,8 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
         interrupted: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
-    assert_eq!(json["reasoning"], "counting");
+    assert_eq!(json["blocks"][0]["type"], "reasoning");
+    assert_eq!(json["blocks"][0]["text"], "counting");
     assert_eq!(json["thought_ms"], 6400);
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
@@ -344,9 +347,7 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
     let quiet = EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
-        reasoning: None,
-        text: "done".to_owned(),
-        tool_calls: Vec::new(),
+        blocks: vec![AssistantBlock::text("done")],
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 900,
@@ -355,7 +356,7 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
         interrupted: false,
     };
     let json = serde_json::to_value(&quiet).unwrap();
-    assert!(json.get("reasoning").is_none());
+    assert_eq!(json["blocks"].as_array().unwrap().len(), 1);
     assert!(json.get("thought_ms").is_none());
 }
 

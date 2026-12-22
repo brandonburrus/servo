@@ -77,9 +77,10 @@ impl ModelRequestHook for Resync {
 fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
     let mut shown = HashSet::new();
     for message in messages {
-        let Message::Tool { content, .. } = message else {
+        let Message::Tool { .. } = message else {
             continue;
         };
+        let content = message.text();
         let lines: Vec<&str> = content.lines().collect();
         let Some(close) = lines.iter().rposition(|line| *line == CLOSE) else {
             continue;

@@ -135,6 +135,7 @@ impl Provider for CallsThenStops {
                         serde_json::json!({"command": self.command, "description": "try"})
                             .to_string(),
                     ),
+                    opaque: None,
                 },
                 FinishReason::TOOL_CALLS,
             )
