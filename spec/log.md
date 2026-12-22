@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- [ADR-0048](adr/0048-tool-after-redaction-faults-and-inline-replies.md) amends
+  ADR-0044 and ADR-0047: a faulting redaction hook does not deny a tool result,
+  and schema v4 stores the reply inline with `reply_sha256`. The session docs no
+  longer say each committed event is synced on its own.
 - Every config key states its project scope and its apply timing on its entry in
   the key tree (`ARCH-32`, reduced scope): the top-level roots, the project-file
   refusal and trust list, and `applies` are read from the tree, so a new key

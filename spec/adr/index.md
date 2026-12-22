@@ -55,7 +55,8 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0041 | [The workspace manifests define the published crate set](0041-published-set-from-manifests.md) | Accepted | 2026-12-20 |
 | 0042 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0042-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029 | 2026-12-21 |
 | 0043 | [Hooks stage changes on a scratch copy, and gating points fail closed](0043-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0045 | 2026-12-21 |
-| 0044 | [Triage of the unverified review leads](0044-unverified-review-leads-triage.md) | Accepted | 2026-12-21 |
+| 0044 | [Triage of the unverified review leads](0044-unverified-review-leads-triage.md) | Accepted, amended by 0048 | 2026-12-21 |
 | 0045 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0045-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0043 | 2026-12-21 |
 | 0046 | [Feature-gated SDK crate](0046-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
-| 0047 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0047-canonical-content-blocks-and-protocol-v3.md) | Accepted | 2026-12-21 |
+| 0047 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0047-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0048 | 2026-12-21 |
+| 0048 | [A faulting redaction hook does not deny a tool result, and schema v4 stores the reply inline](0048-tool-after-redaction-faults-and-inline-replies.md) | Accepted, amends 0044, 0047 | 2026-12-22 |

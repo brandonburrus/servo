@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T16:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0048](0048-tool-after-redaction-faults-and-inline-replies.md)
 
 ## Context
 
