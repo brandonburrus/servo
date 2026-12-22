@@ -78,6 +78,7 @@ impl ModelFacts {
             .get("modalities")
             .and_then(|modalities| modalities.get("input"))
             .and_then(Value::as_array)
+            .filter(|inputs| !inputs.is_empty())
             .map(|inputs| inputs.iter().any(|input| input.as_str() == Some("audio")));
         Self {
             reasoning_field,
@@ -1138,6 +1139,7 @@ mod tests {
             "plain-interleaved": {"interleaved": true},
             "odd-field": {"interleaved": {"field": "thinking"}},
             "no-input": {"modalities": {"output": ["text"]}},
+            "empty-input": {"modalities": {"input": [], "output": ["text"]}},
             "split": {"tool_call": true, "interleaved": {"field": "reasoning_content"}}
         }},
         "azure": {"models": {
@@ -1187,6 +1189,11 @@ mod tests {
             cache.facts("openrouter", "no-input").audio_input,
             None,
             "modalities without an input list say nothing about audio"
+        );
+        assert_eq!(
+            cache.facts("openrouter", "empty-input").audio_input,
+            None,
+            "an empty input list lists nothing, so it says nothing about audio"
         );
         assert_eq!(cache.facts("deepseek", "blank"), ModelFacts::default());
     }
