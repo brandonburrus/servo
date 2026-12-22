@@ -61,7 +61,7 @@ fn help_adds_the_usage_block_to_the_listing() {
 }
 
 #[test]
-fn tool_help_shows_the_description_flags_and_the_schema() {
+fn tool_help_shows_the_description_and_flags_without_the_schema_when_flags_reach_every_property() {
     let schema = json!({
         "type": "object",
         "required": ["owner"],
@@ -77,15 +77,88 @@ fn tool_help_shows_the_description_flags_and_the_schema() {
     assert!(text.contains("--owner <string>"));
     assert!(text.contains("(required)  Who owns it"));
     assert!(text.contains("--state <open|closed>"));
-    assert!(text.contains("\nInput schema:\n{"));
-    assert!(text.contains("\"required\": ["));
+    assert!(!text.contains("Input schema:"), "{text}");
 }
 
 #[test]
-fn tool_help_without_flags_omits_the_flags_section() {
+fn tool_help_prints_the_schema_when_a_property_is_not_flag_reachable() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "owner": { "type": "string" },
+            "filters": { "type": "object", "properties": { "state": { "type": "string" } } }
+        },
+        "required": ["owner"]
+    });
+    let text = tool_help("github", &tool("list", None, schema));
+    assert!(text.contains("--owner <string>"));
+    assert!(!text.contains("--filters"), "{text}");
+    assert!(text.contains("\nInput schema:\n{"), "{text}");
+    assert!(text.contains("\"filters\": {"), "{text}");
+}
+
+#[test]
+fn tool_help_without_flags_omits_the_flags_section_and_a_schema_all_flags_would_cover() {
     let text = tool_help("a", &tool("t", None, json!({ "type": "object" })));
     assert!(!text.contains("Flags:"));
-    assert!(text.contains("Input schema:"));
+    assert!(!text.contains("Input schema:"), "{text}");
+}
+
+fn many_tools(count: usize) -> Vec<Tool> {
+    (0..count)
+        .map(|index| {
+            tool(
+                &format!("tool-{index:03}"),
+                Some("A generated tool."),
+                json!({}),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_long_listing_is_capped_and_points_at_grep() {
+    let text = tool_list("srv", "stdio", &many_tools(100), false);
+    assert!(text.starts_with("srv: stdio server, 100 tools\n\n"));
+    let lines: Vec<&str> = text.lines().collect();
+    let listed = lines[2..]
+        .iter()
+        .filter(|line| line.starts_with("tool-"))
+        .count();
+    assert_eq!(listed, LISTING_LIMIT);
+    assert!(
+        text.contains("... and 60 more; run `mcp-srv --grep <pattern>` to narrow the list"),
+        "{text}"
+    );
+    assert!(text.contains("tool-039"));
+    assert!(!text.contains("tool-040"));
+}
+
+#[test]
+fn grep_narrows_the_listing_case_insensitively_by_name_and_description() {
+    let tools = [
+        tool("ReadFile", Some("Read a file."), json!({})),
+        tool("write_file", Some("Write a FILE."), json!({})),
+        tool("search", Some("Find things."), json!({})),
+    ];
+    let text = tool_list_matching("srv", "stdio", &tools, false, Some("file"));
+    assert!(
+        text.starts_with("srv: stdio server, 2 of 3 tools\n\n"),
+        "{text}"
+    );
+    assert!(text.contains("ReadFile"));
+    assert!(text.contains("write_file"));
+    assert!(!text.contains("search"));
+}
+
+#[test]
+fn a_capped_grep_listing_still_reports_the_number_matching() {
+    let text = tool_list_matching("srv", "stdio", &many_tools(100), false, Some("generated"));
+    assert!(text.starts_with("srv: stdio server, 100 of 100 tools\n\n"));
+    assert!(
+        text.contains("... and 60 more; run `mcp-srv --grep <pattern>` to narrow the list"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -194,7 +267,8 @@ fn tool_help_keeps_paragraphs_and_tabs_but_spells_unsafe_text() {
                 "type": "string",
                 "enum": ["a\nb", "c\u{1b}d", "e\u{202e}f"],
                 "description": "line one\nline two"
-            }
+            },
+            "extra": { "type": "object", "description": "line one\nline two" }
         }
     });
     let mut t = tool(

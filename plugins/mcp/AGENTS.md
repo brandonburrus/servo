@@ -19,7 +19,8 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   `SessionStart` and `SessionEnd` hooks; an unapproved project server registers no
   command and starts nothing. `register` must stay passive (no connections): the host also
   calls it for listings and throws the registry away.
-- `connection.rs` owns one connection per server: started on first use, tool list
+- `connection.rs` owns one connection per server: started on first use by default
+  (`mcp.<name>.start = "eager"` warms it from `SessionStart`), tool list
   cached until the server says it changed, reconnect with bounded retries on start,
   never a repeat of a tool call that may already have taken effect. A `Starter` makes
   connections so tests can serve MCP from inside the process.

@@ -251,6 +251,7 @@ pub(crate) fn entry_with_env(
 ) -> Entry {
     Entry {
         def: ServerDef {
+            start: crate::config::Start::Lazy,
             name: name.to_owned(),
             transport: Transport::Stdio {
                 command: "fixture".to_owned(),

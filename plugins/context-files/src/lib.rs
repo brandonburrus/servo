@@ -14,10 +14,11 @@ mod paths;
 mod prompt;
 mod rules;
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::files::Limits;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use servo_agent_sdk::{Error, Manifest, Plugin, PluginConfig, Registry, Result};
@@ -139,6 +140,8 @@ pub(crate) struct Config {
     pub(crate) limits: Limits,
     pub(crate) rule_directories: Vec<String>,
     pub(crate) instruction_directories: Vec<String>,
+    /// Rules already read for a workspace root under this registered configuration.
+    pub(crate) rules_cache: Mutex<HashMap<PathBuf, Arc<crate::prompt::LoadedRules>>>,
 }
 
 impl Config {
@@ -178,6 +181,7 @@ impl Config {
             instruction_directories: settings
                 .instruction_files
                 .resolve("instruction_files", DEFAULT_INSTRUCTION_DIRECTORY)?,
+            rules_cache: Mutex::new(HashMap::new()),
         })
     }
 

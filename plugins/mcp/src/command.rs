@@ -54,13 +54,14 @@ impl McpCommand {
     }
 
     /// The listing `--help` and a bare `mcp-<server>` print.
-    async fn listing(&self, cwd: &Path, with_usage: bool) -> Outcome {
+    async fn listing(&self, cwd: &Path, with_usage: bool, grep: Option<&str>) -> Outcome {
         match self.server.tools(cwd).await {
-            Ok(tools) => Outcome::ok(render::tool_list(
+            Ok(tools) => Outcome::ok(render::tool_list_matching(
                 self.server.name(),
                 self.server.entry().def.transport.kind(),
                 &tools,
                 with_usage,
+                grep,
             )),
             Err(error) => Outcome::failed(&error),
         }
@@ -69,8 +70,26 @@ impl McpCommand {
     /// Run the command line, returning what to print rather than printing it.
     pub(crate) async fn run(&self, argv: &[String], stdin: Option<&[u8]>, cwd: &Path) -> Outcome {
         let Some((name, rest)) = argv.split_first() else {
-            return self.listing(cwd, false).await;
+            return self.listing(cwd, false, None).await;
         };
+        if name == "--grep" {
+            let Some(pattern) = rest.first() else {
+                return Outcome::failed(&McpError::usage(
+                    "`--grep` needs a pattern",
+                    format!("run `mcp-{} --grep <pattern>`", self.server.name()),
+                ));
+            };
+            if rest.len() > 1 {
+                return Outcome::failed(&McpError::usage(
+                    "`--grep` takes one pattern",
+                    format!(
+                        "quote the pattern: `mcp-{} --grep '<pattern>'`",
+                        self.server.name()
+                    ),
+                ));
+            }
+            return self.listing(cwd, false, Some(pattern)).await;
+        }
         if name.starts_with('-') {
             return Outcome::failed(&McpError::usage(
                 format!("`{name}` is not a tool name"),
@@ -123,6 +142,7 @@ impl Command for McpCommand {
             "{summary}\n\n\
              Usage:\n  \
              {name}                            list the server's tools\n  \
+             {name} --grep <pattern>           list tools whose name or description matches\n  \
              {name} <tool> --help              show a tool's description and input schema\n  \
              {name} <tool> --json '<object>'   call a tool with a JSON object\n  \
              {name} <tool> --json -            call a tool with a JSON object from stdin\n  \
@@ -145,7 +165,7 @@ impl Command for McpCommand {
     /// The live tool list, because it is only known once the server is connected.
     async fn help(&self, invocation: Invocation, mut io: CommandIo) -> Result<Option<i32>> {
         let cwd = self.connections.cwd_or(&invocation.cwd);
-        let outcome = self.listing(&cwd, true).await;
+        let outcome = self.listing(&cwd, true, None).await;
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
         Ok(Some(outcome.exit_code))

@@ -27,6 +27,7 @@ async fn probe(resolved: &Resolved, fake: &Arc<Fake>) -> Vec<Row> {
 
 fn stdio_def(name: &str) -> ServerDef {
     ServerDef {
+        start: crate::config::Start::Lazy,
         name: name.to_owned(),
         transport: Transport::Stdio {
             command: "run-it".to_owned(),

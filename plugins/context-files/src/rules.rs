@@ -37,7 +37,7 @@ impl Kind {
 }
 
 /// When a rule applies.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Mode {
     /// In the prompt, always.
     Always,
@@ -49,7 +49,7 @@ pub(crate) enum Mode {
     Manual,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Rule {
     /// Relative to the workspace root, `/`-separated.
     pub(crate) path: String,

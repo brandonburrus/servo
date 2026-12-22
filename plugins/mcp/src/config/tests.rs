@@ -114,10 +114,36 @@ fn an_entry_round_trips_through_its_config_form() {
         json!({ "type": "http", "url": "https://h.example/mcp", "headers": { "A": "b" } }),
         json!({ "type": "sse", "url": "https://h.example/sse", "oauth": { "client_id": "i", "scopes": ["x"], "callback_port": 4000 } }),
         json!({ "type": "http", "url": "http://127.0.0.1:9000/mcp", "insecure": true }),
+        json!({ "command": "run", "start": "eager" }),
+        json!({ "type": "http", "url": "https://h.example/mcp", "start": "eager" }),
+        json!({ "command": "run", "start": "lazy" }),
     ] {
         let def = parse(entry.clone()).expect("parses");
         assert_eq!(parse(def.to_json()).expect("reparses"), def);
     }
+}
+
+#[test]
+fn servers_start_lazily_unless_configured_eager() {
+    let lazy = parse(json!({ "command": "run" })).unwrap();
+    assert_eq!(lazy.start, Start::Lazy);
+    assert!(lazy.to_json().get("start").is_none());
+
+    let eager = parse(json!({ "command": "run", "start": "eager" })).unwrap();
+    assert_eq!(eager.start, Start::Eager);
+    assert_eq!(eager.to_json()["start"], Value::String("eager".into()));
+    assert_ne!(lazy.definition_sha256(), eager.definition_sha256());
+
+    let explicit_lazy = parse(json!({ "command": "run", "start": "lazy" })).unwrap();
+    assert_eq!(explicit_lazy.definition_sha256(), lazy.definition_sha256());
+
+    let message = problem(parse(json!({ "command": "run", "start": "warm" })));
+    assert!(message.contains("`mcp.servers.github.start`"), "{message}");
+    assert!(message.contains("\"lazy\" or \"eager\""), "{message}");
+
+    let remote =
+        parse(json!({ "type": "http", "url": "https://h.example/mcp", "start": "eager" })).unwrap();
+    assert_eq!(remote.start, Start::Eager);
 }
 
 #[test]

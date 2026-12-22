@@ -40,6 +40,9 @@ const MANIFEST: &str = "attached: ";
 struct Seen {
     pending: HashMap<CallId, Vec<PathBuf>>,
     attached: HashSet<PathBuf>,
+    /// Manifest labels already checked against the workspace, so a model request
+    /// does not stat every attached label again.
+    known_files: HashMap<PathBuf, bool>,
     /// The rules and the configuration they were read under: a reload registers a
     /// new configuration, and rules read under the old one are not trusted.
     rules: Option<(Arc<Config>, Arc<Vec<Rule>>)>,
@@ -61,8 +64,11 @@ impl ModelRequestHook for Resync {
     }
 
     async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {
-        let shown = attached_in(&input.request.messages, ctx.cwd());
-        ctx.with_state(|seen: &mut Seen| seen.attached = shown);
+        let root = ctx.cwd().to_path_buf();
+        ctx.with_state(|seen: &mut Seen| {
+            seen.attached =
+                attached_in_cached(&input.request.messages, &root, &mut seen.known_files);
+        });
         Ok(ModelRequestAnswer::unchanged())
     }
 }
@@ -74,7 +80,17 @@ impl ModelRequestHook for Resync {
 /// written). The last complete block counts wherever it sits, so a meter or a
 /// later hook appending text after it does not make the model forget it. A label
 /// is believed only when it names a file that exists.
+#[cfg(test)]
 fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
+    let mut known = HashMap::new();
+    attached_in_cached(messages, root, &mut known)
+}
+
+fn attached_in_cached(
+    messages: &[Message],
+    root: &Path,
+    known: &mut HashMap<PathBuf, bool>,
+) -> HashSet<PathBuf> {
     let mut shown = HashSet::new();
     for message in messages {
         let Message::Tool { .. } = message else {
@@ -97,7 +113,8 @@ fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
             .unwrap_or_default();
         for label in labels {
             let path = root.join(label);
-            if path.is_file() {
+            let exists = *known.entry(path.clone()).or_insert_with(|| path.is_file());
+            if exists {
                 shown.insert(path);
             }
         }
@@ -165,9 +182,10 @@ impl ToolAfterHook for Attach {
             _ => {
                 let rules: Arc<Vec<Rule>> = Arc::new(
                     load_all(root, &self.0)
-                        .0
-                        .into_iter()
+                        .rules
+                        .iter()
                         .filter(|rule| matches!(rule.mode, Mode::Glob(_)))
+                        .cloned()
                         .collect(),
                 );
                 seen.rules = Some((Arc::clone(&self.0), Arc::clone(&rules)));
@@ -175,12 +193,33 @@ impl ToolAfterHook for Attach {
             }
         });
         let candidates = self.candidates(root, &touched, &rules);
+        let unread = ctx.with_state(|seen: &mut Seen| {
+            candidates
+                .into_iter()
+                .filter(|candidate| !seen.attached.contains(candidate.path()))
+                .collect::<Vec<_>>()
+        });
+        if unread.is_empty() {
+            return Ok(ToolAfterAnswer::unchanged());
+        }
+        let excerpts: Vec<(PathBuf, Excerpt)> = unread
+            .into_iter()
+            .filter_map(|candidate| {
+                let excerpt = match candidate.rule {
+                    Some(rule) => files::cap_of(&rule.body, self.0.limits, rule.body_total),
+                    None => files::contained(root, candidate.path())
+                        .then(|| files::excerpt(candidate.path(), self.0.limits))
+                        .flatten()?,
+                };
+                Some((candidate.path().to_path_buf(), excerpt))
+            })
+            .collect();
         let (fresh, omitted) = ctx.with_state(|seen: &mut Seen| {
             let budget = self.0.limits.bytes.saturating_mul(ATTACHMENT_BUDGET_FILES);
             let mut spent = 0;
             let mut fresh: Vec<(PathBuf, Excerpt)> = Vec::new();
             let mut omitted: Vec<PathBuf> = Vec::new();
-            for (path, excerpt) in candidates {
+            for (path, excerpt) in excerpts {
                 if seen.attached.contains(&path) {
                     continue;
                 }
@@ -209,29 +248,26 @@ impl ToolAfterHook for Attach {
 }
 
 impl Attach {
-    /// The files this call's paths pull in, with their text, in the order they
-    /// should read: nested context files shallowest first, then matching rules.
-    fn candidates(
+    /// The paths this call could pull in, without reading any file yet, in the
+    /// order they should read: nested context files shallowest first, then
+    /// matching rules.
+    fn candidates<'a>(
         &self,
         root: &Path,
         touched: &[PathBuf],
-        rules: &[Rule],
-    ) -> Vec<(PathBuf, Excerpt)> {
-        let mut found: Vec<(PathBuf, Excerpt)> = Vec::new();
-        let mut push = |path: PathBuf, excerpt: Option<Excerpt>| {
-            if let Some(excerpt) = excerpt
-                && !found.iter().any(|(known, _)| *known == path)
-            {
-                found.push((path, excerpt));
-            }
-        };
+        rules: &'a [Rule],
+    ) -> Vec<Candidate<'a>> {
+        let mut found: Vec<Candidate<'_>> = Vec::new();
+        let mut queued: HashSet<PathBuf> = HashSet::new();
         if self.0.read_nested {
             for path in touched {
                 for nested in files::nested_for(root, path, &self.0.nested_names) {
-                    let excerpt = files::contained(root, &nested)
-                        .then(|| files::excerpt(&nested, self.0.limits))
-                        .flatten();
-                    push(nested, excerpt);
+                    if queued.insert(nested.clone()) {
+                        found.push(Candidate {
+                            path: nested,
+                            rule: None,
+                        });
+                    }
                 }
             }
         }
@@ -241,11 +277,28 @@ impl Attach {
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
             for rule in rules.iter().filter(|rule| rule.matches(&relative)) {
-                let excerpt = files::cap_of(&rule.body, self.0.limits, rule.body_total);
-                push(root.join(&rule.path), Some(excerpt));
+                let path = root.join(&rule.path);
+                if queued.insert(path.clone()) {
+                    found.push(Candidate {
+                        path,
+                        rule: Some(rule),
+                    });
+                }
             }
         }
         found
+    }
+}
+
+/// One path a command's output might attach, before its text is read.
+struct Candidate<'a> {
+    path: PathBuf,
+    rule: Option<&'a Rule>,
+}
+
+impl Candidate<'_> {
+    fn path(&self) -> &Path {
+        &self.path
     }
 }
 

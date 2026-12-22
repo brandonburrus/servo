@@ -118,6 +118,27 @@ impl Transport {
     }
 }
 
+/// When the session starts a server's connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    /// Connect the first time a command, listing, or status check needs it.
+    #[default]
+    Lazy,
+    /// Start connecting when the session begins, in the background.
+    Eager,
+}
+
+impl Start {
+    /// The word config writes: `lazy` or `eager`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lazy => "lazy",
+            Self::Eager => "eager",
+        }
+    }
+}
+
 /// One configured server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerDef {
@@ -127,6 +148,8 @@ pub struct ServerDef {
     pub transport: Transport,
     /// The command's index line, when the config gives one.
     pub description: Option<String>,
+    /// Whether the session starts this server before a command uses it.
+    pub start: Start,
 }
 
 impl ServerDef {
@@ -209,6 +232,9 @@ impl ServerDef {
         }
         if let Some(description) = &self.description {
             entry.insert("description".into(), Value::String(description.clone()));
+        }
+        if self.start == Start::Eager {
+            entry.insert("start".into(), Value::String(self.start.as_str().into()));
         }
         Value::Object(entry)
     }
@@ -328,8 +354,24 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         }
     };
     let accepted: &[&str] = match kind {
-        "stdio" => &["type", "command", "args", "env", "cwd", "description"],
-        _ => &["type", "url", "headers", "oauth", "insecure", "description"],
+        "stdio" => &[
+            "type",
+            "command",
+            "args",
+            "env",
+            "cwd",
+            "description",
+            "start",
+        ],
+        _ => &[
+            "type",
+            "url",
+            "headers",
+            "oauth",
+            "insecure",
+            "description",
+            "start",
+        ],
     };
     for key in entry.keys() {
         if !accepted.contains(&key.as_str()) {
@@ -364,6 +406,18 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                 "description",
                 "must be a non-empty string",
                 "describe in a sentence when to reach for the server",
+            ));
+        }
+    };
+    let start = match entry.get("start") {
+        None => Start::Lazy,
+        Some(Value::String(word)) if word == "eager" => Start::Eager,
+        Some(Value::String(word)) if word == "lazy" => Start::Lazy,
+        Some(_) => {
+            return Err(at.error(
+                "start",
+                "must be \"lazy\" or \"eager\"",
+                "omit it to start on first use, or write `\"start\": \"eager\"` to warm it when the session begins",
             ));
         }
     };
@@ -417,6 +471,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         name: name.to_owned(),
         transport,
         description,
+        start,
     })
 }
 

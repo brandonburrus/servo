@@ -11,6 +11,9 @@ use crate::escape::{escape, escape_json, escape_line};
 /// The longest description a listing line carries.
 const LISTING_WIDTH: usize = 100;
 
+/// The most tool lines one listing prints before pointing at `--grep`.
+const LISTING_LIMIT: usize = 40;
+
 /// A tool's one-line description for a listing: its first line, cut to fit.
 fn one_line(description: Option<&str>) -> String {
     let first = description
@@ -57,32 +60,72 @@ pub(crate) fn tool_lines<'a>(
 /// The listing `mcp-<server>` prints: a header, then one line per tool.
 ///
 /// `with_usage` adds the usage block `--help` shows.
+#[cfg(test)]
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
+    tool_list_matching(server, transport, tools, with_usage, None)
+}
+
+/// The listing, optionally narrowed to tools whose name or description contains
+/// `grep` (case-insensitively). At most [`LISTING_LIMIT`] tools are printed, with
+/// the remaining count and the `--grep` hint after them.
+pub(crate) fn tool_list_matching(
+    server: &str,
+    transport: &str,
+    tools: &[Tool],
+    with_usage: bool,
+    grep: Option<&str>,
+) -> String {
     let server = escape_line(server);
     let transport = escape_line(transport);
     let mut out = String::new();
-    let count = match tools.len() {
-        1 => "1 tool".to_owned(),
-        n => format!("{n} tools"),
+    let total = tools.len();
+    let mut matched: Vec<&Tool> = tools
+        .iter()
+        .filter(|tool| {
+            grep.is_none_or(|pattern| {
+                let pattern = pattern.to_lowercase();
+                tool.name.to_lowercase().contains(&pattern)
+                    || tool
+                        .description
+                        .as_deref()
+                        .is_some_and(|description| description.to_lowercase().contains(&pattern))
+            })
+        })
+        .collect();
+    matched.sort_by(|a, b| a.name.cmp(&b.name));
+    let shown = matched.len().min(LISTING_LIMIT);
+    let count = match (grep, total) {
+        (Some(_), _) => format!("{} of {} tools", matched.len(), total),
+        (None, 1) => "1 tool".to_owned(),
+        (None, n) => format!("{n} tools"),
     };
     let _ = writeln!(out, "{server}: {transport} server, {count}");
-    if !tools.is_empty() {
+    if !matched.is_empty() {
         out.push('\n');
     }
     out.push_str(&tool_lines(
-        tools
+        matched
             .iter()
+            .take(shown)
             .map(|tool| (tool.name.as_ref(), tool.description.as_deref())),
     ));
+    if matched.len() > shown {
+        let _ = writeln!(
+            out,
+            "\n... and {} more; run `mcp-{server} --grep <pattern>` to narrow the list",
+            matched.len() - shown
+        );
+    }
     if with_usage {
         let command = format!("mcp-{server}");
         let _ = write!(
             out,
             "\nUsage:\n  \
+             {command} --grep <pattern>              list tools whose name or description matches\n  \
              {command} <tool> --help                 show a tool's description and input schema\n  \
              {command} <tool> --json '<object>'      call a tool with a JSON object\n  \
              {command} <tool> --json -               call a tool with a JSON object from stdin\n  \
-             {command} <tool> --<property> <value>   call a tool with scalar properties\n"
+             {command} --<property> <value>          call a tool with scalar properties\n"
         );
     }
     out
@@ -140,9 +183,11 @@ pub(crate) fn tool_help(server: &str, tool: &Tool) -> String {
             let _ = writeln!(out, "{}", line.trim_end());
         }
     }
-    let schema = serde_json::to_string_pretty(&Value::Object((*tool.input_schema).clone()))
-        .expect("a JSON object serializes");
-    let _ = write!(out, "\nInput schema:\n{}\n", escape_json(&schema));
+    if args::has_unflag_reachable_property(&tool.input_schema) {
+        let schema = serde_json::to_string_pretty(&Value::Object((*tool.input_schema).clone()))
+            .expect("a JSON object serializes");
+        let _ = write!(out, "\nInput schema:\n{}\n", escape_json(&schema));
+    }
     out
 }
 

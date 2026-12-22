@@ -340,7 +340,7 @@ async fn a_tools_help_shows_its_flags_and_schema_from_the_real_server() {
         "{}",
         ran.stdout
     );
-    assert!(ran.stdout.contains("\"properties\""), "{}", ran.stdout);
+    assert!(!ran.stdout.contains("Input schema:"), "{}", ran.stdout);
     harness.end_session().await;
 }
 
@@ -865,12 +865,41 @@ fn recording_fixture(pid_file: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn starting_the_session_starts_every_server_before_any_command_runs() {
+async fn starting_the_session_leaves_a_lazy_server_for_its_first_command() {
     let dir = tempfile::tempdir().expect("a directory");
     let pid_file = dir.path().join("server.pid");
     let harness = Harness::new(&user_config(
         json!({ "fixture": recording_fixture(&pid_file) }),
     ));
+    assert!(!pid_file.exists(), "registering starts nothing");
+
+    harness.start_session(dir.path()).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        !pid_file.exists(),
+        "a lazy server waits for a command that needs it"
+    );
+
+    let listed = harness.run(&[]).await;
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    eventually(
+        "the server was started for its first command",
+        Duration::from_secs(10),
+        async || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
+        },
+    )
+    .await;
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn starting_the_session_starts_an_eager_server_before_any_command_runs() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let pid_file = dir.path().join("server.pid");
+    let mut fixture = recording_fixture(&pid_file);
+    fixture["start"] = json!("eager");
+    let harness = Harness::new(&user_config(json!({ "fixture": fixture })));
     assert!(!pid_file.exists(), "registering starts nothing");
 
     harness.start_session(dir.path()).await;

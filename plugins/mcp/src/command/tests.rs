@@ -85,7 +85,26 @@ async fn a_bare_command_lists_the_tools_sorted_one_line_each() {
 }
 
 #[tokio::test]
-async fn a_tools_help_gives_its_description_flags_and_schema() {
+async fn grep_narrows_the_listing_and_a_missing_pattern_is_a_usage_error() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+
+    let grep = run(&command, &["--grep", "return"]).await;
+    assert_eq!(grep.exit_code, 0, "{}", grep.stderr);
+    assert!(grep.stdout.contains("echo"), "{}", grep.stdout);
+    assert!(grep.stdout.contains("structured"), "{}", grep.stdout);
+    assert!(!grep.stdout.contains("add "), "{}", grep.stdout);
+
+    let missing = run(&command, &["--grep"]).await;
+    assert_eq!(missing.exit_code, 2);
+    assert!(missing.stderr.contains("`--grep` needs a pattern"));
+    let extra = run(&command, &["--grep", "one", "two"]).await;
+    assert_eq!(extra.exit_code, 2);
+    assert!(extra.stderr.contains("takes one pattern"));
+}
+
+#[tokio::test]
+async fn a_tools_help_gives_its_description_and_flags_without_a_schema_when_flags_cover_it() {
     let fake = Arc::new(Fake::serving());
     let command = command(&fake);
 
@@ -108,8 +127,11 @@ async fn a_tools_help_gives_its_description_flags_and_schema() {
                 .stdout
                 .contains("--text <string>  (required)  What to return.")
         );
-        assert!(outcome.stdout.contains("Input schema:"));
-        assert!(outcome.stdout.contains("\"required\": ["));
+        assert!(
+            !outcome.stdout.contains("Input schema:"),
+            "{}",
+            outcome.stdout
+        );
     }
 }
 
@@ -411,6 +433,7 @@ fn the_spec_names_the_command_after_the_server_and_documents_its_forms() {
     );
     for form in [
         "mcp-fixture                            list the server's tools",
+        "mcp-fixture --grep <pattern>",
         "mcp-fixture <tool> --help",
         "mcp-fixture <tool> --json '<object>'",
         "mcp-fixture <tool> --json -",

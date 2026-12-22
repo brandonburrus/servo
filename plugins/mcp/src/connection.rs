@@ -887,13 +887,13 @@ impl Connections {
         fallback.get_or_insert_with(|| caller.to_path_buf()).clone()
     }
 
-    /// Start every server in the background, so the first command finds it up.
+    /// Start each approved server whose config asks for an eager start, in the
+    /// background, so the first command finds it up. Lazy servers wait for a
+    /// command, listing, or status check to need them.
     pub(crate) fn warm(&self, cwd: &Path) {
-        for server in self
-            .servers
-            .values()
-            .filter(|server| server.entry().approved)
-        {
+        for server in self.servers.values().filter(|server| {
+            server.entry().approved && server.entry().def.start == crate::config::Start::Eager
+        }) {
             let server = Arc::clone(server);
             let cwd = cwd.to_path_buf();
             tokio::spawn(async move {

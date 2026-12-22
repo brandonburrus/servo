@@ -77,6 +77,17 @@ fn two_servers() -> PluginConfig {
     )])
 }
 
+fn eager_two_servers() -> PluginConfig {
+    project_config(vec![layer(
+        ConfigScope::Project,
+        PROJECT_FILE,
+        json!({
+            "alpha": { "command": "alpha-server", "start": "eager", "description": "Alpha things." },
+            "beta": { "command": "beta-server", "start": "eager" }
+        }),
+    )])
+}
+
 fn register_with(
     fake: &Arc<Fake>,
     config: &PluginConfig,
@@ -334,7 +345,7 @@ async fn a_registered_command_serves_calls_through_the_plugin() {
 #[tokio::test]
 async fn the_session_start_hook_warms_every_server_in_the_session_directory() {
     let fake = Arc::new(Fake::serving());
-    let contributions = register(&fake, &two_servers());
+    let contributions = register(&fake, &eager_two_servers());
     let start = start_hook(&contributions);
 
     let outcome = session_start(&start, "/session").await;
@@ -348,9 +359,30 @@ async fn the_session_start_hook_warms_every_server_in_the_session_directory() {
 }
 
 #[tokio::test]
-async fn after_session_start_a_command_runs_in_the_session_directory_whoever_called() {
+async fn session_start_leaves_lazy_servers_unstarted_until_a_command_runs() {
     let fake = Arc::new(Fake::serving());
     let contributions = register(&fake, &two_servers());
+    let start = start_hook(&contributions);
+
+    let outcome = session_start(&start, "/session").await;
+    tokio::task::yield_now().await;
+
+    assert_eq!(outcome, SessionStartAnswer::Continue);
+    assert_eq!(fake.attempts(), 0, "the lazy servers were not started");
+    let alpha = command_named(&contributions, "mcp-alpha");
+    let (code, _, stderr) = run(&alpha, &["pid"], "/somewhere/else").await;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        fake.cwds(),
+        [PathBuf::from("/session")],
+        "the lazy server starts in the session directory when first needed"
+    );
+}
+
+#[tokio::test]
+async fn after_session_start_a_command_runs_in_the_session_directory_whoever_called() {
+    let fake = Arc::new(Fake::serving());
+    let contributions = register(&fake, &eager_two_servers());
     let start = start_hook(&contributions);
     session_start(&start, "/session").await;
     eventually("both servers are up", || async { fake.open() == 2 }).await;
@@ -372,7 +404,7 @@ async fn a_server_whose_warm_start_failed_is_started_again_by_the_next_command_i
         &project_config(vec![layer(
             ConfigScope::Project,
             PROJECT_FILE,
-            json!({ "alpha": { "command": "x" } }),
+            json!({ "alpha": { "command": "x", "start": "eager" } }),
         )]),
     );
     session_start(&start_hook(&contributions), "/session").await;
@@ -395,7 +427,7 @@ async fn a_server_whose_warm_start_failed_is_started_again_by_the_next_command_i
 #[tokio::test]
 async fn the_session_start_hook_returns_without_waiting_for_a_server_that_is_slow_to_start() {
     let fake = Arc::new(Fake::serving().with_server("alpha", Step::Hang));
-    let contributions = register(&fake, &two_servers());
+    let contributions = register(&fake, &eager_two_servers());
     let start = start_hook(&contributions);
 
     let outcome = tokio::time::timeout(Duration::from_secs(5), session_start(&start, "/session"))
@@ -419,7 +451,7 @@ async fn without_a_session_start_a_command_starts_its_server_in_the_callers_dire
 #[tokio::test]
 async fn the_session_end_hook_shuts_every_connection_down() {
     let fake = Arc::new(Fake::serving());
-    let contributions = register(&fake, &two_servers());
+    let contributions = register(&fake, &eager_two_servers());
     session_start(&start_hook(&contributions), "/session").await;
     eventually("both servers are up", || async { fake.open() == 2 }).await;
 

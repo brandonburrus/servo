@@ -68,7 +68,8 @@ impl PromptContribution for Rules {
     }
 
     fn render(&self, env: &PromptEnv) -> Option<String> {
-        let (rules, problems) = load_all(Path::new(&env.workspace_root), &self.0);
+        let loaded = load_all(Path::new(&env.workspace_root), &self.0);
+        let (rules, problems) = (&loaded.rules, &loaded.problems);
         if rules.is_empty() && problems.is_empty() {
             return None;
         }
@@ -112,14 +113,36 @@ impl PromptContribution for Rules {
 }
 
 /// Every rule from both formats, sorted by path.
-pub(crate) fn load_all(root: &Path, config: &Config) -> (Vec<Rule>, Vec<Problem>) {
+#[derive(Debug)]
+pub(crate) struct LoadedRules {
+    pub(crate) rules: Vec<Rule>,
+    pub(crate) problems: Vec<Problem>,
+}
+
+/// Reads the rules once per workspace root for a registered configuration, so
+/// the prompt and the attachment hook share one walk and one set of reads.
+pub(crate) fn load_all(root: &Path, config: &Config) -> Arc<LoadedRules> {
+    if let Some(loaded) = config
+        .rules_cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(root)
+    {
+        return Arc::clone(loaded);
+    }
     let (mut rules, mut problems) = rules::load(root, &config.rule_directories, Kind::Cursor);
     let (more, more_problems) = rules::load(root, &config.instruction_directories, Kind::Copilot);
     rules.extend(more);
     problems.extend(more_problems);
     rules.sort_by(|a, b| a.path.cmp(&b.path));
     problems.sort_by(|a, b| a.path.cmp(&b.path));
-    (rules, problems)
+    let loaded = Arc::new(LoadedRules { rules, problems });
+    config
+        .rules_cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(root.to_path_buf(), Arc::clone(&loaded));
+    loaded
 }
 
 /// The longest a rule's description or a parse error may be in the index. They are

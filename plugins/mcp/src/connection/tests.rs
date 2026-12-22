@@ -1213,6 +1213,14 @@ fn connections(names: &[&str], fake: &Arc<Fake>) -> Connections {
     Connections::new(resolved(names), &SecretsHandle::new(), fake.clone())
 }
 
+fn eager_connections(names: &[&str], fake: &Arc<Fake>) -> Connections {
+    let mut resolved = resolved(names);
+    for entry in resolved.servers.values_mut() {
+        entry.def.start = crate::config::Start::Eager;
+    }
+    Connections::new(resolved, &SecretsHandle::new(), fake.clone())
+}
+
 #[tokio::test]
 async fn connections_hold_one_server_per_name_in_name_order() {
     let fake = Arc::new(Fake::serving());
@@ -1284,7 +1292,7 @@ async fn a_session_directory_announced_after_a_callers_replaces_the_callers() {
 #[tokio::test]
 async fn warming_starts_every_server_in_the_background_in_the_given_directory() {
     let fake = Arc::new(Fake::serving());
-    let connections = connections(&["alpha", "beta"], &fake);
+    let connections = eager_connections(&["alpha", "beta"], &fake);
 
     connections.warm(Path::new("/session"));
 
@@ -1303,7 +1311,7 @@ async fn warming_starts_every_server_in_the_background_in_the_given_directory() 
 #[tokio::test]
 async fn warming_does_not_fail_when_a_server_will_not_start() {
     let fake = Arc::new(Fake::serving().with_server("beta", Step::Refuse { retry: false }));
-    let connections = connections(&["alpha", "beta"], &fake);
+    let connections = eager_connections(&["alpha", "beta"], &fake);
 
     connections.warm(cwd());
 
@@ -1315,6 +1323,9 @@ async fn warming_does_not_fail_when_a_server_will_not_start() {
 async fn warming_skips_unapproved_project_servers() {
     let fake = Arc::new(Fake::serving());
     let mut resolved = resolved(&["alpha", "beta"]);
+    for entry in resolved.servers.values_mut() {
+        entry.def.start = crate::config::Start::Eager;
+    }
     resolved.servers.get_mut("alpha").expect("alpha").approved = false;
     let connections = Connections::new(resolved, &SecretsHandle::new(), fake.clone());
 
@@ -1331,6 +1342,24 @@ async fn warming_skips_unapproved_project_servers() {
 }
 
 #[tokio::test]
+async fn warming_leaves_lazy_servers_unstarted_until_a_command_needs_them() {
+    let fake = Arc::new(Fake::serving());
+    let connections = connections(&["alpha", "beta"], &fake);
+
+    connections.warm(cwd());
+    tokio::task::yield_now().await;
+
+    assert_eq!(fake.attempts(), 0);
+    connections
+        .get("alpha")
+        .expect("alpha")
+        .tools(cwd())
+        .await
+        .expect("lazy server starts on demand");
+    assert_eq!(fake.attempts(), 1);
+}
+
+#[tokio::test]
 async fn warming_with_no_servers_does_nothing() {
     let fake = Arc::new(Fake::serving());
     let connections = connections(&[], &fake);
@@ -1343,7 +1372,7 @@ async fn warming_with_no_servers_does_nothing() {
 #[tokio::test]
 async fn shutting_down_closes_every_server_at_once() {
     let fake = Arc::new(Fake::serving());
-    let connections = connections(&["alpha", "beta", "gamma"], &fake);
+    let connections = eager_connections(&["alpha", "beta", "gamma"], &fake);
     connections.warm(cwd());
     eventually("all three are up", || async { fake.open() == 3 }).await;
 
@@ -1355,7 +1384,7 @@ async fn shutting_down_closes_every_server_at_once() {
 #[tokio::test(start_paused = true)]
 async fn shutting_down_every_server_does_not_hang_on_one_that_is_still_connecting() {
     let fake = Arc::new(Fake::serving().with_server("beta", Step::Hang));
-    let connections = connections(&["alpha", "beta"], &fake);
+    let connections = eager_connections(&["alpha", "beta"], &fake);
     connections.warm(cwd());
     eventually("both were started", || async { fake.attempts() == 2 }).await;
     let started = Instant::now();

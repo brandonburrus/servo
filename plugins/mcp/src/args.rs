@@ -141,6 +141,20 @@ pub(crate) fn flags(schema: &Map<String, Value>) -> Vec<Flag> {
         .collect()
 }
 
+/// Whether the schema declares a top-level property no generated flag reaches.
+///
+/// Such a property (an object, an array, an untyped one, or one named `json`) can
+/// still be set through `--json`, but help prints the schema so the model sees it.
+pub(crate) fn has_unflag_reachable_property(schema: &Map<String, Value>) -> bool {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return false;
+    };
+    let offered = flags(schema);
+    properties
+        .keys()
+        .any(|name| !offered.iter().any(|flag| flag.name == *name))
+}
+
 /// The scalar kinds a `type` names, most specific first; empty when it names a
 /// non-scalar, because a union with an object or array cannot be a flag.
 fn scalar_kinds(declared: Option<&Value>) -> Vec<Kind> {
