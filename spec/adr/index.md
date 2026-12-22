@@ -50,4 +50,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0038 | [Publish the jobs plugin as the sixteenth crate](0038-publish-the-jobs-plugin.md) | Proposed, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Proposed | 2026-12-21 |
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Proposed, amends 0013, 0017, 0038 | 2026-12-21 |
-| 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Proposed, amends 0011 | 2026-12-18 |
+| 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Proposed, amends 0011, amended by 0053 | 2026-12-18 |
+| 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |

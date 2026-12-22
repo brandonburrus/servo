@@ -2,6 +2,11 @@
 
 ## 2026-12-22
 
+- Proposed [ADR-0053](adr/0053-discover-models-and-capabilities.md), which amends
+  ADR-0041: models, capabilities, and effort levels are read from what an endpoint
+  publishes and from more of the models.dev catalog, and a paid probe runs only when the
+  owner asks. Nothing is built, so the config and provider specs are unchanged. The
+  numbers 0042 to 0052 are held by the review remediation branch.
 - Split the [roadmap](ROADMAP.md) into an index and one file per epic under
   [roadmap/](roadmap/index.md), with open and delivered features apart, so a reader
   loads only the part it needs. No deliverable text changed. `scripts/roadmap.py`
