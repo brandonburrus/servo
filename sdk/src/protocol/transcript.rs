@@ -510,7 +510,7 @@ impl Transcript {
                     .rev()
                     .find(|turn| turn.turn_id == *turn_id)
                 {
-                    turn.reason = Some(reason.clone());
+                    turn.reason = Some(*reason);
                 }
                 true
             }
@@ -522,7 +522,7 @@ impl Transcript {
             } => {
                 self.reaped.push(ReapedRecord::new(
                     *pid,
-                    outcome.clone(),
+                    *outcome,
                     reason.clone().map(safe_string),
                     session_id
                         .as_ref()
@@ -567,7 +567,7 @@ impl Transcript {
                     .rev()
                     .find(|record| record.approval_id == *approval_id)
                 {
-                    record.resolution = Some((decision.clone(), by.clone()));
+                    record.resolution = Some((*decision, *by));
                 }
                 true
             }
@@ -600,7 +600,7 @@ impl Transcript {
                     .rev()
                     .find(|record| record.question_id == *question_id)
                 {
-                    record.outcome = Some(outcome.clone());
+                    record.outcome = Some(*outcome);
                 }
                 true
             }
