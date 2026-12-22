@@ -8,6 +8,10 @@
   cannot be project-settable by omission. No key changed scope or timing. A
   project file that sets several user-only keys in one provider block is now told
   about the first in key order.
+- A resumed session reads its context size from the last reply in its log
+  (`ARCH-38`, reduced scope), unless a context edit or a model change followed
+  it. Automatic compaction may now run on the first turn after a resume
+  ([sessions](tech/sessions.md#resume-and-recovery)).
 
 ## 2026-12-21
 

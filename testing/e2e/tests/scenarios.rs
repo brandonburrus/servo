@@ -151,6 +151,11 @@ fn the_compaction_plugin_can_be_turned_off_and_the_build_still_runs() {
 }
 
 #[test]
+fn a_resumed_session_compacts_on_its_first_turn() {
+    servo_agent_e2e::common::run("compaction-resume");
+}
+
+#[test]
 fn the_checkpoints_plugin_lists_what_it_installs_checks_its_settings_and_stays_out_of_the_way() {
     servo_agent_e2e::common::run("checkpoints");
 }

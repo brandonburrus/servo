@@ -83,7 +83,9 @@ characters of a summary, with a note of what was cut. A session with no messages
 | No reply yet | `context: window 8000 tokens; no reply has reported its usage yet` |
 | Neither known | `context: usage unknown: no reply has reported it and the model's window is not set` |
 
-A resumed session reports no usage until its first reply lands. A reply that reports
+A resumed session reports the usage of its last reply. After a context edit or a
+model change that followed that reply, it reports none until the next reply lands.
+A reply that reports
 no usage leaves the last reading in place. A tool result has no
 id of its own: it is addressed through the assistant message that made the call, and
 that message's size includes its results.
@@ -151,8 +153,8 @@ command:
   silent. A percentage worked out against a window the session no longer has, for
   example after `/model` or `/reload` leaves the window unknown, is dropped, and a
   window that comes back is announced afresh.
-- A resumed session shows no meter until its first reply, and results that are not
-  text are left alone.
+- A resumed session meters against its last reply, unless a context edit or a
+  model change followed that reply. Results that are not text are left alone.
 
 The line is part of the result the model reads and the log records. `context usage`
 reports exact tokens at any time.

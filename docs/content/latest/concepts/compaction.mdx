@@ -108,8 +108,11 @@ window. The threshold is 80 percent by default.
 
 It needs two numbers and skips the turn if either is missing:
 
-- The last reply's token count. A new session, or the first turn after a resume,
-  has none yet, so compaction waits for the first reply.
+- The last reply's token count. A new session has none yet, so compaction waits
+  for the first reply. A [resumed session](/docs/concepts/sessions/) reads it from
+  its log, so compaction can run on the first turn after a resume. If a context
+  edit or a model change followed that reply, the count no longer describes what
+  the model would be sent, and compaction waits for the next one.
 - The model's context window, which [Servo does not guess](#setting-the-context-window).
   When the window is unknown, the plugin warns once and does not compact.
 
@@ -147,7 +150,8 @@ The `context` plugin gives the model two ways to see how full the window is.
   to drop or summarize old messages. If
   the window shrinks, for example after a compaction, the meter speaks again as it
   climbs back. A new session shows no meter until its first reply, and neither
-  does the first turn after a resume.
+  does a resumed session whose last reply was followed by a context edit or a
+  model change.
 - `context usage`. The `context` command prints the
   exact tokens used against the window, then one row per message: its id, role, size
   in bytes, and whether an edit has pinned it or taken it out of view (a message can

@@ -90,8 +90,8 @@ impl TurnStartHook for AutoCompact {
     }
 
     async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
-        // Nothing has been measured yet: the first turn of a session, or the first
-        // after a resume, has no reply to read a size from.
+        // Nothing measured: the first turn of a session, or a resume whose last
+        // reply was followed by a context edit or a model change.
         let info = ctx.info();
         let Some(used) = info
             .last_usage

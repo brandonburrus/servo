@@ -829,6 +829,11 @@ impl Session {
             ),
             None => (None, None),
         };
+        // This resume's own switch is a model change too, and its record is not
+        // in `log`.
+        let measured = (model.is_none() && provider_name.is_none())
+            .then(|| standing_usage(&log.events))
+            .flatten();
         let recorded_effort = recorded
             .as_ref()
             .and_then(|info| info.reasoning_effort.clone());
@@ -947,8 +952,8 @@ impl Session {
             turn: TurnState::new(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
-            last_input_tokens: None,
-            last_usage: None,
+            last_input_tokens: measured.map(|usage| usage.input_tokens),
+            last_usage: measured,
             tools_disabled: false,
             tools_refused: false,
 
@@ -3277,6 +3282,32 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
             causes.join(" and ")
         )
     })
+}
+
+/// The usage of the last reply that still measures the context: none once a
+/// context edit or a model change has followed, which would leave a resumed
+/// session acting on the size of a request it no longer sends. A reply that
+/// reported none is passed over, as it is while the session runs.
+fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::Usage> {
+    events
+        .iter()
+        .rev()
+        .take_while(|event| {
+            !matches!(
+                event.payload,
+                EventPayload::ContextEdit { .. }
+                    | EventPayload::ModelChanged { .. }
+                    | EventPayload::SessionResumed { model: Some(_), .. }
+                    | EventPayload::SessionResumed {
+                        provider: Some(_),
+                        ..
+                    }
+            )
+        })
+        .find_map(|event| match &event.payload {
+            EventPayload::ModelResponse { usage, .. } if usage.input_tokens > 0 => Some(*usage),
+            _ => None,
+        })
 }
 
 /// Why a resumed session's first request cannot read the cache its last one wrote.

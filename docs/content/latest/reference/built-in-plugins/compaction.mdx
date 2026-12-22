@@ -75,7 +75,9 @@ with that percentage of the model's context window, and compacts when the last
 reply reached it. It needs both numbers:
 
 - With no reply yet, it has no reading and skips the turn without a word. This
-  covers the first turn of a session and the first turn after a resume.
+  covers the first turn of a session. A resumed session reads its last reply's
+  count from the log, so it can compact on its first turn, unless a context edit
+  or a model change followed that reply.
 - With an unknown window, it warns once that it cannot tell when to compact and
   skips. Set `providers.<name>.models.<id>.context_window`, or use a model the
   [models.dev catalog](/reference/configuration/config-json/#context-window) lists.

@@ -11578,3 +11578,198 @@ async fn a_configured_tool_before_allow_does_not_skip_the_call() {
         "allow at tool_before is ignored, so the call ran"
     );
 }
+
+/// Records the reading each turn starts with, which is what automatic compaction
+/// acts on.
+#[derive(Clone, Default)]
+struct Measured(Arc<Mutex<Vec<Option<Usage>>>>);
+
+#[async_trait]
+impl servo_agent_sdk::TurnStartHook for Measured {
+    async fn call(
+        &self,
+        input: servo_agent_sdk::TurnStartInput,
+        ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnStartAnswer> {
+        self.0.lock().unwrap().push(ctx.info().last_usage);
+        drop(input);
+        Ok(servo_agent_sdk::TurnStartAnswer::Continue)
+    }
+}
+
+/// The log of a session whose replies reported these input token counts.
+async fn log_measuring(input_tokens: &[u64]) -> (Session, Keeps) {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new(
+        input_tokens
+            .iter()
+            .map(|tokens| saying_with_usage("done", *tokens)),
+    );
+    let mut session = session_with(&cwd, &keeps, provider);
+    for _ in input_tokens {
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("turn");
+    }
+    (session, keeps)
+}
+
+/// What a session resumed from `events` under `set` reads before its next reply:
+/// at the start of its first turn, and through the handle a command holds.
+async fn read_after_resume(
+    events: Vec<Event>,
+    mut set: SessionSettings,
+) -> (Option<Usage>, Option<u64>) {
+    let measured = Measured::default();
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::turn_start(
+        "measured",
+        Arc::new(measured.clone()),
+    )];
+    let cwd = std::env::temp_dir();
+    let mut session = Session::resume(
+        set,
+        reload_prompt("resumed"),
+        Plays::new([saying("again", FinishReason::STOP)]),
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(Keeps::default())),
+        &crate::recover::StoredLog::new(events),
+        ResumeFindings::default(),
+    );
+    let shared = crate::child::SharedContext::default();
+    session.share_context(&shared);
+    let held = shared.get().last_input_tokens;
+    session
+        .send("go on", &CancellationToken::new())
+        .await
+        .expect("turn");
+    let seen = measured.0.lock().unwrap()[0];
+    (seen, held)
+}
+
+fn measured_at(input_tokens: u64) -> (Option<Usage>, Option<u64>) {
+    (
+        Some(Usage::new(input_tokens, 1, None, None)),
+        Some(input_tokens),
+    )
+}
+
+fn an_edit() -> CommittedPayload {
+    CommittedPayload::ContextEdit {
+        edit: servo_agent_sdk::ContextEdit::new(
+            servo_agent_sdk::ContextOp::Pin,
+            vec![MsgId::from("msg_past")],
+            None,
+        ),
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_session_reads_the_size_its_last_reply_reported() {
+    let (_, keeps) = log_measuring(&[300, 500]).await;
+
+    let read = read_after_resume(keeps.events(), settings(&std::env::temp_dir())).await;
+
+    assert_eq!(read, measured_at(500));
+}
+
+#[tokio::test]
+async fn a_resume_passes_over_a_reply_that_reported_no_usage() {
+    let (_, keeps) = log_measuring(&[500, 0]).await;
+
+    let read = read_after_resume(keeps.events(), settings(&std::env::temp_dir())).await;
+
+    assert_eq!(read, measured_at(500));
+}
+
+#[tokio::test]
+async fn a_resume_reads_nothing_when_no_reply_was_made() {
+    let (_, keeps) = log_measuring(&[]).await;
+
+    let read = read_after_resume(keeps.events(), settings(&std::env::temp_dir())).await;
+
+    assert_eq!(read, (None, None));
+}
+
+#[tokio::test]
+async fn a_context_edit_after_the_last_reply_leaves_a_resume_nothing_to_read() {
+    let (session, keeps) = log_measuring(&[500]).await;
+    session.emitter().commit(an_edit());
+
+    let read = read_after_resume(keeps.events(), settings(&std::env::temp_dir())).await;
+
+    assert_eq!(read, (None, None));
+}
+
+#[tokio::test]
+async fn a_reply_made_after_a_context_edit_is_read_on_resume() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let mut session = session_with(&cwd, &keeps, Plays::new([saying_with_usage("done", 500)]));
+    session.emitter().commit(an_edit());
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("turn");
+
+    let read = read_after_resume(keeps.events(), settings(&cwd)).await;
+
+    assert_eq!(read, measured_at(500));
+}
+
+#[tokio::test]
+async fn a_model_change_after_the_last_reply_leaves_a_resume_nothing_to_read() {
+    let (session, keeps) = log_measuring(&[500]).await;
+    session.emitter().commit(CommittedPayload::ModelChanged {
+        provider: "test".to_owned(),
+        model: "other".to_owned(),
+        api: "openai-chat".to_owned(),
+    });
+    let mut set = settings(&std::env::temp_dir());
+    set.model = "other".to_owned();
+
+    assert_eq!(read_after_resume(keeps.events(), set).await, (None, None));
+}
+
+#[tokio::test]
+async fn resuming_on_another_model_or_provider_reads_nothing() {
+    let (_, keeps) = log_measuring(&[500]).await;
+    let mut other_model = settings(&std::env::temp_dir());
+    other_model.model = "other".to_owned();
+    let mut other_provider = settings(&std::env::temp_dir());
+    other_provider.provider = "other".to_owned();
+
+    for set in [other_model, other_provider] {
+        assert_eq!(read_after_resume(keeps.events(), set).await, (None, None));
+    }
+}
+
+/// The change an earlier resume made is in its own record, not in a
+/// `model.changed`.
+#[tokio::test]
+async fn a_change_an_earlier_resume_made_leaves_the_next_one_nothing_to_read() {
+    let (_, keeps) = log_measuring(&[500]).await;
+    let cwd = std::env::temp_dir();
+    let mut other_model = settings(&cwd);
+    other_model.model = "other".to_owned();
+    let mut other_provider = settings(&cwd);
+    other_provider.provider = "other".to_owned();
+
+    for set in [other_model, other_provider] {
+        let earlier = Keeps::default();
+        let _resumed = Session::resume(
+            set.clone(),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(earlier.clone())),
+            &crate::recover::StoredLog::new(keeps.events()),
+            ResumeFindings::default(),
+        );
+        let mut events = keeps.events();
+        events.extend(earlier.events());
+
+        assert_eq!(read_after_resume(events, set).await, (None, None));
+    }
+}
