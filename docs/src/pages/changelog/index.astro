@@ -2,6 +2,7 @@
 import { getCollection, render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Icon from '../../components/Icon.astro';
+import { archivesEnabled } from '../../lib/build-mode';
 import { mdxComponents } from '../../lib/mdx-components';
 import { manifest } from '../../lib/site';
 import {
@@ -85,10 +86,13 @@ const currentReleaseLabel =
                 <Icon name="history" size={15} />
                 {formatDate(entry.data.date)}
               </p>
-              <a class="changelog-docs-link" href={versionRoot(manifest, entry.data.version)}>
-                {latest ? 'Current docs' : `Docs for v${entry.data.version}`}
-                <Icon name="arrow-right" size={14} />
-              </a>
+              {/* A build without the archives has no page to link an older release to. */}
+              {(latest || archivesEnabled) && (
+                <a class="changelog-docs-link" href={versionRoot(manifest, entry.data.version)}>
+                  {latest ? 'Current docs' : `Docs for v${entry.data.version}`}
+                  <Icon name="arrow-right" size={14} />
+                </a>
+              )}
             </div>
           </header>
           <Content components={mdxComponents} />
