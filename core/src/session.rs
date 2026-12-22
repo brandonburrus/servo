@@ -59,7 +59,7 @@ use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, Stop};
+use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -2842,69 +2842,19 @@ impl Session {
             // Resolve anything the provider needs, such as a keychain-backed key,
             // before the input or redaction snapshots are written. The wait runs as
             // an awaited task off the actor so an interrupt still reaches it.
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.turn_started(&turn_id);
-                    return Ok(self.finish_interrupted(&turn_id).await);
-                }
-                result = self.provider.prepare() => Some(result),
-            }
+            let Some(result) = prepare_unless_cancelled(self.provider.as_ref(), cancel).await
+            else {
+                self.turn_started(&turn_id);
+                return Ok(self.finish_interrupted(&turn_id).await);
+            };
+            Some(result)
         };
 
         let mut text = input.to_owned();
-        if matches!(origin, TurnOrigin::User) && self.hooks.has(HookPoint::UserMessage) {
-            let verdict = self.user_message_hooks(&mut text, "user", cancel).await;
-            if cancel.is_cancelled() {
-                self.turn_started(&turn_id);
-                return Ok(self.finish_interrupted(&turn_id).await);
-            }
-            if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
-                self.warn_blocked_user_message(&verdict);
-                return Ok(self.stop_turn(&turn_id, &verdict).await);
-            }
+        if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
+            return Ok(turn);
         }
-
-        // A turn can be stopped before it begins. Stopping it before its input is
-        // committed is what keeps the log a valid conversation: an input with no
-        // reply is one the next request would have to explain, and a plugin that
-        // ends a turn has refused to answer rather than answered nothing.
-        if self.hooks.has(HookPoint::TurnStart) {
-            let messages = self.messages();
-            let verdict = self
-                .hooks
-                .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
-                .await;
-            if cancel.is_cancelled() {
-                self.turn_started(&turn_id);
-                return Ok(self.finish_interrupted(&turn_id).await);
-            }
-            if verdict.is_stop() {
-                return Ok(self.stop_turn(&turn_id, &verdict).await);
-            }
-        }
-
-        match origin {
-            TurnOrigin::User => {
-                // A session with no message from a person yet starts its title
-                // here, even if a developer turn ran first: a resume or a fork
-                // brings a person's history with it and keeps the title it has.
-                let first = !self
-                    .transcript
-                    .entries()
-                    .iter()
-                    .any(|entry| matches!(entry.message, Message::User { .. }));
-                let text = self.record_user_message(text, attachments, false);
-                if first {
-                    self.title_from(&text);
-                } else {
-                    self.auto_title = false;
-                }
-            }
-            TurnOrigin::Developer { trigger } => {
-                self.record_developer_message(text, trigger);
-            }
-        }
+        self.record_input(text, attachments, origin);
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {
@@ -2933,15 +2883,7 @@ impl Session {
             // A provider that could not be prepared fails the first round, with no
             // request sent: the input is in the log, and the turn says why.
             if let Some(Err(error)) = preparation.take() {
-                let redacted = self.redaction.redact_error(error);
-                self.emitter.commit(CommittedPayload::ModelError {
-                    req_id: ReqId::from("req_unknown"),
-                    error_kind: error_kind(&redacted),
-                    status: redacted.status(),
-                    message: redacted.to_string(),
-                });
-                self.turn_finished(&turn_id, TurnReason::Error, None).await;
-                return Err(redacted);
+                return Err(self.fail_unprepared(&turn_id, error).await);
             }
 
             let reply = match ModelRound::new(self, &turn_id)
@@ -2950,57 +2892,10 @@ impl Session {
             {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
-                    // A cancelled round that produced nothing is not a reply: the
-                    // log records that the model was asked and nothing came back,
-                    // not an empty message the transcript would have to carry.
-                    let calls = if !reply.text().is_empty() || !reply.calls().is_empty() {
-                        self.record(reply, true, cancel).await?
-                    } else {
-                        Vec::new()
-                    };
-                    // A call that arrived in full but never ran still needs a
-                    // result, or the next request would be an invalid conversation.
-                    self.answer_unrun_calls(&calls, false);
-                    return Ok(self.finish_interrupted(&turn_id).await);
+                    return self.interrupt_round(&turn_id, reply, cancel).await;
                 }
-                Round::Failed {
-                    error: redacted,
-                    said,
-                } => {
-                    // The text that did arrive is what the model said, so it is
-                    // recorded before the turn fails: a resume showing a turn
-                    // that produced nothing would describe a turn that never
-                    // happened. The calls do not come with it — a half-written
-                    // call cannot be run, and an unrun call needs a result — so
-                    // the message records the text and nothing else. A reply that
-                    // broke off did not stop, so it does not record `stop`: the
-                    // reason it ended with is the failure, and a reader of a
-                    // transcript that only has the message still sees it.
-                    if !said.text().is_empty() {
-                        let blocks = said
-                            .blocks
-                            .into_iter()
-                            .filter(|block| !matches!(block, ReplyBlock::ToolCall { .. }))
-                            .collect();
-                        let text_only = Reply {
-                            blocks,
-                            calls: BTreeMap::new(),
-                            finish: Some(FinishReason::new(FinishReason::ERROR)),
-                            ..said
-                        };
-                        self.record(text_only, true, cancel).await?;
-                    }
-                    // Only an answer from the endpoint replaces what the last one
-                    // said: a failure before the request left, or on the wire, is
-                    // not the endpoint saying the request fits. Only the structured
-                    // code counts; the message's words are never read for it.
-                    if redacted.is_context_length() {
-                        self.set_rejected_for_length(true);
-                    } else if redacted.status().is_some() {
-                        self.set_rejected_for_length(false);
-                    }
-                    self.turn_finished(&turn_id, TurnReason::Error, None).await;
-                    return Err(redacted);
+                Round::Failed { error, said } => {
+                    return self.fail_round(&turn_id, error, said, cancel).await;
                 }
                 Round::Stopped(verdict) => {
                     // The input is already in the log, so the turn ends with a
@@ -3010,70 +2905,233 @@ impl Session {
                 }
             };
 
-            let finish = finish_of(&reply);
-            let served = reply.served.clone();
-            // Decided before the reply is committed, because committing it is what
-            // makes it the turn's last: from the moment the inbox is shut an input
-            // queues instead, and until then one already accepted is read before
-            // the turn may end. A reply with calls is never the last.
-            let last = reply.calls().is_empty() && self.turn.steering.close_if_empty();
-            let calls = self.record(reply, false, cancel).await?;
+            if let Some(turn) = self.take_reply(&turn_id, reply, cancel).await? {
+                return Ok(turn);
+            }
+        }
+    }
 
-            // A cancel that arrived while the reply was being recorded — a
-            // `model.response` hook is where one does — ends the turn here. A reply
-            // with no calls has no call for the check below to stop in front of,
-            // and finishing it as completed would lose the interrupt.
+    /// Let the hooks end a turn before its input is committed. `text` is the input
+    /// as a `user_message` hook left it. Answers the ended turn, or `None` to go on.
+    async fn gate_turn(
+        &mut self,
+        turn_id: &TurnId,
+        text: &mut String,
+        origin: &TurnOrigin,
+        cancel: &CancellationToken,
+    ) -> Option<Turn> {
+        if matches!(origin, TurnOrigin::User) && self.hooks.has(HookPoint::UserMessage) {
+            let verdict = self.user_message_hooks(text, "user", cancel).await;
             if cancel.is_cancelled() {
-                self.answer_unrun_calls(&calls, false);
-                return Ok(self.finish_interrupted(&turn_id).await);
+                self.turn_started(turn_id);
+                return Some(self.finish_interrupted(turn_id).await);
             }
+            if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                self.warn_blocked_user_message(&verdict);
+                return Some(self.stop_turn(turn_id, &verdict).await);
+            }
+        }
 
-            // Before the branch on calls: a refused, filtered, or oddly ended reply is
-            // worth a line whether or not it asked for work, and so is a swapped
-            // backend.
-            self.note_ending(&finish);
-            if let Some(served) = &served {
-                self.note_served_model(served);
-                self.note_fingerprint(served);
-            }
-
-            if calls.is_empty() {
-                // Set from every reply with no calls, not only a cut one: a reply
-                // that hit the limit can be followed by another in the same turn when
-                // steered input arrived, and the answer is the last one.
-                self.turn.last_reply_truncated = finish.is_length();
-                self.turn.last_reply_refused =
-                    finish.is_refusal() || finish.as_str() == CONTENT_FILTER_FINISH;
-                if finish.is_length() {
-                    self.emitter.commit(CommittedPayload::Warning {
-                        code: "truncated".to_owned(),
-                        message: "the reply hit the output token limit".to_owned(),
-                    });
-                }
-                if !last {
-                    // Input was steered in while the model answered. The answer is
-                    // committed and the turn goes on, so the words are answered
-                    // inside the turn they were steered into.
-                    continue;
-                }
-                self.turn_finished(&turn_id, TurnReason::Completed, None)
-                    .await;
-                return Ok(Turn {
-                    reason: TurnReason::Completed,
-                    stopped_by: None,
-                });
-            }
-
-            for call in &calls {
-                if cancel.is_cancelled() || self.emitter.failure().is_some() {
-                    break;
-                }
-                self.run_call(call, cancel).await;
-            }
+        // A turn can be stopped before it begins. Stopping it before its input is
+        // committed is what keeps the log a valid conversation: an input with no
+        // reply is one the next request would have to explain, and a plugin that
+        // ends a turn has refused to answer rather than answered nothing.
+        if self.hooks.has(HookPoint::TurnStart) {
+            let messages = self.messages();
+            let verdict = self
+                .hooks
+                .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
+                .await;
             if cancel.is_cancelled() {
-                self.answer_unrun_calls(&calls, false);
-                return Ok(self.finish_interrupted(&turn_id).await);
+                self.turn_started(turn_id);
+                return Some(self.finish_interrupted(turn_id).await);
             }
+            if verdict.is_stop() {
+                return Some(self.stop_turn(turn_id, &verdict).await);
+            }
+        }
+        None
+    }
+
+    /// Commit the message that opens a turn.
+    fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
+        match origin {
+            TurnOrigin::User => {
+                // A session with no message from a person yet starts its title
+                // here, even if a developer turn ran first: a resume or a fork
+                // brings a person's history with it and keeps the title it has.
+                let first = !self
+                    .transcript
+                    .entries()
+                    .iter()
+                    .any(|entry| matches!(entry.message, Message::User { .. }));
+                let text = self.record_user_message(text, attachments, false);
+                if first {
+                    self.title_from(&text);
+                } else {
+                    self.auto_title = false;
+                }
+            }
+            TurnOrigin::Developer { trigger } => {
+                self.record_developer_message(text, trigger);
+            }
+        }
+    }
+
+    /// End a turn whose provider could not be prepared, answering why.
+    async fn fail_unprepared(&mut self, turn_id: &TurnId, error: Error) -> Error {
+        let redacted = self.redaction.redact_error(error);
+        self.emitter.commit(CommittedPayload::ModelError {
+            req_id: ReqId::from("req_unknown"),
+            error_kind: error_kind(&redacted),
+            status: redacted.status(),
+            message: redacted.to_string(),
+        });
+        self.turn_finished(turn_id, TurnReason::Error, None).await;
+        redacted
+    }
+
+    /// End a turn whose round was cancelled.
+    async fn interrupt_round(
+        &mut self,
+        turn_id: &TurnId,
+        reply: Reply,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        // A cancelled round that produced nothing is not a reply: the
+        // log records that the model was asked and nothing came back,
+        // not an empty message the transcript would have to carry.
+        let calls = if !reply.text().is_empty() || !reply.calls().is_empty() {
+            self.record(reply, true, cancel).await?
+        } else {
+            Vec::new()
+        };
+        // A call that arrived in full but never ran still needs a
+        // result, or the next request would be an invalid conversation.
+        self.answer_unrun_calls(&calls, false);
+        Ok(self.finish_interrupted(turn_id).await)
+    }
+
+    /// End a turn whose round failed, answering the failure.
+    async fn fail_round(
+        &mut self,
+        turn_id: &TurnId,
+        error: Error,
+        said: Reply,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        // The text that did arrive is what the model said, so it is
+        // recorded before the turn fails: a resume showing a turn
+        // that produced nothing would describe a turn that never
+        // happened. The calls do not come with it — a half-written
+        // call cannot be run, and an unrun call needs a result — so
+        // the message records the text and nothing else. A reply that
+        // broke off did not stop, so it does not record `stop`: the
+        // reason it ended with is the failure, and a reader of a
+        // transcript that only has the message still sees it.
+        if !said.text().is_empty() {
+            let blocks = said
+                .blocks
+                .into_iter()
+                .filter(|block| !matches!(block, ReplyBlock::ToolCall { .. }))
+                .collect();
+            let text_only = Reply {
+                blocks,
+                calls: BTreeMap::new(),
+                finish: Some(FinishReason::new(FinishReason::ERROR)),
+                ..said
+            };
+            self.record(text_only, true, cancel).await?;
+        }
+        // Only an answer from the endpoint replaces what the last one
+        // said: a failure before the request left, or on the wire, is
+        // not the endpoint saying the request fits. Only the structured
+        // code counts; the message's words are never read for it.
+        if error.is_context_length() {
+            self.set_rejected_for_length(true);
+        } else if error.status().is_some() {
+            self.set_rejected_for_length(false);
+        }
+        self.turn_finished(turn_id, TurnReason::Error, None).await;
+        Err(error)
+    }
+
+    /// Record a complete reply and run its calls. Answers the turn's ending, or
+    /// `None` when the model is to be asked again.
+    async fn take_reply(
+        &mut self,
+        turn_id: &TurnId,
+        reply: Reply,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Turn>> {
+        let finish = finish_of(&reply);
+        let served = reply.served.clone();
+        // Decided before the reply is committed, because committing it is what
+        // makes it the turn's last: from the moment the inbox is shut an input
+        // queues instead, and until then one already accepted is read before
+        // the turn may end. A reply with calls is never the last.
+        let last = reply.calls().is_empty() && self.turn.steering.close_if_empty();
+        let calls = self.record(reply, false, cancel).await?;
+
+        // A cancel that arrived while the reply was being recorded — a
+        // `model.response` hook is where one does — ends the turn here. A reply
+        // with no calls has no call for the check below to stop in front of,
+        // and finishing it as completed would lose the interrupt.
+        if cancel.is_cancelled() {
+            self.answer_unrun_calls(&calls, false);
+            return Ok(Some(self.finish_interrupted(turn_id).await));
+        }
+
+        // Before the branch on calls: a refused, filtered, or oddly ended reply is
+        // worth a line whether or not it asked for work, and so is a swapped
+        // backend.
+        self.note_ending(&finish);
+        if let Some(served) = &served {
+            self.note_served_model(served);
+            self.note_fingerprint(served);
+        }
+
+        if calls.is_empty() {
+            self.note_answer(&finish);
+            if !last {
+                // Input was steered in while the model answered. The answer is
+                // committed and the turn goes on, so the words are answered
+                // inside the turn they were steered into.
+                return Ok(None);
+            }
+            self.turn_finished(turn_id, TurnReason::Completed, None)
+                .await;
+            return Ok(Some(Turn {
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            }));
+        }
+
+        for call in &calls {
+            if cancel.is_cancelled() || self.emitter.failure().is_some() {
+                break;
+            }
+            self.run_call(call, cancel).await;
+        }
+        if cancel.is_cancelled() {
+            self.answer_unrun_calls(&calls, false);
+            return Ok(Some(self.finish_interrupted(turn_id).await));
+        }
+        Ok(None)
+    }
+
+    /// Keep how a reply with no calls ended. Set from every one, not only a cut
+    /// one: a reply that hit the limit can be followed by another in the same turn
+    /// when steered input arrived, and the answer is the last one.
+    fn note_answer(&mut self, finish: &FinishReason) {
+        self.turn.last_reply_truncated = finish.is_length();
+        self.turn.last_reply_refused =
+            finish.is_refusal() || finish.as_str() == CONTENT_FILTER_FINISH;
+        if finish.is_length() {
+            self.emitter.commit(CommittedPayload::Warning {
+                code: "truncated".to_owned(),
+                message: "the reply hit the output token limit".to_owned(),
+            });
         }
     }
 
@@ -3208,40 +3266,11 @@ impl Session {
         // A session that was offered no tool answers a call it makes anyway with a
         // refusal, the way it answers one it cannot parse: nothing runs. One that
         // was offered the tool and told to refuse it says the same.
-        let parsed = if self.tools_disabled || self.tools_refused {
-            Err("tools are disabled in this session; reply in text".to_owned())
-        } else if call.name != BASH_TOOL_NAME {
-            Err(format!(
-                "unknown tool `{}`; only `{BASH_TOOL_NAME}` is available",
-                call.name
-            ))
-        } else {
-            serde_json::from_str::<BashArgs>(&call.arguments_raw)
-                .map_err(|error| format!("invalid arguments: {error}"))
-                .and_then(described)
-        };
-        let args = match parsed {
+        let args = match self.parse_call(call) {
             Ok(args) => args,
             Err(note) => {
-                let mut note = note;
-                if let Some(pass) = self.redaction.pass() {
-                    pass.text(&mut note);
-                }
-                self.finish_tool(CommittedPayload::ToolFinished {
-                    call_id: call.call_id.clone(),
-                    shell_reset: false,
-                    cwd: None,
-                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
-                        .with_exit_code(None)
-                        .with_signal(None)
-                        .with_timed_out(false)
-                        .with_interrupted(false)
-                        .with_output_path(None)
-                        .with_output_bytes(note.len() as u64)
-                        .with_output_lines(1)
-                        .with_binary(false),
-                    annotations: Vec::new(),
-                });
+                let note = self.scrubbed(note);
+                self.finish_tool(unrun_finished(call.call_id.clone(), note));
                 return;
             }
         };
@@ -3250,69 +3279,15 @@ impl Session {
         // assistant message never used would leave the next request pairing a result
         // with nothing, so a hook that rewrites this one is ignored.
         let call_id = call.call_id.clone();
-        let mut call = BashCall {
+        let call = BashCall {
             args,
             call_id: call_id.clone(),
         };
-        if self.hooks.has(HookPoint::ToolBefore) {
-            let (edited, mut verdict) = self
-                .hooks
-                .run_tool_before(ToolBeforeInput::new(call), Some(cancel))
-                .await;
-            call = edited.call;
-            if matches!(verdict, Verdict::Continue) {
-                let mut payload = self.hook_payload(HookPoint::ToolBefore);
-                payload.call_id = Some(call.call_id.to_string());
-                payload.tool_name = Some("bash".to_owned());
-                payload.tool_input = serde_json::to_value(&call.args).ok();
-                verdict = self.hooks.observe(payload, Some(cancel)).await;
-            }
-            if let Verdict::Deny { plugin, reason } | Verdict::Block { plugin, reason } = verdict {
-                let mut plugin = plugin;
-                let mut reason = reason;
-                if let Some(pass) = self.redaction.pass() {
-                    pass.text(&mut plugin);
-                    pass.text(&mut reason);
-                }
-                // A refused call never ran, so it gets no `tool.started`: what it
-                // would have run is in the reply that asked for it, and the model is
-                // told who refused and why.
-                self.finish_tool(CommittedPayload::ToolVetoed {
-                    call_id: call_id.clone(),
-                    plugin,
-                    reason,
-                });
-                return;
-            }
-        }
-        // The hooks and the shell see the executable arguments; only the
-        // recorded copy goes through redaction, so a command that needs a
-        // credential can still use it while the log keeps the scrubbed text.
-        let args = call.args;
-        let mut recorded = args.clone();
-        if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut recorded.description);
-            pass.text(&mut recorded.command);
-        }
-
-        // A turn can be interrupted while a hook has the call, and the shell runs
-        // what it is given even with a token that is already cancelled. The hooks
-        // are the last thing before it, so the token is read again here: the call
-        // is answered as interrupted, the way one the loop skipped is.
-        if cancel.is_cancelled() {
+        let Some(call) = self.before_tool(call, &call_id, cancel).await else {
             return;
-        }
-
-        self.emitter.commit(CommittedPayload::ToolStarted {
-            call_id: call_id.clone(),
-            description: recorded.description,
-            command: recorded.command,
-            timeout_s: self.shell.applied_timeout_s(args.timeout),
-            shell: None,
-        });
-        // No command runs without its start in the log: the turn stops here and
-        // recovery closes the call the next time the session is opened.
-        if self.emitter.failure().is_some() {
+        };
+        let args = call.args;
+        if !self.start_tool(&call_id, &args, cancel) {
             return;
         }
 
@@ -3343,55 +3318,142 @@ impl Session {
             timeout_s: args.timeout,
             grant: None,
         };
-        let mut outcome = self
-            .shell
-            .run_with_clock_and_redaction(
-                call,
-                cancel,
-                Some(&tap),
-                pass.as_ref(),
-                Some(clock.clock()),
-            )
+        let (outcome, note) = self
+            .run_escalating(call, cancel, &tap, pass.as_ref(), clock.clock())
             .await;
-        let mut note = None;
+        tap.finish();
+
+        let payload = match outcome {
+            Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
+            Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
+        };
+        self.finish_tool(payload);
+    }
+
+    /// The arguments of a call that may run, or what the model is told instead.
+    fn parse_call(&self, call: &ToolCall) -> std::result::Result<BashArgs, String> {
+        // A session that was offered no tool answers a call it makes anyway with a
+        // refusal, the way it answers one it cannot parse: nothing runs. One that
+        // was offered the tool and told to refuse it says the same.
+        if self.tools_disabled || self.tools_refused {
+            Err("tools are disabled in this session; reply in text".to_owned())
+        } else if call.name != BASH_TOOL_NAME {
+            Err(format!(
+                "unknown tool `{}`; only `{BASH_TOOL_NAME}` is available",
+                call.name
+            ))
+        } else {
+            serde_json::from_str::<BashArgs>(&call.arguments_raw)
+                .map_err(|error| format!("invalid arguments: {error}"))
+                .and_then(described)
+        }
+    }
+
+    /// `text` as the redaction boundary lets it be recorded.
+    fn scrubbed(&self, mut text: String) -> String {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        text
+    }
+
+    /// Run the `ToolBefore` hooks over a call. Answers the call to run, or `None`
+    /// once a hook refused it and the refusal is recorded.
+    async fn before_tool(
+        &mut self,
+        mut call: BashCall,
+        call_id: &CallId,
+        cancel: &CancellationToken,
+    ) -> Option<BashCall> {
+        if !self.hooks.has(HookPoint::ToolBefore) {
+            return Some(call);
+        }
+        let (edited, mut verdict) = self
+            .hooks
+            .run_tool_before(ToolBeforeInput::new(call), Some(cancel))
+            .await;
+        call = edited.call;
+        if matches!(verdict, Verdict::Continue) {
+            let mut payload = self.hook_payload(HookPoint::ToolBefore);
+            payload.call_id = Some(call.call_id.to_string());
+            payload.tool_name = Some("bash".to_owned());
+            payload.tool_input = serde_json::to_value(&call.args).ok();
+            verdict = self.hooks.observe(payload, Some(cancel)).await;
+        }
+        if let Verdict::Deny { plugin, reason } | Verdict::Block { plugin, reason } = verdict {
+            let mut plugin = plugin;
+            let mut reason = reason;
+            if let Some(pass) = self.redaction.pass() {
+                pass.text(&mut plugin);
+                pass.text(&mut reason);
+            }
+            // A refused call never ran, so it gets no `tool.started`: what it
+            // would have run is in the reply that asked for it, and the model is
+            // told who refused and why.
+            self.finish_tool(CommittedPayload::ToolVetoed {
+                call_id: call_id.clone(),
+                plugin,
+                reason,
+            });
+            return None;
+        }
+        Some(call)
+    }
+
+    /// Commit `tool.started`, answering whether the command may run.
+    fn start_tool(&self, call_id: &CallId, args: &BashArgs, cancel: &CancellationToken) -> bool {
+        // The hooks and the shell see the executable arguments; only the
+        // recorded copy goes through redaction, so a command that needs a
+        // credential can still use it while the log keeps the scrubbed text.
+        let mut recorded = args.clone();
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut recorded.description);
+            pass.text(&mut recorded.command);
+        }
+
+        // A turn can be interrupted while a hook has the call, and the shell runs
+        // what it is given even with a token that is already cancelled. The hooks
+        // are the last thing before it, so the token is read again here: the call
+        // is answered as interrupted, the way one the loop skipped is.
+        if cancel.is_cancelled() {
+            return false;
+        }
+
+        self.emitter.commit(CommittedPayload::ToolStarted {
+            call_id: call_id.clone(),
+            description: recorded.description,
+            command: recorded.command,
+            timeout_s: self.shell.applied_timeout_s(args.timeout),
+            shell: None,
+        });
+        // No command runs without its start in the log: the turn stops here and
+        // recovery closes the call the next time the session is opened.
+        self.emitter.failure().is_none()
+    }
+
+    /// Run one call, asking to run it again when the sandbox refused it. Answers
+    /// the outcome and what the model is told about an escalation.
+    async fn run_escalating(
+        &self,
+        call: ShellCall<'_>,
+        cancel: &CancellationToken,
+        tap: &RedactingTap<'_>,
+        pass: Option<&RedactionPass>,
+        clock: &CallClock,
+    ) -> (std::result::Result<Outcome, ShellError>, Option<String>) {
+        let outcome = self
+            .shell
+            .run_with_clock_and_redaction(call, cancel, Some(tap), pass, Some(clock))
+            .await;
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self
-                .escalate(call, refused, cancel, &tap, Some(clock.clock()))
-                .await;
-            outcome = escalated.outcome;
-            note = Some(escalated.note);
+            let escalated = self.escalate(call, refused, cancel, tap, Some(clock)).await;
+            return (escalated.outcome, Some(escalated.note));
         }
-        tap.finish();
-
-        let payload = match outcome {
-            Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
-            Err(error) => {
-                let mut note = error.to_string();
-                if let Some(pass) = self.redaction.pass() {
-                    pass.text(&mut note);
-                }
-                CommittedPayload::ToolFinished {
-                    call_id: call_id.clone(),
-                    shell_reset: false,
-                    cwd: None,
-                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
-                        .with_exit_code(None)
-                        .with_signal(None)
-                        .with_timed_out(false)
-                        .with_interrupted(false)
-                        .with_output_path(None)
-                        .with_output_bytes(note.len() as u64)
-                        .with_output_lines(1)
-                        .with_binary(false),
-                    annotations: Vec::new(),
-                }
-            }
-        };
-        self.finish_tool(payload);
+        (outcome, None)
     }
 
     /// The record of a command that ran, and the text the model reads for it.
@@ -3752,6 +3814,37 @@ fn unsupported_effort_message(
     profile: &ReasoningProfile,
 ) -> String {
     profile.refusal(provider, model, effort)
+}
+
+/// Prepare the provider, or `None` when the cancel lands first.
+async fn prepare_unless_cancelled(
+    provider: &dyn Provider,
+    cancel: &CancellationToken,
+) -> Option<Result<()>> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        result = provider.prepare() => Some(result),
+    }
+}
+
+/// The record of a call that ran nothing: its whole output is why.
+fn unrun_finished(call_id: CallId, note: String) -> CommittedPayload {
+    CommittedPayload::ToolFinished {
+        call_id,
+        shell_reset: false,
+        cwd: None,
+        outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
+            .with_exit_code(None)
+            .with_signal(None)
+            .with_timed_out(false)
+            .with_interrupted(false)
+            .with_output_path(None)
+            .with_output_bytes(note.len() as u64)
+            .with_output_lines(1)
+            .with_binary(false),
+        annotations: Vec::new(),
+    }
 }
 
 /// A call's arguments, refused unless it said what it is doing.
