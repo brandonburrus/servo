@@ -115,6 +115,7 @@ impl Composing {
     /// `None` until the key is there and is a string: a call for a tool this
     /// surface does not know, or one whose arguments are not the `bash` schema,
     /// has no command line to draw, and drawing the raw fragment would be noise.
+    #[cfg(test)]
     pub(crate) fn command(&self) -> Option<String> {
         self.command_text().map(str::to_owned)
     }

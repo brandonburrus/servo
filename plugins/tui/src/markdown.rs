@@ -1820,7 +1820,7 @@ impl MarkdownCache {
         width: usize,
         chrome: Chrome,
         base: Style,
-    ) -> Vec<Line<'static>> {
+    ) -> &[Line<'static>] {
         let width = width.max(1);
         let reuse = match self.state.as_ref() {
             Some(state) => {
@@ -1840,8 +1840,8 @@ impl MarkdownCache {
         }
         self.state
             .as_ref()
-            .map(|state| state.lines.clone())
-            .unwrap_or_default()
+            .map(|state| state.lines.as_slice())
+            .unwrap_or(&[])
     }
 }
 
@@ -1921,8 +1921,10 @@ impl MarkdownState {
         if self.open.is_none() && !self.unsafe_doc && self.open_blocked != Some(self.prefix_end) {
             self.try_start_open(text);
         }
-        self.source.clear();
-        self.source.push_str(text);
+        // The cache is only reused when `text` starts with `source`, so the
+        // source only ever grows: appending the new bytes avoids copying the
+        // whole reply into the cache on every frame.
+        self.source.push_str(delta);
         self.lines = self.compose(text);
     }
 

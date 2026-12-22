@@ -114,7 +114,8 @@ fn said_in_turn(text: &str) -> EventPayload {
         finish_reason: servo_agent_sdk::FinishReason::new(servo_agent_sdk::FinishReason::STOP),
         usage: servo_agent_sdk::Usage::default(),
         latency_ms: 1,
-        reply_blob: servo_agent_sdk::BlobRef::new("sha256:raw"),
+        reply_blob: Some(servo_agent_sdk::BlobRef::new("sha256:raw")),
+        reply_sha256: None,
         interrupted: false,
     }
 }

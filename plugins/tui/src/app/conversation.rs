@@ -1374,31 +1374,56 @@ impl Conversation {
         };
         let call = &mut self.composing[at];
         call.merge(delta);
-        if let Some(id) = &delta.id {
+        if let Some(id) = &delta.id
+            && call.call_id.as_ref() != Some(id)
+        {
             call.call_id = Some(id.clone());
         }
-        let command = call.call.command();
-        // The description is written after the command it describes as often as
-        // before it, so the head is read on every fragment and not only when the
-        // row first opens: a row that kept the stand-in after the model said what
-        // it meant would be showing the wrong label for the rest of the call.
-        let said = call.said_text();
-        let placeholder = said.is_none();
-        let has_said = said.is_some();
-        let head = match said {
-            Some(said) => said.to_owned(),
-            None if call.call.is_bash() => "Writing bash command...".to_owned(),
-            None => "Writing a command".to_owned(),
-        };
         let slot = call.block;
+        let has_said = call.said_text().is_some();
+        let is_bash = call.call.is_bash();
         // The model may say what it is about to do before it says how, and the
         // sentence is the row's label either way, so it opens the row on its own:
         // waiting for the command would keep the model's own words off the screen
         // for exactly as long as they are the only thing it has said. A named bash
         // call opens at once with the placeholder, before either has arrived.
-        let opens = command.is_some() || has_said || call.call.is_bash();
+        let opens = call.call.command_text().is_some() || has_said || is_bash;
         match slot {
             Some(slot) => {
+                // The description is written after the command it describes as
+                // often as before it, so the head is read on every fragment and
+                // not only when the row first opens: a row that kept the stand-in
+                // after the model said what it meant would be showing the wrong
+                // label for the rest of the call. Compare against the row without
+                // copying either string first, and only dirty the block when what
+                // it draws actually changed.
+                let mut update = None;
+                {
+                    let call = &self.composing[at];
+                    let said = call.said_text();
+                    let placeholder = said.is_none();
+                    let head = said.unwrap_or(match is_bash {
+                        true => "Writing bash command...",
+                        false => "Writing a command",
+                    });
+                    let command = call.call.command_text();
+                    if let Some(Block::Tool(tool)) = self.blocks.get(slot) {
+                        let head_changed =
+                            tool.description != head || tool.description_placeholder != placeholder;
+                        let command_changed =
+                            command.is_some_and(|command| tool.command != command);
+                        if head_changed || command_changed {
+                            update = Some((
+                                head_changed.then(|| head.to_owned()),
+                                command_changed.then(|| command.unwrap_or_default().to_owned()),
+                                placeholder,
+                            ));
+                        }
+                    }
+                }
+                let Some((head, command, placeholder)) = update else {
+                    return false;
+                };
                 // Whatever arrived, the row already on screen says the same thing
                 // and no more: a call that described itself first gets its command
                 // here, and one that ran its command first gets its description.
@@ -1407,15 +1432,29 @@ impl Conversation {
                     if let Some(command) = command {
                         tool.command = command;
                     }
-                    tool.description = head;
-                    tool.description_placeholder = placeholder;
+                    if let Some(head) = head {
+                        tool.description = head;
+                        tool.description_placeholder = placeholder;
+                    }
                 }
                 true
             }
             None if opens => {
-                // The call has no id of its own until the fragment that carries
-                // one lands, and an empty id is one no real call can have.
-                let call_id = call.call_id.clone().unwrap_or_else(|| CallId::new(""));
+                let (head, placeholder, command, call_id) = {
+                    let call = &self.composing[at];
+                    let said = call.said_text();
+                    let placeholder = said.is_none();
+                    let head = match said {
+                        Some(said) => said.to_owned(),
+                        None if is_bash => "Writing bash command...".to_owned(),
+                        None => "Writing a command".to_owned(),
+                    };
+                    let command = call.call.command_text().unwrap_or_default().to_owned();
+                    // The call has no id of its own until the fragment that carries
+                    // one lands, and an empty id is one no real call can have.
+                    let call_id = call.call_id.clone().unwrap_or_else(|| CallId::new(""));
+                    (head, placeholder, command, call_id)
+                };
                 if let Some(writing) = self.composing.get_mut(at) {
                     writing.block = Some(self.blocks.len());
                 }
@@ -1423,7 +1462,7 @@ impl Conversation {
                     call_id,
                     description: head,
                     description_placeholder: placeholder,
-                    command: command.unwrap_or_default(),
+                    command,
                     output: String::new(),
                     state: ToolState::Composing,
                     exit: None,

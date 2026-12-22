@@ -2578,7 +2578,8 @@ fn reply_payload(text: &str) -> CommittedPayload {
         usage: Usage::default(),
         latency_ms: 1,
         thought_ms: None,
-        reply_blob: BlobRef::new(""),
+        reply_blob: Some(BlobRef::new("")),
+        reply_sha256: None,
         interrupted: false,
     }
 }
@@ -4957,7 +4958,8 @@ fn reply_event_with_tokens(
         usage: Usage::default().with_reasoning_tokens(reasoning_tokens),
         latency_ms: 1,
         thought_ms,
-        reply_blob: BlobRef::new(""),
+        reply_blob: Some(BlobRef::new("")),
+        reply_sha256: None,
         interrupted: false,
     })
 }

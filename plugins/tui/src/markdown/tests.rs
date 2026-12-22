@@ -995,7 +995,8 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
                 let expected = render_styled(&grown, width, chrome, base);
                 let actual = cache.render(&grown, width, chrome, base);
                 assert_eq!(
-                    actual, expected,
+                    actual,
+                    expected.as_slice(),
                     "document={document:?} width={width} prefix={grown:?}"
                 );
             }
@@ -1072,5 +1073,8 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     );
 
     let wrong_width = cache.render(&grown, 30, chrome, base);
-    assert_eq!(wrong_width, render_styled(&grown, 30, chrome, base));
+    assert_eq!(
+        wrong_width,
+        render_styled(&grown, 30, chrome, base).as_slice()
+    );
 }

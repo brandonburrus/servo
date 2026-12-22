@@ -312,6 +312,10 @@ pub(crate) struct Snapshot {
     /// The block index each drawn unit starts at, so `Ctrl+O` opens the unit the
     /// reader is looking at even after the live transcript has moved on.
     starts: Vec<usize>,
+    /// The first row of each unit in `blocks`, parallel to `blocks`.
+    offsets: Vec<usize>,
+    /// Total rows across every unit, without the trailing blank row.
+    rows: usize,
     /// The rows the transcript had arrived in when it was frozen.
     arrived: usize,
 }
@@ -324,17 +328,25 @@ impl Snapshot {
         width: usize,
         arrived: usize,
     ) -> Self {
+        let mut offsets = Vec::with_capacity(blocks.len());
+        let mut rows = 0;
+        for block in blocks {
+            offsets.push(rows);
+            rows += block.len();
+        }
         Self {
             width,
             blocks: blocks.to_vec(),
             expandable: opens.to_vec(),
             starts: layout.iter().map(|unit| unit.start()).collect(),
+            offsets,
+            rows,
             arrived,
         }
     }
 
     fn total(&self) -> usize {
-        self.blocks.iter().map(|block| block.len()).sum::<usize>() + 1
+        self.rows + 1
     }
 
     fn opens(&self, at: usize) -> bool {
@@ -1026,6 +1038,77 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
     })
 }
 
+/// The live row an anchor resolves to, clamped to the unit's current rows.
+fn resolve_live_anchor(
+    layout: &[Unit],
+    offsets: &[usize],
+    blocks: &[Arc<[Line<'static>]>],
+    anchor: Anchor,
+) -> Option<usize> {
+    let exact = layout.iter().position(|unit| unit.start() == anchor.block);
+    let index = exact.or_else(|| {
+        let before = layout.partition_point(|unit| unit.start() <= anchor.block);
+        before.checked_sub(1)
+    })?;
+    let start = *offsets.get(index)?;
+    let rows = blocks.get(index).map_or(0, |block| block.len());
+    Some(start + anchor.row.min(rows.saturating_sub(1)))
+}
+
+/// The snapshot row an anchor resolves to, clamped to the unit's frozen rows.
+fn resolve_snapshot_anchor(snapshot: &Snapshot, anchor: Anchor) -> Option<usize> {
+    let exact = snapshot
+        .starts
+        .iter()
+        .position(|&block| block == anchor.block);
+    let index = exact.or_else(|| {
+        let before = snapshot
+            .starts
+            .partition_point(|&block| block <= anchor.block);
+        before.checked_sub(1)
+    })?;
+    let start = *snapshot.offsets.get(index)?;
+    let rows = snapshot.blocks.get(index).map_or(0, |block| block.len());
+    Some(start + anchor.row.min(rows.saturating_sub(1)))
+}
+
+/// The unit and row offset a first visible row falls in.
+fn anchor_in_rows(
+    top: usize,
+    offsets: &[usize],
+    blocks: &[Arc<[Line<'static>]>],
+) -> Option<(usize, usize)> {
+    let index = offsets
+        .partition_point(|&start| start <= top)
+        .checked_sub(1)?;
+    let start = *offsets.get(index)?;
+    let rows = blocks.get(index).map_or(0, |block| block.len());
+    (top >= start && top < start + rows).then_some((index, top - start))
+}
+
+/// Keep the first visible row on its live unit across draws.
+fn capture_live_anchor(
+    top: usize,
+    layout: &[Unit],
+    offsets: &[usize],
+    blocks: &[Arc<[Line<'static>]>],
+) -> Option<Anchor> {
+    let (index, row) = anchor_in_rows(top, offsets, blocks)?;
+    Some(Anchor {
+        block: layout.get(index)?.start(),
+        row,
+    })
+}
+
+/// Keep the first visible row on its frozen unit across draws.
+fn capture_snapshot_anchor(top: usize, snapshot: &Snapshot) -> Option<Anchor> {
+    let (index, row) = anchor_in_rows(top, &snapshot.offsets, &snapshot.blocks)?;
+    Some(Anchor {
+        block: *snapshot.starts.get(index)?,
+        row,
+    })
+}
+
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
     // The full row, because a turn's band has to reach both edges to read as a
     // block; the two-cell hang a prompt is drawn under lives inside its own rows.
@@ -1060,7 +1143,15 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             )
         })
         .collect();
-    let (live_blocks, live_arrived) = rendered.frame(
+    let reset = rendered.width != width
+        || rendered.ink != Some(ink)
+        || rendered.transcript != view.transcript;
+    let anchor = if reset {
+        None
+    } else {
+        rendered.anchor.filter(|_| rendered.top == view.scroll)
+    };
+    let (live_blocks, live_arrived, live_total, live_starts) = rendered.frame(
         view.blocks,
         &layout,
         width,
@@ -1075,13 +1166,13 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         view.turn_start,
         view.hide_timers,
     );
-    let live_total: usize = live_blocks.iter().map(|block| block.len()).sum::<usize>() + 1;
     let bottom_of = |total: usize| match (total > height, height > 1) {
         (true, true) => total - height + 1,
         (true, false) => total - height,
         (false, _) => 0,
     };
     let live_bottom = bottom_of(live_total);
+
     // Following keeps the highest row the transcript has reached, so a live
     // block that grows and then folds leaves the rows above it where they rose,
     // without letting the anchor land past the last real row. A viewport change
@@ -1100,7 +1191,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         Some(snapshot) if !view.follow && snapshot.width == width => {
             let total = snapshot.total();
             let bottom = bottom_of(total);
-            let top = view.scroll.min(bottom);
+            let top = anchor
+                .and_then(|anchor| resolve_snapshot_anchor(snapshot, anchor))
+                .unwrap_or(view.scroll)
+                .min(bottom);
             if top < bottom {
                 let seen = view.frozen_high.max(snapshot.arrived);
                 high = seen.max(live_arrived);
@@ -1122,7 +1216,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
         _ if view.follow => (live_blocks, live_total, follow_top, true, None),
         _ => {
-            let top = view.scroll.min(live_bottom);
+            let top = anchor
+                .and_then(|anchor| resolve_live_anchor(&layout, live_starts, live_blocks, anchor))
+                .unwrap_or(view.scroll)
+                .min(live_bottom);
             if top >= live_bottom {
                 (live_blocks, live_total, live_bottom, true, None)
             } else {
@@ -1156,14 +1253,21 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             view.palette.style(Role::Dim),
         )));
     }
-    let mut at = 0;
+    let offsets: &[usize] = match kept {
+        Some(snapshot) => snapshot.offsets.as_slice(),
+        None => live_starts,
+    };
+    let first = offsets
+        .partition_point(|&start| start <= top)
+        .saturating_sub(1);
+    let mut at = offsets.get(first).copied().unwrap_or(0);
     let mut running = None;
     let mut command = None;
     // A frozen snapshot is the transcript as the reader left it: the live turn's
     // mark turning inside those old rows would be the one thing moving while the
     // rest of the view holds still.
     let animates = kept.is_none();
-    for (index, block) in blocks.iter().enumerate() {
+    for (index, block) in blocks.iter().enumerate().skip(first) {
         if animates
             && layout.get(index).is_some_and(|unit| {
                 view.blocks[unit.start()..unit.end()]
@@ -1230,6 +1334,16 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             mark.content = spinner((view.ticks / WEDGE) as u8).to_string().into();
         }
     }
+    let captured = if follow {
+        None
+    } else {
+        match kept {
+            Some(snapshot) => capture_snapshot_anchor(top, snapshot),
+            None => capture_live_anchor(top, &layout, live_starts, live_blocks),
+        }
+    };
+    rendered.anchor = captured;
+    rendered.top = top;
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
     if unseen > 0 && height > 0 {
@@ -1516,6 +1630,16 @@ fn draw_force_stop(frame: &mut Frame<'_>, band: Rect, view: &View<'_>) -> bool {
 /// reuses every line of it, and a frame that changes one block — the reply being
 /// streamed, which is the only block that changes while a turn runs — builds that
 /// block again and keeps the rest.
+/// A row on the transcript kept by the unit it belongs to, so rows that move
+/// above it do not change what the reader is looking at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Anchor {
+    /// The transcript block the unit starts at.
+    block: usize,
+    /// The row within that unit.
+    row: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct Rendered {
     width: usize,
@@ -1566,6 +1690,18 @@ pub(crate) struct Rendered {
     /// unseen marker honest. Caching it keeps a live update in the trailing group
     /// from re-rendering the settled history hidden above it.
     folded: Vec<Option<usize>>,
+    /// The first row of each unit in `blocks`, parallel to `blocks`.
+    ///
+    /// Keeping the row offsets turns a draw into a lookup of the window instead
+    /// of a walk over every unit in the transcript.
+    starts: Vec<usize>,
+    /// Total rows across every unit, without the trailing blank row.
+    rows: usize,
+    /// The anchored row of the last draw, when the reader had scrolled away.
+    anchor: Option<Anchor>,
+    /// The first row the last draw settled on, to tell an explicit scroll from
+    /// rows moving under the reader.
+    top: usize,
 }
 
 /// The tones a transcript block is drawn in.
@@ -1664,7 +1800,7 @@ impl Rendered {
         busy: bool,
         turn_start: usize,
         hide_timers: bool,
-    ) -> (&[Arc<[Line<'static>]>], usize) {
+    ) -> (&[Arc<[Line<'static>]>], usize, usize, &[usize]) {
         // A new width, palette, or verbosity changes every row. The other flags
         // decide individually which units their change reaches, so a reply opened
         // or a terminal resized keeps the history above it rather than throwing
@@ -1679,6 +1815,10 @@ impl Rendered {
             self.caches.clear();
             self.folded.clear();
             self.layout.clear();
+            self.starts.clear();
+            self.rows = 0;
+            self.anchor = None;
+            self.top = 0;
         } else {
             // A grouped layout that gained, lost, or moved a member invalidates
             // from the first unit that differs. A layout whose units are all in
@@ -1784,6 +1924,11 @@ impl Rendered {
         self.blocks.truncate(from);
         self.arrived.truncate(from);
         self.summaries.truncate(from);
+        self.starts.truncate(from);
+        self.rows = match (self.starts.last(), self.blocks.last()) {
+            (Some(start), Some(block)) => start + block.len(),
+            _ => 0,
+        };
         if self.streams.len() < blocks.len() {
             self.streams
                 .resize_with(blocks.len(), ThoughtStream::default);
@@ -1932,6 +2077,8 @@ impl Rendered {
             if arrived > 0 {
                 previous = last_shown(unit, !lines.is_empty());
             }
+            self.starts.push(self.rows);
+            self.rows += lines.len();
             self.blocks.push(Arc::from(lines));
             self.arrived.push(arrived);
             self.summaries.push(summary);
@@ -1975,8 +2122,8 @@ impl Rendered {
                 }
             }
         }
-        let total = self.arrived.iter().sum::<usize>() + 1;
-        (&self.blocks, total)
+        let arrived = self.arrived.iter().sum::<usize>() + 1;
+        (&self.blocks, arrived, self.rows + 1, &self.starts)
     }
 }
 
@@ -3772,16 +3919,16 @@ fn block_lines_stream(
                     ink.chrome,
                     Style::new(),
                 )
-                .into_iter();
+                .iter();
             match body.next() {
-                Some(line) => out.push(marked_row(mark, style, line)),
+                Some(line) => out.push(marked_row(mark, style, line.clone())),
                 // Words that rendered to nothing still came from the model, so the
                 // mark is on the row they landed on.
                 None => out.push(marked_row(mark, style, Line::default())),
             }
             for line in body {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
-                spans.extend(line.spans);
+                spans.extend(line.spans.iter().cloned());
                 out.push(Line::from(spans).style(line.style));
             }
             let drawn = out.len() - before;
@@ -3800,7 +3947,7 @@ fn block_lines_stream(
                 Style::new(),
             ) {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
-                spans.extend(line.spans);
+                spans.extend(line.spans.iter().cloned());
                 out.push(Line::from(spans).style(line.style));
             }
         }

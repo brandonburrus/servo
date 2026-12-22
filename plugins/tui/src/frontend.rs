@@ -330,6 +330,10 @@ impl Interactive {
         // last frame. A burst of deltas folds without drawing; the next tick
         // puts one frame up for the whole burst.
         let mut arrived = false;
+        // A resize is another thing that arrives in bursts, one report per step
+        // of a window drag. Deferring it to the same tick coalesces the burst
+        // into one layout instead of laying the whole transcript out per step.
+        let mut resized = false;
         // Watching the session go idle is what lets the surface leave a turn whose
         // finish event it will never see: a log write that fails once is latched,
         // and the actor stays silent about the turn it could not record. The probe
@@ -356,6 +360,7 @@ impl Interactive {
                     // screen in cooked mode.
                     shared.draw()?;
                     dirty = false;
+                    resized = false;
                 }
                 if shared.app().quit {
                     break;
@@ -612,8 +617,10 @@ impl Interactive {
                             }
                         }
                         // A different size is a different transcript: the terminal
-                        // keeps nothing and the next draw lays it out again.
-                        Some(Input::Resize(_, _)) => dirty = true,
+                        // keeps nothing and the next draw lays it out again. The
+                        // tick schedules that draw so a drag's resize reports
+                        // become one frame.
+                        Some(Input::Resize(_, _)) => resized = true,
                         // The stream is over: there is no key left to route, and a
                         // redraw on a stream that stays ready would spin.
                         None => break,
@@ -642,9 +649,11 @@ impl Interactive {
                         if arrived
                             || background
                             || spinned
+                            || resized
                             || shared.plugin_adornments()
                         {
                             arrived = false;
+                            resized = false;
                             dirty = true;
                         }
                     }
@@ -1078,20 +1087,20 @@ async fn slash_cancellable(
     let waiting = async {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut resized = false;
         loop {
             tokio::select! {
                 event = shared.next_key() => match event {
                     Some(input) if cancels(&input) => return,
-                    Some(Input::Resize(_, _)) => {
-                        let _ = shared.draw();
-                    }
+                    Some(Input::Resize(_, _)) => resized = true,
                     Some(_) => {}
                     // The terminal is gone: nothing will ever answer, so stop waiting.
                     None => return,
                 },
                 _ = signals.shutdown() => return,
                 _ = tick.tick() => {
-                    if shared.app().spin() || shared.plugin_adornments() {
+                    if shared.app().spin() || resized || shared.plugin_adornments() {
+                        resized = false;
                         let _ = shared.draw();
                     }
                 }
