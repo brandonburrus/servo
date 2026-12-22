@@ -1971,14 +1971,18 @@ body.has-no-chrome {
   justify-content: center;
   min-width: 1.7em;
   padding: 1px 6px 2px;
-  border: 1px solid color-mix(in srgb, var(--rule-strong) 72%, var(--prose));
-  border-radius: 6px;
-  background: linear-gradient(180deg, var(--surface-strong), var(--band));
+  border: 1px solid color-mix(in srgb, var(--rule-strong) 58%, var(--prose));
+  border-radius: 5px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-strong) 82%, var(--band)),
+    var(--band)
+  );
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 color-mix(in srgb, var(--glass-shadow) 70%, transparent),
-    0 2px 0 color-mix(in srgb, var(--rule-strong) 64%, var(--prose)),
-    0 3px 6px color-mix(in srgb, var(--glass-shadow) 65%, transparent);
+    inset 0 -1px 0 color-mix(in srgb, var(--glass-shadow) 45%, transparent),
+    0 1px 0 color-mix(in srgb, var(--rule-strong) 48%, var(--prose)),
+    0 2px 4px color-mix(in srgb, var(--glass-shadow) 42%, transparent);
   color: var(--prose);
   font-family: var(--mono);
   font-size: 0.82em;
