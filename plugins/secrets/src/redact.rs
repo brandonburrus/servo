@@ -817,7 +817,13 @@ impl Hook for RedactionHook {
             HookEvent::ModelRequest { request } => {
                 for message in &mut request.messages {
                     match message {
-                        Message::User { content, .. } => {
+                        Message::User { content, name } => {
+                            if let Some(name) = name {
+                                let redaction = redactor.redact(name, &known);
+                                if redaction.count > 0 {
+                                    *name = redaction.text;
+                                }
+                            }
                             for part in content {
                                 if let ContentPart::Text { text } = part {
                                     let redaction = redactor.redact(text, &known);
@@ -837,11 +843,18 @@ impl Hook for RedactionHook {
                             content,
                             reasoning,
                             tool_calls,
+                            name,
                             ..
                         } => {
                             let redaction = redactor.redact(content, &known);
                             if redaction.count > 0 {
                                 *content = redaction.text;
+                            }
+                            if let Some(name) = name {
+                                let redaction = redactor.redact(name, &known);
+                                if redaction.count > 0 {
+                                    *name = redaction.text;
+                                }
                             }
                             if let Some(reasoning) = reasoning {
                                 let redaction = redactor.redact(reasoning, &known);
@@ -1303,6 +1316,61 @@ mod tests {
             panic!("tool")
         };
         assert!(!content.contains("stored-secret-value"), "{content}");
+    }
+
+    #[tokio::test]
+    async fn the_model_request_hook_redacts_the_speaker_names() {
+        let (_dir, store) = test_store();
+        store
+            .set(
+                "provider/openai",
+                &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+            )
+            .unwrap();
+        let hook = RedactionHook::new(store, HookPoint::ModelRequest);
+        let (_state, ctx) = context();
+        let named = |name: &str| {
+            vec![
+                Message::User {
+                    content: vec![],
+                    name: Some(name.to_owned()),
+                },
+                Message::Assistant {
+                    content: String::new(),
+                    tool_calls: vec![],
+                    reasoning: None,
+                    reasoning_details: None,
+                    name: Some(name.to_owned()),
+                    reasoning_field: None,
+                },
+            ]
+        };
+        let mut request = ModelRequest {
+            system_prompt: String::new(),
+            reasoning_effort: None,
+            media: servo_agent_sdk::Media::default(),
+            messages: [named("stored-secret-value"), named("ada")].concat(),
+            tools: Vec::new(),
+            params: serde_json::Map::new(),
+            cache_markers: false,
+            dialect: Default::default(),
+        };
+        hook.call(
+            &mut HookEvent::ModelRequest {
+                request: &mut request,
+            },
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+        for message in &request.messages[..2] {
+            let name = message.name().expect("the speaker is still named");
+            assert!(!name.contains("stored-secret-value"), "{name}");
+        }
+        for message in &request.messages[2..] {
+            assert_eq!(message.name(), Some("ada"));
+        }
     }
 
     #[tokio::test]

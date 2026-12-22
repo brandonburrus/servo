@@ -1416,8 +1416,8 @@ impl RedactionPass {
     /// Redact a transcript message in place, returning whether anything changed.
     pub(crate) fn message(&self, message: &mut Message) -> bool {
         match message {
-            Message::User { content, .. } => {
-                let mut changed = false;
+            Message::User { content, name } => {
+                let mut changed = self.optional(name);
                 for part in content {
                     if let ContentPart::Text { text } = part {
                         changed |= self.text(text);
@@ -1430,9 +1430,11 @@ impl RedactionPass {
                 reasoning,
                 reasoning_details,
                 tool_calls,
+                name,
                 ..
             } => {
                 let mut changed = self.text(content);
+                changed |= self.optional(name);
                 changed |= self.optional(reasoning);
                 changed |= self.details(reasoning_details);
                 for call in tool_calls {
@@ -4776,6 +4778,43 @@ mod tests {
         let mut clean = Some(vec![serde_json::json!({"a": {"b": "c"}})]);
         assert!(!pass.details(&mut clean));
         assert_eq!(clean, Some(vec![serde_json::json!({"a": {"b": "c"}})]));
+    }
+
+    /// A participant name goes to the endpoint like any other field of the
+    /// message, so it crosses the same boundary.
+    #[test]
+    fn a_message_redaction_reaches_the_speaker_name() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        let pass = boundary.pass().expect("a redactor is installed");
+        let named = |name: &str| {
+            [
+                Message::User {
+                    content: Vec::new(),
+                    name: Some(name.to_owned()),
+                },
+                Message::Assistant {
+                    content: String::new(),
+                    tool_calls: Vec::new(),
+                    reasoning: None,
+                    reasoning_details: None,
+                    name: Some(name.to_owned()),
+                    reasoning_field: None,
+                },
+            ]
+        };
+
+        for mut message in named("pattern-secret") {
+            assert!(pass.message(&mut message), "a name alone counts as a change");
+            let name = message.name().expect("the speaker is still named");
+            assert!(!name.contains("pattern-secret"), "{name}");
+        }
+        for mut message in named("ada") {
+            assert!(!pass.message(&mut message));
+            assert_eq!(message.name(), Some("ada"));
+        }
+        let mut nameless = Message::user("hi");
+        assert!(!pass.message(&mut nameless));
+        assert_eq!(nameless.name(), None);
     }
 }
 
