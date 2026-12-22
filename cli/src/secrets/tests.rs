@@ -413,3 +413,82 @@ fn a_missing_secrets_plugin_names_the_build() {
     let fail = store_of(&set).err().expect("no store");
     assert!(fail.message().contains("no `secrets` plugin"), "{fail}");
 }
+
+#[test]
+fn a_store_failure_without_secret_context_still_points_at_the_keychain() {
+    let mut out = Vec::new();
+
+    let fail = ls(&FailingStore, false, &mut out).expect_err("the store failed");
+
+    assert!(
+        fail.message().starts_with("the secret store failed: "),
+        "{}",
+        fail.message()
+    );
+    assert!(fail.message().contains("something broke"), "{fail}");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn input_that_is_not_utf8_is_refused_without_echoing_it() {
+    let mut reader = Cursor::new(b"topsecret\xff\n".to_vec());
+    let mut prompt = Vec::new();
+
+    let fail = read_value_from("token", &mut reader, false, &mut prompt).expect_err("refused");
+
+    assert!(fail.message().contains("could not be read"), "{fail}");
+    assert!(!fail.to_string().contains("topsecret"), "{fail}");
+}
+
+/// A signal at the prompt has to leave the process, not the terminal, in a bad
+/// state: the watcher restores echo and exits the way an interrupted command does.
+#[cfg(unix)]
+#[test]
+fn an_interrupt_at_the_secret_prompt_exits_130() {
+    const CHILD: &str = "SERVO_CLI_TEST_INTERRUPT";
+    if std::env::var_os(CHILD).is_some() {
+        let restore = TerminalRestore {
+            saved: Arc::new(Mutex::new(None)),
+        };
+        let _watcher = InterruptWatcher::install(restore).expect("the watcher starts");
+        let sent = Process::new("kill")
+            .args(["-INT", &std::process::id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(sent.success());
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        panic!("the interrupt was not acted on");
+    }
+
+    let status = Process::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "secrets::tests::an_interrupt_at_the_secret_prompt_exits_130",
+            "--exact",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("the child runs");
+
+    assert_eq!(status.code(), Some(130), "{status:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prompt_that_ends_stops_its_interrupt_watcher() {
+    let restore = TerminalRestore {
+        saved: Arc::new(Mutex::new(None)),
+    };
+    let watcher = InterruptWatcher::install(restore.clone()).expect("the watcher starts");
+    let mut echo = EchoGuard {
+        active: Some(ActiveEcho { restore, watcher }),
+    };
+
+    echo.restore_echo();
+    // Dropping joins the watcher thread; a watcher that ignored its stop signal
+    // would hang here.
+    drop(echo);
+}

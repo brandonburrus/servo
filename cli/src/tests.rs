@@ -8,7 +8,7 @@
 
 use std::ffi::OsString;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode, Stdio};
 
 use serde_json::{Value, json};
@@ -91,21 +91,16 @@ impl Sandbox {
         self.start("servo", args, env, input)
     }
 
-    fn start(&self, argv0: &str, args: &[&str], env: &[(&str, &str)], input: &str) -> Ran {
-        let line: Vec<&str> = std::iter::once(argv0).chain(args.iter().copied()).collect();
+    /// This test binary running only `test`, with nothing in its environment but
+    /// the sandbox's home, in the sandbox's project.
+    fn command(&self, test: &str) -> Process {
         let mut command = Process::new(std::env::current_exe().expect("test binary"));
         command
-            .args([
-                "tests::dispatched_child",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ])
+            .args([test, "--exact", "--nocapture", "--test-threads=1"])
             .current_dir(self.path("project"))
             .env_clear()
             .env("HOME", self.path("home"))
             .env("SERVO_HOME", self.path("home/.servo"))
-            .env(ARGS, line.join("\n"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -115,6 +110,13 @@ impl Sandbox {
                 command.env(name, value);
             }
         }
+        command
+    }
+
+    fn start(&self, argv0: &str, args: &[&str], env: &[(&str, &str)], input: &str) -> Ran {
+        let line: Vec<&str> = std::iter::once(argv0).chain(args.iter().copied()).collect();
+        let mut command = self.command("tests::dispatched_child");
+        command.env(ARGS, line.join("\n"));
         command.envs(env.iter().copied());
         let mut child = command.spawn().expect("the child starts");
         child
@@ -139,6 +141,32 @@ impl Sandbox {
             stderr,
         }
     }
+}
+
+/// Run `body` in a child of this test binary whose home is fresh, so code that
+/// reads the process environment sees only what the test put there. `test` is the
+/// calling test's own path; `body` is given the directory holding `home/` and
+/// `project/`, the latter being the working directory.
+pub(crate) fn in_throwaway_home(test: &str, env: &[(&str, &str)], body: impl FnOnce(&Path)) {
+    const ROOT: &str = "SERVO_CLI_TEST_ROOT";
+    if let Some(root) = std::env::var_os(ROOT) {
+        body(Path::new(&root));
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let output = sandbox
+        .command(test)
+        .env(ROOT, sandbox.dir.path())
+        .envs(env.iter().copied())
+        .output()
+        .expect("the child runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // A misspelled path would run nothing and pass, so the count is checked too.
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -307,6 +335,32 @@ fn a_secret_name_list_is_empty_on_a_new_home() {
     assert!(!listed.stdout.contains("\"name\""), "{}", listed.stdout);
     let missing = sandbox.servo(&["secret", "get", "nope"]).exits(1);
     assert!(missing.stderr.contains("nope"), "{}", missing.stderr);
+}
+
+#[test]
+fn a_secret_is_stored_from_stdin_and_never_printed_back_by_set() {
+    let sandbox = Sandbox::new();
+
+    let stored = sandbox
+        .servo_with(&["secret", "set", "token"], &[], "planted-value\n")
+        .exits(0);
+    assert!(stored.stdout.contains("Stored secret"), "{}", stored.stdout);
+    assert!(
+        !stored.stdout.contains("planted-value"),
+        "{}",
+        stored.stdout
+    );
+
+    let empty = sandbox
+        .servo_with(&["secret", "set", "token"], &[], "\n")
+        .exits(2);
+    assert!(empty.stderr.contains("empty"), "{}", empty.stderr);
+    let removed = sandbox.servo(&["secret", "rm", "token"]).exits(0);
+    assert!(
+        removed.stdout.contains("No secret named"),
+        "{}",
+        removed.stdout
+    );
 }
 
 #[test]

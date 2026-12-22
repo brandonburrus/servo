@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION};
 use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
 use servo_agent_sdk::{
-    ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
-    RegisteredCommand, Registry,
+    ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, ModelRole,
+    PluginConfig, RegisteredCommand, Registry,
 };
 
 use super::*;
@@ -682,4 +682,179 @@ fn a_dot_dot_after_a_symlink_names_its_targets_parent() {
     );
     // A name that is not a symlink is still only text.
     assert_eq!(resolved(&repo.join("sub/..")), repo);
+}
+
+const FACTORY_CONFIG: &str = r#"{
+  "model": {"default": "local/m", "summarizer": "other/small"},
+  "providers": {
+    "local": {"base_url": "http://127.0.0.1:9", "api": "chat_completions",
+              "api_key_env": "CHILD_TEST_KEY"},
+    "other": {"base_url": "http://127.0.0.1:9", "api": "chat_completions",
+              "api_key_env": "CHILD_TEST_KEY"}
+  }
+}"#;
+
+/// The factory, a parent session, and the runtime it builds children on, over the
+/// throwaway home rooted at `root`.
+struct Factory {
+    runtime: tokio::runtime::Runtime,
+    store: SessionStore,
+    host: Arc<ChildSessions>,
+    parent: Arc<servo_agent_core::OpenSession>,
+    project: PathBuf,
+}
+
+impl Factory {
+    fn new(root: &Path) -> Self {
+        let home = root.join("home/.servo");
+        std::fs::write(home.join("config.json"), FACTORY_CONFIG).expect("config");
+        let project = std::fs::canonicalize(root.join("project")).expect("project");
+        let store = SessionStore::new(&home);
+        let parent = Arc::new(
+            store
+                .create(new_session(project.to_str().expect("utf8")))
+                .expect("parent"),
+        );
+        let host = ChildSessions::new(
+            store.clone(),
+            Children::new(),
+            Map::new(),
+            TelemetryCell::default(),
+            LoggingCell::default(),
+            ProjectConfigPolicy::default(),
+            Vec::new(),
+            Arc::new(Mutex::new(ApprovalReport {
+                asks: true,
+                headless: servo_agent_sdk::protocol::ApprovalPolicy::Never,
+                roots: Vec::new(),
+                hosts: Vec::new(),
+            })),
+        );
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        Self {
+            runtime,
+            store,
+            host,
+            parent,
+            project,
+        }
+    }
+
+    /// Build a child from `spec` and return what the store recorded for it.
+    fn build(&self, spec: &ChildSpec) -> PluginResult<SessionMeta> {
+        let parent = self.parent.meta().id;
+        let redaction = RedactionBoundary::new(None, None);
+        self.runtime.block_on(async {
+            let session = self
+                .host
+                .clone()
+                .build(ChildRequest {
+                    parent: parent.clone(),
+                    parent_cwd: &self.project,
+                    depth: 1,
+                    parent_commands: &[],
+                    parent_model: "local/m",
+                    parent_redaction: &redaction,
+                    spec,
+                })
+                .await?;
+            drop(session);
+            Ok::<_, Error>(())
+        })?;
+        let listed = self.store.list(None).expect("listed");
+        Ok(listed
+            .entries
+            .into_iter()
+            .find(|meta| meta.parent_id.as_ref() == Some(&parent))
+            .expect("a child was stored"))
+    }
+}
+
+#[test]
+fn a_child_is_stored_under_its_parent_with_the_parents_model_and_directory() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_child_is_stored_under_its_parent_with_the_parents_model_and_directory",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+
+            let child = factory
+                .build(&ChildSpec::new("look around"))
+                .expect("built");
+
+            assert_eq!(child.depth, 1);
+            assert_eq!(child.model, "m");
+            assert_eq!(child.provider, "local");
+            assert_eq!(Path::new(&child.cwd), factory.project);
+        },
+    );
+}
+
+#[test]
+fn a_childs_relative_directory_is_resolved_against_its_parents() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_childs_relative_directory_is_resolved_against_its_parents",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            std::fs::create_dir(factory.project.join("sub")).expect("sub");
+            std::fs::create_dir(factory.project.join("other")).expect("other");
+
+            let child = factory
+                .build(&ChildSpec::new("t").with_cwd("sub/../other"))
+                .expect("built");
+
+            assert_eq!(Path::new(&child.cwd), factory.project.join("other"));
+        },
+    );
+}
+
+#[test]
+fn a_child_asks_the_model_it_named_or_the_model_of_its_role() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_child_asks_the_model_it_named_or_the_model_of_its_role",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let named = Factory::new(root);
+            let child = named
+                .build(&ChildSpec::new("t").with_model("local/named"))
+                .expect("built");
+            assert_eq!(
+                (child.provider.as_str(), child.model.as_str()),
+                ("local", "named")
+            );
+
+            let role = Factory::new(root);
+            let child = role
+                .build(&ChildSpec::new("t").with_model_role(ModelRole::Summarizer))
+                .expect("built");
+            assert_eq!(
+                (child.provider.as_str(), child.model.as_str()),
+                ("other", "small")
+            );
+        },
+    );
+}
+
+#[test]
+fn a_child_naming_an_unknown_provider_is_refused_and_nothing_is_stored() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_child_naming_an_unknown_provider_is_refused_and_nothing_is_stored",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+
+            let error = factory
+                .build(&ChildSpec::new("t").with_model("nowhere/m"))
+                .expect_err("refused");
+
+            assert!(error.to_string().contains("nowhere"), "{error}");
+            let sessions = std::fs::read_dir(factory.store.root()).expect("sessions");
+            assert_eq!(sessions.count(), 1, "only the parent");
+        },
+    );
 }
