@@ -29,7 +29,7 @@ use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 
 use crate::aside::AsideSeed;
 use crate::background::wake_prompt;
-use crate::child::{Children, answer_since, answered, end_reason};
+use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::session::Approvals;
 use crate::session::{Ids, Session};
@@ -195,7 +195,7 @@ fn deliver_wake(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, event: &Ba
 #[must_use]
 pub fn start(
     session: Session,
-    hosted: Arc<dyn SessionHandle>,
+    hosted: Arc<dyn SessionOps>,
     children: Children,
     fanout: Arc<Fanout>,
 ) -> Started {
@@ -206,7 +206,7 @@ pub fn start(
 /// that runs it, so a child's supervisor can observe how its driver ended.
 pub(crate) fn launch(
     session: Session,
-    hosted: Arc<dyn SessionHandle>,
+    hosted: Arc<dyn SessionOps>,
     children: Children,
     fanout: Option<Arc<Fanout>>,
     shutdown_children: bool,
@@ -215,6 +215,7 @@ pub(crate) fn launch(
     let ids = session.ids();
     let approvals = session.approvals();
     let aside = session.aside_seed();
+    let published = session.shared_context().unwrap_or_default();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
     if let Some(background) = session.background() {
@@ -245,6 +246,7 @@ pub(crate) fn launch(
     let driver_handle = Arc::new(Driven {
         approvals,
         aside,
+        published,
         hosted,
         calls,
         fanout,
@@ -267,7 +269,9 @@ struct Driven {
     aside: AsideSeed,
     /// The same session seen by a command running inside it, which can start
     /// children but cannot drive.
-    hosted: Arc<dyn SessionHandle>,
+    hosted: Arc<dyn SessionOps>,
+    /// What the session publishes for a reader that cannot ask it.
+    published: SharedContext,
     calls: mpsc::UnboundedSender<Call>,
     fanout: Option<Arc<Fanout>>,
     idle: Arc<Idle>,
@@ -488,7 +492,9 @@ impl SessionDriver for Driven {
     // The same published cell as the context: what the next request carries is
     // read, not asked for, so it answers while a turn runs.
     async fn system_prompt(&self) -> Result<servo_agent_sdk::PromptReport> {
-        self.hosted.system_prompt().await
+        self.published.prompt().ok_or_else(|| {
+            Error::Other("the session has not published its system prompt".to_owned())
+        })
     }
 
     // From the committed events the fanout keeps and the log on disk, never from the

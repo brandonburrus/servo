@@ -378,7 +378,7 @@ impl HookChain {
     }
 
     /// Hand every plugin's context the handle a command in this session gets.
-    pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
+    pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
         self.inner.state.set_session_handle(Some(handle));
     }
 

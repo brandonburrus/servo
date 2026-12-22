@@ -24,7 +24,7 @@ use servo_agent_core::{
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId};
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, Result as PluginResult, SessionHandle, SlashCommandEntry,
+    PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
 };
 
@@ -673,7 +673,7 @@ pub(crate) struct Built {
     pub(crate) children: Children,
     /// The same session as a command running inside it sees it: it can start
     /// children, and it cannot drive.
-    pub(crate) hosted: Arc<dyn SessionHandle>,
+    pub(crate) hosted: Arc<dyn SessionOps>,
     /// What the session is wired with, kept current across reloads.
     pub(crate) installed: Arc<Mutex<Installed>>,
     /// What the frontend should report about the session it just opened.
@@ -920,7 +920,7 @@ impl SessionRefresher for CliRefresher {
             &self.overrides,
         )
         .map_err(|fail| Error::Other(fail.message()))?;
-        let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+        let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             self.hosting.clone(),
             Arc::clone(&self.host),
             self.emitter.clone(),

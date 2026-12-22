@@ -730,3 +730,19 @@ async fn a_log_that_dies_after_the_command_started_ends_the_session() {
     .expect("the stream ends with the session");
     assert_eq!(dying.types(), ["session.created", "shell.started"]);
 }
+
+/// The handle a frontend drives answers with the prompt its session published,
+/// which it reads for itself: the handle a command holds has no such call.
+#[tokio::test]
+async fn a_started_session_reports_the_prompt_it_published() {
+    let rig = Rig::open("published-prompt", Vec::new()).await;
+
+    let report = rig
+        .session
+        .system_prompt()
+        .await
+        .expect("the session published its prompt");
+
+    assert_eq!(report.text, prompt(&rig.dir).text());
+    rig.close().await;
+}

@@ -9,13 +9,13 @@ use servo_agent_sdk::{
     ContentPart, EventPayload, FinishReason, Input, Message, ModelDelta, ModelRequest, PromptEnv,
     ReasoningEffort, TranscriptEntry, TurnReason,
 };
-use servo_agent_sdk::{Contributions, EndReason, Provider};
+use servo_agent_sdk::{Contributions, EndReason, Provider, SessionHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     ChildHost, ChildRequest, Children, CurrentSession, EXECUTING, Hosting, Lineage, ModelSelector,
-    SessionDriver, SessionHandle, SessionOps, SessionRef, answer_since, answered, commands_from,
-    end_reason, granted_from, spec_json, turn,
+    SessionOps, SessionRef, answer_since, answered, commands_from, end_reason, granted_from,
+    spec_json, turn,
 };
 use crate::plugins::RedactionBoundary;
 use crate::{
@@ -330,7 +330,7 @@ fn session_named_reasoning(
     )
 }
 
-fn handle(cwd: &Path, depth: u8) -> (std::sync::Arc<dyn SessionHandle>, std::sync::Arc<Host>) {
+fn handle(cwd: &Path, depth: u8) -> (std::sync::Arc<dyn SessionOps>, std::sync::Arc<Host>) {
     let (handle, host, _children) = handle_with(cwd, depth, Children::new());
     (handle, host)
 }
@@ -340,7 +340,7 @@ fn handle_with(
     depth: u8,
     children: Children,
 ) -> (
-    std::sync::Arc<dyn SessionHandle>,
+    std::sync::Arc<dyn SessionOps>,
     std::sync::Arc<Host>,
     Children,
 ) {
@@ -495,20 +495,6 @@ fn tempdir(name: &str) -> std::path::PathBuf {
     path
 }
 
-/// A child is a turn of another session waiting on this one, so asking it would
-/// deadlock. The handle says so instead.
-#[tokio::test]
-async fn the_session_hosting_the_command_refuses_to_be_asked() {
-    let dir = tempdir("child-reentrant");
-    let (handle, _host) = handle(&dir, 0);
-    let err = handle.ask("what now").await.unwrap_err();
-    assert!(
-        matches!(err, servo_agent_sdk::Error::Reentrant(_)),
-        "{err:?}"
-    );
-    std::fs::remove_dir_all(&dir).ok();
-}
-
 /// A handle names a session, not a way of reaching it, so the handle a plugin
 /// kept on a child it started is the same session the child's own command runs
 /// inside once the child is asked to run one. That ask is refused too, rather
@@ -538,10 +524,10 @@ async fn an_alias_of_the_session_running_the_command_refuses_to_be_asked() {
 }
 
 /// Running a command for a person is a frontend's call. The handle a command
-/// runs with, and the one it gets for a child it started, keep the refusal the
-/// trait gives, so nothing the model started can reach it.
+/// runs with has no such call, and the one it gets for a child it started keeps
+/// the refusal the trait gives, so nothing the model started can reach it.
 #[tokio::test]
-async fn the_handles_a_command_holds_refuse_to_run_a_command_for_a_person() {
+async fn a_childs_handle_refuses_to_run_a_command_for_a_person() {
     let dir = tempdir("child-no-shell");
     let (handle, _host) = handle(&dir, 0);
     let spawned = handle
@@ -549,13 +535,11 @@ async fn the_handles_a_command_holds_refuse_to_run_a_command_for_a_person() {
         .await
         .expect("the child starts");
 
-    for (name, held) in [("its own", &handle), ("a child's", &spawned.session)] {
-        let refused = held.run_shell("echo hi").await;
-        assert!(
-            matches!(&refused, Err(servo_agent_sdk::Error::Other(message)) if message.contains("cannot run a shell command")),
-            "{name} handle: {refused:?}"
-        );
-    }
+    let refused = spawned.session.run_shell("echo hi").await;
+    assert!(
+        matches!(&refused, Err(servo_agent_sdk::Error::Other(message)) if message.contains("cannot run a shell command")),
+        "{refused:?}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1328,13 +1312,7 @@ impl ChildHost for Logs {
 }
 
 /// A session to spawn children from, with what they log and how they end.
-fn logging_handle(
-    cwd: &Path,
-) -> (
-    std::sync::Arc<dyn SessionHandle>,
-    std::sync::Arc<Record>,
-    Ends,
-) {
+fn logging_handle(cwd: &Path) -> (std::sync::Arc<dyn SessionOps>, std::sync::Arc<Record>, Ends) {
     let record = std::sync::Arc::new(Record::default());
     let ends = std::sync::Arc::new(Mutex::new(Vec::new()));
     let handle = CurrentSession::handle(
@@ -2056,15 +2034,6 @@ fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
     );
 }
 
-/// The message a handle that may not be driven gives for any call that would
-/// drive it.
-fn reentrant<T>(result: servo_agent_sdk::Result<T>) -> String {
-    match result {
-        Err(servo_agent_sdk::Error::Reentrant(message)) => message,
-        other => panic!("expected a reentrant refusal, got {:?}", other.is_ok()),
-    }
-}
-
 /// The message a child handle gives, which is a different refusal: a child is
 /// driven by its ask, not by a surface.
 fn not_a_surface<T>(result: servo_agent_sdk::Result<T>) -> String {
@@ -2192,11 +2161,10 @@ async fn a_handle_names_the_session_directory_it_was_given_and_none_it_was_not()
     );
 }
 
-/// A handle inside a command names the session it runs in and cannot drive it:
-/// every call that would need the session's own turn is the same reentrancy
-/// the ask is refused for.
+/// A handle inside a command names the session it runs in, where it works, and
+/// how deep it sits.
 #[tokio::test]
-async fn a_handle_inside_a_command_names_its_session_and_cannot_drive_it() {
+async fn a_handle_inside_a_command_names_its_session() {
     let dir = tempdir("child-names");
     let current = CurrentSession {
         lineage: lineage(&dir),
@@ -2211,20 +2179,6 @@ async fn a_handle_inside_a_command_names_its_session_and_cannot_drive_it() {
         "CurrentSession { id: SessionId(\"sess_parent\"), depth: 1, .. }"
     );
 
-    for refusal in [
-        reentrant(current.send(Input::new("hi")).await),
-        reentrant(current.subscribe(None).await),
-        reentrant(current.snapshot().await),
-        reentrant(current.interrupt().await),
-        reentrant(current.wait_idle().await),
-        reentrant(current.set_model("other/model").await),
-        reentrant(current.set_reasoning(Some("high")).await),
-    ] {
-        assert!(
-            refusal.starts_with("session sess_parent is running the command that asked"),
-            "{refusal}"
-        );
-    }
     std::fs::remove_dir_all(&dir).ok();
 }
 

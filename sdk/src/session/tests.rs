@@ -177,8 +177,19 @@ fn a_command_is_handed_a_handle_that_cannot_drive_its_session() {
     );
 }
 
+#[test]
+fn a_hook_is_handed_a_handle_that_cannot_drive_its_session() {
+    let state = crate::hooks::SessionState::new();
+    state.set_session_handle(Some(std::sync::Arc::new(Hosted)));
+    let ctx = state.ctx(&SessionId::from("hosted"), "/work".as_ref(), "plugin");
+    assert_eq!(
+        ctx.session().map(|session| session.id()),
+        Some(SessionId::from("hosted"))
+    );
+}
+
 /// A handle that implements only what the traits require, which is how a
-/// command's `CurrentSession`, a child's handle, and most test stubs read.
+/// child's handle and most test stubs read.
 struct Bare;
 
 #[async_trait]

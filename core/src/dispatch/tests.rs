@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::EventPayload;
 use std::sync::atomic::AtomicUsize;
 
-use servo_agent_sdk::{CommittedPayload, Event, SessionDriver, SessionId, SessionOps, SessionRef};
+use servo_agent_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -192,43 +192,6 @@ impl SessionOps for Scoped {
         Err(servo_agent_sdk::Error::Other(
             "this test drives nothing".to_owned(),
         ))
-    }
-}
-
-#[async_trait]
-impl SessionDriver for Scoped {
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(self.undrivable())
-    }
-
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
-        Err(self.undrivable())
-    }
-
-    async fn subscribe(&self, _since: Option<u64>) -> Result<servo_agent_sdk::EventStream> {
-        Err(self.undrivable())
-    }
-
-    async fn snapshot(&self) -> Result<servo_agent_sdk::SessionSnapshot> {
-        Err(self.undrivable())
-    }
-
-    async fn interrupt(&self) -> Result<()> {
-        Err(self.undrivable())
-    }
-
-    async fn wait_idle(&self) -> Result<servo_agent_sdk::TurnOutcome> {
-        Err(self.undrivable())
-    }
-
-    async fn set_model(&self, _spec: &str) -> Result<servo_agent_sdk::ModelInfo> {
-        Err(self.undrivable())
-    }
-}
-
-impl Scoped {
-    fn undrivable(&self) -> servo_agent_sdk::Error {
-        servo_agent_sdk::Error::Reentrant("this test drives nothing".to_owned())
     }
 }
 

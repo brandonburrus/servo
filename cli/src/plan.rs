@@ -18,7 +18,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
-    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionHandle, SessionId,
+    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps,
 };
 
 use crate::app;
@@ -146,7 +146,7 @@ pub(crate) struct SessionPlan {
     pub(crate) identity: Identity,
     pub(crate) context: SharedContext,
     pub(crate) hosting: Hosting,
-    pub(crate) handle: Arc<dyn SessionHandle>,
+    pub(crate) handle: Arc<dyn SessionOps>,
     pub(crate) shadowed: Vec<String>,
     pub(crate) installed: Arc<Mutex<Installed>>,
     pub(crate) auto_title: bool,
@@ -252,7 +252,7 @@ impl SessionPlan {
             .with_context(context.clone())
             .with_redaction(redaction.clone())
             .with_posture(Arc::clone(&posture));
-        let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+        let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             hosting.clone(),
             host.clone(),
             emitter.clone(),
@@ -433,7 +433,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) workspace: &'a str,
     pub(crate) emitter: &'a Emitter,
     pub(crate) role: &'a Role,
-    pub(crate) handle: Arc<dyn SessionHandle>,
+    pub(crate) handle: Arc<dyn SessionOps>,
     pub(crate) existing: Option<Arc<Dispatcher>>,
     pub(crate) asks: bool,
     pub(crate) approve: Option<ApprovalPolicy>,
@@ -527,7 +527,7 @@ fn build_dispatcher(
     bin: Option<std::path::PathBuf>,
     commands: &[RegisteredCommand],
     emitter: &Emitter,
-    handle: Option<Arc<dyn SessionHandle>>,
+    handle: Option<Arc<dyn SessionOps>>,
 ) -> Result<Option<Arc<Dispatcher>>, Fail> {
     if commands.is_empty() {
         return Ok(None);

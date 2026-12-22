@@ -31,9 +31,7 @@ use servo_agent_sdk::{
     QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request, Response,
     Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION,
 };
-use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionHandle,
-};
+use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps};
 use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -197,7 +195,7 @@ struct Launch<'a> {
     bin: Option<PathBuf>,
     commands: &'a [RegisteredCommand],
     emitter: Emitter,
-    session: Option<Arc<dyn SessionHandle>>,
+    session: Option<Arc<dyn SessionOps>>,
     defer: bool,
 }
 
@@ -308,7 +306,7 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
-        session: Option<Arc<dyn SessionHandle>>,
+        session: Option<Arc<dyn SessionOps>>,
     ) -> Result<Self, DispatchError> {
         Self::start_at(socket_path(), session_id, bin, commands, emitter, session)
     }
@@ -325,7 +323,7 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
-        session: Option<Arc<dyn SessionHandle>>,
+        session: Option<Arc<dyn SessionOps>>,
     ) -> Result<Self, DispatchError> {
         Self::start_where(
             Place {
@@ -372,7 +370,7 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
-        session: Option<Arc<dyn SessionHandle>>,
+        session: Option<Arc<dyn SessionOps>>,
     ) -> Result<Self, DispatchError> {
         Self::start_where(
             Place {
@@ -393,7 +391,7 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
-        session: Option<Arc<dyn SessionHandle>>,
+        session: Option<Arc<dyn SessionOps>>,
     ) -> Result<Self, DispatchError> {
         Self::build_where(
             place,
@@ -419,7 +417,7 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
-        session: Option<Arc<dyn SessionHandle>>,
+        session: Option<Arc<dyn SessionOps>>,
     ) -> Result<Self, DispatchError> {
         Self::build_where(
             Place {
@@ -1166,7 +1164,7 @@ struct Server {
     questions: Arc<Mutex<Option<QuestionWiring>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
-    session: Option<Arc<dyn SessionHandle>>,
+    session: Option<Arc<dyn SessionOps>>,
     /// What a shutdown waits for before the writer goes.
     running: Arc<Running>,
     /// The connection tasks, so a shutdown stops the ones no invocation needs.
@@ -2111,7 +2109,7 @@ fn decode_stdin(params: &InvokeParams) -> Result<Option<Vec<u8>>, (Refusal, Stri
 fn invocation_for(
     params: &InvokeParams,
     stdin: Option<Vec<u8>>,
-    session: Option<Arc<dyn SessionHandle>>,
+    session: Option<Arc<dyn SessionOps>>,
     spec: &CommandSpec,
     host_env: &[(String, String)],
 ) -> Result<Invocation, String> {

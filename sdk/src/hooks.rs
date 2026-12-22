@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
-use crate::session::{SessionHandle, SessionOps};
+use crate::session::SessionOps;
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,7 +202,7 @@ impl SessionState {
     /// can start a child or edit the context the way a command can. A host that has
     /// no such handle never sets one, and [`SessionCtx::session`] answers `None`.
     #[cfg(any(feature = "host", test))]
-    pub fn set_session_handle(&self, session: Option<Arc<dyn SessionHandle>>) {
+    pub fn set_session_handle(&self, session: Option<Arc<dyn SessionOps>>) {
         *lock(&self.cells.session) = session;
     }
 
@@ -366,9 +366,7 @@ impl SessionCtx {
     /// `spawn`, `context`, and `edit_context` work.
     #[must_use]
     pub fn session(&self) -> Option<Arc<dyn SessionOps>> {
-        lock(&self.state.session)
-            .clone()
-            .map(|session| session as Arc<dyn SessionOps>)
+        lock(&self.state.session).clone()
     }
 
     /// Fire another hook point from inside this plugin's hook without going
@@ -481,7 +479,7 @@ struct StateMap {
     /// the same reason: it is the session's fact, not any plugin's.
     rejected_for_length: AtomicBool,
     /// The handle a hook may use on its own session, when the host gave one.
-    session: Mutex<Option<Arc<dyn SessionHandle>>>,
+    session: Mutex<Option<Arc<dyn SessionOps>>>,
     /// Reentrant hook and elicitation service, when the host gave one.
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.

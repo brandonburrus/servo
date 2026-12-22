@@ -1364,7 +1364,7 @@ impl Session {
 
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
-    pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
+    pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
         self.hooks.set_session_handle(handle);
     }
 
@@ -1372,6 +1372,11 @@ impl Session {
     #[must_use]
     pub fn hook_runner(&self) -> Arc<dyn servo_agent_sdk::HookRunner> {
         self.hooks.runner()
+    }
+
+    /// The cell this session publishes into, once it has been handed one.
+    pub(crate) fn shared_context(&self) -> Option<SharedContext> {
+        self.context_share.clone()
     }
 
     /// Hand the session the cell a command's handle reads its context from.

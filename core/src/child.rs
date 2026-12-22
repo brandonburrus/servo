@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
-    ReasoningInfo, Result, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef,
-    Spawned, TurnOutcome,
+    ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef, Spawned,
+    TurnOutcome,
 };
 use servo_agent_sdk::{
     ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Message, MsgId,
@@ -628,8 +628,8 @@ struct Lineage {
 /// The session a command is running inside.
 ///
 /// It can start children, because that is a new session rather than a turn of this
-/// one, and it cannot be asked for a turn, because a turn of this session is what
-/// is waiting for the answer.
+/// one. It is a [`SessionOps`] and not a `SessionDriver`: a turn of this session
+/// is what is waiting for the command, so the handle has no way to drive it.
 pub struct CurrentSession {
     lineage: Lineage,
 }
@@ -647,7 +647,7 @@ impl CurrentSession {
         host: Arc<dyn ChildHost>,
         emitter: Emitter,
         children: Children,
-    ) -> Arc<dyn SessionHandle> {
+    ) -> Arc<dyn SessionOps> {
         Arc::new(Self {
             lineage: Lineage {
                 hosting,
@@ -1042,66 +1042,6 @@ impl SessionOps for CurrentSession {
             ))),
             None => Ok(()),
         }
-    }
-}
-
-#[async_trait]
-impl SessionDriver for CurrentSession {
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(SessionError::Reentrant(format!(
-            "session {} is running the command that asked",
-            self.lineage.hosting.id
-        ))
-        .into())
-    }
-
-    // Driving is for the surface that owns the session. A command runs inside the
-    // turn it would have to queue behind, so every one of these is the same
-    // reentrancy the ask is refused for.
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
-        Err(self.cannot_drive())
-    }
-
-    // Read from what the session published, like the context: the prompt is the
-    // session's to change and a command or a frontend only looks at it.
-    async fn system_prompt(&self) -> Result<PromptReport> {
-        self.lineage.hosting.context.prompt().ok_or_else(|| {
-            Error::Other("the session has not published its system prompt".to_owned())
-        })
-    }
-
-    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-        Err(self.cannot_drive())
-    }
-
-    async fn snapshot(&self) -> Result<SessionSnapshot> {
-        Err(self.cannot_drive())
-    }
-
-    async fn interrupt(&self) -> Result<()> {
-        Err(self.cannot_drive())
-    }
-
-    async fn wait_idle(&self) -> Result<TurnOutcome> {
-        Err(self.cannot_drive())
-    }
-
-    async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
-        Err(self.cannot_drive())
-    }
-
-    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<ReasoningInfo> {
-        Err(self.cannot_drive())
-    }
-}
-
-impl CurrentSession {
-    fn cannot_drive(&self) -> Error {
-        SessionError::Reentrant(format!(
-            "session {} is running the command that asked; a frontend drives the session it owns",
-            self.lineage.hosting.id
-        ))
-        .into()
     }
 }
 

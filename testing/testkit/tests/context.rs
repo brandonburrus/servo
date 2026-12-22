@@ -14,7 +14,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ContextEdit, ContextInfo, EditContextPolicy, Error, Message, ModelDelta, PromptEnv,
-    RegisteredHook, Result, SessionCtx, SessionHandle, ToolBeforeAnswer, ToolBeforeHook,
+    RegisteredHook, Result, SessionCtx, SessionOps, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, Usage,
 };
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
@@ -35,7 +35,7 @@ impl ChildHost for NoChildren {
 /// A hosted command is handed the same `CurrentSession` handle, so a hook that
 /// calls it from `ToolBefore` is calling it from where a command runs.
 struct Commander {
-    handle: Arc<dyn SessionHandle>,
+    handle: Arc<dyn SessionOps>,
     /// The edits to make, worked out from what the command reads.
     plan: Plan,
     seen: Arc<Mutex<Seen>>,
