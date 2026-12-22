@@ -1440,9 +1440,9 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
 
     surface.type_at("/help\r");
     surface.wait_for("/fix [issue-number]");
-    surface.page_up_to("/deploy");
-    surface.page_up_to("/fix [issue-number]");
-    surface.wait_for(SETTLED);
+    // Follow the listing to its end and let the frame finish before reading it:
+    // the skills table is the last section, so it is wholly on screen there.
+    surface.follow_newest();
     // Each skill is one row of the list, its description cut where the row ends.
     let help = surface.screen.text();
     assert!(
@@ -1466,7 +1466,6 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
             "{command} stays on one line, but the next row is {next:?}:\n{help}"
         );
     }
-    surface.follow_newest();
     surface.type_at("/quiet\r");
     surface.wait_for("there is no `/quiet`");
     surface.wait_for(SETTLED);
@@ -2090,9 +2089,12 @@ fn help_lists_the_commands_this_build_has() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    // The listing draws whole, already scrolled to its last rows: the plugin
-    // commands at the end, past the built-ins (`/help` included) near the top.
-    surface.wait_for("/fixture-thing");
+    // The listing draws whole, already scrolled to its last rows: the
+    // shortcuts table at the end, past the plugin commands and the built-ins
+    // (`/help` included) above it.
+    surface.wait_for("Edit the prompt in your editor");
+    surface.page_up_to("Shortcuts");
+    surface.page_up_to("/fixture-thing");
     // Page up to the first of the built-ins, then further to an alias suffix in
     // the table's second column.
     surface.page_up_to("/worktree [command]");
@@ -2173,10 +2175,11 @@ fn a_switched_surface_still_completes() {
     surface.type_at("/new\r");
     surface.wait_for(SETTLED);
     // The first Enter finishes the name, the second runs it. The listing draws
-    // scrolled to its last rows, so wait for one of those, then page up to the
-    // alias column of a built-in's row.
+    // scrolled to its last rows, so wait for the shortcuts there, then page up to
+    // `/quit` and the alias column of a built-in's row.
     surface.type_at("/he\r\r");
-    surface.wait_for("/quit");
+    surface.wait_for("Edit the prompt in your editor");
+    surface.page_up_to("/quit");
     surface.page_up_to("/mcp [command]");
     surface.page_up_to("alias:");
 

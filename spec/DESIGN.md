@@ -1019,12 +1019,23 @@ at the size of the band, so the two read as one kind of object.
   and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **Headings say what each list is.** Ordinary commands, the ones no kind
+  names, sit under **Slash Commands**. Commands that name a kind follow under
+  the kind's name in the plural, and a **Shortcuts** table sits between those
+  command tables and **Skills**. Each heading is a bold line above its table,
+  with one blank line after it.
 - **A kind of command is a table of its own.** Commands that name a kind, such
   as skills, follow the ones a build ships in their own table under the kind's
   name in the plural, and the rows do not repeat the kind. Skills are last: their
   **Skills** table sits at the very bottom of the listing, after every other
   table. The list that opens as a command is typed marks them `[Skill]` instead,
   since its rows are not grouped.
+- **Shortcuts sit between commands and skills.** The **Shortcuts** table lists
+  the common prompt gestures and default keys in the same two-column grid:
+  `@` to mention a file, `!` to run a shell command, `/` to run a command or
+  skill, and the edit, newline, completion, alternate submit, output toggle,
+  interrupt, cancel, prompt recall, and follow keys. Keys are the keymap's
+  defaults; `/keybinds` shows and changes them.
 - **One row is one line.** A description that does not fit the terminal gives up
   its end, ending in `…`, before the row wraps; an alias note is kept until it
   would leave the description less than a dozen cells, and dropped then (`/help

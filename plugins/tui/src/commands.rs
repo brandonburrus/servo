@@ -20,6 +20,7 @@ use servo_agent_sdk::{
 
 use crate::clipboard::{self, Copied};
 use crate::frontend::here;
+use crate::keymap::{Key, KeyAction};
 use crate::list;
 use crate::view::MARK;
 
@@ -72,11 +73,12 @@ impl SlashCommand for Help {
 
     fn details(&self) -> &str {
         "With no argument it lists every command this build has, with the arguments \
-         each one takes. With a name it says what that command does, and a command's \
-         other spellings reach it too, so `/help q` answers for `/help quit`. A command \
-         with subcommands lists them, and `/help <command> <subcommand>` or \
-         `/help /<command> <subcommand>` explains one. For a skill it shows its metadata \
-         and reference files."
+         each one takes, under **Slash Commands**, then the common shortcuts and \
+         their default keys under **Shortcuts**. With a name it says what that \
+         command does, and a command's other spellings reach it too, so `/help q` \
+         answers for `/help quit`. A command with subcommands lists them, and \
+         `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains \
+         one. For a skill it shows its metadata and reference files."
     }
 
     async fn run(
@@ -162,13 +164,16 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
 /// What `/help` says, from the commands the build registered.
 ///
 /// It is written from the same list the loop routes against, so a command cannot
-/// be added without appearing here or removed without leaving. One row per
-/// command, two columns and no headers: the command a reader can type, with the
-/// arguments it takes, and what asking for it does. An alias is a spelling of that
-/// command rather than a command of its own, so it is named once, at the end of
-/// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it. Commands of a kind get a table of their own
-/// under the kind's name, placed by the canonical order, with skills last.
+/// be added without appearing here or removed without leaving. Ordinary commands
+/// sit under **Slash Commands**. One row per command, two columns and no headers:
+/// the command a reader can type, with the arguments it takes, and what asking
+/// for it does. An alias is a spelling of that command rather than a command of
+/// its own, so it is named once, at the end of the description, where a reader
+/// who has already read what the command does learns the shorter way to say it.
+/// Commands of a kind get a table of their own under the kind's name, placed by
+/// the canonical order; a **Shortcuts** table of the prompt gestures and their
+/// default keys sits between those tables and skills, and skills end the listing
+/// under **Skills**.
 fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     let keys: Vec<(&str, Option<&str>)> = docs
         .iter()
@@ -180,6 +185,7 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     let docs: Vec<CommandDoc> = pairs.into_iter().map(|(_, doc)| doc).collect();
     let mut text = String::new();
     let mut start = 0;
+    let mut shortcuts_written = false;
     while start < docs.len() {
         let kind = docs[start].kind.clone();
         let end = start
@@ -187,16 +193,84 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
                 .iter()
                 .position(|doc| doc.kind != kind)
                 .map_or(docs.len() - start, |offset| offset + 1);
-        if start > 0 {
-            text.push('\n');
+        if kind.as_deref() == Some("Skill") && !shortcuts_written {
+            push_section(&mut text, "Shortcuts", &table_rows(&shortcut_rows(), width));
+            shortcuts_written = true;
         }
-        if let Some(kind) = kind {
-            let _ = write!(text, "**{}s**\n\n", cell(&kind));
+        let table = table(&docs[start..end], width);
+        match kind {
+            Some(kind) => push_section(&mut text, &format!("{kind}s"), &table),
+            None => push_section(&mut text, "Slash Commands", &table),
         }
-        text.push_str(&table(&docs[start..end], width));
         start = end;
     }
+    if !shortcuts_written {
+        push_section(&mut text, "Shortcuts", &table_rows(&shortcut_rows(), width));
+    }
     text
+}
+
+/// Append a headed table to the listing, leaving one blank line before it.
+fn push_section(text: &mut String, heading: &str, table: &str) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let _ = write!(text, "**{}**\n\n{}", cell(heading), table);
+}
+
+/// The common shortcuts the listing teaches, in the same two-column table as a
+/// command: the gesture or default key as it is pressed and what it does. The
+/// keys come from the keymap's defaults so the listing names what the prompt
+/// listens for.
+fn shortcut_rows() -> Vec<Row> {
+    let key = |action: KeyAction| {
+        Key::parse(action.def().keys[0])
+            .expect("a default key is one this surface parses")
+            .spelled()
+    };
+    let rows = [
+        ("@".to_owned(), "Mention a file in the message"),
+        ("!".to_owned(), "Run a shell command without the model"),
+        ("/".to_owned(), "Run a slash command or skill"),
+        (key(KeyAction::Edit), "Edit the prompt in your editor"),
+        (key(KeyAction::Newline), "Start a new line in the prompt"),
+        (
+            key(KeyAction::Complete),
+            "Complete a command or file mention",
+        ),
+        (
+            key(KeyAction::SubmitAlternate),
+            "Queue a message while a turn runs",
+        ),
+        (
+            key(KeyAction::ToggleOutput),
+            "Expand or collapse the newest output",
+        ),
+        (
+            key(KeyAction::Interrupt),
+            "Interrupt the turn, or clear or leave when idle",
+        ),
+        (
+            key(KeyAction::Cancel),
+            "Close the list, cancel the turn, or dismiss a question",
+        ),
+        (
+            format!(
+                "{} / {}",
+                key(KeyAction::CursorUp),
+                key(KeyAction::CursorDown)
+            ),
+            "Recall earlier prompts or move between lines",
+        ),
+        (key(KeyAction::Follow), "Follow the newest output again"),
+    ];
+    rows.into_iter()
+        .map(|(spelled, summary)| Row {
+            spelled,
+            summary: summary.to_owned(),
+            aliases: Vec::new(),
+        })
+        .collect()
 }
 
 /// One table of commands: a row each, the command as it is typed and what it does.
@@ -3429,7 +3503,12 @@ mod tests {
             "one line names `/exit`: {said}"
         );
         assert_eq!(
-            said.lines().filter(|line| line.starts_with("| `")).count(),
+            said.split_once("\n**Shortcuts**\n\n")
+                .expect("a shortcuts section")
+                .0
+                .lines()
+                .filter(|line| line.starts_with("| `"))
+                .count(),
             commands.len(),
             "one row per command: {said}"
         );
@@ -3442,10 +3521,18 @@ mod tests {
     fn help_is_a_table_without_headers() {
         let commands = builtins();
         let said = listing(crate::surface::listed(&commands), None);
-        let rows: Vec<&str> = said.lines().take(3).collect();
+        let rows: Vec<&str> = said
+            .lines()
+            .skip_while(|line| *line != "| | |")
+            .take(3)
+            .collect();
         assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
         assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
         assert!(rows[2].starts_with("| `/new` | "), "{:?}", rows[2]);
+        assert!(
+            said.starts_with("**Slash Commands**\n\n| | |\n| - | - |\n"),
+            "{said}"
+        );
         assert!(
             said.lines()
                 .any(|line| line.starts_with("| `/resume [session-id]` | ")),
@@ -3459,6 +3546,46 @@ mod tests {
             !said.contains("not sent to the model"),
             "the table is the list and nothing after it: {said}"
         );
+    }
+
+    /// The listing teaches the common gestures and default keys between the
+    /// commands and the skills, in the same headerless two-column table.
+    #[test]
+    fn help_lists_common_shortcuts_between_commands_and_skills() {
+        let mut docs = crate::surface::listed(&builtins());
+        docs.push(skill("review", "", "Reviews a pull request"));
+        let said = listing(docs, None);
+        let commands = said.find("**Slash Commands**").expect("commands");
+        let shortcuts = said.find("**Shortcuts**").expect("shortcuts");
+        let skills = said.find("**Skills**").expect("skills");
+        assert!(commands < shortcuts && shortcuts < skills, "{said}");
+        let section = said
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("a shortcuts section")
+            .1
+            .split_once("\n**Skills**")
+            .expect("skills follow")
+            .0;
+        assert!(section.starts_with("| | |\n| - | - |\n"), "{section}");
+        for row in [
+            "| `@` | Mention a file in the message |",
+            "| `!` | Run a shell command without the model |",
+            "| `/` | Run a slash command or skill |",
+            "| `Ctrl+E` | Edit the prompt in your editor |",
+            "| `Shift+Enter` | Start a new line in the prompt |",
+            "| `Tab` | Complete a command or file mention |",
+            "| `Ctrl+Enter` | Queue a message while a turn runs |",
+            "| `Ctrl+O` | Expand or collapse the newest output |",
+            "| `Ctrl+C` | Interrupt the turn, or clear or leave when idle |",
+            "| `Esc` | Close the list, cancel the turn, or dismiss a question |",
+            "| `Up / Down` | Recall earlier prompts or move between lines |",
+            "| `Ctrl+End` | Follow the newest output again |",
+        ] {
+            assert!(
+                section.lines().any(|line| line == row),
+                "{row:?} missing: {section}"
+            );
+        }
     }
 
     fn doc(name: &str, usage: &str, summary: &str) -> CommandDoc {
@@ -3537,10 +3664,15 @@ mod tests {
         for width in [200, 120, 100, 80, 60] {
             let said = listing(docs.clone(), Some(width));
             let rows = rendered_rows(&said, width - MARK);
-            // Every row of either table is one line: a command wrapping onto a
-            // second line would be a second row drawn between the same borders.
+            // Every row of every table is one line: a command or shortcut
+            // wrapping onto a second line would be a second row drawn between
+            // the same borders.
             let drawn = rows.iter().filter(|row| row.contains('│')).count();
-            assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
+            assert_eq!(
+                drawn,
+                docs.len() + shortcut_rows().len(),
+                "at {width} cells: {rows:#?}"
+            );
             assert!(
                 rows.iter().all(|row| list::cells(row) < width),
                 "at {width} cells: {rows:#?}"
@@ -3576,17 +3708,25 @@ mod tests {
         docs.push(skill("review", "[pr]", "Reviews a pull request"));
         docs.push(skill("deploy", "", "Ships it"));
         let said = listing(docs, None);
-        let (shipped, skills) = said
+        let (shipped, rest) = said
+            .split_once("\n**Shortcuts**\n\n")
+            .unwrap_or_else(|| panic!("a Shortcuts heading splits the tables: {said}"));
+        let (shortcuts, skills) = rest
             .split_once("\n**Skills**\n\n")
             .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
+        assert!(shipped.starts_with("**Slash Commands**\n\n"), "{said}");
         assert!(shipped.contains("`/effort [level]`"), "{shipped}");
         assert!(
             shipped.contains("`/quit`"),
-            "every listed command comes before the skills: {shipped}"
+            "every listed command comes before the shortcuts: {shipped}"
         );
         assert!(
             !shipped.contains("/review") && !shipped.contains("/deploy"),
             "{shipped}"
+        );
+        assert!(
+            shortcuts.contains("| `@` | Mention a file in the message |"),
+            "{shortcuts}"
         );
         assert!(
             skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
@@ -3594,17 +3734,25 @@ mod tests {
         );
         assert!(!said.contains("[Skill]"), "{said}");
         assert_eq!(said.matches("**Skills**").count(), 1);
+        assert_eq!(said.matches("**Shortcuts**").count(), 1);
+        assert_eq!(said.matches("**Slash Commands**").count(), 1);
     }
 
     /// Each kind gets its own table, in the order the kinds first appear, with
-    /// skills last after every other table, and a build with no commands of a
-    /// kind has no heading for it.
+    /// skills last after every other table and the shortcuts, and a build with no
+    /// commands of a kind has no heading for it.
     #[test]
     fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
         let mut docs = vec![doc("quit", "", "Leave")];
+        let only = listing(docs.clone(), None);
+        let commands = only
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("an ordinary command has no kind heading")
+            .0;
+        assert!(commands.starts_with("**Slash Commands**\n\n"), "{only}");
         assert!(
-            !listing(docs.clone(), None).contains("**"),
-            "no kind, no heading"
+            !commands.contains("**Skills**") && !commands.contains("**Macros**"),
+            "no kind, no kind heading: {only}"
         );
         let mut macro_doc = skill("record", "", "Records keys");
         macro_doc.kind = Some("Macro".to_owned());
@@ -3614,11 +3762,16 @@ mod tests {
         let said = listing(docs, None);
         let skills = said.find("**Skills**").expect("a Skills table");
         let macros = said.find("**Macros**").expect("a Macros table");
-        assert!(macros < skills, "{said}");
+        let shortcuts = said.find("**Shortcuts**").expect("a Shortcuts table");
+        assert!(macros < shortcuts && shortcuts < skills, "{said}");
         let between = &said[macros..skills];
         assert!(
             between.contains("/record"),
             "the macro sits in the table before skills: {said}"
+        );
+        assert!(
+            between.contains("| `Ctrl+E` | Edit the prompt in your editor |"),
+            "the shortcuts sit before skills: {said}"
         );
         assert!(
             said[skills..].contains("/review") && said[skills..].contains("/deploy"),
@@ -3711,9 +3864,23 @@ mod tests {
             "{kept}"
         );
         let dropped = listing(vec![quit.clone()], Some(40));
-        let row = dropped.lines().last().expect("a row");
+        let row = dropped
+            .lines()
+            .find(|line| line.contains("`/quit`"))
+            .expect("a /quit row");
         assert!(row.contains('…') && !row.contains("alias"), "{dropped}");
-        assert_eq!(rendered_rows(&dropped, 40 - MARK).len(), 3, "{dropped}");
+        let command_table = dropped
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("the shortcuts follow the commands")
+            .0
+            .split_once("\n\n")
+            .expect("the command table follows its heading")
+            .1;
+        assert_eq!(
+            rendered_rows(command_table, 40 - MARK).len(),
+            3,
+            "{dropped}"
+        );
         let whole = listing(vec![doc("q", "", "Leave")], Some(60));
         assert!(whole.contains("| Leave |"), "{whole}");
     }
@@ -3972,9 +4139,13 @@ mod tests {
     fn help_lists_the_commands_in_the_order_a_session_uses_them() {
         let commands = builtins();
         let said = listing(crate::surface::listed(&commands), None);
-        let named: Vec<&str> = said
+        let commands_part = said
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("shortcuts follow the commands")
+            .0;
+        let named: Vec<&str> = commands_part
             .lines()
-            .skip(2)
+            .skip(4)
             .filter_map(|row| row.split('`').nth(1))
             .map(|spelled| spelled.split_whitespace().next().unwrap_or(spelled))
             .collect();
