@@ -931,7 +931,10 @@ pub(super) fn check_request_against_catalog(
                     .unwrap_or_default();
                 return Err(located(
                     origins,
-                    &key(&format!("{model}.request.{token}")),
+                    // Segments, not a dotted string: an id may hold a dot.
+                    &["providers", provider_name, "models", id, "request", token]
+                        .map(str::to_owned)
+                        .to_vec(),
                     format!(
                         "{model}.request.{token} is set, but the models.dev catalog lists \
                          {provider_name}/{id} without {lacks}"

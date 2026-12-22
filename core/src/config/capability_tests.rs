@@ -1029,3 +1029,49 @@ fn capabilities_are_stated_only_when_the_catalog_has_nothing_left_to_supply() {
         "a provider with no block states nothing"
     );
 }
+
+/// A model id may hold a dot, which is not a path separator: the refusal has to
+/// find the layer that set the knob, not one of the id's halves.
+#[test]
+fn a_catalog_refusal_names_the_layer_that_set_a_dotted_models_knob() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("config.json");
+    let value = json!({
+        "model": {"default": "openai/gpt-4.1"},
+        "providers": {"openai": {
+            "base_url": "https://api.openai.com/v1",
+            "api_key_env": "K",
+            "models": {"gpt-4.1": {}}
+        }}
+    });
+    std::fs::write(&path, value.to_string()).expect("write");
+    let home = dir.path().join("servo");
+    ModelCatalog::from_catalog(
+        &json!({"openai": {"models": {"gpt-4.1": {"tool_call": false}}}}).to_string(),
+        1,
+    )
+    .expect("a catalog")
+    .save(&ModelCatalog::cache_path(&home))
+    .expect("cache");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("K", "sk-test")
+        .with_env("SERVO_HOME", home.to_str().expect("utf-8"))
+        .with_override(Override {
+            key: [
+                "providers",
+                "openai",
+                "models",
+                "gpt-4.1",
+                "request",
+                "tool_choice",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            value: json!("auto"),
+        });
+
+    let error = load(&sources, None).expect_err("the model takes no tools");
+
+    assert!(error.to_string().starts_with("Error: -c "), "{error}");
+}
