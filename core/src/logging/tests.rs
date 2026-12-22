@@ -1707,3 +1707,62 @@ fn the_shutdown_warning_waits_for_the_writer_to_fail() {
     assert_eq!(log.take_shutdown_warning(), Some(LOGGING_WARNING_MESSAGE));
     staller.join().expect("staller");
 }
+
+/// A log whose directory cannot be made, after one line failed to reach it.
+fn broken_log() -> (tempfile::TempDir, LocalLog, LocalLogHandle) {
+    let dir = tempfile::tempdir().expect("temp");
+    let log = LocalLog::at(dir.path());
+    let logs = log.status().path.parent().expect("a parent").to_path_buf();
+    fs::write(&logs, "a file where the log directory should be").expect("write");
+    let handle = log.session(LogLevel::Info, false, Vec::new());
+    handle.observe(&session(), &warning("lost"));
+    log.flush();
+    (dir, log, handle)
+}
+
+#[test]
+fn a_log_that_cannot_be_written_warns_exactly_one_session() {
+    let (_dir, _log, handle) = broken_log();
+    let (first, second) = (SessionId::from("s-1"), SessionId::from("s-2"));
+
+    assert!(handle.claim_warning(&first));
+    assert!(!handle.claim_warning(&second), "one session owns it");
+    handle.release_warning(&second);
+    assert!(
+        !handle.claim_warning(&second),
+        "only the owner can release it"
+    );
+    handle.release_warning(&first);
+    assert!(handle.claim_warning(&second), "released, so it moves on");
+    handle.consume_warning(&second);
+    assert!(!handle.claim_warning(&first), "it has been shown");
+}
+
+#[test]
+fn a_warning_no_session_showed_is_handed_to_shutdown_once() {
+    let (_dir, log, handle) = broken_log();
+
+    assert!(log.take_shutdown_warning().is_some());
+    assert!(log.take_shutdown_warning().is_none());
+    assert!(!handle.claim_warning(&session()));
+}
+
+#[test]
+fn a_claimed_warning_is_not_repeated_at_shutdown() {
+    let (_dir, log, handle) = broken_log();
+
+    assert!(handle.claim_warning(&session()));
+
+    assert!(log.take_shutdown_warning().is_none());
+}
+
+#[test]
+fn a_healthy_log_has_no_warning_to_claim() {
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_700_000_000);
+    handle.observe(&session(), &warning("fine"));
+    log.flush();
+
+    assert!(!handle.claim_warning(&session()));
+    assert!(log.take_shutdown_warning().is_none());
+    assert!(format!("{log:?}").contains("logs_dir"));
+}

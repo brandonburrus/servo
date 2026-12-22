@@ -867,3 +867,89 @@ fn a_reply_without_reasoning_details_keeps_the_bytes_it_had() {
     let value: serde_json::Value = serde_json::from_slice(&parsed.to_bytes()).unwrap();
     assert!(value.get("reasoning_details").is_none(), "{value}");
 }
+
+#[test]
+fn every_response_refusal_names_the_event_and_what_was_wrong_with_it() {
+    let blob = BlobRef::new("sha256:raw");
+    let path = std::path::PathBuf::from("/tmp/blob");
+    let cases = [
+        (
+            ResponseError::NoSuchEvent {
+                session: SessionId::from("sess_1"),
+                seq: 9,
+            },
+            "sess_1 has no event 9",
+        ),
+        (
+            ResponseError::NotAResponse {
+                seq: 9,
+                kind: "user.message".to_owned(),
+            },
+            "seq 9 is a `user.message`",
+        ),
+        (
+            ResponseError::InvalidBlobRef {
+                seq: 9,
+                blob: blob.clone(),
+            },
+            "not a `sha256:` blob reference",
+        ),
+        (
+            ResponseError::MissingBlob {
+                seq: 9,
+                blob: blob.clone(),
+                path: path.clone(),
+            },
+            "no blob sha256:raw at /tmp/blob",
+        ),
+        (
+            ResponseError::WrongBlob {
+                seq: 9,
+                blob: blob.clone(),
+            },
+            "does not hash to its own name",
+        ),
+        (
+            ResponseError::MalformedBlob {
+                seq: 9,
+                blob: blob.clone(),
+            },
+            "is not a parsed reply",
+        ),
+        (
+            ResponseError::Mismatch {
+                seq: 9,
+                blob,
+                field: "text",
+            },
+            "does not match the `text` recorded at seq 9",
+        ),
+        (
+            ResponseError::HashMismatch {
+                seq: 9,
+                recorded: "aaa".to_owned(),
+                computed: "bbb".to_owned(),
+            },
+            "records reply hash `aaa`, but its parsed reply hashes to `bbb`",
+        ),
+        (
+            ResponseError::MissingHash { seq: 9 },
+            "neither a reply blob nor a payload hash",
+        ),
+    ];
+    for (error, wanted) in cases {
+        let said = error.to_string();
+        assert!(said.contains(wanted), "{said}");
+        assert!(std::error::Error::source(&error).is_none(), "{said}");
+    }
+}
+
+#[test]
+fn a_store_failure_is_passed_through_with_its_cause() {
+    let error = ResponseError::from(crate::store::StoreError::NotFound(SessionId::from("gone")));
+
+    let source = std::error::Error::source(&error).expect("the store error");
+
+    assert_eq!(source.to_string(), error.to_string());
+    assert!(error.to_string().contains("gone"), "{error}");
+}

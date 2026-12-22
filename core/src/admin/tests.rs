@@ -899,3 +899,68 @@ async fn the_test_contributions_are_callable() {
     let context = ExecutorContext::new(dir.path(), None, None, None, std::env::temp_dir());
     assert!(executor_factory.create(&context).is_ok());
 }
+
+struct Decorations;
+
+struct Ribbon;
+impl servo_agent_sdk::PromptAdornment for Ribbon {
+    fn id(&self) -> &str {
+        "ribbon"
+    }
+    fn slot(&self) -> servo_agent_sdk::PromptAdornmentSlot {
+        servo_agent_sdk::PromptAdornmentSlot::BelowRight
+    }
+    fn order(&self) -> i32 {
+        7
+    }
+    fn render(
+        &self,
+        _: &servo_agent_sdk::PromptAdornmentEnv<'_>,
+    ) -> Option<Vec<servo_agent_sdk::PromptAdornmentSpan>> {
+        None
+    }
+}
+
+struct Gauge;
+impl servo_agent_sdk::StatusContribution for Gauge {
+    fn id(&self) -> &'static str {
+        "gauge"
+    }
+    fn status(&self) -> Option<String> {
+        None
+    }
+}
+
+impl Plugin for Decorations {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("decor", "0.1.0", "adornments and statuses")
+    }
+    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+        registry.prompt_adornment(Arc::new(Ribbon));
+        registry.status(Arc::new(Gauge));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_listing_names_each_adornment_and_status_a_plugin_contributes() {
+    let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Decorations)];
+    let set = PluginSet::load(&plugins, &PluginSettings::default(), &[], "servo").expect("loads");
+
+    let row = row(&set, &[], "decor").expect("a row");
+
+    let adornments = &row.contributions.prompt_adornments;
+    assert_eq!(adornments.len(), 1);
+    assert_eq!(
+        (adornments[0].id.as_str(), adornments[0].order),
+        ("ribbon", 7)
+    );
+    assert_eq!(
+        adornments[0].slot,
+        servo_agent_sdk::PromptAdornmentSlot::BelowRight
+    );
+    assert_eq!(row.contributions.statuses.len(), 1);
+    assert_eq!(row.contributions.statuses[0].id, "gauge");
+    let listed = listing(&set, &[]);
+    assert_eq!(listed[0].contributions.statuses[0].id, "gauge");
+}
