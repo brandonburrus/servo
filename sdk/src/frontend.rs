@@ -534,6 +534,15 @@ pub trait SlashCommand: Send + Sync + 'static {
         ""
     }
 
+    /// The subcommands the command takes, for `/help <name>` to list and
+    /// `/help <name> <subcommand>` to explain.
+    ///
+    /// Empty when it takes no subcommands. Each entry is a [`CommandDoc`] with
+    /// its own name, usage, summary, details, aliases, and subcommands.
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        Vec::new()
+    }
+
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
     ///
     /// A frontend awaits a command, so one that waits on something slow (a child
@@ -744,6 +753,8 @@ pub struct CommandDoc {
     pub details: String,
     /// The other spellings it answers to.
     pub aliases: Vec<String>,
+    /// The subcommands it takes, each documented like a command of its own.
+    pub subcommands: Vec<CommandDoc>,
 }
 
 impl CommandDoc {
@@ -758,6 +769,7 @@ impl CommandDoc {
             summary: summary.into(),
             details: String::new(),
             aliases: Vec::new(),
+            subcommands: Vec::new(),
         }
     }
 
@@ -786,6 +798,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
         self.aliases = aliases;
+        self
+    }
+
+    /// The subcommands it takes, as [`SlashCommand::subcommands`] gives them.
+    #[must_use]
+    pub fn with_subcommands(mut self, subcommands: Vec<CommandDoc>) -> Self {
+        self.subcommands = subcommands;
         self
     }
 
@@ -876,11 +895,13 @@ mod tests {
             (bare.kind.as_deref(), bare.aliases.is_empty()),
             (None, true)
         );
+        let sub = CommandDoc::new("list", "Lists the reviews");
         let doc = CommandDoc::new("review", "Reviews")
             .with_usage("[pr]")
             .with_kind(Some("Skill".to_owned()))
             .with_details("In full.")
-            .with_aliases(vec!["rv".to_owned()]);
+            .with_aliases(vec!["rv".to_owned()])
+            .with_subcommands(vec![sub.clone()]);
         assert_eq!(doc.spelled(), "/review [pr]");
         assert_eq!(doc.kind.as_deref(), Some("Skill"));
         assert_eq!(
@@ -888,6 +909,8 @@ mod tests {
             ("In full.", ["rv".to_owned()].as_slice())
         );
         assert_eq!(doc.summary, "Reviews");
+        assert_eq!(doc.subcommands, [sub]);
+        assert!(bare.subcommands.is_empty());
     }
 
     /// A command is an ordinary one unless it names a kind.
