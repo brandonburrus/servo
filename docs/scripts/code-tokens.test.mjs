@@ -12,6 +12,22 @@ test('inline code classifies commands and file mentions', () => {
   assert.deepEqual(kinds('Ctrl+C'), [['plain', 'Ctrl+C']]);
 });
 
+test('inline code colors prompt syntax symbols and pasted placeholders', () => {
+  const kinds = (text) => tokenizeInlineCode(text).map((token) => [token.kind, token.text]);
+
+  assert.deepEqual(kinds('/'), [['command', '/']]);
+  assert.deepEqual(kinds('@'), [['file', '@']]);
+  assert.deepEqual(kinds('@"my notes.txt"'), [['file', '@"my notes.txt"']]);
+  assert.deepEqual(kinds('[Pasted 42 lines]'), [['pasted', '[Pasted 42 lines]']]);
+  assert.deepEqual(kinds('[Pasted 1001 characters]'), [['pasted', '[Pasted 1001 characters]']]);
+  assert.deepEqual(kinds('!git status'), [['shell', '!'], ['plain', 'git status']]);
+  assert.deepEqual(kinds('File · src/main.rs, 120 lines'), [
+    ['plain', 'File · '],
+    ['file', 'src/main.rs'],
+    ['plain', ', 120 lines'],
+  ]);
+});
+
 test('inline code leaves ambiguous prose tokens plain', () => {
   const kinds = (text) => tokenizeInlineCode(text).map((token) => token.kind);
 
@@ -31,6 +47,22 @@ test('prompt text does not color standalone key words', () => {
   assert.deepEqual(
     tokenizePromptText('Explain @src/main.rs').map((token) => [token.kind, token.text]),
     [['plain', 'Explain '], ['file', '@src/main.rs']],
+  );
+  assert.deepEqual(
+    tokenizePromptText('Use @ to mention, / for commands, and ! for shell').map((token) => [token.kind, token.text]),
+    [
+      ['plain', 'Use '],
+      ['file', '@'],
+      ['plain', ' to mention, '],
+      ['command', '/'],
+      ['plain', ' for commands, and '],
+      ['shell', '!'],
+      ['plain', ' for shell'],
+    ],
+  );
+  assert.deepEqual(
+    tokenizePromptText('Email user@example.com and say hello!').map((token) => token.kind),
+    ['plain'],
   );
 });
 

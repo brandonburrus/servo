@@ -1,6 +1,6 @@
 ---
 import Icon from './Icon.astro';
-import { tokenizePromptText } from '../lib/code-tokens.ts';
+import { tokenizePromptText, type TokenKind } from '../lib/code-tokens.ts';
 import { splitShortcutKeys } from '../lib/kbd.ts';
 
 interface Props {
@@ -52,7 +52,7 @@ function renderKbd(keys: string[]): string {
     .join('')}</span>`;
 }
 
-function renderToken(text: string, kind: 'plain' | 'command' | 'file' | 'shortcut'): string {
+function renderToken(text: string, kind: TokenKind): string {
   if (kind === 'plain') return escapeHtml(text);
   if (kind === 'shortcut') {
     const keys = splitShortcutKeys(text);
@@ -95,11 +95,12 @@ function enhancePromptHtml(html: string): string {
 }
 
 const enhanced = enhancePromptHtml(rendered);
+const isShell = /^\s*!/.test(copyText);
 ---
 
 <figure class:list={['prompt-block', className]}>
   <figcaption class="sr-only">{label}</figcaption>
-  <div class="prompt-block-field">
+  <div class="prompt-block-field" data-mode={isShell ? 'shell' : undefined}>
     <div class="prompt-block-body"><Fragment set:html={enhanced} /><span class="prompt-block-caret" aria-hidden="true"></span></div>
     <button
       type="button"

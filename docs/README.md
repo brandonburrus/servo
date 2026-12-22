@@ -55,12 +55,14 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   keep exact commands, defaults, limits, and fields.
 - Show an example the reader types into Servo with `<Prompt>` instead of a
   fenced `text` block. Use fenced `text` blocks for output and command results.
-- Inline code and `<Prompt>` text color slash commands and file mentions
-  automatically. Exact shortcuts such as `` `Ctrl+C` `` and `` `Esc` `` render
-  as keycaps automatically. Use `<Kbd>↑</Kbd>` (or `<Kbd>Ctrl+C</Kbd>`) when a
-  shortcut or key symbol is not written as exact plain inline code. Write
-  tokens as plain inline code or prompt text rather than hand-written token
-  spans.
+- Inline code and `<Prompt>` text color slash commands, file mentions, `!`
+  shell prefixes, and `[Pasted N lines]` placeholders automatically. Exact
+  shortcuts such as `` `Ctrl+C` `` and `` `Esc` `` render as keycaps
+  automatically. Use `<Kbd>↑</Kbd>` (or `<Kbd>Ctrl+C</Kbd>`) when a shortcut or
+  key symbol is not written as exact plain inline code. A `<Prompt>` that starts
+  with `!` also renders its field outline and send arrow in shell mode colors.
+  Write tokens as plain inline code or prompt text rather than hand-written
+  token spans.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.

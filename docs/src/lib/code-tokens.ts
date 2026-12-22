@@ -1,6 +1,6 @@
 import { splitShortcutKeys } from './kbd.ts';
 
-export type TokenKind = 'plain' | 'command' | 'file' | 'shortcut';
+export type TokenKind = 'plain' | 'command' | 'file' | 'shortcut' | 'shell' | 'pasted';
 
 export interface Token {
   kind: TokenKind;
@@ -50,8 +50,12 @@ const RELATIVE_PATH = String.raw`(?:@?${SEG}(?:(?:\/${SEG})+\/?|\/))(?![A-Za-z0-
 
 const SCAN_PATTERN = String.raw`
   (?<url>https?:\/\/[^\s\`"')\]]+)
+  |(?<pasted>\[Pasted\s+\d+\s+(?:lines?|characters?)\])
   |(?<quotedFile>@"[^"\r\n]+\.[A-Za-z0-9]+")
   |(?<command>(?<![A-Za-z0-9_./\\<-])\/(?!(?:${NON_COMMAND_SLASHES.join('|')})(?![A-Za-z0-9_-]))(?:[a-z][a-z0-9-]*|<[^>\r\n]+>)(?![A-Za-z0-9_/-]))
+  |(?<standaloneSlash>(?<![A-Za-z0-9_./\\<-])\/(?![A-Za-z0-9_./\\<-]))
+  |(?<standaloneAt>(?<![A-Za-z0-9_.])@(?![A-Za-z0-9_@]))
+  |(?<shell>(?<![A-Za-z0-9_])!(?![=!]))
   |(?<homePath>~\/(?:${PATH_TAIL})?)
   |(?<envPath>\$[A-Z_][A-Z0-9_]*\/${PATH_TAIL})
   |(?<placeholderPath><[^>\r\n]+>\/${PATH_TAIL})
@@ -139,15 +143,28 @@ function findCodeRanges(text: string): RangeMatch[] {
     const start = match.index;
     if (groups.url) continue;
 
-    if (groups.quotedFile) {
-      const inner = raw.slice(2, -1);
-      const innerStart = start + 2;
-      addRange(matches, [], { start: innerStart, end: innerStart + inner.length, kind: 'file', text: inner });
+    if (groups.pasted) {
+      addRange(matches, [], { start, end: start + raw.length, kind: 'pasted' });
       continue;
     }
 
-    if (groups.command) {
+    if (groups.quotedFile) {
+      addRange(matches, [], { start, end: start + raw.length, kind: 'file' });
+      continue;
+    }
+
+    if (groups.command || groups.standaloneSlash) {
       addRange(matches, [], { start, end: start + raw.length, kind: 'command' });
+      continue;
+    }
+
+    if (groups.standaloneAt) {
+      addRange(matches, [], { start, end: start + raw.length, kind: 'file' });
+      continue;
+    }
+
+    if (groups.shell) {
+      addRange(matches, [], { start, end: start + raw.length, kind: 'shell' });
       continue;
     }
 
