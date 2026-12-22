@@ -44,7 +44,10 @@ fn test_fold(events: Vec<Event>) -> SessionSnapshot {
             EventPayload::UserMessage {
                 msg_id, content, ..
             } => {
-                snapshot.messages.push(crate::Message::User { content });
+                snapshot.messages.push(crate::Message::User {
+                    content,
+                    name: None,
+                });
                 snapshot.ids.push(Some(msg_id));
             }
             EventPayload::DeveloperMessage { content, .. } => {
@@ -54,7 +57,9 @@ fn test_fold(events: Vec<Event>) -> SessionSnapshot {
                 snapshot.ids.push(None);
             }
             EventPayload::ModelResponse { blocks, .. } => {
-                snapshot.messages.push(crate::Message::Assistant { blocks });
+                snapshot
+                    .messages
+                    .push(crate::Message::assistant_blocks(blocks));
                 snapshot.ids.push(None);
             }
             EventPayload::TurnStarted { turn_id } => {
@@ -118,10 +123,7 @@ async fn a_turn_starts_when_it_is_sent_and_ends_when_it_is_finished() {
         panic!("the reply is committed between the two turn events");
     };
     assert_eq!(
-        crate::Message::Assistant {
-            blocks: blocks.clone()
-        }
-        .text(),
+        crate::Message::assistant_blocks(blocks.clone()).text(),
         "hello"
     );
     assert!(matches!(
@@ -558,12 +560,9 @@ fn a_finish_cannot_publish_a_reply_before_the_prompt_it_answers() {
             ContentPart::Text { text } => Some(text.clone()),
             _ => None,
         },
-        EventPayload::ModelResponse { blocks, .. } => Some(
-            crate::Message::Assistant {
-                blocks: blocks.clone(),
-            }
-            .text(),
-        ),
+        EventPayload::ModelResponse { blocks, .. } => {
+            Some(crate::Message::assistant_blocks(blocks.clone()).text())
+        }
         _ => None,
     };
     for n in 0..200 {

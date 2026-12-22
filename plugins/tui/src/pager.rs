@@ -1,0 +1,712 @@
+//! The page a slash command shows until the person closes it.
+//!
+//! A page is for what the conversation has no room for: a long prompt to read, or a
+//! table of more rows than a choice can hold. It fills everything between the title
+//! and the status row, in the picker's own language (the rounded dim frame, the
+//! keys on the top edge, the rows on the bottom one, the chosen row marked the way
+//! the completion list marks one), because a page is the same kind of object as a
+//! picker, only bigger. The transcript, the dock and the field are underneath it,
+//! and come back as they were.
+//!
+//! The text on a page is drawn exactly as given. It is wrapped to the width and
+//! never cut, and a character a terminal would act on rather than draw (an escape), or
+//! one that draws as nothing (a bidirectional override, a tag character), is spelled out
+//! where it stands, so a record a person reads here cannot move the cursor, reorder what
+//! they are reading, or hide text from them. What a table
+//! cell says is cut to its column with the mark that says it was cut; the detail of
+//! a row is where the whole of it is.
+//!
+//! Held by the app, not by the command: the loop draws on a tick whether or not a
+//! command is waiting, and the page has to be in the frame either way.
+
+use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{Page, PageContent, PageDetail};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::list;
+use crate::palette_style::PaletteStyle;
+
+/// The rows the surface keeps for itself: the title above the page and the status
+/// row below it.
+const CHROME: u16 = 2;
+
+/// The narrowest and shortest a page is drawn. Below this there is no room for its
+/// edges and a line between them, and a frame that cannot say so draws nothing at
+/// all rather than a box with no inside.
+const MIN_WIDTH: u16 = 12;
+const MIN_HEIGHT: u16 = 5;
+
+/// What a tab becomes. A terminal's own tab stop is its business and not the
+/// page's, so the width a tab takes is the same everywhere and a wrapped line is
+/// the width it was measured at.
+const TAB: &str = "    ";
+
+/// The fewest cells a column that is not the last is cut down to before the last
+/// column is cut further: a column of two letters and an ellipsis says nothing.
+const FLOOR: usize = 4;
+
+/// The cells the last column keeps for as long as the others can still give any up.
+/// It is the column the rest of the row is read from, so it is the first to be cut
+/// and the last to be cut hard.
+const LAST: usize = 12;
+
+const LIST_KEYS: &str = "↑↓ move · Enter open · Esc close";
+const READ_KEYS: &str = "↑↓ scroll · PgUp/PgDn page · Esc close";
+const DETAIL_KEYS: &str = "↑↓ scroll · PgUp/PgDn page · Esc back";
+
+/// What the page is showing, which is what the keys mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// The rows of a table, one of which `Enter` opens.
+    List,
+    /// A page of text.
+    Read,
+    /// The detail of a row, with the table under it to go back to.
+    Detail,
+}
+
+impl Mode {
+    /// The keys the page answers to in this mode, as the top edge teaches them.
+    fn keys(self) -> &'static str {
+        match self {
+            Self::List => LIST_KEYS,
+            Self::Read => READ_KEYS,
+            Self::Detail => DETAIL_KEYS,
+        }
+    }
+}
+
+/// What a key asks of the loop that is waiting on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    Stay,
+    Close,
+}
+
+/// A way to move through a page.
+#[derive(Clone, Copy)]
+enum Motion {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+}
+
+/// What the last frame measured, which is what scrolling is measured in.
+///
+/// Wrapping depends on the width and the width is the frame's, so the page cannot
+/// know how many lines it has until it has been drawn once. The loop draws before it
+/// reads a key, so a key always moves through a page that has been measured.
+#[derive(Clone, Copy, Default)]
+struct Shape {
+    /// The rows between the edges that the body has: the rows of a table, or the
+    /// lines of text.
+    rows: usize,
+    /// The wrapped lines of the text being read.
+    lines: usize,
+}
+
+struct Row {
+    cells: Vec<String>,
+    detail: Option<PageDetail>,
+}
+
+enum Content {
+    Text(String),
+    Table {
+        columns: Vec<String>,
+        rows: Vec<Row>,
+        /// Each column's width when nothing is cut: the widest of its heading and
+        /// its cells. Measured once, because the rows do not change.
+        natural: Vec<usize>,
+    },
+}
+
+/// The text as it was wrapped, and what it was wrapped for.
+struct Wrapped {
+    width: usize,
+    /// The row whose detail this is, or `None` for the page's own text.
+    source: Option<usize>,
+    lines: Vec<String>,
+}
+
+/// A page that is open.
+pub(crate) struct Pager {
+    title: String,
+    content: Content,
+    /// The row the cursor is on, and the first row the table draws.
+    cursor: list::Window,
+    /// The row whose detail is open, while one is.
+    opened: Option<usize>,
+    /// The open row's detail, built and spelled once when it is opened rather than
+    /// on every frame.
+    opened_detail: Option<String>,
+    /// The first line of text drawn.
+    scroll: usize,
+    shape: Cell<Shape>,
+    wrapped: RefCell<Option<Wrapped>>,
+}
+
+impl Pager {
+    /// A page for a terminal `height` rows tall.
+    ///
+    /// The height only seeds what is measured before the first frame; the frame's own
+    /// area is what every later key is measured against.
+    pub(crate) fn new(page: Page, height: u16) -> Self {
+        let title = one_line(&page.title);
+        let content = match page.content {
+            PageContent::Text(text) => Content::Text(spell(&text)),
+            PageContent::Table { columns, rows } => {
+                let columns: Vec<String> = columns.iter().map(|text| one_line(text)).collect();
+                let rows: Vec<Row> = rows
+                    .into_iter()
+                    .map(|row| Row {
+                        cells: row.cells.iter().map(|text| one_line(text)).collect(),
+                        detail: row.detail,
+                    })
+                    .collect();
+                let natural = columns
+                    .iter()
+                    .enumerate()
+                    .map(|(index, heading)| {
+                        rows.iter()
+                            .filter_map(|row| row.cells.get(index))
+                            .map(|cell| list::cells(cell))
+                            .fold(list::cells(heading), usize::max)
+                    })
+                    .collect();
+                Content::Table {
+                    columns,
+                    rows,
+                    natural,
+                }
+            }
+            // A kind of page a later SDK adds is one this build does not know how to
+            // draw, and saying so is better than drawing nothing.
+            _ => Content::Text("This page holds something this surface cannot show.".to_owned()),
+        };
+        let inner = height.saturating_sub(CHROME + 2) as usize;
+        let rows = match content {
+            Content::Table { .. } => inner.saturating_sub(1),
+            Content::Text(_) => inner,
+        };
+        Self {
+            title,
+            content,
+            cursor: list::Window::default(),
+            opened: None,
+            opened_detail: None,
+            scroll: 0,
+            shape: Cell::new(Shape {
+                rows: rows.max(1),
+                lines: 0,
+            }),
+            wrapped: RefCell::new(None),
+        }
+    }
+
+    /// What the keys mean right now.
+    pub(crate) fn mode(&self) -> Mode {
+        match (&self.content, self.opened) {
+            (Content::Text(_), _) => Mode::Read,
+            (Content::Table { .. }, Some(_)) => Mode::Detail,
+            (Content::Table { .. }, None) => Mode::List,
+        }
+    }
+
+    /// Take one key, and say whether the page is still open.
+    pub(crate) fn key(&mut self, key: KeyEvent) -> Control {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let plain = !ctrl && !key.modifiers.contains(KeyModifiers::ALT);
+        let motion = match key.code {
+            KeyCode::Char('c') if ctrl => return Control::Close,
+            KeyCode::Esc => {
+                return match self.back() {
+                    true => Control::Stay,
+                    false => Control::Close,
+                };
+            }
+            KeyCode::Enter | KeyCode::Char(' ') if plain => {
+                self.open();
+                return Control::Stay;
+            }
+            KeyCode::Down => Motion::Down,
+            KeyCode::Char('j') if plain => Motion::Down,
+            KeyCode::Up => Motion::Up,
+            KeyCode::Char('k') if plain => Motion::Up,
+            KeyCode::PageDown => Motion::PageDown,
+            KeyCode::Char('f') if ctrl => Motion::PageDown,
+            KeyCode::PageUp => Motion::PageUp,
+            KeyCode::Char('b') if ctrl => Motion::PageUp,
+            KeyCode::Home => Motion::Top,
+            KeyCode::End => Motion::Bottom,
+            _ => return Control::Stay,
+        };
+        self.go(motion);
+        Control::Stay
+    }
+
+    /// Leave an open detail for the table under it. `false` when there was none to
+    /// leave, which is when `Esc` closes the page instead.
+    fn back(&mut self) -> bool {
+        self.scroll = 0;
+        if self.opened.take().is_some() {
+            self.opened_detail = None;
+            self.wrapped.borrow_mut().take();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Open the row the cursor is on, if it has something to open.
+    fn open(&mut self) {
+        if self.mode() != Mode::List {
+            return;
+        }
+        let picked = self.cursor.picked;
+        let detail = self
+            .rows()
+            .get(picked)
+            .and_then(|row| row.detail.as_ref())
+            .map(|detail| spell(&detail.text()));
+        if let Some(detail) = detail {
+            self.opened = Some(picked);
+            self.opened_detail = Some(detail);
+            self.scroll = 0;
+            self.wrapped.borrow_mut().take();
+        }
+    }
+
+    fn go(&mut self, motion: Motion) {
+        let shape = self.shape.get();
+        let page = shape.rows.saturating_sub(1).max(1);
+        match self.mode() {
+            Mode::List => {
+                let len = self.rows().len();
+                if len == 0 {
+                    return;
+                }
+                let picked = self.cursor.picked.min(len - 1);
+                // One row at a time wraps, so holding the key does not dead-end at
+                // either end of a long table; a page and the ends stop where they are.
+                self.cursor.picked = match motion {
+                    Motion::Down => (picked + 1) % len,
+                    Motion::Up => (picked + len - 1) % len,
+                    Motion::PageDown => (picked + page).min(len - 1),
+                    Motion::PageUp => picked.saturating_sub(page),
+                    Motion::Top => 0,
+                    Motion::Bottom => len - 1,
+                };
+                self.cursor.first = self.first(shape.rows);
+            }
+            Mode::Read | Mode::Detail => {
+                let max = shape.lines.saturating_sub(shape.rows);
+                let scroll = self.scroll.min(max);
+                self.scroll = match motion {
+                    Motion::Down => scroll + 1,
+                    Motion::Up => scroll.saturating_sub(1),
+                    Motion::PageDown => scroll + page,
+                    Motion::PageUp => scroll.saturating_sub(page),
+                    Motion::Top => 0,
+                    Motion::Bottom => max,
+                }
+                .min(max);
+            }
+        }
+    }
+
+    /// The rows of the table, or none for a page of text.
+    fn rows(&self) -> &[Row] {
+        match &self.content {
+            Content::Table { rows, .. } => rows,
+            Content::Text(_) => &[],
+        }
+    }
+
+    /// The text being read: the page's own, or the open row's detail. A table that
+    /// is showing its rows has none.
+    fn body(&self) -> Option<&str> {
+        match (&self.content, self.opened) {
+            (Content::Text(text), _) => Some(text),
+            (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref(),
+            (Content::Table { .. }, None) => None,
+        }
+    }
+
+    /// What the top edge says the page is: its title, and the row that is open.
+    fn heading(&self) -> String {
+        let Some(row) = self.opened.and_then(|row| self.rows().get(row)) else {
+            return self.title.clone();
+        };
+        match row.cells.first().filter(|cell| !cell.is_empty()) {
+            Some(cell) => format!("{} · {cell}", self.title),
+            None => self.title.clone(),
+        }
+    }
+
+    /// The first row the table draws when it has room for `room` of them.
+    ///
+    /// The window the cursor scrolled to is what is drawn, unless the room changed
+    /// since: a resize that has not reached the page yet. Then the window is pulled
+    /// to the cursor rather than the cursor cut, so the row it is on is the one thing
+    /// that is never the row that falls off.
+    fn first(&self, room: usize) -> usize {
+        let len = self.rows().len();
+        let room = room.max(1);
+        let picked = self.cursor.picked.min(len.saturating_sub(1));
+        let mut first = self.cursor.first.min(len).min(picked);
+        if first + room <= picked {
+            first = picked + 1 - room;
+        }
+        first.min(len.saturating_sub(room))
+    }
+
+    /// Measure the page for the frame it is about to be drawn in, and keep what was
+    /// measured for the keys that follow.
+    fn measure(&self, area: Rect) -> Shape {
+        let inner = (area.height as usize).saturating_sub(2);
+        let rows = match self.body() {
+            Some(_) => inner,
+            // The table's headings are a row of the box that does not scroll.
+            None => inner.saturating_sub(1),
+        }
+        .max(1);
+        let lines = self.with_lines((area.width as usize).saturating_sub(4), |lines| lines.len());
+        let shape = Shape { rows, lines };
+        self.shape.set(shape);
+        shape
+    }
+
+    /// Hand `read` the wrapped lines of the text being read, wrapping them again
+    /// only when the width or the text changed. A prompt is a few thousand cells and
+    /// a record can be a great many more, and the page is redrawn on a tick.
+    fn with_lines<R>(&self, width: usize, read: impl FnOnce(&[String]) -> R) -> R {
+        let Some(text) = self.body() else {
+            return read(&[]);
+        };
+        let mut cache = self.wrapped.borrow_mut();
+        let current = cache
+            .as_ref()
+            .is_some_and(|held| held.width == width && held.source == self.opened);
+        if !current {
+            *cache = Some(Wrapped {
+                width,
+                source: self.opened,
+                lines: wrap(text, width),
+            });
+        }
+        read(cache.as_ref().map_or(&[][..], |held| &held.lines))
+    }
+}
+
+/// Draw the page over `area`, which is everything between the title and the status
+/// row.
+pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &Palette) {
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        return;
+    }
+    frame.render_widget(Clear, area);
+    let width = area.width as usize;
+    let shape = pager.measure(area);
+    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(area.height as usize);
+    drawn.push(list::top(
+        width,
+        &pager.heading(),
+        pager.mode().keys(),
+        palette,
+    ));
+    let range = match pager.mode() {
+        Mode::List => table(&mut drawn, pager, width, shape, palette),
+        Mode::Read | Mode::Detail => text(&mut drawn, pager, width, shape, palette),
+    };
+    // The page is the whole band, so the rows a short body leaves are rows of the
+    // box, not rows of what is behind it.
+    let edges = area.height as usize - 1;
+    while drawn.len() < edges {
+        drawn.push(list::row(width, Vec::new(), Vec::new(), false, palette));
+    }
+    drawn.push(list::bottom(width, range, palette));
+    frame.render_widget(Paragraph::new(drawn), area);
+}
+
+/// The headings and the rows in view, and which rows those are when they are not all
+/// of them.
+fn table(
+    drawn: &mut Vec<Line<'static>>,
+    pager: &Pager,
+    width: usize,
+    shape: Shape,
+    palette: &Palette,
+) -> Option<String> {
+    let Content::Table {
+        columns,
+        rows,
+        natural,
+    } = &pager.content
+    else {
+        return None;
+    };
+    let inner = width.saturating_sub(4);
+    let widths = columns_for(natural, inner);
+    let first = pager.first(shape.rows);
+    let picked = pager.cursor.picked.min(rows.len().saturating_sub(1));
+    drawn.push(list::row(
+        width,
+        vec![Span::styled(
+            joined(columns, &widths, inner),
+            palette.style(Role::Faint),
+        )],
+        Vec::new(),
+        false,
+        palette,
+    ));
+    let shown = rows.iter().enumerate().skip(first).take(shape.rows);
+    let mut last = first;
+    for (index, row) in shown {
+        last = index;
+        drawn.push(list::row(
+            width,
+            vec![Span::styled(
+                joined(&row.cells, &widths, inner),
+                palette.style(Role::Prose),
+            )],
+            Vec::new(),
+            index == picked,
+            palette,
+        ));
+    }
+    (rows.len() > shape.rows).then(|| format!("{}–{} of {}", first + 1, last + 1, rows.len()))
+}
+
+/// The lines of text in view, and which lines those are when they are not all of
+/// them.
+fn text(
+    drawn: &mut Vec<Line<'static>>,
+    pager: &Pager,
+    width: usize,
+    shape: Shape,
+    palette: &Palette,
+) -> Option<String> {
+    let prose = palette.style(Role::Prose);
+    pager.with_lines(width.saturating_sub(4), |lines| {
+        // A resize that made the text shorter leaves the scroll past its end until
+        // the next key; the frame pulls it back rather than drawing nothing.
+        let first = pager.scroll.min(lines.len().saturating_sub(shape.rows));
+        let end = (first + shape.rows).min(lines.len());
+        for line in &lines[first..end] {
+            drawn.push(list::row(
+                width,
+                vec![Span::styled(line.clone(), prose)],
+                Vec::new(),
+                false,
+                palette,
+            ));
+        }
+        (lines.len() > shape.rows).then(|| format!("{}–{} of {}", first + 1, end, lines.len()))
+    })
+}
+
+/// One row of a table as one string: each cell cut to its column and padded to it,
+/// the last one left as long as it is, and the whole of it cut to `room`.
+fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
+    let mut text = String::new();
+    for (index, width) in widths.iter().enumerate() {
+        if index > 0 {
+            text.push_str(&" ".repeat(list::GAP));
+        }
+        let cut = list::fit(cells.get(index).map_or("", String::as_str), *width);
+        text.push_str(&cut);
+        if index + 1 < widths.len() {
+            text.push_str(&" ".repeat(width.saturating_sub(list::cells(&cut))));
+        }
+    }
+    list::fit(&text, room)
+}
+
+/// The width each column is drawn at when the row has `room` cells.
+///
+/// Nothing is cut that fits. When the row does not, the last column gives up cells
+/// first, down to what it needs to still say something; then the widest of the
+/// others, one cell at a time so they give up evenly; and only then the last column
+/// again, because a column cut to nothing is a column the table has lost.
+fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
+    let mut widths = natural.to_vec();
+    let Some(last) = widths.len().checked_sub(1) else {
+        return widths;
+    };
+    let gaps = list::GAP * last;
+    let mut over = (widths.iter().sum::<usize>() + gaps).saturating_sub(room);
+    let spare = widths[last].saturating_sub(LAST.min(widths[last]));
+    let taken = spare.min(over);
+    widths[last] -= taken;
+    over -= taken;
+    while over > 0 {
+        let widest = (0..last)
+            .filter(|index| widths[*index] > FLOOR)
+            .max_by_key(|index| widths[*index]);
+        let Some(widest) = widest else {
+            break;
+        };
+        widths[widest] -= 1;
+        over -= 1;
+    }
+    let rest = over.min(widths[last].saturating_sub(1));
+    widths[last] -= rest;
+    widths
+}
+
+/// Wrap `text` to `width` cells, a line at a time.
+///
+/// A line breaks after the last space that fits and, where there is none, at the
+/// width itself: a record is one long token as often as it is prose, and a page that
+/// only broke at spaces would let it run off the edge. Nothing is dropped, so what
+/// is on the page is what was given, blank lines included.
+///
+/// A line is measured the way the renderer measures it, as a string, and not as a
+/// sum of its characters: a variation selector widens the symbol before it (`⚠` is
+/// one cell and `⚠️` is two), so it is carried to the next line with that symbol or
+/// not at all. A character that no longer fits after a break is broken before, not
+/// squeezed in.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    for raw in text.split('\n') {
+        let raw = raw.replace('\t', TAB);
+        let mut line = String::new();
+        let mut used = 0;
+        // Where the last space left the line, in bytes and in cells.
+        let mut space: Option<(usize, usize)> = None;
+        for cluster in clusters(&raw) {
+            let taken = UnicodeWidthStr::width(cluster);
+            // A break can leave the cluster still too wide for what is left of the
+            // line it breaks to, so it is asked again until it fits or the line is
+            // empty.
+            while used + taken > width && !line.is_empty() {
+                match space.take() {
+                    Some((at, cells)) => {
+                        let rest = line.split_off(at);
+                        lines.push(std::mem::replace(&mut line, rest));
+                        used -= cells;
+                    }
+                    None => {
+                        lines.push(std::mem::take(&mut line));
+                        used = 0;
+                    }
+                }
+            }
+            line.push_str(cluster);
+            used += taken;
+            if cluster == " " {
+                space = Some((line.len(), used));
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// The most characters that follow a base in one cluster: a run of combining marks
+/// longer than this is not one symbol, and measuring it as one would be quadratic in
+/// the length of a line of nothing else.
+const CLUSTER: usize = 32;
+
+/// `line` as the pieces it can be broken between: each character that takes a cell
+/// with the characters that take none after it, a variation selector or a combining
+/// mark, which belong to it.
+fn clusters(line: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    let mut chars = line.char_indices().peekable();
+    std::iter::from_fn(move || {
+        let (_, first) = chars.next()?;
+        let mut end = start + first.len_utf8();
+        let mut followers = 0;
+        while let Some(&(at, next)) = chars.peek() {
+            if UnicodeWidthChar::width(next).unwrap_or(0) > 0 || followers == CLUSTER {
+                break;
+            }
+            chars.next();
+            end = at + next.len_utf8();
+            followers += 1;
+        }
+        let cluster = &line[start..end];
+        start = end;
+        Some(cluster)
+    })
+}
+
+/// `text` with every character a terminal would act on spelled out in place of
+/// drawn, and the lines and tabs left alone.
+///
+/// An escape would move the cursor, a bidirectional override would reorder the text
+/// a person is reading into something it is not, and a page is where a record that
+/// came from a model or a command is read as it is. Spelled as `\u{1b}`, the way a
+/// listing spells a title that holds one.
+fn spell(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch != '\n' && ch != '\t' && (ch.is_control() || invisible(ch)) {
+            let _ = write!(out, "\\u{{{:x}}}", ch as u32);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Whether a character has no glyph of its own, so that drawing it hides it: the format
+/// characters of Unicode (`Cf`: bidirectional marks and overrides, zero-width and joiner
+/// characters, word joiners, soft hyphens, tag characters) and the line and paragraph
+/// separators.
+///
+/// A page that says it shows text exactly as given cannot let a reader audit a prompt
+/// or a record while a tag character spells out an instruction in nothing at all, or
+/// a bidirectional override reorders what is read. The one exception is the zero-width
+/// joiner, which an emoji sequence is made of and which is drawn, as part of the emoji,
+/// by the terminal that has one.
+fn invisible(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61c}'
+            | '\u{6dd}'
+            | '\u{70f}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8e2}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200c}'
+            | '\u{200e}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
+    )
+}
+
+/// One line of text for a cell or a title: spelled, and with its line breaks and tabs
+/// turned into the space a line has room for.
+fn one_line(text: &str) -> String {
+    spell(text).replace(['\n', '\t'], " ")
+}
+
+#[cfg(test)]
+mod tests;

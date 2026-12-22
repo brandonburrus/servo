@@ -25,6 +25,7 @@ printf 'summarize this repo' | servo run -
 servo run --worktree=fix-login "fix the failing login test"
 servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
+servo run --attach standup.mp3 "list the action items"
 ```
 
 ## Options
@@ -35,7 +36,7 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
-| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, or a PDF. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
@@ -48,11 +49,18 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 `--attach <path>` puts a file in front of the model along with the task. Servo
 reads the file's first bytes to decide what it is, so the name does not matter:
 a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
-refused. Each file can be at most 32 MiB, and your endpoint may enforce a lower
-limit of its own.
+refused. Audio is read the same way: a WAV starts with `RIFF` and `WAVE`, and an
+MP3 with an ID3v2 tag (version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
+Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of
+its own.
+
+The `chat_completions` encoder sends a recording as an `input_audio` part with its
+format (`wav` or `mp3`) and the bytes in base64. Whether the model can listen is up
+to the model; a model whose `capabilities.parts` leaves out `audio` is refused the
+file before anything is sent, and one with nothing declared is sent it.
 
 A file is checked before the run starts. A path that is missing, is not a regular
-file, cannot be read, is empty, is too large, or is not one of the five kinds ends
+file, cannot be read, is empty, is too large, or is not one of the seven kinds ends
 the run with exit code `2`, a line saying why, and no session. So does a kind that
 your config declares the model does not take; see
 [`capabilities.parts`](/reference/configuration/config-json/#attachments).
@@ -60,37 +68,38 @@ your config declares the model does not take; see
 The session keeps a copy of each file, so `--resume` sends it again with every
 later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
 removes secrets from the text of a message, not from a file: a key shown in a
-screenshot, or written in a PDF, is sent as it is.
+screenshot, written in a PDF, or said in a recording is sent as it is.
 
 ## Refused commands
 
 A headless run never waits for approval. When a command fails and the sandbox
-refused something, stderr shows `warning: sandbox denied: …` and then whether the
-command is rerun; `-q` keeps the warning and drops the second line, and `--json`
-reports both as events instead. With
-`never`, the command is not rerun. With `always`, it is rerun once only when a
-narrow grant exists and every folder it would write lies within
-`permissions.approval.roots` and every host it would use lies within
-`permissions.approval.hosts`; empty lists cover nothing, and it never opens the
-network or runs unsandboxed. `--approve always` uses those configured bounds
-too. The log records
-`approval.requested` and `approval.resolved` either way. `--approve always` is
-refused inside a `bash` tool call. See
-[Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+refused something, stderr shows `warning: sandbox denied: …` and then whether
+the command is rerun; `-q` keeps the warning and drops the second line, and
+`--json` reports both as events instead. With `never`, the command is not rerun.
+
+With `always`, it is rerun once only when a narrow grant exists and every folder
+it would write lies within `permissions.approval.roots` and every host it would
+use lies within `permissions.approval.hosts`; empty lists cover nothing, and it
+never opens the network or runs unsandboxed. `--approve always` uses those
+configured bounds too. The log records `approval.requested` and
+`approval.resolved` either way. `--approve always` is refused inside a `bash`
+tool call. See
+[Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command).
 
 A headless run has no owner, so it never asks a model question: the core
-`ask-user` command and any command requiring an owner are absent from its prompt,
-shims, and dispatcher catalog. `--approve always` never answers a question.
+`ask-user` command and any command requiring an owner are absent from its
+prompt, shims, and dispatcher catalog. `--approve always` never answers a
+question.
 
 ## Worktrees
 
 `--worktree` builds the session in a new git worktree at
-`<worktree.root>/<repo>/<name>`, on a new branch `servo/<name>` branched from this
-directory's HEAD, and runs the task there. The name rides on `=`, like
-`--resume`'s id, because the next word is the task: `--worktree=fix-login`.
-Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`), under
-the `worktree.default_prefix` path segment (`agents` by default). A name you give
-yourself follows the
+`<worktree.root>/<repo>/<name>`, on a new branch `servo/<name>` branched from
+this directory's HEAD, and runs the task there. The name rides on `=`, like
+`--resume` 's id, because the next word is the task: `--worktree=fix-login`.
+Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`),
+under the `worktree.default_prefix` path segment (`agents` by default). A name
+you give yourself follows the
 [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes) and
 ignores the prefix.
 
@@ -100,11 +109,12 @@ was branched from; `-q` drops it. The new worktree inherits this directory's
 trust only when its `.servo.json` and `SKILL.md` content matches the source's
 digest, so tracked project config of a trusted project applies there too.
 
-With [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees)
-on, a run without `--resume` gets a worktree the same way without the flag. When
+With
+[`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees) on,
+a run without `--resume` gets a worktree the same way without the flag. When
 this directory is not a git checkout, is already a linked worktree, or has no
-commit, the run stays here instead and prints one note on stderr. `--no-worktree`
-runs here either way.
+commit, the run stays here instead and prints one note on stderr.
+`--no-worktree` runs here either way.
 
 A resumed run keeps the directory its session was recorded in, so a session
 started with `--worktree` resumes in its worktree and never gets a second one.
@@ -117,21 +127,25 @@ started with `--worktree` resumes in its worktree and never gets a second one.
 - the name breaks the naming rules, or the worktree or its `servo/<name>` branch
   already exists;
 - the `worktree` plugin is disabled (`worktree.disabled: true`);
-- the run was started by the agent's `bash` tool (`SERVO_BASH`). The flag is also
-  left out of `servo run --help` there, and `worktree.auto` is ignored, so such a
-  run always stays in its directory.
+- the run was started by the agent's `bash` tool (`SERVO_BASH`). The flag is
+  also left out of `servo run --help` there, and `worktree.auto` is ignored, so
+  such a run always stays in its directory.
 
 ## Resuming a killed run
 
 `servo run --resume` first stops any command the killed run left running, and
-says so on stderr: `warning: a command from the interrupted turn was still
-running (pid N) and was stopped`. When the killed run was waiting on a child
-session, the resume also stops what that child, and any session below it, left
-running, and names the session: `warning: a command left by session <id> was
-still running (pid N) and was stopped`. A command that cannot be confirmed
-stopped warns instead and gives the reason. A session that another process holds
-open, or that cannot be opened or read, gets a `warning:` line of its own. The
-child then lists as `interrupted` in `servo session ls`.
+says so on stderr:
+`warning: a command from the interrupted turn was still running (pid N) and was stopped`
+.
+
+When the killed run was waiting on a child session, the resume also stops what
+that child, and any session below it, left running, and names the session:
+`warning: a command left by session <id> was still running (pid N) and was stopped`
+. A command that cannot be confirmed stopped warns instead and gives the reason.
+
+A session that another process holds open, or that cannot be opened or read,
+gets a `warning:` line of its own. The child then lists as `interrupted` in
+`servo session ls`.
 
 ## Streams and exit codes
 
@@ -139,7 +153,7 @@ Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
 plain answer stream stays empty. The first event is `session.created` for a new
 or forked run and `session.resumed` for a resumed run, and both carry the
-stream's `schema_version` (currently `3`). `model.error` and `command.reaped` also print a
+stream's `schema_version` (currently `4`). `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
@@ -149,23 +163,25 @@ the session so `session.end` hooks run, and exits `3`. A second signal exits `3`
 at once. This covers `timeout`, CI cancellation, and `docker stop` the same way
 as Ctrl-C.
 
-A turn stopped by the [budget](/docs/concepts/budgets/) exits `4`, and `servo run`
-says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line with
-the limit that was reached, then a `Hint:` line saying to raise or remove it under
-`budgeting.limits` and resume the session with `servo run -r`. When the session's
-log could not be read, the `Error:` line says `budget cannot be checked` and the
-hint says to check the log or remove the limits. When a `cost` limit is set on a
-model with no known price, the same prefix names the model and the hint says to
-price it or remove `budgeting.limits.cost`, failing closed before any request. A
-turn another plugin stopped is not a failure and exits `0`.
+A turn stopped by the [budget](/docs/use/budgets/) exits `4`, and `servo run`
+says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line
+with the limit that was reached, then a `Hint:` line saying to raise or remove
+it under `budgeting.limits` and resume the session with `servo run -r`.
 
-A plugin hook that fails follows its fault policy. Gating hooks fail closed: they
-stay active and the call ends the turn or denies the tool with reason
+When the session's log could not be read, the `Error:` line says
+`budget cannot be checked` and the hint says to check the log or remove the
+limits. When a `cost` limit is set on a model with no known price, the same
+prefix names the model and the hint says to price it or remove
+`budgeting.limits.cost`, failing closed before any request. A turn another
+plugin stopped is not a failure and exits `0`.
+
+A plugin hook that fails follows its fault policy. Gating hooks fail closed:
+they stay active and the call ends the turn or denies the tool with reason
 `the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only
 that hook is turned off for the rest of the session and the action continues.
-Either way the plugin's first fault is recorded as `plugin.error`, and `servo run`
-prints one `warning: plugin <name> failed at <point>: <message>` line on stderr,
-which `-q` keeps and `--json` keeps off stdout.
+Either way the plugin's first fault is recorded as `plugin.error`, and
+`servo run` prints one `warning: plugin <name> failed at <point>: <message>`
+line on stderr, which `-q` keeps and `--json` keeps off stdout.
 
 | Exit | Meaning |
 |---|---|
@@ -188,15 +204,15 @@ events), plus a tagged payload with `"type"`:
 
 Committed events have gap-free `seq` starting at 1 and are written to
 `events.jsonl`. Transient events (`model.delta` and `tool.output`) exist only on
-the live stream and carry neither `seq` nor `ts`. `model.delta` has
-`req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
-carries. The complete vocabulary is on the [Servo Events
-reference](/reference/servo-events/).
+the live stream and carry neither `seq` nor `ts`. `model.delta` has `req_id`
+plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta carries.
+The complete vocabulary is on the
+[Servo Events reference](/reference/servo-events/).
 
 ## Related
 
 - [servo command](/reference/commands/)
-- [Sandboxing](/docs/concepts/sandboxing/)
+- [Sandboxing](/docs/use/sandbox-and-permissions/)
 - [servo session](/reference/commands/session/)
 - [servo usage](/reference/commands/usage/)
 - [Worktree plugin](/reference/built-in-plugins/worktree/)

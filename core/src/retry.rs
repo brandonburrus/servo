@@ -57,9 +57,9 @@ impl RetryPolicy {
     /// The wait after attempt number `attempt` (1-based) failed.
     ///
     /// Full jitter, so concurrent sessions do not retry in lockstep. An endpoint
-    /// that names a `Retry-After` is a floor, clamped here to `max_wait`;
-    /// `attempt_with_retry` refuses a hint over `max_wait` before calling this,
-    /// so an outage the endpoint already says is long is not retried.
+    /// that names a `Retry-After` waits at least that long, but never past the
+    /// ceiling: a larger hint is cut down to it and the request is still retried,
+    /// because an hour-long hint is worth one maximum wait and no more.
     #[must_use]
     pub fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         self.delay_with(attempt, retry_after, random_below)
@@ -102,9 +102,9 @@ pub fn error_kind(error: &Error) -> ErrorKind {
     ErrorKind::new(match error {
         Error::Connect(_) => ErrorKind::CONNECT,
         Error::Timeout(_) => ErrorKind::TIMEOUT,
-        Error::Status { .. } if error.is_context_length_exceeded() => ErrorKind::CONTEXT_LENGTH,
-        Error::Status { .. } if error.is_retryable() => ErrorKind::HTTP_STATUS,
-        Error::Status { .. } => ErrorKind::HTTP_PERMANENT,
+        Error::Status { .. } if error.is_quota() => ErrorKind::QUOTA,
+        Error::Status { .. } if error.is_context_length() => ErrorKind::CONTEXT_LENGTH,
+        Error::Status { .. } => ErrorKind::HTTP_STATUS,
         Error::Stream(_) => ErrorKind::STREAM,
         Error::Decode(_) => ErrorKind::DECODE,
         _ => ErrorKind::OTHER,
@@ -160,14 +160,6 @@ where
             Err(error) => error,
         };
         if !error.is_retryable() || tried >= policy.max_attempts.max(1) {
-            return Err(error);
-        }
-        // Waiting longer than the policy allows would hide a long outage behind
-        // one clamped attempt; the turn fails now instead.
-        if error
-            .retry_after()
-            .is_some_and(|wait| wait > policy.max_wait)
-        {
             return Err(error);
         }
         let notice = RetryNotice {

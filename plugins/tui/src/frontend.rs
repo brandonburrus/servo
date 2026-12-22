@@ -603,36 +603,66 @@ impl Interactive {
                                 // next typed prompt would ask again and could move the
                                 // session out from under the turn just sent.
                                 let submitted = shared.take_submitted();
-                                if !submitted.is_empty() {
-                                    let placed = match settle_placement(
-                                        &shared,
-                                        session,
-                                        &caps,
-                                    )
-                                    .await?
-                                    {
-                                        Settled::Moved(next) => {
-                                            stream = next;
-                                            monitor = Monitor::default();
-                                            true
-                                        }
-                                        Settled::Held(problem) => {
-                                            shared.app().failed(problem, None);
-                                            false
-                                        }
-                                        Settled::Kept | Settled::AlreadyPlaced => true,
-                                    };
-                                    if placed {
-                                        for turn in submitted {
-                                            shared.app().clear_startup_warnings();
-                                            shared.app().sent_by_command(line.clone());
-                                            if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
-                                                shared.app().failed(error.to_string(), None);
-                                                break;
-                                            }
-                                            monitor.watch(Arc::clone(session));
-                                        }
+                                if let Some(next) = send_command_turns(
+                                    &shared,
+                                    session,
+                                    &caps,
+                                    &mut monitor,
+                                    submitted,
+                                    &line,
+                                )
+                                .await?
+                                {
+                                    stream = next;
+                                }
+                                dirty = true;
+                            }
+                            Action::InlineSkills {
+                                line,
+                                skills,
+                                steer,
+                            } => {
+                                // The line is what was typed, with any files it named
+                                // shown beside it, and what the session receives is the
+                                // loaded skills with the line as their arguments.
+                                let wired = shared.app().wire(&line);
+                                let suffix = wired
+                                    .strip_prefix(&line)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let files = crate::mention::split(&wired)
+                                    .map(|(_, files)| files)
+                                    .unwrap_or_default();
+                                shared.app().slashed_with(&line, files.clone());
+                                let loaded =
+                                    inline_skills_loaded(&shared, session, &skills).await;
+                                let sent = match loaded {
+                                    Some(turns) if !turns.is_empty() => {
+                                        let turn = format!(
+                                            "{}{suffix}",
+                                            crate::app::inline_skill_turn(&turns, &line)
+                                        );
+                                        send_inline_skill_turn(
+                                            &shared,
+                                            session,
+                                            &caps,
+                                            &mut monitor,
+                                            InlineSkillTurn {
+                                                turn,
+                                                line: &line,
+                                                files,
+                                                steer,
+                                            },
+                                        )
+                                        .await?
                                     }
+                                    _ => {
+                                        shared.app().discard_mention_notes(&line);
+                                        None
+                                    }
+                                };
+                                if let Some(next) = sent {
+                                    stream = next;
                                 }
                                 dirty = true;
                             }
@@ -1069,6 +1099,163 @@ async fn deliver(
         return Ok(Delivered::Held);
     }
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
+}
+
+/// Load each skill named mid-prompt and give back the turns its command sent.
+///
+/// One that cannot be loaded sends nothing: what an earlier skill loaded is
+/// dropped with it, rather than sending half a prompt under a line that failed.
+async fn inline_skills_loaded(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    skills: &[String],
+) -> Option<Vec<String>> {
+    let mut turns = Vec::new();
+    for name in skills {
+        let Some(command) = shared.find(name) else {
+            shared.app().failed(
+                format!("there is no `/{name}`"),
+                Some("/help lists what this build has".to_owned()),
+            );
+            let _ = shared.draw();
+            return None;
+        };
+        if let Some(said) = caught(name, command.run("", shared, Arc::clone(session))).await {
+            shared.app().failed(said, None);
+            shared.take_submitted();
+            let _ = shared.draw();
+            return None;
+        }
+        let submitted = shared.take_submitted();
+        if submitted.is_empty() {
+            shared
+                .app()
+                .failed(format!("`/{name}` loaded but sent nothing to answer"), None);
+            let _ = shared.draw();
+            return None;
+        }
+        turns.extend(submitted);
+    }
+    if turns.is_empty() {
+        shared
+            .app()
+            .failed("the skills loaded sent nothing to answer", None);
+        let _ = shared.draw();
+        return None;
+    }
+    Some(turns)
+}
+
+/// Place the session and send the turns a command submitted, the way a typed
+/// line is placed and sent. Returns the stream when placement moved the session.
+async fn send_command_turns(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    submitted: Vec<String>,
+    line: &str,
+) -> Result<Option<EventStream>> {
+    if submitted.is_empty() {
+        return Ok(None);
+    }
+    let moved = match settle_placement(shared, session, caps).await {
+        Ok(Settled::Moved(next)) => {
+            *monitor = Monitor::default();
+            Some(next)
+        }
+        Ok(Settled::Held(problem)) => {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(problem, None);
+            return Ok(None);
+        }
+        Ok(Settled::Kept | Settled::AlreadyPlaced) => None,
+        Err(error) => {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+    };
+    for turn in submitted {
+        shared.app().clear_startup_warnings();
+        shared.app().sent_by_command(line.to_owned());
+        if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(error.to_string(), None);
+            break;
+        }
+        monitor.watch(Arc::clone(session));
+    }
+    Ok(moved)
+}
+
+/// The turn an inline skill loaded, with what the typed line showed for it.
+struct InlineSkillTurn<'a> {
+    turn: String,
+    line: &'a str,
+    files: Vec<crate::mention::Mentioned>,
+    steer: bool,
+}
+
+/// Send the turn an inline skill loaded in place of the typed line, settling
+/// placement and keeping the line, its files, and what was said about its
+/// mentions with the app that ends up showing it.
+async fn send_inline_skill_turn(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    inline: InlineSkillTurn<'_>,
+) -> Result<Option<EventStream>> {
+    let InlineSkillTurn {
+        turn,
+        line,
+        files,
+        steer,
+    } = inline;
+    let notes = shared.app().take_mention_notes(line);
+    let moved = match settle_placement(shared, session, caps).await {
+        Ok(Settled::Moved(next)) => {
+            *monitor = Monitor::default();
+            // A move shows a fresh app, which never saw the line: show it and
+            // what it named there, as the app it came from did.
+            shared.app().slashed_with(line, files);
+            shared.app().restore_mention_notes(line, notes);
+            Some(next)
+        }
+        Ok(Settled::Kept | Settled::AlreadyPlaced) => {
+            shared.app().restore_mention_notes(line, notes);
+            None
+        }
+        Ok(Settled::Held(problem)) => {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(problem, None);
+            return Ok(None);
+        }
+        Err(error) => {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+    };
+    if steer {
+        match session.steer(&turn).await {
+            Ok(delivery) => shared.app().delivered(line.to_owned(), &delivery),
+            Err(error) => {
+                shared.app().discard_mention_notes(line);
+                shared.app().failed(error.to_string(), None);
+                return Ok(moved);
+            }
+        }
+    } else {
+        shared.app().clear_startup_warnings();
+        shared.app().sent_by_command(line.to_owned());
+        if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(error.to_string(), None);
+            return Ok(moved);
+        }
+    }
+    monitor.watch(Arc::clone(session));
+    Ok(moved)
 }
 
 /// Run the command a `/name` line names, and give back the session it asked to be

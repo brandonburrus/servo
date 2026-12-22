@@ -143,7 +143,6 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 ] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 http = "1"
-httpdate = "1"
 # The HTTP client for the built-in providers. `rustls-tls-webpki-roots` keeps the
 # TLS stack pure Rust and the trust store compiled in, so a provider needs no
 # OpenSSL and no system certificate store; `stream` exposes the reply body as it

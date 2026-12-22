@@ -81,6 +81,7 @@ fn a_json_stream_starts_with_the_runs_schema_version_line() {
         retry_after_s: None,
         delay_ms: 0,
         usage: None,
+        ..Reply::default()
     };
     let mock = Mock::start(vec![reply("started"), reply("carried on"), reply("forked")]);
 

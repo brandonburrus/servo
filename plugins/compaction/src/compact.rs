@@ -219,6 +219,13 @@ pub(crate) async fn compact(
         .map_err(|error| format!("the summarizer failed: {error}"))?;
     match spawned.end {
         ReplyEnd::Complete => {}
+        ReplyEnd::Refused => {
+            return Err(
+                "the summarizer refused, or the endpoint's content filter ended its answer, \
+                 so it is not a summary"
+                    .to_owned(),
+            );
+        }
         ReplyEnd::Truncated => {
             return Err(
                 "the summarizer's answer was cut off at its output limit, so it is not a summary"
@@ -361,6 +368,7 @@ pub(crate) mod fake {
             limit: Some(8000),
             edits: Vec::new(),
             prompt_cache: false,
+            rejected_for_length: false,
         }
     }
 

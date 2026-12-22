@@ -1,4 +1,4 @@
-use super::{cells, fit, mid};
+use super::{cells, fit, fit_at_word, mid};
 
 /// The room a row has is in cells, and a wide label spends two of them per
 /// character: a cut counted in characters pushed the row's right edge off the
@@ -38,4 +38,26 @@ fn a_narrow_row_is_cut_where_it_used_to_be() {
     assert_eq!(fit("reference", 20), "reference");
     assert_eq!(fit("reference", 5), "refe…");
     assert_eq!(mid("01M9R629G4SAM434V6H5BPR7PB", 9), "01M9…R7PB");
+}
+
+#[test]
+fn a_cut_at_a_word_never_leaves_half_a_word_or_a_dangling_comma() {
+    let text = "Use this when analyzing, aggregating, summarizing, or plotting data in any format";
+    assert_eq!(
+        fit_at_word(text, 40),
+        "Use this when analyzing, aggregating…"
+    );
+    assert_eq!(fit_at_word(text, 33), "Use this when analyzing…");
+}
+
+#[test]
+fn a_single_long_word_is_cut_where_it_is() {
+    let cut = fit_at_word(&"x".repeat(200), 20);
+    assert_eq!(cut, format!("{}…", "x".repeat(19)));
+    let early = fit_at_word(&format!("a {}", "b".repeat(100)), 20);
+    assert_eq!(
+        early,
+        format!("a {}…", "b".repeat(17)),
+        "a short first word is not all that is kept"
+    );
 }

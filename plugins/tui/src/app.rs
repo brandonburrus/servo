@@ -85,6 +85,7 @@ pub(crate) enum NoteKind {
 pub(crate) enum AttachmentKind {
     Image,
     Pdf,
+    Audio,
     /// A document of a kind the surface has no word for. The log can hold one
     /// that a later build wrote, and it is drawn as what it is rather than
     /// passed off as a PDF.
@@ -114,6 +115,10 @@ impl Attachment {
                     "application/pdf" => AttachmentKind::Pdf,
                     _ => AttachmentKind::Document,
                 },
+                name: Some(name.clone()),
+            }),
+            ContentPart::Audio { name, .. } => Some(Self {
+                kind: AttachmentKind::Audio,
                 name: Some(name.clone()),
             }),
             _ => None,
@@ -152,9 +157,6 @@ pub(crate) enum Block {
         reasoning: String,
         running: bool,
         thought: Option<Duration>,
-        /// Output tokens the provider reported spending on reasoning, when it
-        /// reports the split. Absent stays absent rather than becoming zero.
-        reasoning_tokens: Option<u64>,
         /// Whether the clock is still counting, which is whether the model is
         /// thinking right now.
         ///
@@ -162,6 +164,11 @@ pub(crate) enum Block {
         /// and one that has just begun can hold the same number, and only one of them
         /// is something to show as happening.
         thinking: bool,
+        /// The tokens the model spent thinking, when the endpoint reported them.
+        ///
+        /// Part of the reply's output count, never added to it. Absent when the
+        /// endpoint said nothing, which the line reads the same as zero.
+        reasoning_tokens: Option<u64>,
     },
     /// A command, its tail, and how it ended.
     Tool(Tool),
@@ -348,29 +355,69 @@ fn accepted(line: &str, sent: &str) -> bool {
         .is_some_and(|secret| !secret.is_empty())
 }
 
-/// The skill a user turn loads, when the turn is one a slash command sent.
+/// The skills a user turn loads, when the turn is one or more skill turns sent
+/// by slash commands.
 ///
-/// The turn is the whole of what the skills plugin sends and what a stored session
-/// holds, so a resumed one reads the same way: a `<skill name="...">` line, the
-/// skill, a closing `</skill>` line, and then nothing or the `ARGUMENTS:` the person
-/// typed. All of it has to be there. Words that only begin the same way are the
-/// person's own, and are drawn as they wrote them.
+/// Each turn is the whole of what the skills plugin sends and what a stored
+/// session holds, so a resumed one reads the same way: a `<skill name="...">`
+/// line, the skill, a closing `</skill>` line, and either the next skill turn or
+/// the `ARGUMENTS:` the person typed. All of it has to be there. Words that only
+/// begin the same way are the person's own, and are drawn as they wrote them.
 ///
-/// The closing line is the first `</skill>` after the skill's name; another one
-/// after it leaves the frame ambiguous, as an unescaped body could, and the text
-/// is not treated as a skill turn.
+/// A block's closing line is the first `</skill>` after its name. The loaded
+/// text has its skill tags neutralised, so another close that does not belong to
+/// a following block leaves the frame ambiguous, and the turn is not read as one.
 ///
-/// This is the shape of the text and not a record that a command sent it, which the
-/// log does not keep, so a person who types that whole shape hides their own words
-/// from themselves and from no one else: the model is sent them as written.
-pub(crate) fn skill_turn(text: &str) -> Option<&str> {
-    let (name, rest) = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?;
-    if !is_skill_name(name) {
-        return None;
+/// This is the shape of the text and not a record that a command sent it, which
+/// the log does not keep, so a person who types that whole shape hides their own
+/// words from themselves and from no one else: the model is sent them as written.
+pub(crate) fn skill_turns(text: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    loop {
+        let Some((name, body)) = rest
+            .strip_prefix("<skill name=\"")
+            .and_then(|after| after.split_once("\">\n"))
+        else {
+            return Vec::new();
+        };
+        if !is_skill_name(name) {
+            return Vec::new();
+        }
+        let Some((_, after)) = body.split_once("\n</skill>") else {
+            return Vec::new();
+        };
+        names.push(name);
+        if after.is_empty()
+            || (after.starts_with("\n\nARGUMENTS: ") && !after.contains("\n</skill>"))
+        {
+            return names;
+        }
+        let Some(next) = after.strip_prefix("\n\n") else {
+            return Vec::new();
+        };
+        rest = next;
     }
-    let (_, after) = rest.split_once("\n</skill>")?;
-    (after.is_empty() || (after.starts_with("\n\nARGUMENTS: ") && !after.contains("\n</skill>")))
-        .then_some(name)
+}
+
+/// Whether a skill turn sent for a prompt that named skills mid-line carries
+/// `line` as its arguments, after the same redaction a typed line gets.
+pub(crate) fn skill_accepted(typed: &str, line: &str) -> bool {
+    typed
+        .rsplit_once("\n\nARGUMENTS: ")
+        .is_some_and(|(_, args)| accepted(line.trim(), args))
+}
+
+/// The turn sent when skills are named in the middle of a prompt: the loaded
+/// skills in order, then the prompt as the person typed it for their arguments.
+pub(crate) fn inline_skill_turn(turns: &[String], line: &str) -> String {
+    let mut text = turns.join("\n\n");
+    let args = line.trim();
+    if !args.is_empty() {
+        text.push_str("\n\nARGUMENTS: ");
+        text.push_str(args);
+    }
+    text
 }
 
 /// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
@@ -520,17 +567,14 @@ pub(crate) fn group_normal_start(
 /// The answer stays visible in condensed mode, but its closed thought belongs to
 /// the work that produced it. When the reply is collapsed, its own `Thought for`
 /// row is folded into the preceding group summary rather than repeating it.
-pub(crate) fn carried_thought(block: &Block) -> Option<(Duration, Option<u64>)> {
+pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
     match block {
         Block::Reply {
             text,
             thought: Some(wait),
-            reasoning_tokens,
             thinking: false,
             ..
-        } if !text.trim().is_empty() && *wait >= crate::view::THOUGHT_FLOOR => {
-            Some((*wait, *reasoning_tokens))
-        }
+        } if !text.trim().is_empty() && *wait >= crate::view::THOUGHT_FLOOR => Some(*wait),
         _ => None,
     }
 }
@@ -540,8 +584,6 @@ pub(crate) fn carried_thought(block: &Block) -> Option<(Duration, Option<u64>)> 
 pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
-    /// Output tokens spent reasoning across the folded replies, when reported.
-    pub(crate) reasoning_tokens: Option<u64>,
     /// How many commands finished cleanly, not counting the ones that loaded a
     /// skill, asked the owner a question, or started background jobs.
     pub(crate) commands: usize,
@@ -578,10 +620,9 @@ pub(crate) fn group_summary_stats(
     let normal = group_normal_start(blocks, busy, turn_start, unit);
     let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
     if normal == end
-        && let Some((extra, tokens)) = blocks.get(end).and_then(carried_thought)
+        && let Some(extra) = blocks.get(end).and_then(carried_thought)
     {
         summary.thought = Some(summary.thought.unwrap_or_default() + extra);
-        add_reasoning_tokens(&mut summary.reasoning_tokens, tokens);
     }
     summary.says_something().then_some(summary)
 }
@@ -596,12 +637,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
         match block {
             Block::Reply {
                 thought: Some(wait),
-                reasoning_tokens,
                 ..
-            } if *wait >= crate::view::THOUGHT_FLOOR => {
-                thought += *wait;
-                add_reasoning_tokens(&mut summary.reasoning_tokens, *reasoning_tokens);
-            }
+            } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if tool.state == ToolState::Ok => {
                 let mut ordinary = true;
                 if tool.skill_load().is_some() {
@@ -626,12 +663,6 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     }
     summary.thought = (!thought.is_zero()).then_some(thought);
     summary.says_something().then_some(summary)
-}
-
-fn add_reasoning_tokens(total: &mut Option<u64>, tokens: Option<u64>) {
-    if let Some(tokens) = tokens {
-        *total = Some(total.unwrap_or_default() + tokens);
-    }
 }
 
 /// Whether a block is one `Ctrl+O` can open.
@@ -738,6 +769,12 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
+    /// Load the skills named mid-prompt, then send `line` with them.
+    InlineSkills {
+        line: String,
+        skills: Vec<String>,
+        steer: bool,
+    },
     /// Run this command for the person, without a turn: what follows a typed `!`.
     Shell(String),
     /// Write the line in the person's own editor.
@@ -1093,6 +1130,8 @@ pub(crate) struct App {
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<crate::aside::Aside>,
+    /// The page a command is showing until the person closes it, while it waits.
+    pub(crate) page: Option<crate::pager::Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// Which startup choice the reader is on.
@@ -1176,6 +1215,7 @@ impl App {
             closed: None,
             picker: None,
             aside: None,
+            page: None,
             startup: None,
             startup_pick: 0,
             quit: false,
@@ -1577,6 +1617,12 @@ impl App {
         // what the history keeps and what the docks show.
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
+        let mut skills: Vec<String> = Vec::new();
+        for (_, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+            if !skills.contains(&name) {
+                skills.push(name);
+            }
+        }
         let line = draft.text;
         if !named.warnings.is_empty() {
             self.mention_notes.push((line.clone(), named.warnings));
@@ -1585,7 +1631,19 @@ impl App {
             true => self.submit_while_running.inverse(),
             false => self.submit_while_running,
         };
-        match self.status.busy() && mode == SubmitWhileRunning::Steer {
+        let steer = self.status.busy() && mode == SubmitWhileRunning::Steer;
+        // A skill named anywhere in the line is loaded and the whole line is sent
+        // as its arguments: a slash only commands the surface when it opens the
+        // line, so `/okf` in a sentence names the skill the model would otherwise
+        // have to find for itself.
+        if !skills.is_empty() {
+            return Action::InlineSkills {
+                line,
+                skills,
+                steer,
+            };
+        }
+        match steer {
             true => Action::Steer(line),
             false => Action::Send(line),
         }
@@ -1703,15 +1761,46 @@ impl App {
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
+        self.slashed_with(line, Vec::new());
+    }
+
+    /// The line a prompt sent for a command, with the files it named shown beside it.
+    pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
         self.recall(line);
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
-            files: Vec::new(),
+            files,
             attachments: Vec::new(),
         });
     }
 
+    /// Drop what was said about a line that will never become a user message.
+    pub(crate) fn discard_mention_notes(&mut self, line: &str) {
+        self.mention_notes.retain(|(noted, _)| noted != line);
+    }
+
+    /// Take what was said about `line` off this app, so it can follow the line
+    /// to the app a placement move puts up.
+    pub(crate) fn take_mention_notes(&mut self, line: &str) -> Vec<String> {
+        let mut notes = Vec::new();
+        self.mention_notes.retain(|(noted, warnings)| {
+            if noted == line {
+                notes.extend(warnings.iter().cloned());
+                false
+            } else {
+                true
+            }
+        });
+        notes
+    }
+
+    /// Put what was said about `line` back beside the line it belongs to.
+    pub(crate) fn restore_mention_notes(&mut self, line: &str, notes: Vec<String>) {
+        if !notes.is_empty() {
+            self.mention_notes.push((line.to_owned(), notes));
+        }
+    }
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.last = Some(outcome.reason);

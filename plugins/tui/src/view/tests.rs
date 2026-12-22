@@ -4,11 +4,12 @@ use servo_agent_sdk::{CallId, Usage};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
-use servo_agent_sdk::PickItem;
 use servo_agent_sdk::PromptAdornmentSpan;
+use servo_agent_sdk::{Page, PageRow, PickItem};
 
 use super::*;
 use crate::keymap::ALT;
+use crate::menu::Kind;
 
 /// One palette for every test, fixed rather than detected: a snapshot is the
 /// rows a terminal is given, and which colours they are given in depends on
@@ -150,7 +151,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         blocks,
         prompt: "run the tests",
         cursor: "run the tests".len(),
-        held: Vec::new(),
+        marks: Vec::new(),
         shell: false,
         model: "claude-sonnet-5",
         effort: None,
@@ -185,6 +186,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         menu: None,
         picker: None,
         aside: None,
+        page: None,
         startup: None,
         question: None,
         hide_timers: false,
@@ -2106,6 +2108,19 @@ fn a_file_name_longer_than_the_row_is_clipped_rather_than_wrapped() {
     );
 }
 
+/// A recording is named by its kind and its file name, like the other files.
+#[test]
+fn a_turn_names_an_audio_file_like_any_other() {
+    let block = carrying(
+        "transcribe",
+        vec![file(AttachmentKind::Audio, Some("memo.wav"))],
+    );
+    assert_eq!(
+        rows_of(&block, 80),
+        [" ◆ transcribe", "   Audio · memo.wav"]
+    );
+}
+
 /// A name comes out of a log and can hold anything. What reaches the terminal
 /// is what `plain` leaves of it: no escape, no control character, no line
 /// break. A name with nothing printable in it is a file with no name.
@@ -2994,6 +3009,165 @@ fn the_view_of_an_app_carries_the_box_it_has_open() {
     );
 }
 
+/// A view with a command's page open over it.
+fn reading<'a>(blocks: &'a [Block], status: &'a Status, open: &'a Pager) -> View<'a> {
+    View {
+        page: Some(open),
+        ..queued_view(blocks, status, &[])
+    }
+}
+
+/// What `/inspect` hands the page: a row per message, and the stored records of
+/// each behind it.
+fn inspected() -> Pager {
+    let rows = vec![
+        PageRow::new(["msg_1", "user", "~12", "user.message", "-"])
+            .with_detail("seq 2 user.message\n{\"seq\":2,\"type\":\"user.message\"}"),
+        PageRow::new(["msg_2", "assistant", "~1.2k", "model.response", "3 · cargo test"])
+            .with_detail(
+                "seq 6 model.response\n{\"seq\":6,\"type\":\"model.response\",\"text\":\"Running the tests\"}",
+            ),
+        PageRow::new(["msg_3", "user", "~8", "user.message", "-"]),
+    ];
+    Pager::new(
+        Page::table(
+            "Session · 3 messages",
+            ["Message", "Role", "Tokens", "Record", "Commands"],
+            rows,
+        ),
+        24,
+    )
+}
+
+/// A page is the whole band between the title and the status row: the table is
+/// in the picker's frame with its headings above the rows, the chosen row marked
+/// the way the picker marks one, and the conversation's own rows are under it.
+#[test]
+fn a_table_page_fills_the_band_between_the_title_and_the_status_row() {
+    let open = inspected();
+    let blocks = vec![turn("/inspect")];
+    let status = Status::Idle;
+    let view = reading(&blocks, &status, &open);
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
+}
+
+/// An opened row shows what is behind it, and the heading says which row.
+#[test]
+fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
+    let mut open = inspected();
+    let blocks = vec![turn("/inspect")];
+    let status = Status::Idle;
+    drawn_at(&reading(&blocks, &status, &open), 80, 24);
+    open.key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Down,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    open.key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
+}
+
+/// At sixty columns the commands column gives way first, because the rest of the
+/// row is what a message is recognised by.
+#[test]
+fn a_table_page_reads_at_sixty_columns() {
+    let open = inspected();
+    let blocks = vec![turn("/inspect")];
+    let status = Status::Idle;
+    let view = reading(&blocks, &status, &open);
+    insta::assert_snapshot!(drawn_at(&view, 60, 24));
+}
+
+/// Text is wrapped to the page and not cut, and a prompt longer than the page
+/// says which of its lines are in view.
+#[test]
+fn a_text_page_wraps_to_the_width_and_says_where_it_is() {
+    let text = (1..=30)
+        .map(|at| format!("Line {at} of a prompt that is long enough to wrap around the edge of a narrow page."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let open = Pager::new(Page::text("System prompt", text), 16);
+    let blocks = vec![turn("/system-prompt")];
+    let status = Status::Idle;
+    let view = reading(&blocks, &status, &open);
+    insta::assert_snapshot!(drawn_at(&view, 60, 16));
+}
+
+/// The page covers the field and the conversation, and leaves the title row and
+/// the status row, which say where the surface is and what the keys do.
+#[test]
+fn a_page_leaves_the_title_and_the_status_row_and_covers_the_rest() {
+    let open = inspected();
+    let blocks = vec![turn("/inspect"), turn("a line of the conversation")];
+    let status = Status::Idle;
+    let covered = drawn_at(&reading(&blocks, &status, &open), 80, 24);
+    let plain = drawn_at(&view(&blocks, &status), 80, 24);
+    assert!(plain.contains("a line of the conversation"));
+    assert!(plain.contains("run the tests"), "the field holds a line");
+    assert!(!covered.contains("a line of the conversation"), "{covered}");
+    assert!(!covered.contains("run the tests"), "{covered}");
+    let rows = |drawn: &str| drawn.lines().map(str::to_owned).collect::<Vec<_>>();
+    let (covered, plain) = (rows(&covered), rows(&plain));
+    assert_eq!(covered[0], plain[0], "the title row is the surface's own");
+    assert!(covered[1].starts_with('╭'), "{}", covered[1]);
+    assert!(covered[22].starts_with('╰'), "{}", covered[22]);
+    assert!(covered[23].contains("Esc Close"), "{}", covered[23]);
+}
+
+/// The row teaches the keys of what has the keyboard: a table's rows are moved
+/// through and opened, text is scrolled, and an opened detail is left with `Esc`
+/// as a way back rather than a way out.
+#[test]
+fn a_page_teaches_the_keys_it_answers_to() {
+    let blocks = vec![turn("/inspect")];
+    let status = Status::Idle;
+    let status_row = |open: &Pager| {
+        let drawn = drawn_at(&reading(&blocks, &status, open), 100, 14);
+        drawn.lines().last().unwrap_or_default().to_owned()
+    };
+    let mut open = inspected();
+    let row = status_row(&open);
+    for key in ["j+k Move", "Enter Open", "Esc Close"] {
+        assert!(row.contains(key), "{key:?} is off the row: {row}");
+    }
+    assert!(
+        !row.contains("Newline"),
+        "the field's keys step back: {row}"
+    );
+
+    open.key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    let row = status_row(&open);
+    for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
+        assert!(row.contains(key), "{key:?} is off the row: {row}");
+    }
+
+    let text = Pager::new(Page::text("System prompt", "one"), 24);
+    let row = status_row(&text);
+    for key in ["j+k Scroll", "Esc Close"] {
+        assert!(row.contains(key), "{key:?} is off the row: {row}");
+    }
+}
+
+/// The view is the app's own page, so a frame cannot show a page the app has
+/// already closed.
+#[test]
+fn the_view_of_an_app_holds_the_page_the_app_has_open() {
+    let mut app = crate::app::App::new(
+        "claude-sonnet-5".to_owned(),
+        crate::history::History::at(None),
+    );
+    assert!(View::from(&app).page.is_none());
+    app.page = Some(inspected());
+    assert!(View::from(&app).page.is_some());
+    app.page = None;
+    assert!(View::from(&app).page.is_none());
+}
+
 /// A turn is one object down one column: the user's `◆`, the reply's wedge
 /// while it is being written, and the dot it settles into are all the cell
 /// after the turn's own leading cell.
@@ -3431,8 +3605,8 @@ fn a_thought_the_answer_followed_reports_its_window_and_stops_ticking() {
     assert!(drawn.contains("Running it quiet now."), "{drawn}");
 }
 
-/// The status line reports the split only when the provider gave one: a
-/// reported zero is still reported, and an absent split stays absent.
+/// The status line reports the split only when the provider gave one: a zero is
+/// no count, so it reads the same as an absent split.
 #[test]
 fn the_title_row_reports_reasoning_tokens_only_when_the_provider_splits_them() {
     let blocks = [];
@@ -3442,23 +3616,21 @@ fn the_title_row_reports_reasoning_tokens_only_when_the_provider_splits_them() {
     let drawn = drawn_at(&shown, 80, 6);
     let title = drawn.lines().next().expect("the title row");
     assert!(
-        title.contains("1.2k in · 340 out · 120 thinking"),
+        title.contains("1.2k in · 340 out · 120 reasoning"),
         "{title}"
     );
 
     shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(Some(0)));
     let drawn = drawn_at(&shown, 80, 6);
     let title = drawn.lines().next().expect("the title row");
-    assert!(
-        title.contains("1.2k in · 340 out · 0 thinking"),
-        "a reported zero is still a split: {title}"
-    );
+    assert!(title.contains("1.2k in · 340 out"), "{title}");
+    assert!(!title.contains("reasoning"), "a zero is no count: {title}");
 
     shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(None));
     let drawn = drawn_at(&shown, 80, 6);
     let title = drawn.lines().next().expect("the title row");
     assert!(title.contains("1.2k in · 340 out"), "{title}");
-    assert!(!title.contains("thinking"), "{title}");
+    assert!(!title.contains("reasoning"), "{title}");
 }
 
 /// The finished thought names the tokens it spent beside its window, and a
@@ -3474,7 +3646,7 @@ fn a_finished_thought_reports_its_reasoning_tokens_beside_its_duration() {
         reasoning_tokens: Some(120),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 70, 12);
-    assert!(drawn.contains("Thought for 1.2s (120 thinking)"), "{drawn}");
+    assert!(drawn.contains("Thought for 1.2s, 120 tokens"), "{drawn}");
 
     let mut blocks = blocks;
     let Block::Reply {
@@ -3486,37 +3658,7 @@ fn a_finished_thought_reports_its_reasoning_tokens_beside_its_duration() {
     *reasoning_tokens = None;
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 70, 12);
     assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
-    assert!(!drawn.contains("thinking"), "{drawn}");
-}
-
-/// A folded group summary carries the reasoning tokens of every thought it
-/// folded, keeps a reported zero, and drops only the timers when they hide.
-#[test]
-fn a_summary_carries_reasoning_tokens_beside_its_thought() {
-    let summary = |reasoning_tokens| Summary {
-        thought: Some(Duration::from_millis(1_200)),
-        reasoning_tokens,
-        commands: 1,
-        questions: 0,
-        background_jobs: 0,
-        skills: 0,
-    };
-    assert_eq!(
-        summary_text(summary(Some(120)), false),
-        "Thought for 1.2s (120 thinking) and ran 1 command"
-    );
-    assert_eq!(
-        summary_text(summary(Some(0)), false),
-        "Thought for 1.2s (0 thinking) and ran 1 command"
-    );
-    assert_eq!(
-        summary_text(summary(Some(120)), true),
-        "Thought (120 thinking) and ran 1 command"
-    );
-    assert_eq!(
-        summary_text(summary(None), false),
-        "Thought for 1.2s and ran 1 command"
-    );
+    assert!(!drawn.contains("tokens"), "{drawn}");
 }
 
 /// A finished thought is one heading until the reader asks for it; opening
@@ -4860,16 +5002,16 @@ fn within(start: usize, end: usize) -> Range<usize> {
     start..end
 }
 
-/// A placeholder stands in for text that is not in the field, and reads as a
-/// stand-in: dim, where the words around it are the prose's own ink.
+/// A paste stands out from what was typed around it: the placeholder too large
+/// to show is purple, as is any text that arrived as a paste.
 #[test]
-fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
+fn a_paste_is_drawn_purple_among_the_words_typed_around_it() {
     let blocks = vec![turn("run the tests")];
     let status = Status::Idle;
     let mut view = view(&blocks, &status);
     view.prompt = "read [Pasted 42 lines] now";
     view.cursor = view.prompt.len();
-    view.held = vec![within(5, 22)];
+    view.marks = vec![(within(5, 22), Role::Paste)];
     let frame = probe_at(&view, 64, 12);
     let row = frame.row(8);
     let at = |word: &str| {
@@ -4878,10 +5020,10 @@ fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
     };
     let label = row.find("[Pasted").expect("the label is drawn");
     let label = row[..label].chars().count();
-    assert_eq!(frame.hue(label, 8), hue(Role::Dim));
+    assert_eq!(frame.hue(label, 8), hue(Role::Paste));
     assert_eq!(
         frame.hue(label + 16, 8),
-        hue(Role::Dim),
+        hue(Role::Paste),
         "its last character"
     );
     let typed = at("r").expect("the words before it are drawn");
@@ -4895,6 +5037,164 @@ fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
         hue(Role::Prose),
         "and so do the words after"
     );
+}
+
+/// Only the syntax the surface acts on is marked, and a paste is opaque text:
+/// a slash or an `@` that arrived in one means nothing.
+#[test]
+fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
+    let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
+        text: text.to_owned(),
+        pasted,
+    };
+    assert_eq!(
+        prompt_marks(&draft("/help jobs", Vec::new()), &[]),
+        vec![(within(0, 5), Role::Accent)]
+    );
+    assert_eq!(
+        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[]),
+        vec![(within(5, 17), Role::Steer)]
+    );
+    assert_eq!(
+        prompt_marks(&draft("!rg @src", Vec::new()), &[]),
+        vec![(within(0, 1), Role::Shell)],
+        "only the typed `!` is syntax; the `@` after it is a shell argument"
+    );
+    assert_eq!(
+        prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)]), &[]),
+        vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
+    );
+    assert_eq!(
+        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[]),
+        vec![(within(3, 9), Role::Paste)]
+    );
+}
+
+/// A mid-prompt slash word takes the accent role only when it names a skill,
+/// and only while it was typed: a path or a paste is ordinary text.
+#[test]
+fn prompt_marks_colour_a_mid_prompt_skill() {
+    let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
+        text: text.to_owned(),
+        pasted,
+    };
+    let candidates = vec![
+        Candidate {
+            name: "okf".to_owned(),
+            kind: Kind::Skill,
+            ..Candidate::default()
+        },
+        Candidate {
+            name: "review".to_owned(),
+            aliases: vec!["rev".to_owned()],
+            kind: Kind::Skill,
+            ..Candidate::default()
+        },
+        Candidate {
+            name: "help".to_owned(),
+            kind: Kind::Command,
+            ..Candidate::default()
+        },
+    ];
+    assert_eq!(
+        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates),
+        vec![(within(9, 13), Role::Accent)]
+    );
+    assert_eq!(
+        prompt_marks(&draft("use /rev and /okf now", Vec::new()), &candidates),
+        vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
+        "a skill answers by alias too"
+    );
+    assert_eq!(
+        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates),
+        Vec::new(),
+        "a path and an unfinished skill are plain text"
+    );
+    assert_eq!(
+        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates),
+        vec![(within(5, 10), Role::Paste)],
+        "a pasted skill is text"
+    );
+}
+
+#[test]
+fn the_typed_slash_command_and_mentions_are_drawn_in_their_roles() {
+    let blocks = vec![turn("run the tests")];
+    let status = Status::Idle;
+    let mut view = view(&blocks, &status);
+    view.prompt = "read @src/main.rs now";
+    view.cursor = view.prompt.len();
+    view.marks = vec![(within(5, 17), Role::Steer)];
+    let frame = probe_at(&view, 64, 12);
+    let row = frame.row(8);
+    let col = |needle: &str| row[..row.find(needle).unwrap()].chars().count();
+    let mention = col("@src/main.rs");
+    assert_eq!(frame.hue(col("read"), 8), hue(Role::Prose));
+    assert_eq!(frame.hue(mention, 8), hue(Role::Steer), "the `@`");
+    assert_eq!(
+        frame.hue(mention + "@src/main.rs".len() - 1, 8),
+        hue(Role::Steer),
+        "the whole mention"
+    );
+    assert_eq!(frame.hue(col("now"), 8), hue(Role::Prose));
+
+    view.prompt = "/help jobs";
+    view.cursor = view.prompt.len();
+    view.marks = vec![(within(0, 5), Role::Accent)];
+    let frame = probe_at(&view, 64, 12);
+    let row = frame.row(8);
+    let slash = row[..row.find("/help").unwrap()].chars().count();
+    assert_eq!(frame.hue(slash, 8), hue(Role::Accent), "the command");
+    assert_eq!(frame.hue(slash + "/help".len() - 1, 8), hue(Role::Accent));
+    assert_eq!(
+        frame.hue(slash + "/help jobs".len() - 1, 8),
+        hue(Role::Prose),
+        "the argument is ordinary text"
+    );
+}
+
+/// A paste the field cuts off keeps its purple through the ellipsis.
+#[test]
+fn a_truncated_paste_is_still_purple() {
+    let marks = vec![(within(0, 18), Role::Paste)];
+    let palette = palette();
+    assert_eq!(
+        mark_style(14, &marks, palette),
+        Some(palette.style(Role::Paste)),
+        "the ellipsis takes the ink of the character it stands in for"
+    );
+    assert_eq!(
+        mark_style(18, &marks, palette),
+        None,
+        "text past the paste keeps the plain ink"
+    );
+}
+
+/// Shell mode turns the field's outline and its action orange.
+#[test]
+fn shell_mode_colours_the_field_and_the_arrow() {
+    let blocks = vec![turn("run the tests")];
+    let status = Status::Idle;
+    let mut view = view(&blocks, &status);
+    view.prompt = "!ls";
+    view.cursor = view.prompt.len();
+    view.marks = vec![(within(0, 1), Role::Shell)];
+    view.shell = true;
+    let frame = probe_at(&view, 64, 12);
+    let orange = hue(Role::Shell);
+    assert_eq!(frame.hue(0, 7), orange, "the top corner");
+    assert_eq!(frame.hue(0, 8), orange, "the left edge");
+    assert_eq!(frame.hue(63, 8), orange, "the right edge");
+    let arrow = frame.row(8).chars().position(|cell| cell == '→');
+    assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(orange));
+    let bang = frame.row(8).chars().position(|cell| cell == '!');
+    assert_eq!(
+        bang.map(|x| frame.hue(x, 8)),
+        Some(orange),
+        "the `!` itself"
+    );
+    assert!(!frame.row(8).contains("Steer"));
+    assert!(!frame.row(8).contains("Queue"));
 }
 
 /// A placeholder cut across rows by the wrap is dim on every row, because each
@@ -5582,7 +5882,6 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 skills,
                 background_jobs: 0,
-                reasoning_tokens: None,
             },
             false,
         )
@@ -5622,7 +5921,6 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 background_jobs,
                 skills,
-                reasoning_tokens: None,
             },
             false,
         )

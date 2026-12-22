@@ -24,9 +24,10 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
     EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    PluginRef, ProviderOpaque, ReapOutcome, ReasoningEffort, ReasoningInfo, ReqId, SessionId,
-    SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
-    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    PluginRef, PromptReport, PromptSize, ProviderOpaque, ReapOutcome, ReasoningEffort,
+    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall,
+    ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
+    TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -56,7 +57,7 @@ use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
-use crate::prompt::Prompt;
+use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, Stop};
 use crate::steer::Steering;
@@ -655,10 +656,29 @@ pub struct Session {
     last_input_tokens: Option<u64>,
     /// The usage the last reply reported, for hooks that need more than its input count.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// Whether the endpoint's last answer refused a request for being longer
+    /// than the model's window. Set when that failure ends a turn, replaced by
+    /// the next answer from the endpoint, and, like `last_input_tokens`, not read
+    /// back from the log on a resume. See [`Session::set_rejected_for_length`].
+    rejected_for_length: bool,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
     tools_refused: bool,
+    /// Whether every request asks for no `response_format`. See
+    /// [`Session::omit_response_format`].
+    response_format_omitted: bool,
+    /// The served models this session has already named in a `served_model`
+    /// warning, so a gateway that always answers with the same alias says so once.
+    /// In memory only: a resume names an alias again.
+    served_models_noted: BTreeSet<String>,
+    /// The last non-empty `system_fingerprint` an endpoint reported, which the
+    /// next reply's is compared with. Forgotten by a model switch and a reload,
+    /// and not read back from the log on a resume.
+    last_fingerprint: Option<String>,
+    /// The fingerprints a change to has already been reported, so a gateway that
+    /// alternates between backends is not reported on every reply.
+    fingerprints_noted: BTreeSet<String>,
     /// Told once the running turn's start is in the log, or with why it could
     /// not be. A driver installs it before a turn so the send that opens it is
     /// answered only after `turn.started` is recorded.
@@ -759,9 +779,13 @@ impl Session {
             context_share: None,
             last_input_tokens: None,
             last_usage: None,
+            rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
-
+            response_format_omitted: false,
+            served_models_noted: BTreeSet::new(),
+            last_fingerprint: None,
+            fingerprints_noted: BTreeSet::new(),
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
@@ -954,9 +978,13 @@ impl Session {
             context_share: None,
             last_input_tokens: measured.map(|usage| usage.input_tokens),
             last_usage: measured,
+            rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
-
+            response_format_omitted: false,
+            served_models_noted: BTreeSet::new(),
+            last_fingerprint: None,
+            fingerprints_noted: BTreeSet::new(),
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
@@ -1159,6 +1187,8 @@ impl Session {
                 self.settings.reasoning_effort = retained;
             }
             self.provider = provider;
+            // Another model answers from another backend.
+            self.last_fingerprint = None;
             // A switch before the first turn is part of what this session is, so the
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
@@ -1256,6 +1286,18 @@ impl Session {
     pub fn disable_tools(&mut self) {
         self.tools_disabled = true;
         self.publish_aside();
+        self.publish_prompt();
+    }
+
+    /// Ask for no `response_format` from here on.
+    ///
+    /// For a summarizer child: its answer is prose that replaces history, and the
+    /// format the person configured for the model's own answers would force it
+    /// into that shape. Every request carries a `null` rather than no key,
+    /// because the encoder would otherwise merge in one the endpoint's
+    /// `extra_body` sets.
+    pub(crate) fn omit_response_format(&mut self) {
+        self.response_format_omitted = true;
     }
 
     /// The cell a copy of this session is built from, for the handle that holds
@@ -1298,12 +1340,20 @@ impl Session {
     /// the two sessions' requests differ from the first byte after the prompt.
     pub(crate) fn refuse_tools(&mut self) {
         self.tools_refused = true;
+        self.publish_prompt();
     }
 
     /// Whether the last turn's final reply stopped at the output token limit.
     #[must_use]
     pub fn last_reply_truncated(&self) -> bool {
         self.turn.last_reply_truncated
+    }
+
+    /// Whether the last turn's final reply was a refusal or was ended by the
+    /// endpoint's content filter.
+    #[must_use]
+    pub fn last_reply_refused(&self) -> bool {
+        self.turn.last_reply_refused
     }
 
     /// Hand the hooks the handle a command running in this session is given, so a
@@ -1322,6 +1372,57 @@ impl Session {
     pub fn share_context(&mut self, shared: &SharedContext) {
         self.context_share = Some(shared.clone());
         self.sync_context();
+        self.publish_prompt();
+    }
+
+    /// Publish the prompt the next request carries and what it costs, for a surface
+    /// that shows it. Called when the cell is shared and whenever the prompt or the
+    /// tools it travels with change, because the cell is read while a turn runs and
+    /// the session cannot be asked then.
+    fn publish_prompt(&self) {
+        let Some(shared) = &self.context_share else {
+            return;
+        };
+        let tools: Vec<PromptSize> = self
+            .request_tools()
+            .iter()
+            .map(|tool| {
+                let bytes = serde_json::to_vec(tool).map_or(0, |json| json.len());
+                PromptSize::new(tool.function.name.clone(), bytes, estimate_tokens(bytes))
+            })
+            .collect();
+        let mut report = PromptReport::default();
+        // A request redacts its system prompt with the values the boundary knows when it
+        // is sent, so the report is redacted the same way as it is published: what it
+        // shows is what a request sent now would carry.
+        let mut text = self.prompt.text().to_owned();
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        report.text = text;
+        report.contributions = self
+            .prompt
+            .sizes()
+            .iter()
+            .map(|size| PromptSize::new(size.id.clone(), size.bytes, size.tokens))
+            .collect();
+        report.tools = tools;
+        report.total_tokens = self.prompt.total_tokens();
+        report.base_tokens = self.prompt.base_tokens();
+        report.base_budget_tokens = BASE_PROMPT_MAX_TOKENS;
+        report.system_prompt_warn_limit = self.prompt.system_prompt_warn_limit();
+        report.warning = self.prompt.budget_warning();
+        shared.set_prompt(report);
+    }
+
+    /// The tool definitions a request carries before a hook has had its say: the
+    /// `bash` tool, or none for a session started without tools.
+    fn request_tools(&self) -> Vec<ToolDefinition> {
+        if self.tools_disabled {
+            Vec::new()
+        } else {
+            ToolDefinition::bash()
+        }
     }
 
     /// Tell the hooks the model and its window and publish the context a command
@@ -1345,49 +1446,43 @@ impl Session {
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
                 prompt_cache: self.settings.reasoning.caching != CacheMode::None,
+                rejected_for_length: self.rejected_for_length,
             });
         }
+    }
+
+    /// Record whether the endpoint's last answer refused the request for its
+    /// length, for the two readers that need it.
+    ///
+    /// `context usage` reads it from the published [`ContextInfo`]. A meter that
+    /// must name the failure on the next reply cannot, because that reply clears
+    /// it, so the `model.response` hooks read the same fact from their context
+    /// and clear happens after they have run. An over-limit failure produces no
+    /// reply, so no hook point sees it directly and none is added for it.
+    fn set_rejected_for_length(&mut self, rejected: bool) {
+        self.rejected_for_length = rejected;
+        self.hooks.set_rejected_for_length(rejected);
+        self.sync_context();
     }
 
     /// The messages an edit can name. A tool result has no id of its own, so its
     /// size is counted into the assistant message that made the call.
     fn context_entries(&self) -> Vec<ContextEntry> {
-        let mut entries: Vec<ContextEntry> = Vec::new();
-        let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
-        for TranscriptEntry { id, message, .. } in self.transcript.entries() {
-            if let Message::Tool { tool_call_id, .. } = message {
-                if let Some(owner) = owners.get(tool_call_id) {
-                    entries[*owner].bytes += message.text().len();
-                }
-                continue;
-            }
-            let Some(id) = id else {
-                continue;
-            };
-            let (role, bytes) = match message {
-                Message::User { .. } => ("user", message.text().len()),
-                Message::Developer { .. } => ("developer", message.text().len()),
-                Message::Assistant { blocks } => {
-                    let mut arguments = 0;
-                    for block in blocks {
-                        if let AssistantBlock::ToolCall(call) = block {
-                            owners.insert(&call.call_id, entries.len());
-                            arguments += call.arguments_raw.len();
-                        }
-                    }
-                    ("assistant", message.text().len() + arguments)
-                }
-                Message::Tool { .. } => continue,
-                _ => ("unknown", 0),
-            };
-            entries.push(ContextEntry {
-                id: id.clone(),
-                role,
-                bytes,
-                steered: self.transcript.is_steered(id),
-            });
-        }
-        entries
+        let sizes = crate::fold::sized(
+            self.transcript
+                .entries()
+                .iter()
+                .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+        );
+        sizes
+            .into_iter()
+            .map(|size| ContextEntry {
+                steered: self.transcript.is_steered(&size.id),
+                id: size.id,
+                role: size.role,
+                bytes: size.bytes,
+            })
+            .collect()
     }
 
     /// Hand the session the selector a surface reads the reasoning effort from.
@@ -1793,9 +1888,12 @@ impl Session {
         }
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
+        // The reload can have changed the model or the endpoint behind it.
+        self.last_fingerprint = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
+        self.publish_prompt();
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
         }
@@ -1875,9 +1973,9 @@ impl Session {
     /// Take one user message with files attached to it.
     ///
     /// Each file is checked and stored before anything is recorded, so a file
-    /// that cannot be taken (empty, too large, not an image or a PDF, or a kind
-    /// the model is declared not to accept) refuses the whole message and leaves
-    /// the log as it was.
+    /// that cannot be taken (empty, too large, not an image, a PDF, or a WAV or
+    /// MP3 recording, or a kind the model is declared not to accept) refuses the
+    /// whole message and leaves the log as it was.
     pub async fn send_with(
         &mut self,
         input: &str,
@@ -2569,7 +2667,7 @@ impl Session {
     fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
         let mut left_out = BTreeSet::new();
         for message in messages {
-            let Message::User { content } = message else {
+            let Message::User { content, .. } = message else {
                 continue;
             };
             for part in content {
@@ -2598,7 +2696,7 @@ impl Session {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for message in messages {
-            let Message::User { content } = message else {
+            let Message::User { content, .. } = message else {
                 continue;
             };
             for part in content {
@@ -2753,6 +2851,9 @@ impl Session {
             return Ok(self.finish_interrupted(&turn_id).await);
         };
         let mut preparation = Some(preparation);
+        // True until the turn's first request is built, which is the one that may
+        // force a tool call.
+        let mut opening = true;
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -2783,7 +2884,10 @@ impl Session {
                 return Err(redacted);
             }
 
-            let reply = match ModelRound::new(self, &turn_id).run(cancel).await {
+            let reply = match ModelRound::new(self, &turn_id)
+                .run(cancel, std::mem::take(&mut opening))
+                .await
+            {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
                     // A cancelled round that produced nothing is not a reply: the
@@ -2826,6 +2930,15 @@ impl Session {
                         };
                         self.record(text_only, true, cancel).await?;
                     }
+                    // Only an answer from the endpoint replaces what the last one
+                    // said: a failure before the request left, or on the wire, is
+                    // not the endpoint saying the request fits. Only the structured
+                    // code counts; the message's words are never read for it.
+                    if redacted.is_context_length() {
+                        self.set_rejected_for_length(true);
+                    } else if redacted.status().is_some() {
+                        self.set_rejected_for_length(false);
+                    }
                     self.turn_finished(&turn_id, TurnReason::Error, None).await;
                     return Err(redacted);
                 }
@@ -2838,13 +2951,12 @@ impl Session {
             };
 
             let finish = finish_of(&reply);
+            let served = reply.served.clone();
             // Decided before the reply is committed, because committing it is what
             // makes it the turn's last: from the moment the inbox is shut an input
             // queues instead, and until then one already accepted is read before
             // the turn may end. A reply with calls is never the last.
-            let unenumerated = finish.is_unenumerated();
-            let last =
-                (reply.calls().is_empty() || unenumerated) && self.turn.steering.close_if_empty();
+            let last = reply.calls().is_empty() && self.turn.steering.close_if_empty();
             let calls = self.record(reply, false, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
@@ -2856,21 +2968,13 @@ impl Session {
                 return Ok(self.finish_interrupted(&turn_id).await);
             }
 
-            if unenumerated {
-                self.emitter.commit(CommittedPayload::Warning {
-                    code: "finish_reason".to_owned(),
-                    message: format!(
-                        "the reply ended with an unenumerated finish_reason `{}`; the turn ends here",
-                        finish.as_str()
-                    ),
-                });
-                self.answer_unrun_calls(&calls, false);
-                self.turn_finished(&turn_id, TurnReason::Completed, None)
-                    .await;
-                return Ok(Turn {
-                    reason: TurnReason::Completed,
-                    stopped_by: None,
-                });
+            // Before the branch on calls: a refused, filtered, or oddly ended reply is
+            // worth a line whether or not it asked for work, and so is a swapped
+            // backend.
+            self.note_ending(&finish);
+            if let Some(served) = &served {
+                self.note_served_model(served);
+                self.note_fingerprint(served);
             }
 
             if calls.is_empty() {
@@ -2878,6 +2982,8 @@ impl Session {
                 // that hit the limit can be followed by another in the same turn when
                 // steered input arrived, and the answer is the last one.
                 self.turn.last_reply_truncated = finish.is_length();
+                self.turn.last_reply_refused =
+                    finish.is_refusal() || finish.as_str() == CONTENT_FILTER_FINISH;
                 if finish.is_length() {
                     self.emitter.commit(CommittedPayload::Warning {
                         code: "truncated".to_owned(),
@@ -2911,6 +3017,128 @@ impl Session {
         }
     }
 
+    /// Says so when a reply ended in a way the loop does nothing else about.
+    ///
+    /// A refusal arrives as ordinary text with a `refusal` ending, a content
+    /// filter or an ending servo has never heard of as a reply that merely
+    /// stopped, and without a line in the log all three read as a model that chose
+    /// to stop. `stop`, `length` (which has its own warning where the turn
+    /// ends), `tool_calls`, and the `error` a broken stream is recorded with are
+    /// the endings the loop understands. The reply and its calls are untouched:
+    /// this only reports.
+    fn note_ending(&self, finish: &FinishReason) {
+        let (code, message) = match finish.as_str() {
+            FinishReason::STOP
+            | FinishReason::LENGTH
+            | FinishReason::TOOL_CALLS
+            | FinishReason::ERROR => return,
+            FinishReason::REFUSAL => ("refusal", "the model declined the request".to_owned()),
+            CONTENT_FILTER_FINISH => (
+                "content_filter",
+                "the endpoint's content filter ended the reply".to_owned(),
+            ),
+            other => (
+                "finish_reason",
+                format!("the reply ended with `{other}`, which servo does not know"),
+            ),
+        };
+        self.emitter.commit(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: self.redaction.redact_text(&message),
+        });
+    }
+
+    /// Names a model the endpoint served that is not the one this request sent.
+    ///
+    /// A gateway can route a request to another model and an alias answers with a
+    /// dated snapshot, and the first is a change the person did not ask for.
+    /// [`names_the_same_model`] tells them apart. Each other value is named once
+    /// per session so a gateway that always answers with its own alias does not
+    /// repeat itself on every reply.
+    fn note_served_model(&mut self, served: &servo_agent_sdk::ServedBy) {
+        let Some(model) = served.model.as_deref().filter(|model| !model.is_empty()) else {
+            return;
+        };
+        let requested = self.settings.model.as_str();
+        if names_the_same_model(requested, model)
+            || !self.served_models_noted.insert(model.to_owned())
+        {
+            return;
+        }
+        self.emitter.commit(CommittedPayload::Warning {
+            code: "served_model".to_owned(),
+            message: self.redaction.redact_text(&format!(
+                "the endpoint served `{model}` for the requested `{requested}`"
+            )),
+        });
+    }
+
+    /// Reports a change of backend, which is what ends a cached prefix.
+    ///
+    /// A `system_fingerprint` that differs from the last one seen means the reply
+    /// came from another configuration of the endpoint, and a prompt cache is
+    /// kept per backend. A model with no cache has nothing to lose, so it stays
+    /// quiet. The newest fingerprint is remembered either way, and a reply that
+    /// reports none leaves the remembered one alone: it says nothing about the
+    /// backend. A change to a given fingerprint is reported once in a session.
+    fn note_fingerprint(&mut self, served: &servo_agent_sdk::ServedBy) {
+        let Some(fingerprint) = served
+            .system_fingerprint
+            .as_deref()
+            .filter(|fingerprint| !fingerprint.is_empty())
+        else {
+            return;
+        };
+        let previous = self.last_fingerprint.replace(fingerprint.to_owned());
+        if let Some(previous) = previous
+            && previous != fingerprint
+            && self.settings.reasoning.caching != CacheMode::None
+            && self.fingerprints_noted.insert(fingerprint.to_owned())
+        {
+            self.emitter.commit(CommittedPayload::Warning {
+                code: "prompt_cache".to_owned(),
+                message: self.redaction.redact_text(&format!(
+                    "the endpoint's backend changed (`{previous}` to `{fingerprint}`), so the \
+                     cached prefix may not be reused"
+                )),
+            });
+        }
+    }
+
+    /// The provider knobs a round sends: the session's own, filled in with the
+    /// model's configured request knobs.
+    ///
+    /// A key the session already set stands, so a knob never replaces `stream` or a
+    /// value a caller chose. The knobs sit in `params`, which the encoder already
+    /// lets win over the endpoint's `extra_body`, and `model.request` records them,
+    /// so a replay needs no config.
+    ///
+    /// Two knobs depend on what the session does with tools. A request that offers
+    /// none leaves out the tool knobs, which an endpoint rejects without tools, and
+    /// a session that refuses every call, such as a side question's copy, leaves out
+    /// a forced `tool_choice`, which it could never satisfy with an answer.
+    ///
+    /// A forced `tool_choice` also goes only on the request that opens a turn
+    /// (`opening`): forced on every round, no reply could be the turn's last.
+    fn request_params(&self, opening: bool) -> serde_json::Map<String, serde_json::Value> {
+        let mut params = self.settings.reasoning.request.clone();
+        if self.tools_disabled {
+            params.remove("tool_choice");
+            params.remove("parallel_tool_calls");
+        } else if (self.tools_refused || !opening)
+            && params
+                .get("tool_choice")
+                .and_then(serde_json::Value::as_str)
+                == Some("required")
+        {
+            params.remove("tool_choice");
+        }
+        params.extend(self.settings.params.clone());
+        if self.response_format_omitted {
+            params.insert("response_format".to_owned(), serde_json::Value::Null);
+        }
+        params
+    }
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
@@ -3616,18 +3844,22 @@ fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Lef
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
 
+/// The ending an endpoint's content filter gives a reply it cut.
+const CONTENT_FILTER_FINISH: &str = "content_filter";
+
 /// The kind of input a part is and the blob it cites, when it is an attachment.
 fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
     match part {
         ContentPart::Image { blob, .. } => Some((Part::Image, blob)),
         ContentPart::Document { blob, .. } => Some((Part::Pdf, blob)),
+        ContentPart::Audio { blob, .. } => Some((Part::Audio, blob)),
         _ => None,
     }
 }
 
 /// Whether a message from the person holds an attachment.
 fn carries_attachment(message: &Message) -> bool {
-    matches!(message, Message::User { content } if content.iter().any(|part| attachment_of(part).is_some()))
+    matches!(message, Message::User { content, .. } if content.iter().any(|part| attachment_of(part).is_some()))
 }
 
 /// What the model is told in place of an attachment it is declared not to take.
@@ -3635,6 +3867,7 @@ fn omitted_note(part: &ContentPart, model: &str) -> String {
     let (label, plural, name) = match part {
         ContentPart::Document { name, .. } => ("PDF", "PDFs", Some(name.as_str())),
         ContentPart::Image { name, .. } => ("image", "images", name.as_deref()),
+        ContentPart::Audio { name, .. } => ("audio", "audio files", Some(name.as_str())),
         _ => ("attachment", "attachments", None),
     };
     match name {
@@ -3648,6 +3881,31 @@ fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
         .expect("the request slot is only locked here")
         .clone()
         .unwrap_or_else(|| ReqId::from("req_unknown"))
+}
+
+/// Whether an endpoint's name for the model that answered is the model that was
+/// asked for: the same id, or one that extends the other with a tag (`@` or `:`)
+/// or with `-` and a build number. A gateway may answer with the dated snapshot of
+/// an alias, or with the short name for a qualified request.
+///
+/// After a `-` the first segment has to be three digits or more (`-2025-08-07`,
+/// `-0613`, `-001`), because `-` also separates the models of a family:
+/// `gpt-5-mini` is not `gpt-5`, and `claude-3-5` is not `claude-3`.
+fn names_the_same_model(requested: &str, served: &str) -> bool {
+    let extends = |long: &str, short: &str| {
+        let Some(rest) = long.strip_prefix(short) else {
+            return false;
+        };
+        if rest.starts_with(['@', ':']) {
+            return true;
+        }
+        rest.strip_prefix('-')
+            .and_then(|build| build.split(['-', '@', ':']).next())
+            .is_some_and(|number| {
+                number.len() >= 3 && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+    };
+    requested == served || extends(served, requested) || extends(requested, served)
 }
 
 /// A round that reached `model.response` always has a finish reason; the fallback
@@ -3844,26 +4102,18 @@ impl StreamedReply {
     ) -> Vec<TransientPayload> {
         let mut events = Vec::new();
         match delta {
-            ModelDelta::Reasoning { text, opaque } => {
+            ModelDelta::Reasoning { text, opaque, .. } => {
                 if opaque.is_some() {
                     self.reasoning_opaque.clone_from(opaque);
                 }
                 if let Some(text) = self.reasoning.push(text, pass) {
                     let opaque = self.reasoning_opaque.take();
-                    if let Some(event) =
-                        delta_event(req_id, &ModelDelta::Reasoning { text, opaque })
-                    {
+                    if let Some(event) = delta_event(req_id, &thought(text, opaque)) {
                         events.push(event);
                     }
                 } else if !self.reasoning.has_pending()
                     && let Some(opaque) = self.reasoning_opaque.take()
-                    && let Some(event) = delta_event(
-                        req_id,
-                        &ModelDelta::Reasoning {
-                            text: String::new(),
-                            opaque: Some(opaque),
-                        },
-                    )
+                    && let Some(event) = delta_event(req_id, &thought(String::new(), Some(opaque)))
                 {
                     events.push(event);
                 }
@@ -3887,7 +4137,7 @@ impl StreamedReply {
                     events.push(event);
                 }
             }
-            ModelDelta::Finish { .. } => {}
+            ModelDelta::Served(_) | ModelDelta::Finish { .. } => {}
             _ => {}
         }
         events
@@ -3914,17 +4164,11 @@ impl StreamedReply {
         let mut events = Vec::new();
         let opaque = self.reasoning_opaque.take();
         if let Some(text) = self.reasoning.finish(pass) {
-            if let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text, opaque }) {
+            if let Some(event) = delta_event(req_id, &thought(text, opaque)) {
                 events.push(event);
             }
         } else if let Some(opaque) = opaque
-            && let Some(event) = delta_event(
-                req_id,
-                &ModelDelta::Reasoning {
-                    text: String::new(),
-                    opaque: Some(opaque),
-                },
-            )
+            && let Some(event) = delta_event(req_id, &thought(String::new(), Some(opaque)))
         {
             events.push(event);
         }
@@ -4048,9 +4292,30 @@ fn redacted_tool_call_events(
     events
 }
 
+/// A reasoning delta as a surface is shown it: the structured entries and the
+/// wire field are recorded with the reply, never drawn.
+fn thought(text: String, opaque: Option<ProviderOpaque>) -> ModelDelta {
+    ModelDelta::Reasoning {
+        text,
+        opaque,
+        details: None,
+        field: None,
+    }
+}
+
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
     let (reasoning, text, tool_call_delta, opaque) = match delta {
-        ModelDelta::Reasoning { text, opaque } => (Some(text.clone()), None, None, opaque.clone()),
+        // A delta that carries only structured entries has no thought to draw,
+        // and an empty one is a blank row on a surface.
+        ModelDelta::Reasoning {
+            text, opaque: None, ..
+        } if text.is_empty() => return None,
+        ModelDelta::Reasoning { text, opaque, .. } => {
+            (Some(text.clone()), None, None, opaque.clone())
+        }
+        // Who served the reply is a fact for the committed record, not something
+        // a surface draws as it streams.
+        ModelDelta::Served(_) => return None,
         ModelDelta::Text { text } => (None, Some(text.clone()), None, None),
         ModelDelta::ToolCall {
             index,
@@ -4139,6 +4404,14 @@ enum ReplyBlock {
 struct Reply {
     req_id: ReqId,
     blocks: Vec<ReplyBlock>,
+    /// The field the reasoning arrived in, when all of it came from somewhere
+    /// other than `reasoning_content`.
+    reasoning_field: Option<ReasoningField>,
+    /// The structured entries that came with the reasoning, in arrival order.
+    reasoning_details: Option<Vec<serde_json::Value>>,
+    /// Who the endpoint said served the reply. Event-only: it never reaches the
+    /// transcript or the parsed-reply blob.
+    served: Option<servo_agent_sdk::ServedBy>,
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
@@ -4154,6 +4427,9 @@ impl Default for Reply {
         Self {
             req_id: ReqId::from("req_unknown"),
             blocks: Vec::new(),
+            reasoning_field: None,
+            reasoning_details: None,
+            served: None,
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
@@ -4259,7 +4535,35 @@ impl ToolCallSlots {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Reasoning { text, opaque } => {
+            ModelDelta::Reasoning {
+                text,
+                opaque,
+                details,
+                field,
+            } => {
+                // Marked only when every fragment carried the mark: one fragment
+                // of `reasoning_content` makes the whole thought that.
+                if !text.is_empty() {
+                    let first = !self.blocks.iter().any(|block| {
+                        matches!(block, ReplyBlock::Reasoning { text, .. } if !text.is_empty())
+                    });
+                    self.reasoning_field = if first {
+                        field
+                    } else {
+                        self.reasoning_field.and(field)
+                    };
+                }
+                if let Some(details) = details {
+                    crate::reasoning_details::append(
+                        self.reasoning_details.get_or_insert_with(Vec::new),
+                        details,
+                    );
+                }
+                // Entries alone make no block: with no text and nothing opaque
+                // there is no thought to draw or send back.
+                if text.is_empty() && opaque.is_none() {
+                    return;
+                }
                 if let Some(ReplyBlock::Reasoning {
                     text: last,
                     opaque: last_opaque,
@@ -4273,6 +4577,7 @@ impl Reply {
                     self.blocks.push(ReplyBlock::Reasoning { text, opaque });
                 }
             }
+            ModelDelta::Served(served) => self.served = Some(served),
             ModelDelta::Text { text } => {
                 if let Some(ReplyBlock::Text { text: last }) = self.blocks.last_mut() {
                     last.push_str(&text);

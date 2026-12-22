@@ -58,6 +58,28 @@ impl Seeded {
         BlobRef::new(format!("sha256:{hash}"))
     }
 
+    /// A reply whose event carries `details`, for a blob that should or
+    /// should not agree with them.
+    fn response_with_details(&self, blob: Vec<u8>, details: Option<Vec<serde_json::Value>>) -> u64 {
+        let seq = self.emitter.next_seq();
+        self.emitter.commit(CommittedPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_1"),
+            blocks: vec![servo_agent_sdk::AssistantBlock::text("the answer")],
+            reasoning_details: details,
+            served: None,
+            thought_ms: None,
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            reply_blob: Some(self.put_blob(&blob)),
+            reply_sha256: None,
+            interrupted: false,
+            reasoning_field: None,
+        });
+        seq
+    }
+
     fn response(&self, blob: Vec<u8>, text: &str, reasoning: Option<&str>) -> u64 {
         let seq = self.emitter.next_seq();
         self.emitter.commit(CommittedPayload::ModelResponse {
@@ -91,6 +113,9 @@ impl Seeded {
             reply_blob: Some(self.put_blob(&blob)),
             reply_sha256: None,
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         });
         seq
     }
@@ -153,6 +178,9 @@ fn commit_inline_response(
         latency_ms: 5,
         reply_blob: None,
         reply_sha256,
+        reasoning_details: None,
+        reasoning_field: None,
+        served: None,
         interrupted: false,
     });
     seq
@@ -272,6 +300,9 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
         reply_blob: Some(BlobRef::new("../outside")),
         reply_sha256: None,
         interrupted: false,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     });
 
     let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
@@ -348,6 +379,8 @@ fn a_parsed_reply_blob_serializes_reasoning_and_the_effective_finish_reason() {
         tool_calls: Vec::new(),
         finish_reason: Some(FinishReason::new(FinishReason::STOP)),
         usage: Usage::default(),
+        reasoning_details: None,
+        reasoning_field: None,
     };
 
     let value: serde_json::Value =
@@ -564,6 +597,9 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
         reply_blob: Some(seeded.put_blob(&blob)),
         reply_sha256: None,
         interrupted: true,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     });
 
     let read = super::response(&seeded.store, &seeded.id, seq).expect("an old interrupted reply");
@@ -692,4 +728,142 @@ fn every_response_refusal_has_a_hint() {
 fn _wiring(seeded: &Seeded, call: ToolCall) {
     let _ = (&seeded.dir, call.call_id, call.name, call.arguments_raw);
     let _ = CallId::from("call_1");
+}
+
+fn thought_entries() -> Vec<serde_json::Value> {
+    vec![json!({"type": "reasoning.text", "text": "a", "signature": "s1", "index": 0})]
+}
+
+#[test]
+fn a_reply_with_reasoning_details_reads_back_when_its_blob_holds_them() {
+    let seeded = Seeded::new();
+    let blob = serde_json::to_vec(&json!({
+        "text": "the answer",
+        "reasoning_details": thought_entries(),
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "usage": Usage::default(),
+    }))
+    .unwrap();
+    let seq = seeded.response_with_details(blob, Some(thought_entries()));
+    super::response(&seeded.store, &seeded.id, seq).expect("a verified reply");
+}
+
+#[test]
+fn a_response_lookup_refuses_reasoning_details_that_disagree_with_the_event() {
+    let seeded = Seeded::new();
+    let blob = serde_json::to_vec(&json!({
+        "text": "the answer",
+        "reasoning_details": [{"type": "reasoning.text", "text": "other"}],
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "usage": Usage::default(),
+    }))
+    .unwrap();
+    let seq = seeded.response_with_details(blob, Some(thought_entries()));
+    let text = super::response(&seeded.store, &seeded.id, seq)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        text.contains("does not match the `reasoning_details` recorded"),
+        "{text}"
+    );
+
+    let missing = serde_json::to_vec(&json!({
+        "text": "the answer",
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "usage": Usage::default(),
+    }))
+    .unwrap();
+    let seq = seeded.response_with_details(missing, Some(thought_entries()));
+    assert!(super::response(&seeded.store, &seeded.id, seq).is_err());
+}
+
+/// The mark that keeps a thought from being sent back is part of the record,
+/// so a blob and an event that disagree on it are not the same reply.
+#[test]
+fn a_response_lookup_checks_which_field_the_reasoning_arrived_in() {
+    let seeded = Seeded::new();
+    let blob = |field: Option<&str>| {
+        let mut value = json!({
+            "text": "the answer",
+            "reasoning": "a thought",
+            "tool_calls": [],
+            "finish_reason": "stop",
+            "usage": Usage::default(),
+        });
+        if let Some(field) = field {
+            value["reasoning_field"] = field.into();
+        }
+        serde_json::to_vec(&value).unwrap()
+    };
+    let recorded = |blob: Vec<u8>, field: Option<ReasoningField>| {
+        let seq = seeded.emitter.next_seq();
+        seeded.emitter.commit(CommittedPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_1"),
+            blocks: vec![
+                servo_agent_sdk::AssistantBlock::reasoning("a thought", None),
+                servo_agent_sdk::AssistantBlock::text("the answer"),
+            ],
+            reasoning_details: None,
+            served: None,
+            thought_ms: None,
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            reply_blob: Some(seeded.put_blob(&blob)),
+            reply_sha256: None,
+            interrupted: false,
+            reasoning_field: field,
+        });
+        super::response(&seeded.store, &seeded.id, seq)
+    };
+
+    for (in_blob, in_event) in [
+        (Some("reasoning"), Some(ReasoningField::Reasoning)),
+        (None, None),
+    ] {
+        recorded(blob(in_blob), in_event).expect("a verified reply");
+    }
+    for (in_blob, in_event) in [
+        (None, Some(ReasoningField::Reasoning)),
+        (Some("reasoning"), None),
+    ] {
+        let refusal = recorded(blob(in_blob), in_event).unwrap_err().to_string();
+        assert!(
+            refusal.contains("does not match the `reasoning_field` recorded"),
+            "{refusal}"
+        );
+    }
+}
+
+/// A blob written before the field existed still agrees with an event that
+/// has none, and a reply without details writes the bytes it always did.
+#[test]
+fn a_reply_without_reasoning_details_keeps_the_bytes_it_had() {
+    let seeded = Seeded::new();
+    let blob = serde_json::to_vec(&json!({
+        "text": "the answer",
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "usage": Usage::default(),
+    }))
+    .unwrap();
+    let seq = seeded.response_with_details(blob, None);
+    super::response(&seeded.store, &seeded.id, seq).expect("a verified reply");
+
+    let parsed = ParsedReply {
+        blocks: Vec::new(),
+        text: "x".to_owned(),
+        reasoning: None,
+        reasoning_details: None,
+        tool_calls: Vec::new(),
+        finish_reason: Some(FinishReason::new(FinishReason::STOP)),
+        usage: Usage::default(),
+        reasoning_field: None,
+    };
+    let value: serde_json::Value = serde_json::from_slice(&parsed.to_bytes()).unwrap();
+    assert!(value.get("reasoning_details").is_none(), "{value}");
 }

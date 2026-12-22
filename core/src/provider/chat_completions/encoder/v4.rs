@@ -7,8 +7,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    BlobRef, ContentPart, Error, Media, Message, ModelRequest, Result, ToolCall, WireRequest,
+    AssistantBlock, BlobRef, ContentPart, Dialect, Error, Media, Message, ModelRequest,
+    ReasoningEcho, Result, SystemRole, ToolCall, WireRequest,
 };
+
+use super::strict::make_strict;
 
 pub(crate) const MAX_CACHE_MARKERS: usize = 4;
 
@@ -20,6 +23,11 @@ pub(super) fn encode_body(
     let mut body = extra_body.clone();
     for (key, value) in &req.params {
         body.insert(key.clone(), value.clone());
+    }
+    // A `null` asks for no format at all: it is how a summarizer turns off one
+    // the endpoint's `extra_body` adds to every request.
+    if body.get("response_format").is_some_and(Value::is_null) {
+        body.remove("response_format");
     }
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     match &req.reasoning_effort {
@@ -53,9 +61,13 @@ pub(super) fn encode_body(
             .tools
             .iter()
             .map(|tool| {
-                serde_json::to_value(tool).map_err(|error| {
+                let mut tool = serde_json::to_value(tool).map_err(|error| {
                     Error::Invalid(format!("the tool definition is not serializable: {error}"))
-                })
+                })?;
+                if req.dialect.strict_tools {
+                    make_strict(&mut tool);
+                }
+                Ok(tool)
             })
             .collect::<Result<Vec<_>>>()?;
         body.insert("tools".to_owned(), Value::Array(tools));
@@ -101,22 +113,36 @@ fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
             .as_ref()
             .map(|breakpoints| breakpoints.contains(&index))
     };
+    let role = match req.dialect.system_role {
+        SystemRole::Developer => "developer",
+        _ => "system",
+    };
     let mut messages = Vec::with_capacity(req.messages.len() + 1);
     messages.push(match marking(0) {
-        None => json!({ "role": "system", "content": req.system_prompt }),
+        None => json!({ "role": role, "content": req.system_prompt }),
         Some(marked) => {
-            json!({ "role": "system", "content": [text_part(&req.system_prompt, marked)] })
+            json!({ "role": role, "content": [text_part(&req.system_prompt, marked)] })
         }
     });
     for (index, message) in req.messages.iter().enumerate() {
-        messages.push(wire_message(message, marking(index + 1), &req.media)?);
+        messages.push(wire_message(
+            message,
+            marking(index + 1),
+            &req.media,
+            req.dialect,
+        )?);
     }
     Ok(messages)
 }
 
-fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Result<Value> {
-    Ok(match message {
-        Message::User { content } => match (content.as_slice(), marking) {
+fn wire_message(
+    message: &Message,
+    marking: Option<bool>,
+    media: &Media,
+    dialect: Dialect,
+) -> Result<Value> {
+    let mut wire = match message {
+        Message::User { content, .. } => match (content.as_slice(), marking) {
             ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
             (parts, marking) => {
                 let mut parts = parts
@@ -142,7 +168,11 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 Some(marked) => json!([text_part(content, marked)]),
             },
         }),
-        Message::Assistant { .. } => {
+        Message::Assistant {
+            reasoning_details,
+            reasoning_field,
+            ..
+        } => {
             let content = message.text();
             let tool_calls = message.tool_calls();
             let mut object = Map::new();
@@ -155,8 +185,49 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                     Value::String(content)
                 },
             );
-            if let Some(reasoning) = message.reasoning() {
-                object.insert("reasoning_content".to_owned(), json!(reasoning));
+            // Thinking-mode endpoints reject a request that carries tools and
+            // drops the reasoning of an earlier turn, so what the model thought
+            // has to go back with it, in the shape the endpoint reads. Absent
+            // stays absent: an endpoint that never reasons must not see the
+            // field at all.
+            // A reply that recorded an empty thought still echoes it as one.
+            let reasoning = message.reasoning().or_else(|| {
+                message
+                    .blocks()
+                    .iter()
+                    .any(|block| matches!(block, AssistantBlock::Reasoning { opaque: None, .. }))
+                    .then(String::new)
+            });
+            match dialect.reasoning_echo {
+                ReasoningEcho::ReasoningContent => {
+                    if let Some(reasoning) = reasoning {
+                        object.insert("reasoning_content".to_owned(), json!(reasoning));
+                    }
+                }
+                ReasoningEcho::Reasoning => {
+                    if let Some(reasoning) = reasoning {
+                        object.insert("reasoning".to_owned(), json!(reasoning));
+                    }
+                }
+                // The entries go back exactly as the endpoint sent them. With
+                // none stored nothing is sent: details rebuilt from the text
+                // would be a guess the endpoint can reject.
+                ReasoningEcho::ReasoningDetails => {
+                    if let Some(details) = reasoning_details {
+                        object.insert("reasoning_details".to_owned(), json!(details));
+                    }
+                }
+                ReasoningEcho::None => {}
+                // Nothing names a shape, so a thought goes back only where it came
+                // from: an endpoint that answered under `reasoning` was never sent
+                // it, and a strict one rejects a field it does not know.
+                _ => {
+                    if let Some(reasoning) = reasoning
+                        && reasoning_field.is_none()
+                    {
+                        object.insert("reasoning_content".to_owned(), json!(reasoning));
+                    }
+                }
             }
             if !tool_calls.is_empty() {
                 object.insert(
@@ -186,7 +257,14 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 "this kind of message is not supported by this encoder".to_owned(),
             ));
         }
-    })
+    };
+    // `name` is on user and assistant messages only: `Message::name` is `None` for
+    // a tool message, and a blank name counts as absent, so an unnamed message
+    // adds no key and encodes as it always did.
+    if let (Some(name), Value::Object(object)) = (message.name(), &mut wire) {
+        object.insert("name".to_owned(), json!(name));
+    }
+    Ok(wire)
 }
 
 fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
@@ -209,6 +287,26 @@ fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
         ContentPart::Document { media_type, .. } => Err(Error::Invalid(format!(
             "{media_type} documents are not supported by this encoder; it sends application/pdf only"
         ))),
+        // `input_audio` takes the bytes and a format word, not a media type, and
+        // knows two formats. Any other recording is refused here, naming what it
+        // was, instead of sent to be refused there.
+        ContentPart::Audio {
+            media_type, blob, ..
+        } => {
+            let format = match media_type.as_str() {
+                "audio/wav" | "audio/x-wav" => "wav",
+                "audio/mpeg" | "audio/mp3" => "mp3",
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "`{other}` audio is not supported by this encoder; it sends wav and mp3 only"
+                    )));
+                }
+            };
+            Ok(json!({
+                "type": "input_audio",
+                "input_audio": { "data": BASE64.encode(attached(media, blob)?), "format": format },
+            }))
+        }
         _ => Err(Error::Invalid(
             "this kind of content is not supported by this encoder".to_owned(),
         )),

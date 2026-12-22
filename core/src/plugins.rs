@@ -1341,16 +1341,19 @@ impl RedactionBoundary {
                 status,
                 message,
                 retry_after_ms,
-                error_type,
-                code,
-                param,
+                api_error,
             } => Error::Status {
                 status,
                 message: redact(message),
                 retry_after_ms,
-                error_type: error_type.map(redact),
-                code: code.map(redact),
-                param: param.map(redact),
+                // Edited in place because the type is non-exhaustive: it cannot
+                // be rebuilt from outside its crate.
+                api_error: api_error.map(|mut api_error| {
+                    api_error.kind = api_error.kind.map(&redact);
+                    api_error.code = api_error.code.map(&redact);
+                    api_error.param = api_error.param.map(&redact);
+                    api_error
+                }),
             },
             Error::Stream(message) => Error::Stream(redact(message)),
             Error::Decode(message) => Error::Decode(redact(message)),
@@ -1561,6 +1564,44 @@ impl RedactionPass {
         false
     }
 
+    /// Redact the strings inside structured reasoning entries in place.
+    ///
+    /// The entries are the endpoint's own JSON and are echoed back to it, so
+    /// only strings that matched change, object keys included: numbers and the
+    /// shape of every entry stay as they arrived.
+    pub(crate) fn details(&self, details: &mut Option<Vec<serde_json::Value>>) -> bool {
+        details
+            .iter_mut()
+            .flatten()
+            .fold(false, |changed, entry| self.json_strings(entry) | changed)
+    }
+
+    fn json_strings(&self, value: &mut serde_json::Value) -> bool {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => self.text(text),
+            Value::Array(items) => items
+                .iter_mut()
+                .fold(false, |changed, item| self.json_strings(item) | changed),
+            Value::Object(fields) => {
+                let mut changed = false;
+                // Rebuilt, because a key cannot be rewritten in place.
+                for (mut key, mut field) in std::mem::take(fields) {
+                    changed |= self.text(&mut key);
+                    changed |= self.json_strings(&mut field);
+                    // Two secrets redact to one placeholder, and neither entry
+                    // may replace the other.
+                    while fields.contains_key(&key) {
+                        key.push('_');
+                    }
+                    fields.insert(key, field);
+                }
+                changed
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => false,
+        }
+    }
+
     /// Redact a tool call's name and JSON arguments in place.
     pub(crate) fn tool_call(&self, call: &mut ToolCall) -> bool {
         let name = self.text(&mut call.name);
@@ -1571,8 +1612,8 @@ impl RedactionPass {
     /// Redact a transcript message in place, returning whether anything changed.
     pub(crate) fn message(&self, message: &mut Message) -> bool {
         match message {
-            Message::User { content } => {
-                let mut changed = false;
+            Message::User { content, name } => {
+                let mut changed = self.optional(name);
                 for part in content {
                     if let ContentPart::Text { text } = part {
                         changed |= self.text(text);
@@ -1580,8 +1621,14 @@ impl RedactionPass {
                 }
                 changed
             }
-            Message::Assistant { blocks } => {
-                let mut changed = false;
+            Message::Assistant {
+                blocks,
+                reasoning_details,
+                name,
+                ..
+            } => {
+                let mut changed = self.optional(name);
+                changed |= self.details(reasoning_details);
                 for block in blocks {
                     match block {
                         AssistantBlock::Text { text } | AssistantBlock::Reasoning { text, .. } => {

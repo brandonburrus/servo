@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::State;
@@ -149,6 +149,8 @@ struct Script {
     /// What a title request is answered with, when a test wants one.
     title: Option<String>,
     titles: Vec<Value>,
+    /// When the previous scripted reply was sent, for `min_gap_ms`.
+    last_answered: Option<Instant>,
 }
 
 /// The opening of the instructions servo gives the summarizer for a title
@@ -188,13 +190,8 @@ async fn handle(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let title = Reply {
-                assert: Assert::default(),
                 text: Some(state.title.clone().unwrap_or_default()),
-                tool_calls: Vec::new(),
-                status: None,
-                retry_after_s: None,
-                delay_ms: 0,
-                usage: None,
+                ..Reply::default()
             };
             drop(state);
             return respond(&title, streamed);
@@ -211,7 +208,12 @@ async fn handle(
             .assert
             .check(&request, &headers)
             .into_iter()
-            .chain(reply.assert.check_extension(previous.as_ref(), &request));
+            .chain(reply.assert.check_extension(previous.as_ref(), &request))
+            .chain(
+                reply
+                    .assert
+                    .check_gap(state.last_answered.map(|answered| answered.elapsed())),
+            );
         for problem in problems {
             state.failures.push(format!("request {number}: {problem}"));
         }
@@ -227,13 +229,33 @@ async fn handle(
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
     }
+    script.lock().expect("the mock's lock").last_answered = Some(Instant::now());
     respond(&reply, streamed)
 }
 
 fn respond(reply: &Reply, streamed: bool) -> Response {
+    let mut response = answer(reply, streamed);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    for (name, value) in &reply.headers {
+        if let (Ok(name), Ok(value)) = (
+            header::HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&expand_dates(value, now)),
+        ) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
+}
+
+fn answer(reply: &Reply, streamed: bool) -> Response {
     if let Some(status) = reply.status {
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let mut response = failure(status, "scenario failure");
+        let mut response = match &reply.error_body {
+            Some(body) => (status, axum::Json(body.clone())).into_response(),
+            None => failure(status, "scenario failure"),
+        };
         if let Some(seconds) = reply.retry_after_s {
             let value = HeaderValue::from_str(&seconds.to_string());
             if let Ok(value) = value {
@@ -243,11 +265,12 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
         return response;
     }
 
-    let finish_reason = if reply.tool_calls.is_empty() {
+    let ordinary = if reply.tool_calls.is_empty() {
         "stop"
     } else {
         "tool_calls"
     };
+    let finish_reason = reply.finish_reason.as_deref().unwrap_or(ordinary);
     let usage = reply
         .usage
         .clone()
@@ -268,18 +291,29 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
                 })
             })
             .collect();
-        let body = json!({
-            "choices": [{
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": reply.text.clone().unwrap_or_default(),
-                    "tool_calls": tool_calls,
-                },
-                "finish_reason": finish_reason,
-            }],
-            "usage": usage,
+        let mut message = json!({
+            "role": "assistant",
+            "content": reply.text.clone().unwrap_or_default(),
+            "tool_calls": tool_calls,
         });
+        for (field, thought) in thoughts(reply) {
+            message[field] = json!(thought);
+        }
+        if let Some(refusal) = &reply.refusal {
+            message["content"] = Value::Null;
+            message["refusal"] = json!(refusal);
+        }
+        let body = served_by(
+            json!({
+                "choices": [{
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": finish_reason,
+                }],
+                "usage": usage,
+            }),
+            reply,
+        );
         return (
             [(header::CONTENT_TYPE, "application/json")],
             body.to_string(),
@@ -291,9 +325,19 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     // scripted reply is still written as one whole answer in the scenario file;
     // this is what puts it on the wire.
     let mut events = Vec::new();
+    for (field, thought) in thoughts(reply) {
+        for piece in pieces(thought) {
+            events.push(json!({"choices": [{"index": 0, "delta": {field: piece}}]}));
+        }
+    }
     if let Some(text) = &reply.text {
         for piece in pieces(text) {
             events.push(json!({"choices": [{"index": 0, "delta": {"content": piece}}]}));
+        }
+    }
+    if let Some(refusal) = &reply.refusal {
+        for piece in pieces(refusal) {
+            events.push(json!({"choices": [{"index": 0, "delta": {"refusal": piece}}]}));
         }
     }
     for (index, call) in reply.tool_calls.iter().enumerate() {
@@ -314,11 +358,90 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     let mut body = String::new();
     for event in events {
         body.push_str("data: ");
-        body.push_str(&event.to_string());
+        body.push_str(&served_by(event, reply).to_string());
         body.push_str("\n\n");
     }
     body.push_str("data: [DONE]\n\n");
     ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// The thought a reply scripts, under the field or fields it names.
+fn thoughts(reply: &Reply) -> impl Iterator<Item = (&'static str, &String)> {
+    [
+        ("reasoning_content", &reply.reasoning_content),
+        ("reasoning", &reply.reasoning),
+    ]
+    .into_iter()
+    .filter_map(|(field, thought)| Some((field, thought.as_ref()?)))
+}
+
+/// `body` with the fields a gateway adds at the top level to say who answered.
+fn served_by(mut body: Value, reply: &Reply) -> Value {
+    if let Some(served) = &reply.served {
+        for (name, value) in [
+            ("model", &served.model),
+            ("system_fingerprint", &served.system_fingerprint),
+            ("service_tier", &served.service_tier),
+        ] {
+            if let Some(value) = value {
+                body[name] = json!(value);
+            }
+        }
+    }
+    body
+}
+
+/// `value` with each `{now+Ns}` or `{now-Ns}` written as the HTTP date that many
+/// seconds from `now` (seconds since the epoch). Anything else is left alone, so
+/// a header that is not a date passes through untouched.
+fn expand_dates(value: &str, now: u64) -> String {
+    let placeholder = regex::Regex::new(r"\{now([+-])(\d+)s\}").expect("a valid pattern");
+    placeholder
+        .replace_all(value, |captures: &regex::Captures| {
+            let offset: u64 = captures[2].parse().unwrap_or(0);
+            let at = if &captures[1] == "+" {
+                now.saturating_add(offset)
+            } else {
+                now.saturating_sub(offset)
+            };
+            http_date(at)
+        })
+        .into_owned()
+}
+
+/// Seconds since the epoch as an IMF-fixdate, the one form HTTP servers must
+/// send (`Sun, 06 Nov 1994 08:49:37 GMT`).
+fn http_date(seconds: u64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let days = seconds / 86_400;
+    let in_day = seconds % 86_400;
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm), shifted
+    // so a year starts on 1 March and the leap day is its last.
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 2
+    } else {
+        month_index - 10
+    };
+    let year = year_of_era + era * 400 + u64::from(month < 2);
+    format!(
+        "{}, {day:02} {} {year} {:02}:{:02}:{:02} GMT",
+        DAYS[(days % 7) as usize],
+        MONTHS[month as usize],
+        in_day / 3_600,
+        in_day % 3_600 / 60,
+        in_day % 60,
+    )
 }
 
 /// A reply's text cut into pieces, so reassembling it is part of what is proven.
@@ -418,6 +541,24 @@ impl Assert {
             }
         }
         problems
+    }
+}
+
+impl Assert {
+    /// What stops this request from having waited as long as the scenario says,
+    /// given how long ago the previous reply was sent.
+    fn check_gap(&self, since_last_reply: Option<Duration>) -> Vec<String> {
+        let Some(required) = self.min_gap_ms else {
+            return Vec::new();
+        };
+        match since_last_reply {
+            None => vec!["min_gap_ms needs an earlier reply, and this is the first".to_owned()],
+            Some(gap) if gap < Duration::from_millis(required) => vec![format!(
+                "the request came {}ms after the previous reply, expected at least {required}ms",
+                gap.as_millis()
+            )],
+            Some(_) => Vec::new(),
+        }
     }
 }
 

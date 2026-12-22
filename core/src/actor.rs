@@ -483,6 +483,23 @@ impl SessionOps for Driven {
 
 #[async_trait]
 impl SessionDriver for Driven {
+    // The same published cell as the context: what the next request carries is
+    // read, not asked for, so it answers while a turn runs.
+    async fn system_prompt(&self) -> Result<servo_agent_sdk::PromptReport> {
+        self.hosted.system_prompt().await
+    }
+
+    // From the committed events the fanout keeps and the log on disk, never from the
+    // session the turn that is running owns, so it answers while a turn runs.
+    async fn inspect(&self) -> Result<servo_agent_sdk::Inspection> {
+        let Some(fanout) = &self.fanout else {
+            return Err(Error::Other(
+                "this session handle cannot be inspected".to_owned(),
+            ));
+        };
+        Ok(crate::inspect::inspect_fanout(fanout).await)
+    }
+
     async fn resolve_approval(
         &self,
         approval_id: &ApprovalId,
@@ -1232,6 +1249,7 @@ async fn run(
         }
     };
     let truncated = session.last_reply_truncated();
+    let refused = session.last_reply_refused();
     // Input steered into this turn that it ended without reading, because it was
     // interrupted, failed, or stopped before its next round, is a turn of its own
     // now. It runs ahead of what queued behind this turn and in the order it was
@@ -1301,7 +1319,7 @@ async fn run(
         let answer = match outcome {
             Ok(_) => answered(session.id(), said, reason).map(|text| Answered {
                 text,
-                end: reply_end(reason, truncated),
+                end: reply_end(reason, truncated, refused),
             }),
             Err(error) => Err(error),
         };
@@ -1331,8 +1349,9 @@ async fn run(
 
 /// How an answer ended, for a caller that needs to tell a complete reply from
 /// one a limit cut or an interrupt stopped.
-fn reply_end(reason: TurnReason, truncated: bool) -> ReplyEnd {
+fn reply_end(reason: TurnReason, truncated: bool, refused: bool) -> ReplyEnd {
     match reason {
+        TurnReason::Completed if refused => ReplyEnd::Refused,
         TurnReason::Completed if truncated => ReplyEnd::Truncated,
         TurnReason::Completed => ReplyEnd::Complete,
         _ => ReplyEnd::Interrupted,

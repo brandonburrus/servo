@@ -43,7 +43,7 @@ prefix, in dependency order:
 | `servo-agent` | FSL-1.1-MIT | The CLI, whose `[[bin]]` is still named `servo` |
 
 The current published set and its order are derived from the manifests under
-[ADR-0041](0041-published-set-from-manifests.md).
+[ADR-0042](0042-published-set-from-manifests.md).
 
 `cargo install servo-agent` therefore installs a binary called `servo`, with the
 terminal frontend included: the CLI's `tui` feature is **default-on**, and the

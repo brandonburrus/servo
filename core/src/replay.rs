@@ -338,9 +338,11 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         params,
         reasoning_effort,
         cache_markers,
+        dialect,
         system_prompt_sha256,
         body_sha256,
         body_len,
+        ..
     } = &event.payload
     else {
         return Err(ReplayError::NotARequest {
@@ -402,7 +404,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     // prompt is: a blob that is gone, or that no longer hashes to its name, is not
     // what the model was sent. A list that left an attachment out cites none.
     let media = attachments_of(&dir, &messages, seq)?;
-    let request = ModelRequest::new(
+    let mut request = ModelRequest::new(
         system_prompt,
         messages,
         tools,
@@ -411,6 +413,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         *cache_markers,
         media,
     );
+    request.dialect = *dialect;
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
     // An endpoint that set one encodes to bytes this cannot reproduce, which the
@@ -513,11 +516,13 @@ fn attachments_of(
 ) -> Result<servo_agent_sdk::Media, ReplayError> {
     let mut media = servo_agent_sdk::Media::default();
     for message in messages {
-        let Message::User { content } = message else {
+        let Message::User { content, .. } = message else {
             continue;
         };
         for part in content {
-            let (ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. }) = part
+            let (ContentPart::Image { blob, .. }
+            | ContentPart::Document { blob, .. }
+            | ContentPart::Audio { blob, .. }) = part
             else {
                 continue;
             };

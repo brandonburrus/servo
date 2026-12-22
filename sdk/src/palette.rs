@@ -179,6 +179,9 @@ impl Palette {
             Role::Alert => Tone::LightRed,
             Role::Warn => Tone::LightYellow,
             Role::Heading => Tone::LightGreen,
+            Role::Key => Tone::LightGreen,
+            Role::Paste => Tone::Magenta,
+            Role::Shell => Tone::Yellow,
             Role::Band | Role::Selected | Role::Page => Tone::Reset,
         }
     }

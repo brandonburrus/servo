@@ -473,6 +473,35 @@ fn text_pasted_while_waiting_for_a_key_is_not_a_filter() {
     assert_eq!(editor.filter, before);
 }
 
+/// Keys are green key caps, while the `+` and comma between them keep the
+/// plain prose ink.
+#[test]
+fn key_caps_are_green_and_separators_stay_plain() {
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let keys = [
+        Key::parse("ctrl+enter").unwrap(),
+        Key::parse("pageup").unwrap(),
+    ];
+    let spans = key_spans(&keys, 40, &palette);
+    let found = |text: &str| {
+        spans
+            .iter()
+            .find(|span| span.content == text)
+            .unwrap_or_else(|| panic!("no span {text:?}: {spans:#?}"))
+    };
+    assert_eq!(found("Ctrl").style, palette.style(Role::Key));
+    assert_eq!(found("Enter").style, palette.style(Role::Key));
+    assert_eq!(found("PageUp").style, palette.style(Role::Key));
+    assert_eq!(found("+").style, palette.style(Role::Prose));
+    assert_eq!(found(", ").style, palette.style(Role::Prose));
+    let arrow = key_spans(&keys, 4, &palette);
+    assert_eq!(
+        arrow.last().unwrap().style,
+        palette.style(Role::Prose),
+        "a cut key ends in the plain ellipsis: {arrow:#?}"
+    );
+}
+
 #[test]
 fn a_long_filter_gives_up_its_front_and_keeps_what_the_caret_is_after() {
     assert_eq!(tail_fit("short", 10), "short");

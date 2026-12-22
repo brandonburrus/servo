@@ -48,7 +48,7 @@ pub(crate) fn render(skill: &Skill) -> Result<String, String> {
     }
     out.push_str(&format!("Full skill path: {}\n", skill.dir.display()));
 
-    let listing = other_files(&skill.dir, VISIT_MAX);
+    let listing = reference_files(&skill.dir);
     if !listing.files.is_empty() || listing.stopped {
         out.push_str("\nOther skill files:\n");
         for file in &listing.files {
@@ -67,12 +67,18 @@ pub(crate) fn render(skill: &Skill) -> Result<String, String> {
 }
 
 /// The other files of a skill, as far as the walk went.
-struct Listing {
-    files: Vec<String>,
+pub(crate) struct Listing {
+    pub(crate) files: Vec<String>,
     /// How many files there were past the ones listed, among those the walk saw.
-    more: usize,
+    pub(crate) more: usize,
     /// Whether the walk ran out of its budget before it had seen everything.
-    stopped: bool,
+    pub(crate) stopped: bool,
+}
+
+/// The reference files a skill carries besides its `SKILL.md`, as far as the
+/// bounded walk reaches them.
+pub(crate) fn reference_files(dir: &Path) -> Listing {
+    other_files(dir, VISIT_MAX)
 }
 
 /// The files a skill carries besides its `SKILL.md`, relative to its directory.

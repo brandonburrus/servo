@@ -371,7 +371,7 @@ fn an_indent_too_wide_for_the_row_gives_way() {
 /// every row, which is the whole of what a table says that prose does not.
 #[test]
 fn a_table_keeps_its_rows_and_its_cells_apart() {
-    let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 80));
+    let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 11));
     assert_eq!(
         lines,
         [
@@ -382,6 +382,46 @@ fn a_table_keeps_its_rows_and_its_cells_apart() {
             "╰───┴─────╯",
         ]
     );
+}
+
+/// A table spans the width it is given, its last column taking what the
+/// cells do not need, and a right margin keeps its frame off the edge while
+/// leaving prose's room alone.
+#[test]
+fn a_table_fills_the_width_it_is_given_and_honours_a_right_margin() {
+    let rows = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 20));
+    assert_eq!(
+        rows,
+        [
+            "╭───┬──────────────╮",
+            "│ a │ b            │",
+            "├───┼──────────────┤",
+            "│ 1 │ two          │",
+            "╰───┴──────────────╯",
+        ],
+        "{rows:?}"
+    );
+    assert!(rows.iter().all(|row| display_width(row) == 20));
+    let rows = text(&render_with_margin(
+        "| a | b |\n| - | - |\n| 1 | two |\n",
+        20,
+        chrome(),
+        3,
+    ));
+    assert_eq!(
+        rows,
+        [
+            "╭───┬───────────╮",
+            "│ a │ b         │",
+            "├───┼───────────┤",
+            "│ 1 │ two       │",
+            "╰───┴───────────╯",
+        ],
+        "{rows:?}"
+    );
+    assert!(rows.iter().all(|row| display_width(row) == 17));
+    let prose = text(&render_with_margin(&"x".repeat(20), 20, chrome(), 3));
+    assert_eq!(display_width(&prose[0]), 20);
 }
 
 /// A tight nested list breaks where each item starts and indents the first
@@ -622,7 +662,7 @@ fn heading_levels_alternate_blue_and_green_without_hashes() {
 /// table that is all body.
 #[test]
 fn a_table_with_an_empty_header_draws_no_header_row() {
-    let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 80);
+    let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 20);
     let said = text(&lines);
     assert_eq!(
         said,
@@ -639,7 +679,7 @@ fn a_table_with_an_empty_header_draws_no_header_row() {
 /// are not.
 #[test]
 fn a_table_aligns_its_columns_and_bolds_the_header() {
-    let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 80);
+    let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 15);
     assert_eq!(
         text(&lines),
         [
@@ -718,7 +758,7 @@ fn nested_formatting_survives_a_hard_break_and_inline_html() {
 fn a_table_honours_left_center_and_right_alignment() {
     let lines = render(
         "| left | center | right |\n| :--- | :---: | ---: |\n| a | b | c |\n",
-        80,
+        25,
     );
     assert_eq!(
         text(&lines),
@@ -740,7 +780,7 @@ fn a_table_honours_left_center_and_right_alignment() {
 fn a_table_lines_up_a_column_after_a_cell_that_changed_width() {
     let lines = render(
         "| a | b | c |\n| - | - | - |\n| aaaa | b | c |\n| a | bbbb | c |\n",
-        80,
+        19,
     );
     assert_eq!(
         text(&lines),
@@ -992,8 +1032,8 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
             let mut grown = String::new();
             for ch in document.chars() {
                 grown.push(ch);
-                let expected = render_styled(&grown, width, chrome, base);
-                let actual = cache.render(&grown, width, chrome, base);
+                let expected = render_styled(&grown, width, chrome, base, 0);
+                let actual = cache.render(&grown, width, chrome, base, 0);
                 assert_eq!(
                     actual,
                     expected.as_slice(),
@@ -1013,14 +1053,14 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     let base = Style::new();
     let mut cache = MarkdownCache::default();
     let first = "first paragraph\n\nsecond paragraph\n\n";
-    let _ = cache.render(first, 40, chrome, base);
+    let _ = cache.render(first, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
     let first_prefix = state.prefix_end;
     assert!(first_prefix > 0, "a stable prefix was kept");
     let _before = state.parsed_bytes;
 
     let second = format!("{first}third paragraph\n");
-    let _ = cache.render(&second, 40, chrome, base);
+    let _ = cache.render(&second, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
     assert_eq!(
         state.prefix_end,
@@ -1032,7 +1072,7 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     let before = state.parsed_bytes;
 
     let third = format!("{second}fourth paragraph\n");
-    let _ = cache.render(&third, 40, chrome, base);
+    let _ = cache.render(&third, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
     assert_eq!(state.prefix.len(), prefix_len);
     assert_eq!(state.prefix_end, prefix_end);
@@ -1045,7 +1085,7 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     for index in 0..300 {
         fence.push_str(&format!("let value_{index} = {index};\n"));
     }
-    let _ = cache.render(&fence, 40, chrome, base);
+    let _ = cache.render(&fence, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
     let open = state.open.as_ref().expect("open fence cache");
     let before = open.highlighted;
@@ -1054,7 +1094,7 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     let prefix = state.prefix_end;
 
     let grown = format!("{fence}let added = 1;\nlet also = 2;\n");
-    let _ = cache.render(&grown, 40, chrome, base);
+    let _ = cache.render(&grown, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
     let open = state.open.as_ref().expect("open fence cache");
     assert_eq!(
@@ -1072,9 +1112,37 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
         "the cached rows grew by the two lines"
     );
 
-    let wrong_width = cache.render(&grown, 30, chrome, base);
+    let wrong_width = cache.render(&grown, 30, chrome, base, 0);
     assert_eq!(
         wrong_width,
-        render_styled(&grown, 30, chrome, base).as_slice()
+        render_styled(&grown, 30, chrome, base, 0).as_slice()
     );
+}
+
+/// Inline code in the shortcut list reads as what each gesture is: `@` is a
+/// mention, `!` a shell command, `/` the accent, and a key chord is green with
+/// its `+` and `/` left in the prose ink.
+#[test]
+fn shortcut_keys_are_coloured_by_what_they_do() {
+    let lines = render(
+        "`@` mentions, `!` shell, `/` commands, `Ctrl+E` edit, `Up / Down` move",
+        120,
+    );
+    let style_of = |text: &str| {
+        lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .find(|span| span.content == text)
+            .unwrap_or_else(|| panic!("no span {text:?}: {lines:#?}"))
+            .style
+    };
+    let chrome = chrome();
+    assert_eq!(style_of("@").fg, chrome.steer.fg);
+    assert_eq!(style_of("!").fg, chrome.shell.fg);
+    assert_eq!(style_of("/").fg, chrome.accent.fg);
+    assert_eq!(style_of("Ctrl").fg, chrome.key.fg);
+    assert_eq!(style_of("E").fg, chrome.key.fg);
+    assert_eq!(style_of("+").fg, chrome.prose.fg);
+    assert_eq!(style_of("Up").fg, chrome.key.fg);
+    assert_eq!(style_of("Down").fg, chrome.key.fg);
 }

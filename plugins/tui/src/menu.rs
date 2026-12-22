@@ -1,5 +1,6 @@
 //! The list the field opens while a line is still naming something it can finish:
-//! a command at the start of the line, or a file in a mention.
+//! a command or skill at the start of the line, a skill after a later `/`, or a
+//! file in a mention.
 //!
 //! It is not a floating panel: its rows sit on the field's own border language,
 //! under a top edge of their own that names where the rows come from, and the
@@ -29,6 +30,7 @@ pub(crate) enum Kind {
     /// A slash command, which a skill is one of.
     #[default]
     Command,
+    Skill,
     File,
     /// A directory: taking it goes on into it rather than finishing the mention.
     Dir,
@@ -39,6 +41,7 @@ pub(crate) enum Kind {
 pub(crate) enum Source {
     #[default]
     Commands,
+    Skills,
     Files,
 }
 
@@ -47,6 +50,7 @@ impl Source {
     fn label(self) -> &'static str {
         match self {
             Self::Commands => "Commands and skills",
+            Self::Skills => "Skills",
             Self::Files => "Files",
         }
     }
@@ -55,6 +59,7 @@ impl Source {
     fn missing(self) -> &'static str {
         match self {
             Self::Commands => "no command matches",
+            Self::Skills => "no skill matches",
             Self::Files => "no file matches",
         }
     }
@@ -102,6 +107,89 @@ pub(crate) struct Menu {
 pub(crate) struct Completion {
     pub(crate) range: Range<usize>,
     pub(crate) text: String,
+}
+
+/// A skill mention the cursor is inside after the line's leading `/`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Slash {
+    /// The `/` and the word that follows it.
+    pub(crate) range: Range<usize>,
+    /// What has been typed after the `/`, up to the cursor.
+    pub(crate) query: String,
+}
+
+/// The slash word the cursor is inside, if it is inside one.
+///
+/// A skill trigger starts at a `/` that begins a word, just as a file mention
+/// starts at an `@` that begins a word: a path such as `src/main.rs` or a URL is
+/// not one.
+pub(crate) fn slash_at(text: &str, cursor: usize) -> Option<Slash> {
+    let cursor = cursor.min(text.len());
+    let before = text.get(..cursor)?;
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(0, |(at, ch)| at + ch.len_utf8());
+    let query = before[start..].strip_prefix('/')?;
+    let end = text[cursor..]
+        .find(char::is_whitespace)
+        .map_or(text.len(), |at| cursor + at);
+    Some(Slash {
+        range: start..end,
+        query: query.to_owned(),
+    })
+}
+
+/// The typed mid-prompt `/word` words that name a skill of `candidates`, exact
+/// or by alias, with the canonical skill name and the byte range of the spelling.
+/// A word only matches when the `/` begins a word, as the completion list reads
+/// it, and a slash that arrived in a paste is text.
+pub(crate) fn inline_skills(
+    draft: &crate::input::Draft,
+    candidates: &[Candidate],
+) -> Vec<(Range<usize>, String)> {
+    let text = draft.text.as_str();
+    let mut skills = Vec::new();
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
+        let begins = at == 0
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if ch != '/' || !begins {
+            at += ch.len_utf8();
+            continue;
+        }
+        let word = text[at + 1..]
+            .split(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let end = at + 1 + word.len();
+        let typed = draft.typed_at(at)
+            && !draft
+                .pasted
+                .iter()
+                .any(|range| range.start < end && at < range.end);
+        if typed
+            && !word.is_empty()
+            && let Some(name) = candidates
+                .iter()
+                .filter(|candidate| candidate.kind == Kind::Skill)
+                .find(|candidate| {
+                    candidate.name.eq_ignore_ascii_case(word)
+                        || candidate
+                            .aliases
+                            .iter()
+                            .any(|alias| alias.eq_ignore_ascii_case(word))
+                })
+        {
+            skills.push((at..end, name.name.clone()));
+        }
+        at = end.max(at + 1);
+    }
+    skills
 }
 
 /// A file mention the cursor is in.
@@ -173,7 +261,8 @@ impl Menu {
     ///
     /// A line that starts with `/` is a command and names nothing else, and one that
     /// starts with `!` is a shell line the person wrote out in full: neither offers
-    /// files, because neither is read for mentions.
+    /// files, because neither is read for mentions. A `/` that begins a later word
+    /// names a skill, the same way an `@` in the line names a file.
     pub(crate) fn of(
         candidates: &[Candidate],
         files: &Index,
@@ -185,6 +274,9 @@ impl Menu {
         }
         if text.starts_with('!') {
             return None;
+        }
+        if slash_at(text, cursor).is_some() {
+            return Self::skills(candidates, text, cursor);
         }
         Self::files(files, text, cursor)
     }
@@ -230,6 +322,41 @@ impl Menu {
             source: Source::Commands,
             scanning: false,
             range: 0..text.len(),
+        })
+    }
+
+    fn skills(candidates: &[Candidate], text: &str, cursor: usize) -> Option<Self> {
+        let slash = slash_at(text, cursor)?;
+        let needle = slash.query.to_ascii_lowercase();
+        let skills = candidates
+            .iter()
+            .filter(|candidate| candidate.kind == Kind::Skill);
+        let whole = skills.clone().any(|candidate| {
+            std::iter::once(&candidate.name)
+                .chain(candidate.aliases.iter())
+                .any(|name| name.to_ascii_lowercase() == needle)
+        });
+        if whole {
+            return None;
+        }
+        let rows: Vec<Candidate> = skills
+            .filter(|candidate| {
+                candidate.name.to_ascii_lowercase().starts_with(&needle)
+                    || candidate
+                        .aliases
+                        .iter()
+                        .any(|alias| alias.to_ascii_lowercase().starts_with(&needle))
+            })
+            .cloned()
+            .collect();
+        Some(Self {
+            rows,
+            typed: needle,
+            picked: 0,
+            first: 0,
+            source: Source::Skills,
+            scanning: false,
+            range: slash.range,
         })
     }
 
@@ -280,6 +407,15 @@ impl Menu {
                 range: 0..text.len(),
                 text: format!("/{} ", row.name),
             },
+            Source::Skills => {
+                let spaced = text
+                    .get(self.range.end..)
+                    .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+                Completion {
+                    range: self.range.clone(),
+                    text: format!("/{}{}", row.name, if spaced { "" } else { " " }),
+                }
+            }
             Source::Files => {
                 let quoted = row.name.contains(char::is_whitespace);
                 let dir = row.kind == Kind::Dir;
@@ -411,46 +547,57 @@ fn line(
     // Both ends are fitted here rather than left to the paragraph: a row wider
     // than the box pushes the right edge off the screen, and a box whose edge is
     // missing stops reading as one object.
-    let (mark, room) = match row.kind {
-        Kind::Command => ('/', inner.saturating_sub(4).max(2)),
-        Kind::File | Kind::Dir => ('@', inner.saturating_sub(2).max(2)),
+    let slash = matches!(row.kind, Kind::Command | Kind::Skill);
+    let mark = if slash { '/' } else { '@' };
+    let room = match row.kind {
+        Kind::Command | Kind::Skill => inner.saturating_sub(4).max(2),
+        Kind::File | Kind::Dir => inner.saturating_sub(2).max(2),
     };
     let whole = format!("{mark}{}", row.name);
     let name = match row.kind {
-        Kind::Command => list::fit(&whole, room),
+        Kind::Command | Kind::Skill => list::fit(&whole, room),
         Kind::File | Kind::Dir => list::mid(&whole, room),
     };
-    let prose = palette.style(Role::Prose);
-    // The mark came with the line, not from the list: only what was typed after
+    // The marker came with the row, not from the list: only what was typed after
     // it is the part the row answered. A command was answered from its first
     // letter, and a path from wherever the typed words are in it. Offsets are
     // bytes, and the lower-casing that finds them is ASCII only, so they are the
     // same offsets in the name as it is drawn.
     let (from, to) = match row.kind {
-        Kind::Command => {
+        Kind::Command | Kind::Skill => {
             let to = name
                 .char_indices()
                 .nth(typed.chars().count() + 1)
                 .map_or(name.len(), |(at, _)| at);
-            (0, to)
+            (1, to.max(1))
         }
         Kind::File | Kind::Dir => {
             match (!typed.is_empty())
                 .then(|| name.to_ascii_lowercase().find(typed))
                 .flatten()
             {
-                Some(at) => (at, at + typed.len()),
-                None => (0, 0),
+                Some(at) => (at.max(1), (at + typed.len()).max(1)),
+                None => (1, 1),
             }
         }
     };
-    let (head, rest) = (&name[..from], &name[from..]);
-    let (bold, tail) = rest.split_at(to - from);
-    let left = vec![
-        Span::styled(head.to_owned(), prose),
-        Span::styled(bold.to_owned(), prose.add_modifier(Modifier::BOLD)),
-        Span::styled(tail.to_owned(), prose),
-    ];
+    let tone = match row.kind {
+        Kind::Command | Kind::Skill => Role::Accent,
+        Kind::File | Kind::Dir => Role::Steer,
+    };
+    let role = palette.style(tone);
+    let head = &name[..from];
+    let (bold, tail) = name[from..].split_at(to - from);
+    let mut left = vec![Span::styled(head.to_owned(), role)];
+    if !bold.is_empty() {
+        left.push(Span::styled(
+            bold.to_owned(),
+            role.add_modifier(Modifier::BOLD),
+        ));
+    }
+    if !tail.is_empty() {
+        left.push(Span::styled(tail.to_owned(), role));
+    }
     let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
     let right = vec![Span::styled(
         list::fit(&row.summary, room),

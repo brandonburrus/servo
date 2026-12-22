@@ -744,6 +744,99 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     assert_eq!(info.edits.len(), 1, "the edit is the log's");
 }
 
+/// A frontend reads the prompt the session published, without the mailbox, so it
+/// answers while a turn runs; before the session has published one there is
+/// nothing to show and the handle says so.
+#[tokio::test]
+async fn a_frontend_reads_the_prompt_the_session_published() {
+    let id = SessionId::from("01J0000000000000000000000A");
+    let shared = crate::child::SharedContext::default();
+    let hosted = crate::child::CurrentSession::handle(
+        crate::child::Hosting::new(id, 0, "/work").with_context(shared.clone()),
+        Arc::new(NoChildren),
+        crate::events::Emitter::new(Arc::new(DiscardEvents)),
+        crate::child::Children::new(),
+    );
+    let (calls, _mailbox) = mpsc::unbounded_channel();
+    let driven = Driven {
+        aside: AsideSeed::default(),
+        hosted,
+        calls,
+        fanout: Some(Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        )),
+        // A turn is running: the mailbox would not be read until it ended.
+        idle: Arc::new({
+            let idle = Idle::default();
+            idle.begin();
+            idle
+        }),
+        approvals: Arc::default(),
+    };
+
+    let refused = driven.system_prompt().await.expect_err("nothing published");
+    assert!(refused.to_string().contains("system prompt"), "{refused}");
+
+    let mut report = servo_agent_sdk::PromptReport::default();
+    report.text = "You are servo.".to_owned();
+    shared.set_prompt(report.clone());
+    assert_eq!(driven.system_prompt().await.expect("published"), report);
+}
+
+/// A frontend inspects the session from the events its fanout holds, so it answers
+/// while a turn is running, without going through the mailbox the turn is holding.
+#[tokio::test]
+async fn a_frontend_inspects_the_session_while_a_turn_runs() {
+    use servo_agent_sdk::{ContentPart, Event, MsgId};
+    let history = vec![Event::committed(
+        1,
+        "2026-12-09T10:00:00.000Z",
+        servo_agent_sdk::CommittedPayload::UserMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![ContentPart::Text {
+                text: "go".to_owned(),
+            }],
+            steered: false,
+        },
+    )];
+    let (calls, _mailbox) = mpsc::unbounded_channel();
+    let idle = Idle::default();
+    idle.begin();
+    let driven = Driven {
+        aside: AsideSeed::default(),
+        hosted: crate::child::CurrentSession::handle(
+            crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work"),
+            Arc::new(NoChildren),
+            crate::events::Emitter::new(Arc::new(DiscardEvents)),
+            crate::child::Children::new(),
+        ),
+        calls,
+        fanout: Some(Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            history,
+        )),
+        idle: Arc::new(idle),
+        approvals: Arc::default(),
+    };
+
+    let inspection = driven
+        .inspect()
+        .await
+        .expect("a driven session is inspected");
+    assert_eq!(inspection.messages.len(), 1);
+    assert_eq!(inspection.messages[0].id, MsgId::from("msg_1"));
+    assert_eq!(
+        inspection.unread.as_deref(),
+        Some("this session keeps no log on disk"),
+        "a fanout over no file says so"
+    );
+}
+
 /// A name is a record, not a turn: it is committed through the hosted handle
 /// while a turn is running, and never queued behind it in the mailbox.
 #[tokio::test]
@@ -2291,7 +2384,7 @@ mod through_a_driver {
             .iter()
             .rev()
             .find_map(|message| match message {
-                Message::User { content } if wanted(message) => Some(
+                Message::User { content, .. } if wanted(message) => Some(
                     content
                         .iter()
                         .filter_map(|part| match part {

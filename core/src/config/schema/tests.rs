@@ -159,11 +159,15 @@ fn reasoning_capabilities_and_model_defaults_are_user_layer_only() {
     }))
     .expect("F87 reasoning keys are accepted in user config");
 
-    let error = user(json!({
-        "providers": {"openai": {"capabilities": {"reasoning": {"echo": true}}}}
+    user(json!({
+        "providers": {
+            "openai": {
+                "capabilities": {"reasoning": {"echo": "reasoning_details"}},
+                "models": {"gpt-5": {"capabilities": {"reasoning": {"echo": "none"}}}}
+            }
+        }
     }))
-    .expect_err("other capability keys stay deferred");
-    assert!(error.hint().contains("F112"), "{}", error.hint());
+    .expect("echo is a reasoning capability beside efforts");
 
     let error = check(json!({
         "providers": {"openai": {"capabilities": {"reasoning": {"efforts": ["low"]}}}}
@@ -217,9 +221,161 @@ fn parts_are_user_layer_only_and_the_planned_hint_no_longer_lists_them() {
     let error = user(json!({
         "providers": {"openai": {"capabilities": {"roles": ["default"]}}}
     }))
-    .expect_err("roles stay deferred");
-    assert!(error.hint().contains("F112"), "{}", error.hint());
-    assert!(!error.hint().contains("parts,"), "{}", error.hint());
+    .expect_err("roles are not a capability");
+    for named in ["model.default", "model.summarizer", "model.decision"] {
+        assert!(error.hint().contains(named), "{}", error.hint());
+    }
+    assert!(!error.hint().contains("F112"), "{}", error.hint());
+}
+
+#[test]
+fn a_capability_key_this_build_does_not_read_lists_the_ones_it_does() {
+    let error = user(json!({
+        "providers": {"openai": {"capabilities": {"temperature": true}}}
+    }))
+    .expect_err("not a capability");
+    for read in [
+        "reasoning.efforts",
+        "reasoning.echo",
+        "parts",
+        "system_role",
+        "request_params",
+    ] {
+        assert!(error.hint().contains(read), "{}", error.hint());
+    }
+    assert!(!error.hint().contains("F112"), "{}", error.hint());
+}
+
+fn every_capability() -> Value {
+    json!({
+        "system_role": "developer",
+        "request_params": ["tool_choice", "seed"],
+        "reasoning": {"efforts": ["low"], "echo": "reasoning"},
+        "parts": ["text", "audio"]
+    })
+}
+
+fn every_request_knob() -> Value {
+    json!({
+        "tool_choice": "required",
+        "parallel_tool_calls": false,
+        "response_format": {"json_schema": {"name": "answer", "schema": {"type": "object"}}},
+        "strict_tools": true,
+        "max_completion_tokens": 4096,
+        "seed": -7
+    })
+}
+
+#[test]
+fn the_new_capability_keys_and_the_model_request_object_are_read_from_user_config() {
+    user(json!({
+        "providers": {"openai": {
+            "capabilities": every_capability(),
+            "models": {"gpt-5": {
+                "capabilities": every_capability(),
+                "request": every_request_knob()
+            }}
+        }}
+    }))
+    .expect("every key of the F112 surface is accepted in user config");
+
+    user(json!({
+        "providers": {"openai": {"models": {"gpt-5": {
+            "request": {"response_format": "json_object", "seed": 0}
+        }}}}
+    }))
+    .expect("the string form of response_format and a zero seed");
+}
+
+#[test]
+fn a_project_file_may_set_none_of_the_capability_or_request_keys() {
+    for (config, key) in [
+        (
+            json!({"providers": {"openai": {"capabilities": {"system_role": "developer"}}}}),
+            "providers.openai.capabilities",
+        ),
+        (
+            json!({"providers": {"openai": {"capabilities": {"request_params": []}}}}),
+            "providers.openai.capabilities",
+        ),
+        (
+            json!({"providers": {"openai": {"capabilities": {"reasoning": {"echo": "none"}}}}}),
+            "providers.openai.capabilities",
+        ),
+        (
+            json!({"providers": {"openai": {"models": {"gpt-5": {"capabilities": {"system_role": "developer"}}}}}}),
+            "providers.openai.models.gpt-5.capabilities",
+        ),
+        (
+            json!({"providers": {"openai": {"models": {"gpt-5": {"request": {"seed": 1}}}}}}),
+            "providers.openai.models.gpt-5.request",
+        ),
+    ] {
+        let error = check(config).expect_err("user-only");
+        assert_eq!(
+            error.problem(),
+            format!("sets {key}, which only user config may set"),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_request_key_this_build_does_not_read_lists_the_six_it_does() {
+    let error = user(json!({
+        "providers": {"openai": {"models": {"gpt-5": {"request": {"temperature": 0.2}}}}}
+    }))
+    .expect_err("not a request knob");
+    assert_eq!(
+        error.problem(),
+        "sets providers.openai.models.gpt-5.request.temperature, which this build does not read"
+    );
+    for knob in [
+        "tool_choice",
+        "parallel_tool_calls",
+        "response_format",
+        "strict_tools",
+        "max_completion_tokens",
+        "seed",
+    ] {
+        assert!(error.hint().contains(knob), "{}", error.hint());
+    }
+}
+
+#[test]
+fn request_is_a_model_key_and_not_a_provider_key() {
+    let error = user(json!({
+        "providers": {"openai": {"request": {"seed": 1}}}
+    }))
+    .expect_err("per model only");
+    assert_eq!(
+        error.problem(),
+        "sets providers.openai.request, which this build does not read"
+    );
+}
+
+#[test]
+fn a_request_knob_of_the_wrong_json_type_is_refused_with_its_path() {
+    for (knob, value, expected) in [
+        ("tool_choice", json!(5), "a string"),
+        ("parallel_tool_calls", json!("yes"), "true or false"),
+        ("strict_tools", json!(1), "true or false"),
+        ("max_completion_tokens", json!(-3), "a whole number"),
+        ("max_completion_tokens", json!("lots"), "a whole number"),
+    ] {
+        let error = user(json!({
+            "providers": {"openai": {"models": {"gpt-5": {"request": {knob: value}}}}}
+        }))
+        .expect_err(knob);
+        assert!(
+            error
+                .problem()
+                .contains(&format!("providers.openai.models.gpt-5.request.{knob}")),
+            "{}",
+            error.problem()
+        );
+        assert!(error.problem().contains(expected), "{}", error.problem());
+    }
 }
 
 #[test]
@@ -1005,7 +1161,10 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
                 (concat!($at, ".capabilities"), json!({})),
                 (concat!($at, ".capabilities.reasoning"), json!({})),
                 (concat!($at, ".capabilities.reasoning.efforts"), json!([])),
+                (concat!($at, ".capabilities.reasoning.echo"), json!("none")),
                 (concat!($at, ".capabilities.parts"), json!([])),
+                (concat!($at, ".capabilities.system_role"), json!("system")),
+                (concat!($at, ".capabilities.request_params"), json!([])),
                 (concat!($at, ".pricing"), json!({})),
                 (concat!($at, ".pricing.input_per_mtok"), rate()),
                 (concat!($at, ".pricing.output_per_mtok"), rate()),
@@ -1027,6 +1186,18 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
     }
     profile!("providers.any");
     profile!("providers.any.models.any");
+    // Only a model has request knobs.
+    for (key, value) in [
+        ("providers.any.models.any.request", json!({})),
+        ("providers.any.models.any.request.tool_choice", json!("auto")),
+        ("providers.any.models.any.request.parallel_tool_calls", json!(true)),
+        ("providers.any.models.any.request.response_format", json!("text")),
+        ("providers.any.models.any.request.strict_tools", json!(true)),
+        ("providers.any.models.any.request.max_completion_tokens", json!(1)),
+        ("providers.any.models.any.request.seed", json!(1)),
+    ] {
+        keys.push((key, value, UserOnly("providers.any.models.any.request"), Reload));
+    }
     for (key, value) in [
         ("providers.any.models.any.default_reasoning_effort", json!("x")),
         ("providers.any.models.any.context_window", json!(1)),

@@ -12,6 +12,115 @@ fn store() -> (tempfile::TempDir, SessionStore) {
     (home, store)
 }
 
+/// A log of `lines`, written as the store writes it, in a directory of its own.
+fn raw_log(text: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(EVENTS_FILE);
+    fs::write(&path, text).expect("the log is written");
+    (dir, path)
+}
+
+fn wanted(seqs: &[u64]) -> std::collections::BTreeSet<u64> {
+    seqs.iter().copied().collect()
+}
+
+/// The lines asked for come back whole and byte for byte, with what a parse would
+/// have dropped, and the ones not asked for do not.
+#[test]
+fn raw_records_returns_the_wanted_lines_verbatim() {
+    let (_dir, path) = raw_log(
+        b"{\"seq\":1,\"type\":\"a\"}\n{\"seq\":2,\"type\":\"b\",\"later\":[1, 2]}\n{\"seq\":3,\"type\":\"c\"}\n",
+    );
+    let found = raw_records(&path, &wanted(&[2, 3])).expect("the log reads");
+    assert_eq!(found.lines.len(), 2);
+    assert_eq!(
+        found.lines[&2].as_ref(),
+        "{\"seq\":2,\"type\":\"b\",\"later\":[1, 2]}"
+    );
+    assert_eq!(found.lines[&3].as_ref(), "{\"seq\":3,\"type\":\"c\"}");
+    assert!(found.damaged.is_empty());
+}
+
+/// A seq the log does not hold is missing from the answer, and nothing wanted is
+/// nothing found: neither is damage.
+#[test]
+fn raw_records_leaves_out_what_the_log_does_not_hold() {
+    let (_dir, path) = raw_log(b"{\"seq\":1}\n");
+    let found = raw_records(&path, &wanted(&[1, 7])).expect("the log reads");
+    assert_eq!(found.lines.keys().copied().collect::<Vec<_>>(), [1]);
+    assert!(found.damaged.is_empty());
+    let nothing = raw_records(&path, &wanted(&[])).expect("nothing wanted");
+    assert_eq!(nothing, RawRecords::default());
+}
+
+/// A log that is not there is an error and not an empty log: the caller holds
+/// committed events, so the log was lost, which is not the same as having none.
+#[test]
+fn raw_records_fails_on_a_log_that_is_not_there() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let error =
+        raw_records(&dir.path().join("gone.jsonl"), &wanted(&[1])).expect_err("the log is gone");
+    assert!(error.to_string().contains("gone.jsonl"), "{error}");
+}
+
+/// A write cut off mid-record was never committed, so it is no record and no damage.
+#[test]
+fn raw_records_skips_a_torn_tail_without_calling_it_damage() {
+    let (_dir, path) = raw_log(b"{\"seq\":1}\n{\"seq\":2}\n{\"seq\":3,\"cut\":");
+    let found = raw_records(&path, &wanted(&[1, 2, 3])).expect("the log reads");
+    assert_eq!(found.lines.keys().copied().collect::<Vec<_>>(), [1, 2]);
+    assert!(found.damaged.is_empty());
+}
+
+/// A complete line that is not a record is damage, named by its line number, and
+/// the records behind it are still found: text that is not JSON, an object with no
+/// seq, a JSON array a derived struct would read as a record, a blank line, and a
+/// line that is not UTF-8.
+#[test]
+fn raw_records_names_a_complete_line_that_is_not_a_record() {
+    let (_dir, path) = raw_log(
+        b"{\"seq\":1}\nnot json at all\n{\"no_seq\":true}\n[7]\n\n{\"seq\":2,\"n\":\"\xff\"}\n{\"seq\":3}\n",
+    );
+    let found = raw_records(&path, &wanted(&[1, 2, 3, 7])).expect("the log reads");
+    assert_eq!(found.damaged, [2, 3, 4, 5, 6]);
+    assert_eq!(found.lines.keys().copied().collect::<Vec<_>>(), [1, 3]);
+}
+
+/// A seq written twice is ambiguous: the first line is kept, as a fold reads it, and
+/// the repeat is named as damage, whether or not that seq was wanted.
+#[test]
+fn raw_records_names_a_repeated_seq_and_keeps_the_first() {
+    let (_dir, path) = raw_log(
+        b"{\"seq\":1,\"n\":\"first\"}\n{\"seq\":1,\"n\":\"second\"}\n{\"seq\":2}\n{\"seq\":2}\n",
+    );
+    let found = raw_records(&path, &wanted(&[1])).expect("the log reads");
+    assert_eq!(found.lines[&1].as_ref(), "{\"seq\":1,\"n\":\"first\"}");
+    assert_eq!(found.damaged, [2, 4]);
+}
+
+/// A very long line comes back whole: nothing on the way caps a record.
+#[test]
+fn raw_records_returns_a_very_long_line_untruncated() {
+    let long = "x".repeat(300_000);
+    let line = format!("{{\"seq\":1,\"output\":\"{long}\"}}");
+    let (_dir, path) = raw_log(format!("{line}\n").as_bytes());
+    let found = raw_records(&path, &wanted(&[1])).expect("the log reads");
+    assert_eq!(found.lines[&1].as_ref(), line);
+}
+
+/// A link planted where the log should be is not followed, so what it points at is
+/// not read: the same open the store reads its own files with.
+#[cfg(unix)]
+#[test]
+fn raw_records_does_not_follow_a_link_planted_in_place_of_the_log() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let secret = dir.path().join("secret");
+    fs::write(&secret, b"{\"seq\":1,\"leak\":true}\n").expect("a file");
+    let path = dir.path().join(EVENTS_FILE);
+    std::os::unix::fs::symlink(&secret, &path).expect("a link");
+    assert!(raw_records(&path, &wanted(&[1])).is_err());
+}
+
 /// A session directory with no handle on it: what a process killed before
 /// its first turn leaves behind, and what `create` no longer leaves — a
 /// handle that commits nothing takes its directory with it when it closes.
@@ -4197,6 +4306,9 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                 reply_blob: Some(TestBlob::new("sha256:raw")),
                 reply_sha256: None,
                 interrupted: false,
+                reasoning_details: None,
+                reasoning_field: None,
+                served: None,
             },
         ));
         seq += 1;

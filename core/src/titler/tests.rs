@@ -88,7 +88,10 @@ impl Provider for Scripted {
 }
 
 /// A host whose summarizer is `provider`, or has none.
-struct Host(Option<std::sync::Arc<dyn Provider>>);
+struct Host(
+    Option<std::sync::Arc<dyn Provider>>,
+    servo_agent_sdk::Dialect,
+);
 
 impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,7 +119,10 @@ impl Providers for Host {
                     model: "small".to_owned(),
                     api: "test".to_owned(),
                 },
-                ReasoningProfile::default(),
+                ReasoningProfile {
+                    dialect: self.1,
+                    ..ReasoningProfile::default()
+                },
             )),
             None => Err(Error::Invalid("no summarizer".to_owned())),
         }
@@ -124,9 +130,10 @@ impl Providers for Host {
 }
 
 fn host(provider: &std::sync::Arc<Scripted>) -> Host {
-    Host(Some(
-        std::sync::Arc::clone(provider) as std::sync::Arc<dyn Provider>
-    ))
+    Host(
+        Some(std::sync::Arc::clone(provider) as std::sync::Arc<dyn Provider>),
+        servo_agent_sdk::Dialect::default(),
+    )
 }
 
 /// The e2e mock tells a title request from a turn by this opening, which it
@@ -158,6 +165,38 @@ async fn the_summarizer_is_asked_for_a_title_with_no_tools() {
         format!("{content:?}").contains("please rewrite the parser to be lazy"),
         "{content:?}"
     );
+}
+
+/// The summarizer's endpoint may want `developer` where the default is
+/// `system`, so the title request speaks the role its model declared. Nothing
+/// else of the dialect rides along: a title has no reasoning to echo, no knob,
+/// and no tool to make strict.
+#[tokio::test]
+async fn the_title_request_uses_the_summarizers_system_role_and_nothing_else_of_its_dialect() {
+    use servo_agent_sdk::{Dialect, ReasoningEcho, SystemRole};
+    let provider = Scripted::saying("A title");
+    let host = Host(
+        Some(std::sync::Arc::clone(&provider) as std::sync::Arc<dyn Provider>),
+        Dialect::default()
+            .with_system_role(SystemRole::Developer)
+            .with_reasoning_echo(ReasoningEcho::ReasoningDetails)
+            .with_strict_tools(true),
+    );
+
+    generate(&host, "hello").await.expect("a title");
+
+    let asked = provider.asked();
+    assert_eq!(
+        asked[0].dialect,
+        Dialect::default().with_system_role(SystemRole::Developer)
+    );
+}
+
+#[tokio::test]
+async fn the_default_summarizer_is_asked_in_the_default_dialect() {
+    let provider = Scripted::saying("A title");
+    generate(&host(&provider), "hello").await.expect("a title");
+    assert!(provider.asked()[0].dialect.is_default());
 }
 
 #[tokio::test]
@@ -222,7 +261,9 @@ async fn a_stream_that_breaks_is_an_error() {
 
 #[tokio::test]
 async fn a_host_with_no_summarizer_gives_no_title() {
-    let error = generate(&Host(None), "hello").await.unwrap_err();
+    let error = generate(&Host(None, servo_agent_sdk::Dialect::default()), "hello")
+        .await
+        .unwrap_err();
     assert!(error.contains("no summarizer"), "{error}");
 }
 
@@ -235,12 +276,78 @@ async fn a_summarizer_that_never_answers_is_given_up_on() {
     assert_eq!(error, "the summarizer did not answer in time");
 }
 
+/// A title is prose, so a `response_format` the summarizer's endpoint adds
+/// to every request is turned off with a `null`.
+#[tokio::test]
+async fn the_title_request_asks_for_no_response_format() {
+    let provider = Scripted::saying("A title");
+    generate(&host(&provider), "hello").await.expect("a title");
+    let asked = provider.asked();
+    assert_eq!(
+        asked[0].params.get("response_format"),
+        Some(&serde_json::Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_is_not_a_title() {
+    let provider = Scripted::with(vec![
+        Ok(ModelDelta::Text {
+            text: "I can't help with that.".to_owned(),
+        }),
+        Ok(ModelDelta::Finish {
+            finish_reason: FinishReason::new(FinishReason::REFUSAL),
+            usage: Usage::default(),
+        }),
+    ]);
+    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    assert_eq!(error, "the summarizer declined to give a title");
+}
+
+/// A refusal the endpoint's filter cut ends `content_filter`, and what text
+/// came before the cut is not a title either.
+#[tokio::test]
+async fn an_answer_the_content_filter_cut_is_not_a_title() {
+    let provider = Scripted::with(vec![
+        Ok(ModelDelta::Text {
+            text: "I can't help with".to_owned(),
+        }),
+        Ok(ModelDelta::Finish {
+            finish_reason: FinishReason::new("content_filter"),
+            usage: Usage::default(),
+        }),
+    ]);
+    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    assert_eq!(error, "the summarizer declined to give a title");
+}
+
+/// Only those two endings are refused: a title cut at the token limit is
+/// still a title.
+#[tokio::test]
+async fn an_answer_cut_at_the_token_limit_is_still_a_title() {
+    let provider = Scripted::with(vec![
+        Ok(ModelDelta::Text {
+            text: "Fix the parser".to_owned(),
+        }),
+        Ok(ModelDelta::Finish {
+            finish_reason: FinishReason::new(FinishReason::LENGTH),
+            usage: Usage::default(),
+        }),
+    ]);
+    assert_eq!(
+        generate(&host(&provider), "hello").await.as_deref(),
+        Ok("Fix the parser")
+    );
+}
+
 #[tokio::test]
 async fn reasoning_and_tool_calls_are_not_the_title() {
     let provider = Scripted::with(vec![
         Ok(ModelDelta::Reasoning {
             text: "thinking about it".to_owned(),
             opaque: None,
+            details: None,
+            field: None,
         }),
         Ok(ModelDelta::Text {
             text: "The title".to_owned(),

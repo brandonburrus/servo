@@ -117,6 +117,9 @@ fn said_in_turn(text: &str) -> EventPayload {
         reply_blob: Some(servo_agent_sdk::BlobRef::new("sha256:raw")),
         reply_sha256: None,
         interrupted: false,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     }
 }
 

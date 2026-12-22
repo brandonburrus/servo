@@ -35,7 +35,7 @@ and a `LICENSE.md` in each.
   Each plugin depends only on `servo-agent-sdk` (the compaction plugin wraps the
   SDK's `EditContextPolicy` rather than the context plugin), and its
   dev-dependencies are published crates.
-- **Order:** [ADR-0041](0041-published-set-from-manifests.md) derives the
+- **Order:** [ADR-0042](0042-published-set-from-manifests.md) derives the
   published set and dependency order from the manifests. The release skill
   checks the derived published set in the crates.io sparse index.
 - **Release procedure:** the local flow in

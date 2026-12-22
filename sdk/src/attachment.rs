@@ -46,13 +46,17 @@ pub enum Kind {
     Gif,
     Webp,
     Pdf,
+    Wav,
+    Mp3,
 }
 
 impl Kind {
     /// The kind `bytes` begin as, from its signature.
     ///
     /// A PDF must start with its header: the format allows a little junk before
-    /// it, and a file that does is one an endpoint is likely to refuse too.
+    /// it, and a file that does is one an endpoint is likely to refuse too. An MP3
+    /// opens on an ID3v2 tag of revision 2, 3, or 4 or, with none, straight on a
+    /// frame header, so both are read.
     #[must_use]
     pub fn sniff(bytes: &[u8]) -> Option<Self> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -65,6 +69,10 @@ impl Kind {
             Some(Self::Webp)
         } else if bytes.starts_with(b"%PDF-") {
             Some(Self::Pdf)
+        } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+            Some(Self::Wav)
+        } else if matches!(bytes, [b'I', b'D', b'3', 2..=4, ..]) || is_mp3_frame(bytes) {
+            Some(Self::Mp3)
         } else {
             None
         }
@@ -79,6 +87,8 @@ impl Kind {
             Self::Gif => "image/gif",
             Self::Webp => "image/webp",
             Self::Pdf => "application/pdf",
+            Self::Wav => "audio/wav",
+            Self::Mp3 => "audio/mpeg",
         }
     }
 
@@ -91,6 +101,11 @@ impl Kind {
                 blob,
                 name: name.to_owned(),
             },
+            Self::Wav | Self::Mp3 => ContentPart::Audio {
+                media_type: self.media_type().to_owned(),
+                blob,
+                name: name.to_owned(),
+            },
             Self::Png | Self::Jpeg | Self::Gif | Self::Webp => ContentPart::Image {
                 media_type: self.media_type().to_owned(),
                 blob,
@@ -98,6 +113,24 @@ impl Kind {
             },
         }
     }
+}
+
+/// Whether `bytes` open on an MPEG Layer III frame header.
+///
+/// Eleven bits of sync (a 0xff byte, then three more set bits), a version that is
+/// not the reserved `01`, the layer bits for Layer III, then a bitrate index that
+/// is not `1111` and a sample rate index that is not `11`. A UTF-16 text file
+/// opens on the byte-order mark `FF FE`, which reads as Layer I, so only Layer III
+/// keeps one out of an audio request.
+fn is_mp3_frame(bytes: &[u8]) -> bool {
+    let [0xff, second, third, ..] = bytes else {
+        return false;
+    };
+    second & 0xe0 == 0xe0
+        && (second >> 3) & 0x03 != 0x01
+        && (second >> 1) & 0x03 == 0x01
+        && third >> 4 != 0x0f
+        && (third >> 2) & 0x03 != 0x03
 }
 
 /// Why a file was not taken.
@@ -116,8 +149,8 @@ impl AttachmentError {
             Self::Empty { .. } => "attach a file that has content",
             Self::TooLarge { .. } => "attach a smaller file, or cut the pages you need into one",
             Self::Unrecognized { .. } => {
-                "attach a PNG, JPEG, GIF, or WebP image, or a PDF; the type is read from \
-                 the file's contents, not its name"
+                "attach a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording; \
+                 the type is read from the file's contents, not its name"
             }
         }
     }
@@ -134,7 +167,10 @@ impl fmt::Display for AttachmentError {
                 MAX_BYTES / (1024 * 1024)
             ),
             Self::Unrecognized { name } => {
-                write!(f, "`{name}` is not a PNG, JPEG, GIF, WebP, or PDF file")
+                write!(
+                    f,
+                    "`{name}` is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file"
+                )
             }
         }
     }

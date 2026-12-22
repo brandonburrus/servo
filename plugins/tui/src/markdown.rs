@@ -38,6 +38,9 @@ pub(crate) struct Chrome {
     pub accent: Style,
     pub heading: Style,
     pub steer: Style,
+    pub prose: Style,
+    pub key: Style,
+    pub shell: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
@@ -53,6 +56,9 @@ impl Chrome {
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             steer: palette.style(Role::Steer),
+            prose: palette.style(Role::Prose),
+            key: palette.style(Role::Key),
+            shell: palette.style(Role::Shell),
             code: Code::ALL.map(|group| palette.code_style(group)),
         }
     }
@@ -69,6 +75,9 @@ impl Chrome {
             accent: Style::new(),
             heading: Style::new(),
             steer: Style::new(),
+            prose: Style::new(),
+            key: Style::new(),
+            shell: Style::new(),
             code: [Style::new(); 14],
         }
     }
@@ -95,7 +104,19 @@ struct Logical {
 /// table's columns and inline code each take one of the roles in [`Chrome`], and
 /// nothing here picks a colour of its own.
 pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
-    render_styled(text, width, chrome, Style::new())
+    render_styled(text, width, chrome, Style::new(), 0)
+}
+
+/// A reply as lines that fit in `width` cells, with `margin` cells kept clear
+/// on the right of every table so its frame does not run into the edge.
+#[cfg(test)]
+pub(crate) fn render_with_margin(
+    text: &str,
+    width: usize,
+    chrome: Chrome,
+    margin: usize,
+) -> Vec<Line<'static>> {
+    render_styled(text, width, chrome, Style::new(), margin)
 }
 
 /// A reply laid out under a base style that every span inherits.
@@ -107,11 +128,18 @@ pub(crate) fn render_styled(
     width: usize,
     chrome: Chrome,
     base: Style,
+    right_margin: usize,
 ) -> Vec<Line<'static>> {
-    render_chunk(text, width, chrome, base)
+    render_chunk(text, width, chrome, base, right_margin)
 }
 
-fn render_chunk(text: &str, width: usize, chrome: Chrome, base: Style) -> Vec<Line<'static>> {
+fn render_chunk(
+    text: &str,
+    width: usize,
+    chrome: Chrome,
+    base: Style,
+    right_margin: usize,
+) -> Vec<Line<'static>> {
     let width = width.max(1);
     let mut cur = Cursor::new(text);
     let blocks = normalize_blocks(parse_blocks(&mut cur));
@@ -122,6 +150,7 @@ fn render_chunk(text: &str, width: usize, chrome: Chrome, base: Style) -> Vec<Li
         RenderContext {
             indent: 0,
             italic_prose: false,
+            right_margin,
         },
     );
     logicals
@@ -741,6 +770,7 @@ fn render_blocks(
 struct RenderContext {
     indent: usize,
     italic_prose: bool,
+    right_margin: usize,
 }
 
 struct ParagraphOptions<'a> {
@@ -923,13 +953,19 @@ fn inline_spans(
                 append_styled(&mut out, text, style);
             }
             Token::Code { code, em } => {
-                let code_style = decorate(base_style.patch(chrome.accent), *em, underline, false);
-                if let Some((name, args)) = usage(code) {
-                    append_styled(&mut out, name, code_style);
-                    let args_style = decorate(base_style.patch(chrome.dim), *em, underline, false);
-                    append_styled(&mut out, &format!(" [{args}]"), args_style);
+                if let Some(spans) = shortcut_spans(code, base_style, chrome, *em, underline) {
+                    out.extend(spans);
                 } else {
-                    append_styled(&mut out, code, code_style);
+                    let code_style =
+                        decorate(base_style.patch(chrome.accent), *em, underline, false);
+                    if let Some((name, args)) = usage(code) {
+                        append_styled(&mut out, name, code_style);
+                        let args_style =
+                            decorate(base_style.patch(chrome.dim), *em, underline, false);
+                        append_styled(&mut out, &format!(" [{args}]"), args_style);
+                    } else {
+                        append_styled(&mut out, code, code_style);
+                    }
                 }
             }
             Token::Html { html, em } => {
@@ -1307,6 +1343,7 @@ fn render_quote(
         RenderContext {
             indent: 0,
             italic_prose: true,
+            right_margin: ctx.right_margin,
         },
     );
     let mut out = Vec::new();
@@ -1401,6 +1438,7 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         RenderContext {
                             indent: content_indent,
                             italic_prose: ctx.italic_prose,
+                            right_margin: ctx.right_margin,
                         },
                     ));
                     item_parts.push(rendered);
@@ -1418,6 +1456,7 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         RenderContext {
                             indent: content_indent,
                             italic_prose: ctx.italic_prose,
+                            right_margin: ctx.right_margin,
                         },
                     ));
                     item_parts.push(rendered);
@@ -1535,7 +1574,9 @@ fn render_table(
             cells.push(Vec::new());
         }
     }
-    let available = width.saturating_sub(indent);
+    let available = width
+        .saturating_sub(indent)
+        .saturating_sub(ctx.right_margin);
     let min_grid = columns.saturating_mul(4).saturating_add(1);
     if available < min_grid {
         let gaps = columns.saturating_sub(1);
@@ -1642,6 +1683,10 @@ fn fit_table_widths(
             break;
         };
         widths[index] -= 1;
+    }
+    let used = widths.iter().sum::<usize>().saturating_add(overhead);
+    if let Some(last) = widths.last_mut() {
+        *last += available.saturating_sub(used);
     }
     widths
 }
@@ -1753,6 +1798,105 @@ fn wrap_spans_to_cell(spans: &[Span<'static>], col_width: usize) -> Vec<Vec<Span
         .collect()
 }
 
+/// Shortcut keys in inline code carry their own semantic roles: special prompt
+/// prefixes, and the caps of a key chord (with `+` and `/` left in prose).
+fn shortcut_spans(
+    code: &str,
+    base: Style,
+    chrome: Chrome,
+    em: Modifier,
+    underline: bool,
+) -> Option<Vec<Span<'static>>> {
+    let role = match code {
+        "@" => "steer",
+        "!" => "shell",
+        _ => "",
+    };
+    if !role.is_empty() {
+        let style = if role == "steer" {
+            base.patch(chrome.steer)
+        } else {
+            base.patch(chrome.shell)
+        };
+        return Some(vec![Span::styled(
+            code.to_owned(),
+            decorate(style, em, underline, false),
+        )]);
+    }
+    if !is_key_chord(code) {
+        return None;
+    }
+    let mut spans = Vec::new();
+    let mut word = String::new();
+    let key_style = decorate(base.patch(chrome.key), em, underline, false);
+    let prose_style = decorate(base.patch(chrome.prose), em, underline, false);
+    for ch in code.chars() {
+        if ch == '+' || ch == '/' {
+            append_styled(&mut spans, &word, key_style);
+            word.clear();
+            append_styled(&mut spans, &ch.to_string(), prose_style);
+        } else {
+            word.push(ch);
+        }
+    }
+    append_styled(&mut spans, &word, key_style);
+    Some(spans)
+}
+
+fn is_key_chord(code: &str) -> bool {
+    if !code.contains('+') && !code.contains('/') {
+        return is_key_name(code);
+    }
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut has_plus = false;
+    for ch in code.chars() {
+        if ch == '+' || ch == '/' {
+            if word.trim().is_empty() {
+                return false;
+            }
+            words.push(word.trim().to_owned());
+            word.clear();
+            has_plus |= ch == '+';
+        } else {
+            word.push(ch);
+        }
+    }
+    if word.trim().is_empty() {
+        return false;
+    }
+    words.push(word.trim().to_owned());
+    let modifier = |word: &str| matches!(word, "Ctrl" | "Alt" | "Shift" | "Cmd" | "Option");
+    let key = |word: &str| is_key_name(word) || word.chars().count() == 1;
+    (has_plus
+        && words.iter().any(|word| modifier(word))
+        && words.iter().all(|word| modifier(word) || key(word)))
+        || (!has_plus && words.iter().all(|word| is_key_name(word)))
+}
+
+fn is_key_name(word: &str) -> bool {
+    matches!(
+        word,
+        "Enter"
+            | "Esc"
+            | "Tab"
+            | "Space"
+            | "Backspace"
+            | "Delete"
+            | "Insert"
+            | "Up"
+            | "Down"
+            | "Left"
+            | "Right"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+    ) || word
+        .strip_prefix('F')
+        .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)))
+}
+
 /// `/help` spells a command with its arguments — a space and a bracketed
 /// placeholder, `` `/resume [session-id]` `` — and the name is what is typed,
 /// the placeholder what comes after it. Only a trailing bracket is a
@@ -1820,6 +1964,7 @@ impl MarkdownCache {
         width: usize,
         chrome: Chrome,
         base: Style,
+        right_margin: usize,
     ) -> &[Line<'static>] {
         let width = width.max(1);
         let reuse = match self.state.as_ref() {
@@ -1827,12 +1972,13 @@ impl MarkdownCache {
                 state.width == width
                     && state.chrome == chrome
                     && state.base == base
+                    && state.right_margin == right_margin
                     && text.starts_with(&state.source)
             }
             None => false,
         };
         if !reuse {
-            let mut state = MarkdownState::new(width, chrome, base);
+            let mut state = MarkdownState::new(width, chrome, base, right_margin);
             state.absorb(text);
             self.state = Some(state);
         } else if let Some(state) = self.state.as_mut() {
@@ -1849,6 +1995,8 @@ struct MarkdownState {
     width: usize,
     chrome: Chrome,
     base: Style,
+    /// Cells kept clear on the right of every table.
+    right_margin: usize,
     source: String,
     prefix_end: usize,
     prefix: Vec<Line<'static>>,
@@ -1886,11 +2034,12 @@ struct OpenFence {
 }
 
 impl MarkdownState {
-    fn new(width: usize, chrome: Chrome, base: Style) -> Self {
+    fn new(width: usize, chrome: Chrome, base: Style, right_margin: usize) -> Self {
         Self {
             width,
             chrome,
             base,
+            right_margin,
             source: String::new(),
             prefix_end: 0,
             prefix: Vec::new(),
@@ -2002,6 +2151,7 @@ impl MarkdownState {
             self.width,
             self.chrome,
             self.base,
+            self.right_margin,
         );
         if !chunk.is_empty() {
             if !self.prefix.is_empty() {
@@ -2064,6 +2214,7 @@ impl MarkdownState {
             RenderContext {
                 indent: 0,
                 italic_prose: false,
+                right_margin: self.right_margin,
             },
         ) else {
             return;
@@ -2125,7 +2276,7 @@ impl MarkdownState {
         {
             self.parsed_bytes += tail.len();
         }
-        let tail_lines = render_chunk(tail, self.width, self.chrome, self.base);
+        let tail_lines = render_chunk(tail, self.width, self.chrome, self.base, self.right_margin);
         if !tail_lines.is_empty() {
             if !out.is_empty() {
                 out.push(Line::default());

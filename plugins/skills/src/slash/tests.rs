@@ -233,48 +233,27 @@ fn it_is_named_for_the_skill_and_yields_to_every_other_command() {
     assert_eq!(command.name(), "review");
     assert_eq!(command.usage(), "");
     assert_eq!(command.summary(), "Reviews code.");
-    assert_eq!(command.details(), "Reviews code.");
+    let details = command.details();
+    assert!(!details.contains("Reviews code."), "{details}");
+    assert!(details.contains("- Scope: project"), "{details}");
+    assert!(details.contains("- Path: `/x/review`"), "{details}");
+    assert!(details.contains("- Argument hint: none"), "{details}");
+    assert!(
+        details.contains("- Invocation: you and the model"),
+        "{details}"
+    );
+    assert!(details.contains("**Reference files**"), "{details}");
+    assert!(details.contains("None."), "{details}");
     assert!(command.aliases().is_empty());
 }
 
 #[test]
-fn a_long_description_is_cut_at_a_word_for_the_listing_but_kept_in_full_for_help() {
+fn a_long_description_is_kept_in_full_for_the_surface_to_fit() {
     let long = "word ".repeat(40);
     let command = SkillSlash::new(Skill::new("long", long.clone(), Scope::Global, "/x/long"));
-    let shown = command.summary();
-    assert!(shown.chars().count() <= SUMMARY_MAX, "{shown}");
-    assert!(
-        shown.ends_with("word…"),
-        "a whole word, then the mark: {shown}"
-    );
-    assert_eq!(command.details(), long.trim());
-}
-
-#[test]
-fn a_cut_never_leaves_half_a_word_or_a_dangling_comma() {
-    let text = "Use this when analyzing, aggregating, summarizing, or plotting data in any format";
-    let cut = cut_at_word(text, 40);
-    assert_eq!(cut, "Use this when analyzing, aggregating…");
-    assert_eq!(cut_at_word(text, 33), "Use this when analyzing…");
-}
-
-#[test]
-fn a_single_long_word_is_cut_where_it_is() {
-    let cut = cut_at_word(&"x".repeat(200), 20);
-    assert_eq!(cut, format!("{}…", "x".repeat(19)));
-    let early = cut_at_word(&format!("a {}", "b".repeat(100)), 20);
-    assert_eq!(
-        early,
-        format!("a {}…", "b".repeat(17)),
-        "a short first word is not all that is kept"
-    );
-}
-
-#[test]
-fn a_summary_exactly_at_the_limit_is_not_cut() {
-    let text = "x".repeat(SUMMARY_MAX);
-    let command = SkillSlash::new(Skill::new("edge", text.clone(), Scope::Global, "/x/edge"));
-    assert_eq!(command.summary(), text);
+    assert_eq!(command.summary(), long.trim());
+    assert!(!command.details().contains(long.trim()));
+    assert!(command.details().contains("- Scope: global"));
 }
 
 #[test]
@@ -307,4 +286,34 @@ fn a_long_hint_is_cut_to_the_width_the_usage_column_has() {
         exact,
         "at the limit is whole"
     );
+}
+
+#[test]
+fn help_shows_metadata_and_reference_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let skill = skill_on_disk(tmp.path(), "Does the demo.");
+    let dir = skill.dir.clone();
+    fs::create_dir_all(dir.join("scripts")).unwrap();
+    fs::write(dir.join("guide.md"), "guide").unwrap();
+    fs::write(dir.join("scripts").join("check.sh"), "check").unwrap();
+    let skill = Skill {
+        argument_hint: Some("[issue-number] [branch-name] [reviewer-handle]".to_owned()),
+        model_invocable: false,
+        ..skill
+    };
+    let details = SkillSlash::new(skill).details().to_owned();
+    assert!(
+        details.contains("- Argument hint: `[issue-number] [branch-name] [reviewer-handle]`"),
+        "the whole hint is shown: {details}"
+    );
+    assert!(
+        details.contains("- Invocation: you only; the model cannot invoke it"),
+        "{details}"
+    );
+    assert!(details.contains("- `./guide.md`"), "{details}");
+    assert!(details.contains("- `./scripts/check.sh`"), "{details}");
+    let guide = details.find("guide.md").unwrap();
+    let script = details.find("scripts/check.sh").unwrap();
+    assert!(guide < script, "reference files stay sorted: {details}");
+    assert!(!details.contains("Does the demo."), "{details}");
 }

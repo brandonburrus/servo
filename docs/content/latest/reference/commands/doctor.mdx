@@ -21,7 +21,7 @@ servo doctor [--json | -d | --diagnostic]
 | `--json` | Print one versioned JSON object with `schema_version` `1`. |
 | `-d`, `--diagnostic` | Print a bounded plain-text diagnostic bundle for a bug report. |
 
-`--json` and `-d`/`--diagnostic` cannot be combined; giving both is a usage
+`--json` and `-d` /`--diagnostic` cannot be combined; giving both is a usage
 error.
 
 ## Statuses and exit status
@@ -93,8 +93,8 @@ overall status, and checks in the fixed order:
 }
 ```
 
-Every check has exactly `id`, `status`, `summary`, `hint`, and `data`. `hint`
-is a string or `null`; `data` carries check-specific fields. Strings and
+Every check has exactly `id`, `status`, `summary`, `hint`, and `data`. `hint` is
+a string or `null`; `data` carries check-specific fields. Strings and
 collections are bounded, with collection overflow counts recorded in a sibling
 `<field>_omitted` field. Adding fields keeps schema version `1`; a breaking
 change bumps it.
@@ -102,8 +102,8 @@ change bumps it.
 ## Diagnostic bundle
 
 `servo doctor -d` (or `--diagnostic`) prints a plain ASCII report to paste into
-a bug report. It has a header with the schema version, version line, and
-overall status, then one section per check with its compact JSON data:
+a bug report. It has a header with the schema version, version line, and overall
+status, then one section per check with its compact JSON data:
 
 ```text
 servo doctor diagnostic bundle
@@ -125,16 +125,16 @@ and Servo home prefixes are normalized to `~` in printed text and JSON data.
 ## Credentials and safety
 
 Doctor never reads keychain entries or resolves a secret value. The credentials
-check reports only whether an environment variable is present and non-empty
-and whether a keychain-backed source can be verified. No output mode includes
+check reports only whether an environment variable is present and non-empty and
+whether a keychain-backed source can be verified. No output mode includes
 environment values, secret values, resolved credentials, request headers,
 provider endpoints, or raw config values.
 
-Beyond reading configuration and probing the environment, doctor writes
-nothing: it does not modify config or the trust store, create the log or its
-directory, write session state, start a model or tool executor, or contact a
-network service. The Git probes close standard input and disable prompts and
-optional locks.
+Beyond reading configuration and probing the environment, doctor writes nothing:
+it does not modify config or the trust store, create the log or its directory,
+write session state, start a model or tool executor, or contact a network
+service. The Git probes close standard input and disable prompts and optional
+locks.
 
 ## Agent access
 

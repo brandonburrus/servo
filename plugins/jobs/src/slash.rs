@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand};
 
 use crate::command::{SlashRequest, parse_slash};
 use crate::manager::{self, Host};
@@ -35,6 +35,23 @@ impl SlashCommand for JobsSlash {
 
     fn details(&self) -> &str {
         DETAILS
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("list", "List this session's background jobs")
+                .with_details("With no arguments, `/jobs` does the same."),
+            CommandDoc::new("logs", "Read a background job's log")
+                .with_usage("<id> [--tail N | --from BYTE]")
+                .with_details(
+                    "Reads the job's log: the last 200 lines by default, `--tail N` lines, \
+                     or from byte offset `--from BYTE`. `--tail` and `--from` cannot be used \
+                     together.",
+                ),
+            CommandDoc::new("kill", "Stop a background job")
+                .with_usage("<id>")
+                .with_details("Stops the job with the given id."),
+        ]
     }
 
     async fn run(

@@ -87,7 +87,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] Publish the versioned documentation site at getservo.dev.
 - [ ] **M6 — Turn control and recovery (proposed).** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`.
   **Exit gate:**
-  - [x] Demonstrate a running job. ([E2E](../testing/e2e/scenarios/background-jobs.yaml) and [crash-resume](../testing/e2e/scenarios/background-jobs-crash-resume.yaml), [docs](../docs/content/latest/concepts/background-jobs.mdx))
+  - [x] Demonstrate a running job. ([E2E](../testing/e2e/scenarios/background-jobs.yaml) and [crash-resume](../testing/e2e/scenarios/background-jobs-crash-resume.yaml), [docs](../docs/content/latest/use/background-jobs.mdx))
   - [x] Demonstrate a checkpoint undo. ([E2E](../testing/e2e/tests/tui.rs), `undo_restores_the_files_a_turn_changed_and_names_what_it_restored`; [docs](../docs/content/latest/reference/slash-commands/undo.mdx))
   - [x] Demonstrate turn steering and delivery control. ([E2E](../testing/e2e/tests/tui.rs), `a_line_typed_over_a_running_turn_steers_it_by_default` and `a_line_typed_over_a_running_turn_queues_when_the_config_says_to`)
   - [x] Demonstrate an ask-user round trip. ([E2E](../testing/e2e/tests/tui.rs), `a_model_question_is_answered_on_the_surface_and_returns_to_the_model`; [docs](../docs/content/latest/reference/built-in-plugins/core.mdx))
@@ -99,7 +99,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] Demonstrate a side question answered without running a command. ([E2E](../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
   - [ ] Demonstrate a durable fork restored independently with automatic worktree isolation.
 - [ ] **M8 — Providers and inputs (proposed).** Run alternate and local providers, manage providers and session preferences, and accept rich media. **Requires:** `F9`, `F14`, `F94`, `F103`.
-  Local provider plugin (`F98`) and expanded Chat Completions field coverage (`F112`) remain proposals assigned here and do not gate the milestone.
+  Local provider plugin (`F98`) remains a proposal and expanded Chat Completions field coverage (`F112`) has shipped; both are assigned here and neither gates the milestone.
   **Exit gate:**
   - [ ] Run a session through an alternate provider with per-session preferences.
   - [ ] Manage providers and test keys.
@@ -173,7 +173,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S268** — Share `Sessions::{create,resume,list,models,close}` across frontends, including open-time warnings and workspace-filtered listing.
   - [x] **F15 — Request and response records** (M2) ([session](../core/src/session.rs), [blob tests](../testing/testkit/tests/loop.rs))
     - [x] **S37** — Record encoder version, message IDs, prompt hash, parameters, and body fingerprint in `model.request`, including hook changes but excluding authorization headers.
-    - [x] **S38** — Write the parsed reply blob before `model.response` cites it, without claiming it is the raw provider wire response.
+    - [x] **S38** — Record the parsed reply with its `model.response` (inline with its SHA-256 since schema v4), without claiming it is the raw provider wire response.
   - [x] **F16 — Opt-in operational tracing** (M2) ([telemetry](../core/src/telemetry.rs), [telemetry tests](../core/src/telemetry.rs))
     - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
     - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
@@ -243,7 +243,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S35** — Accept image attachments, store their media type and blob, and restore them on resume. ([attachments](../core/src/attachment.rs), [session](../core/src/session.rs), [fork](../core/src/fork.rs), [replay](../core/src/replay.rs), [spec](tech/sessions.md))
     - [x] **S36** — Send images through supporting encoders and report unsupported inputs explicitly with one warning. ([encoder](../core/src/provider/chat_completions.rs), [spec](tech/providers.md))
     - [x] **S276** — Accept PDF documents, storing and delivering them or reporting the unsupported case.
-    - [x] **S471** — Add repeatable `servo run --attach <path>` validating files before session creation. ([args](../cli/src/args.rs), [run](../cli/src/run.rs), [E2E](../testing/e2e/tests/attach.rs), [spec](tech/surfaces.md))
+    - [x] **S471** — Add repeatable `servo run --attach <path>` validating images, PDFs, and WAV or MP3 recordings before session creation. ([args](../cli/src/args.rs), [run](../cli/src/run.rs), [E2E](../testing/e2e/tests/attach.rs), [spec](tech/surfaces.md))
     - [x] **S472** — Draw attachment rows in user turns so live and resumed sessions show submitted files. ([row](../plugins/tui/src/view.rs), [fold](../plugins/tui/src/app.rs), [design](DESIGN.md))
   - [ ] **F9 — Alternate providers** (M8) (P3) (after `S129`)
     - [ ] **S23** — Run a session through an Anthropic Messages provider plugin.
@@ -341,7 +341,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S65** — Show model on the status row, directory and branch on the title row, with stable scroll and resize behavior.
     - [x] **S66** — Restore the terminal and print a resume hint on exit.
   - [x] **F106 — Surface visual system** (M1) (`sdk/src/palette.rs`, `sdk/src/theme/themes.rs`, `plugins/tui/src/palette_style.rs`, `view.rs`; `spec/DESIGN.md`)
-    - [x] **S379** — Draw every terminal surface from one thirteen-role table with a 16-colour floor and capability detection.
+    - [x] **S379** — Draw every terminal surface from one sixteen-role table with a 16-colour floor and capability detection.
     - [x] **S380** — Fill title and status rows from workspace, branch, model, and keys, dropping whole groups when narrow.
     - [x] **S381** — Draw user turns with a `◆` on a band covering only the submitted words.
     - [x] **S382** — Dock queued turns above the field with headings, previews, and a remaining count.
@@ -406,35 +406,35 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] **F92 — Turn delivery control** (M6) (P2) (after `F88`) ([setting](../core/src/config/extract.rs), [keys and docks](../plugins/tui/src/app.rs), [send control](../plugins/tui/src/view.rs), [E2E](../testing/e2e/tests/tui.rs))
     - [x] **S297** — Configure `tui.submit_while_running` as `steer` or `queue` and show the pending outcome before submit.
     - [x] **S298** — Bind Ctrl-Enter, or Alt-Enter fallback, to inverse submit mode and report where the line goes.
-  - [ ] **F112 — Chat Completions field coverage (proposed)** (M8) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
+  - [x] **F112 — Chat Completions field coverage** (M8) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`) ([ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md))
     - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop. Every slice is additive and defaulted like `S394`: an endpoint that does not send a field behaves as it does today.
-    - [ ] **S417** — Decode reasoning token details into `Usage` and `model.response`, leaving absent fields unset.
-    - [ ] **S418** — Decode refusals as a distinct reply outcome carrying the endpoint’s refusal text.
-    - [x] **S419** — Keep error type, code, and param; stop permanent quota retries and expose context-length errors.
-    - [ ] **S420** — Record served model, fingerprint, and service tier, reporting model and cache-prefix changes.
-    - [ ] **S421** — Read provider reasoning variants and echo them in endpoint-shaped form using declared or sniffed capabilities.
+    - [x] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the surface reports tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero, and the count is part of `output_tokens`, never added to it. The thought line reads `Thought for 1.5s, 420 tokens` and the title row's token counts append `420 reasoning` after the output count; a reply that reports none leaves both lines as they are, and a folded group's summary row never carries the count.
+    - [x] **S418** — Decode `message.refusal` and `delta.refusal` as their own reply outcome: a refusal ends the turn with the refusal text the endpoint gave, never as an empty reply that stopped.
+    - [x] **S419** — Keep the error envelope's `type`, `code`, and `param` on `Error::Status`; stop retrying a 429 that is permanent (`insufficient_quota`), and surface `context_length_exceeded` as the over-limit signal `S26` reads: a `context_length` error kind plus a `ContextInfo` flag, set on the failure and cleared by the next reply, which `context usage` and the meter report (no new hook point). Retry stays kind-based; a permanent status gets its own `quota` kind, and a `context_length` failure keeps its own kind and arrives as a 400, which is never retried.
+    - [x] **S420** — Record the served `model`, `system_fingerprint`, and `service_tier` with `model.response`: a fingerprint change is reported as a cache-prefix change (warning `prompt_cache`, once per distinct new fingerprint per session and not when caching mode is `none`; the previous fingerprint is held in memory only, is forgotten by a model switch or a reload, and does not survive a resume), and a served model that is not the requested one is named rather than assumed (warning `served_model`, once per distinct value per session): it is the same model when the two ids are equal, or one extends the other with `@...` or `:...` (a tag), or with `-` and a segment of at least three digits (a dated build such as `-2025-08-07`, `-0613`, or `-001`).
+    - [x] **S421** — Read `reasoning` and `reasoning_details` beside `reasoning_content`, and echo reasoning back in the shape declared per provider/model (`capabilities.reasoning.echo`: `reasoning_content`, `reasoning`, `reasoning_details` kept verbatim, or `none`) rather than guessed per reply. Declared config wins; an undeclared echo is read per model from the models.dev catalog cache (`S456`), never from the endpoint. A declared or cataloged echo sends every thought under the field it names; with neither, only a thought that arrived as `reasoning_content` is sent back, and one that arrived as `reasoning` is recorded (`reasoning_field`) and not sent. An endpoint that sent none is sent none.
     - [x] **S422** — Decode deprecated `function_call` replies and finish reasons so older local models execute calls.
-    - [x] **S423** — Warn on unknown finish reasons and refuse `n > 1` at encode time.
-    - [ ] **S424** — Expose supported request knobs through provider/model capabilities and refuse unsupported or discarded ones.
-    - [ ] **S425** — Apply declared capability switches for `developer` roles, message names, and audio parts.
-    - [x] **S426** — Honor `retry-after-ms` and the HTTP-date form of `Retry-After`, so a paced wait is the endpoint's number rather than backoff.
+    - [x] **S423** — End the turn on an unenumerated ending (`content_filter` and any reason servo does not know) with a named warning instead of a silent empty stop: a refusal commits `refusal`, `content_filter` commits `content_filter`, and any other unknown ending commits `finish_reason`, while calls in such a reply still run. Refuse `n > 1` and the answer-discarding knobs rather than dropping every choice but the first: where the provider is configured (session start and model switch, before any credential is read) for `extra_body`, and at encode time for the merged body.
+    - [x] **S424** — Give `tool_choice`, `parallel_tool_calls`, `response_format`/`json_schema`, `strict` tool schemas, `max_completion_tokens`, and `seed` first-class knobs, set through the typed, user-only `request` object on the model profile (`tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed`; keys and values in [config](tech/config.md)). A knob is checked at config load against the declared `capabilities.request_params` and the models.dev catalog facts (declared wins; unknown means sent; `reasoning_effort` is already first-class from `F87`), and refused when either says the model lacks it. A knob whose response servo discards (`logprobs`, `top_logprobs`, `modalities`, `audio`, `web_search_options`) is refused instead of sent and ignored.
+    - [x] **S425** — Emit `developer` in place of `system` where a provider/model `capabilities.system_role` declaration says so, carry the per-message `name` on user and assistant messages (never tool; a blank name is absent), and encode audio parts as `input_audio` unless `capabilities.parts` is declared without `audio` (an undeclared list sends every kind, as it does for images and PDFs). Audio parts are attachable as wav and mp3. Image and PDF encoding and the `capabilities.parts` declaration shipped with `F14`. With `parts` undeclared at both levels, the models.dev catalog's audio input fact decides: a model it lists with other inputs but not audio refuses a recording, one it lists with audio or says nothing about is sent every kind, and a declaration always wins ([ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)).
+    - [x] **S426** — Honor `retry-after-ms`, then `Retry-After` in seconds, then its HTTP-date form (the IMF-fixdate servers must send), in that order, so a paced wait is the endpoint's number rather than backoff.
   - [ ] **F94 — Session preferences** (M8) (P3) (after `S40`, `F87`, `F92`)
     - [ ] **S301** — Show effective delivery and reasoning values as read-only when sourced from configuration.
     - [ ] **S302** — Report which session values changed and when they take effect.
-  - [ ] **F26 — Interactive inspection and controls** (M10) (P3)
-    - [ ] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`).
+  - [ ] **F26 — Interactive inspection and controls** (M10) (P3) ([page](../plugins/tui/src/pager.rs), [prompt report](../core/src/session.rs), [inspection](../core/src/inspect.rs), [E2E](../testing/e2e/tests/tui.rs))
+    - [x] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`). It opens a page with the session's own prompt, exactly as the next request carries it, the size of each contribution and tool, and the budget warning when over; a hook's rewrite of one request is not in it.
     - [x] **S72** — Show background job state in a prompt adornment while running and offer force-stop when idle. ([view](../plugins/tui/src/view.rs), [test](../plugins/tui/src/view.rs))
     - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
     - [ ] **S74** — Add `/cost` showing session cost, limits, cache hits, and discounted cache pricing.
     - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
     - [ ] **S229** — Attach an image from the TUI and show what will be submitted with the next turn (after `F14`).
     - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
-    - [ ] **S331** — Add `/inspect` listing committed messages and drilling into verbatim raw stored JSON.
+    - [x] **S331** — `/inspect` opens a page listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to the records about it (its own, each call's start and end, the commands those invoked, their approvals, and the context edits naming it), each as the log's own line, verbatim and untruncated except that a character a terminal would act on, or that draws as nothing, is shown spelled out, and a missing record or a damaged log is reported rather than rendered empty (after `F22`).
     - [ ] **S332** — Allow `/inspect` to drop, summarize, or pin messages through context edits with prompt-size preview.
     - [ ] **S333** — Keep pruning changes to the model view only, replaying identically and refusing required-event removal.
   - [x] **F28 — Editing ergonomics** (M10) (P3) ([input](../plugins/tui/src/input.rs), [completion](../plugins/tui/src/menu.rs), [files](../plugins/tui/src/files.rs), [mentions](../plugins/tui/src/mention.rs), [editor](../plugins/tui/src/editor.rs), [clipboard](../plugins/tui/src/clipboard.rs), [`!` in the core](../core/src/session/person_shell.rs), [ADR-0030](adr/0030-person-run-shell-commands.md), [E2E](../testing/e2e/tests/tui.rs))
     - [x] **S77** — Add `@` file mentions over a bounded, gitignore-aware workspace walk with cached background reads.
-    - [x] **S78** — Handle paste as pasted bytes, collapse large pastes behind one placeholder, and never treat pasted text as commands. ([surfaces](tech/surfaces.md#evaluated-and-not-adopted))
+    - [x] **S78** — Handle paste as pasted bytes, collapse large pastes behind one purple placeholder, and never treat pasted text as commands. ([surfaces](tech/surfaces.md#evaluated-and-not-adopted))
     - [x] **S79** — Decline tabs in favour of one session per process and limit mouse control to wheel scrolling. ([surfaces](tech/surfaces.md#evaluated-and-not-adopted), [ADR-0005](adr/0005-process-per-session.md))
     - [x] **S230** — `/copy [n]` copies an earlier model reply as Markdown through the platform clipboard or OSC 52, reporting failures. ([spec](tech/surfaces.md))
     - [x] **S231** — Make `/clear` alias `/new`, retaining the previous session and reporting how to resume it.
@@ -451,7 +451,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F115 — Diff review (proposed)** (M14) (P4) (after `F37`)
     - [ ] **S80** — Preview the workspace diff without writing it.
     - [ ] **S296** — Provide a basic file-by-file diff review with accept and reject decisions, not an inline editor.
-  - [ ] **F93 — Keybindings** (M14) (P4) ([keymap](../plugins/tui/src/keymap.rs), [loader and writer](../plugins/tui/src/keymap_file.rs), [screen](../plugins/tui/src/keybinds.rs), [docs](../docs/content/latest/reference/keybinds.mdx))
+  - [ ] **F93 — Keybindings** (M14) (P4) ([keymap](../plugins/tui/src/keymap.rs), [loader and writer](../plugins/tui/src/keymap_file.rs), [screen](../plugins/tui/src/keybinds.rs), [docs](../docs/content/latest/reference/configuration/keybinds.mdx))
     - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](tech/surfaces.md#tui-keymap))
     - [x] **S299** — Load user keybinding overrides once at startup, validating conflicts and refreshing key hints live without stopping on bad files. ([spec](tech/surfaces.md#tui-keymap))
     - [ ] **S300** — Offer a modal editing mode much later, after keybinding overrides are stable.
@@ -487,7 +487,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] **F37 — Project trust** (M3) (after `F17`)
     - [x] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
     - [x] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
-  - [x] **F33 — Background jobs** (M6) (P2) (after `F31`, `F42`, `F45`) ([ADR-0036](adr/0036-session-owned-background-jobs.md), [background](../core/src/background.rs), [plugin](../plugins/jobs/src/lib.rs), [E2E](../testing/e2e/tests/scenarios.rs), `background_jobs_start_wake_log_list_and_stop_with_the_session`, [docs](../docs/content/latest/concepts/background-jobs.mdx))
+  - [x] **F33 — Background jobs** (M6) (P2) (after `F31`, `F42`, `F45`) ([ADR-0036](adr/0036-session-owned-background-jobs.md), [background](../core/src/background.rs), [plugin](../plugins/jobs/src/lib.rs), [E2E](../testing/e2e/tests/scenarios.rs), `background_jobs_start_wake_log_list_and_stop_with_the_session`, [docs](../docs/content/latest/use/background-jobs.mdx))
     - [x] **S91** — Add `job start [--name NAME] -- <command...>` executing through the executor and returning an ID. ([background](../core/src/background.rs), [E2E](../testing/e2e/scenarios/background-jobs.yaml))
     - [x] **S92** — `job list` reports ID, optional name, status, age, log size, and whether output was truncated. ([command](../plugins/jobs/src/command.rs), [E2E](../testing/e2e/scenarios/background-jobs.yaml))
     - [x] **S93** — Add nonblocking `job wake` for running jobs, reporting settled status in a developer activation message. ([command](../plugins/jobs/src/command.rs), [actor](../core/src/actor.rs), [E2E](../testing/e2e/scenarios/background-jobs.yaml))
@@ -748,7 +748,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
   - [x] **F81 — Rust SDK distribution** (M3)
     - [x] **S440** — Rename crates to the `servo-agent` prefix while keeping the `servo` binary and default-on TUI feature. ([ADR-0010](adr/0010-publishable-crates.md))
-    - [x] **S452** — Set manifest publish flags, make the CLI a library plus thin binary, and move the fixture binary to E2E. ([ADR-0041](adr/0041-published-set-from-manifests.md), [ADR-0013](adr/0013-publish-the-secrets-plugin.md), [ADR-0016](adr/0016-publish-the-sandbox-plugin.md), [ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md), [ADR-0024](adr/0024-publish-the-skills-plugin.md))
+    - [x] **S452** — Set manifest publish flags, make the CLI a library plus thin binary, and move the fixture binary to E2E. ([ADR-0042](adr/0042-published-set-from-manifests.md), [ADR-0013](adr/0013-publish-the-secrets-plugin.md), [ADR-0016](adr/0016-publish-the-sandbox-plugin.md), [ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md), [ADR-0024](adr/0024-publish-the-skills-plugin.md))
     - [x] **S453** — Release through the repository skill: one release PR, then local publish, tag, and GitHub Release. ([ADR-0014](adr/0014-local-releases-with-the-release-skill.md))
     - [x] **S213** — Publish manifest-defined crates in dependency order through the release skill and publish script.
   - [ ] **F80 — Version compatibility** (M16) (P5)
@@ -760,7 +760,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
   - [ ] **F122 — SDK contract pass** (M9) (after `F79`, before `F53`, `F65`, `F80`, `F82`, `F83`)
-    - [ ] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0045](adr/0045-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0046](adr/0046-feature-gated-sdk-crate.md), [ADR-0047](adr/0047-canonical-content-blocks-and-protocol-v3.md))
+    - [ ] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0046](adr/0046-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0047](adr/0047-feature-gated-sdk-crate.md), [ADR-0048](adr/0048-canonical-content-blocks-and-protocol-v3.md))
 - [ ] **E12 — Code review remediation**
   - [ ] **F123 — Code review remediation** (P1)
     - [x] **S504** — Re-verify every review finding at current HEAD and record the owner decision keeping three CI jobs advisory.

@@ -337,6 +337,7 @@ impl Transcript {
                     Some(msg_id.clone()),
                     Message::User {
                         content: safe_content(content.clone()),
+                        name: None,
                     },
                 );
                 change.appended += 1;
@@ -356,6 +357,8 @@ impl Transcript {
             EventPayload::ModelResponse {
                 msg_id,
                 blocks,
+                reasoning_details,
+                reasoning_field,
                 interrupted,
                 ..
             } => {
@@ -375,7 +378,17 @@ impl Transcript {
                     original
                 };
                 change.first_changed = Some(self.entries.len());
-                self.push_entry(Some(msg_id.clone()), Message::assistant_blocks(visible));
+                // The structured reasoning is echoed back to the endpoint that
+                // signed it, so it is carried exactly as recorded.
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::Assistant {
+                        blocks: visible,
+                        reasoning_details: reasoning_details.clone(),
+                        reasoning_field: *reasoning_field,
+                        name: None,
+                    },
+                );
                 change.appended += 1;
             }
             EventPayload::ShellFinished {
@@ -468,7 +481,7 @@ impl Transcript {
                 })
                 .cloned()
                 .collect();
-            let message = Message::assistant_blocks(visible);
+            let message = with_blocks(&self.entries[*index].message, visible);
             if self.entries[*index].message != message {
                 self.entries[*index].message = message;
                 change.first_changed =
@@ -489,7 +502,7 @@ impl Transcript {
                     _ => true,
                 })
                 .collect();
-            self.entries[index].message = Message::assistant_blocks(visible);
+            self.entries[index].message = with_blocks(&self.entries[index].message, visible);
         }
     }
 
@@ -688,7 +701,7 @@ impl Transcript {
                 })
                 .cloned()
                 .collect();
-            messages[*index] = Message::assistant_blocks(visible);
+            messages[*index] = with_blocks(&messages[*index], visible);
         }
         SessionSnapshot::new(
             self.session.clone(),
@@ -890,6 +903,9 @@ fn safe_content(mut content: Vec<ContentPart>) -> Vec<ContentPart> {
             }
             ContentPart::Document {
                 media_type, name, ..
+            }
+            | ContentPart::Audio {
+                media_type, name, ..
             } => {
                 safe(media_type);
                 safe(name);
@@ -903,6 +919,15 @@ fn safe_call(mut call: ToolCall) -> ToolCall {
     safe(&mut call.name);
     safe(&mut call.arguments_raw);
     call
+}
+
+/// `message` with its blocks replaced and everything else it carries kept.
+fn with_blocks(message: &Message, visible: Vec<AssistantBlock>) -> Message {
+    let mut message = message.clone();
+    if let Message::Assistant { blocks, .. } = &mut message {
+        *blocks = visible;
+    }
+    message
 }
 
 fn safe_blocks(blocks: Vec<AssistantBlock>) -> Vec<AssistantBlock> {

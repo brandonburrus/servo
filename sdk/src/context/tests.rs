@@ -336,3 +336,15 @@ fn a_blank_summary_is_refused() {
         .unwrap_err();
     assert!(error.to_string().contains("text"), "{error}");
 }
+
+/// A context nothing rejected reads as it always did.
+#[test]
+fn a_context_is_not_rejected_for_length_until_a_reply_says_so() {
+    assert!(!ContextInfo::default().rejected_for_length);
+    let rejected = ContextInfo {
+        rejected_for_length: true,
+        ..ContextInfo::default()
+    };
+    assert!(rejected.rejected_for_length);
+    assert_ne!(rejected, ContextInfo::default());
+}

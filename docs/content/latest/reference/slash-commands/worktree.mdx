@@ -4,10 +4,10 @@ description: "Report the session's checkout, create a git worktree and switch to
 order: 31
 ---
 
-`/worktree` works with the git worktrees of the repository the session runs in. It
-comes from the [worktree plugin](/reference/built-in-plugins/worktree/) and exists
-only while that plugin is enabled. With `worktree.disabled: true`, `/worktree` is
-an unknown command.
+`/worktree` works with the git worktrees of the repository the session runs in.
+It comes from the [worktree plugin](/reference/built-in-plugins/worktree/) and
+exists only while that plugin is enabled. With `worktree.disabled: true`,
+`/worktree` is an unknown command.
 
 ```text
 /worktree
@@ -27,8 +27,8 @@ where `new` creates a worktree.
 With no argument, it reports the checkout the session works in:
 
 - its path;
-- whether it is the main checkout or a linked worktree, and for a linked worktree,
-  which main checkout it belongs to;
+- whether it is the main checkout or a linked worktree, and for a linked
+  worktree, which main checkout it belongs to;
 - its branch, or the commit when HEAD is detached, and the branch's upstream;
 - every other live session working in the same checkout, which is on the same
   branch.
@@ -38,13 +38,15 @@ A directory that is not a git checkout is reported as one.
 ## `/worktree new [name]`
 
 Creates a worktree at `<worktree.root>/<repo>/<name>` on a new branch
-`servo/<name>`, branched from the session's HEAD, then opens a fresh session in it
-and switches to it. The session you leave closes once the switch finishes. The new
-worktree inherits the session checkout's trust only when its `.servo.json` and
-`SKILL.md` content matches the source's digest; otherwise it starts untrusted.
+`servo/<name>`, branched from the session's HEAD, then opens a fresh session in
+it and switches to it. The session you leave closes once the switch finishes.
+The new worktree inherits the session checkout's trust only when its
+`.servo.json` and `SKILL.md` content matches the source's digest; otherwise it
+starts untrusted.
 
-The name follows the [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes):
-a lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or
+The name follows the
+[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes): a
+lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or
 `-`, making a valid git branch name after `servo/`. Without one, Servo draws one
 from a word list under `worktree.default_prefix` (`agents/mechanical-dragon-7d2`
 by default). It is refused, with nothing created, when:
@@ -82,18 +84,18 @@ It refuses, and removes nothing, when the worktree is:
   worktree dirty and do not stop removal.
 
 Otherwise it lists the commits that would stop `git branch -d` from deleting the
-branch: those its upstream does not reach, or, when it has no upstream, those the
-main checkout's HEAD does not reach. When the worktree has ignored files, the
-confirmation states their count and that git removes them with the worktree. It
-then asks you to confirm. When git's status output is cut off, the dirty list
+branch: those its upstream does not reach, or, when it has no upstream, those
+the main checkout's HEAD does not reach. When the worktree has ignored files,
+the confirmation states their count and that git removes them with the worktree.
+It then asks you to confirm. When git's status output is cut off, the dirty list
 and ignored count say they are lower bounds; a removal with no changes seen
 before the cutoff is still refused, since a change could lie past it. On a yes
 it:
 
 1. removes the worktree with `git worktree remove`, never with `--force`;
-2. deletes its branch with `git branch -d` when the branch is a `servo/` one. When
-   git refuses because the branch has unmerged commits, the branch is kept, and
-   the command names it. Any other branch is always kept.
+2. deletes its branch with `git branch -d` when the branch is a `servo/` one.
+   When git refuses because the branch has unmerged commits, the branch is kept,
+   and the command names it. Any other branch is always kept.
 3. revokes the trust of the worktree's root.
 
 ## Who holds a worktree

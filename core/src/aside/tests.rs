@@ -594,6 +594,43 @@ async fn the_fork_asks_what_the_session_asks_next() {
     assert_eq!(asked[1].reasoning_effort, Some(high));
     assert_eq!(asked[1].params["temperature"], 0.25);
 }
+/// A side question is a request like any other the session makes, so it speaks
+/// the model's dialect and carries its knobs. The one it leaves out is a forced
+/// tool call, which a copy that refuses every call could never answer.
+#[tokio::test]
+async fn a_fork_speaks_the_sessions_dialect_and_forces_no_tool_call() {
+    let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
+    let parent = tuned(
+        &model,
+        |set| {
+            set.reasoning.dialect.system_role = servo_agent_sdk::SystemRole::Developer;
+            set.reasoning.request.insert("seed".to_owned(), 7.into());
+            set.reasoning
+                .request
+                .insert("tool_choice".to_owned(), "required".into());
+        },
+        |_| {},
+    );
+    parent.say("first").await;
+
+    let fork = parent.handle.ephemeral_fork().await.expect("a fork");
+    fork.ask("and then?").await.expect("the fork answers");
+
+    let asked = model.asked();
+    assert_eq!(asked[0].params["tool_choice"], "required");
+    assert_eq!(asked[1].dialect, asked[0].dialect);
+    assert_eq!(
+        asked[1].dialect.system_role,
+        servo_agent_sdk::SystemRole::Developer
+    );
+    assert_eq!(asked[1].params["seed"], 7);
+    assert!(
+        !asked[1].params.contains_key("tool_choice"),
+        "{:?}",
+        asked[1].params
+    );
+}
+
 /// Resolves every model it is asked for to the one model it was given, on a
 /// profile that takes the levels `low` and `high`.
 #[derive(Debug)]

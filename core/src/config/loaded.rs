@@ -11,8 +11,8 @@ use servo_agent_sdk::EndpointSecrets;
 use super::extract::{self, Settings};
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelRoles, ProjectTrustGate, PromptSetup,
-    RuntimeSelection, SandboxSetup, Sources, TuiConfig, env_model, model, overridden_keys,
-    price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache, env_model, model,
+    overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -197,6 +197,15 @@ impl LoadedConfig {
             }
         }
 
+        // A configured knob is checked against what the catalog says about its
+        // model (ADR-0041), so the catalog is read before the config is built.
+        extract::check_request_against_catalog(
+            &providers,
+            self.catalog(),
+            catalog_cache(&sources.env).as_deref(),
+            origins,
+        )?;
+
         Ok(Config {
             model: default,
             model_roles: roles,
@@ -319,7 +328,8 @@ impl LoadedConfig {
     }
 
     fn catalog(&self) -> &ModelCatalog {
-        self.catalog.get_or_init(|| read_catalog(&self.sources.env))
+        self.catalog
+            .get_or_init(|| read_catalog(catalog_cache(&self.sources.env).as_deref()))
     }
 }
 

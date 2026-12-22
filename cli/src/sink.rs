@@ -530,10 +530,11 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 }
             }
             EventPayload::Warning { message, .. } => {
+                let line = format!("warning: {message}");
                 let _ = writeln!(
                     out,
                     "{}",
-                    ink.paint_inline(Role::Warn, &format!("warning: {message}"))
+                    ink.paint_inline(Role::Warn, &servo_agent_sdk::without_escapes(&line))
                 );
             }
             // A fault is worth saying on a surface with no transcript, for any

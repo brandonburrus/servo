@@ -1,0 +1,36 @@
+# How long a rate-limited endpoint asks to wait is honored in each spelling it
+# can use, and the run still recovers. Each process does its own retry, so the
+# backoff's jitter (up to a second before a first retry) is the same in both: a
+# wait longer than that can only be the endpoint's.
+#
+# `{now+3s}` becomes an HTTP date three seconds from when the mock sends the
+# reply; it has whole-second precision, so the client waits more than two. The
+# `retry-after-ms` form is read in milliseconds: 1500 is not rounded up to two
+# seconds nor down to one.
+reply:
+  - status: 429
+    headers:
+      Retry-After: "{now+3s}"
+  - assert:
+      min_gap_ms: 1900
+    text: "waited out the date"
+  - status: 429
+    headers:
+      retry-after-ms: "1500"
+  - assert:
+      min_gap_ms: 1400
+    text: "waited out the milliseconds"
+actions:
+  - run: ["run", "--json", "a date"]
+  - run: ["run", "--json", "a count of milliseconds"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "waited out the date"
+        - '"type":"model.retry"'
+    - exit: 0
+      stdout_contains:
+        - "waited out the milliseconds"
+        - '"type":"model.retry"'

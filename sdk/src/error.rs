@@ -7,6 +7,25 @@ use serde::{Deserialize, Serialize};
 /// A `Result` whose error is the harness-wide [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// What an endpoint's error body says went wrong, as far as it says.
+///
+/// Every field is optional because endpoints disagree on which they send. The
+/// strings are kept as the endpoint wrote them, so a rule that keys on one
+/// (`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own
+/// spelling rather than a servo-defined enum that would go stale.
+///
+/// Non-exhaustive so a later field does not break a plugin that builds one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ApiError {
+    /// The error's `type`.
+    pub kind: Option<String>,
+    /// The error's `code`.
+    pub code: Option<String>,
+    /// The request parameter the error blames, when it names one.
+    pub param: Option<String>,
+}
+
 /// Everything a provider, executor, or session handle can fail with.
 ///
 /// The variants are coarse on purpose: the retry wrapper only needs to know
@@ -26,17 +45,19 @@ pub enum Error {
         message: String,
         /// The `Retry-After` the endpoint sent, in milliseconds.
         ///
-        /// A provider fills this in from `retry-after-ms`, whole seconds, or an
-        /// HTTP-date; the retry wrapper treats it as the earliest time worth
-        /// trying again, which is how a rate-limited endpoint paces its own
-        /// retries.
+        /// A provider fills this in when the response carries one, whether the
+        /// endpoint wrote it in milliseconds, in seconds, or as an HTTP date; the
+        /// retry wrapper treats it as the earliest time worth trying again, which
+        /// is how a rate-limited endpoint paces its own retries.
         retry_after_ms: Option<u64>,
-        /// The error envelope's `type`, when the endpoint sent one.
-        error_type: Option<String>,
-        /// The error envelope's `code`, when the endpoint sent one.
-        code: Option<String>,
-        /// The parameter the error envelope blamed, when it named one.
-        param: Option<String>,
+        /// What the body's `error` object said, when it had one.
+        ///
+        /// It lets a rule tell a permanent failure from a transient one that
+        /// shares a status: a 429 for an exhausted quota is not a rate limit.
+        /// Boxed because three strings inline would grow every `Error`, and so
+        /// every `Result` in the workspace, past what clippy's
+        /// `result_large_err` accepts.
+        api_error: Option<Box<ApiError>>,
     },
     /// The response stream broke, or ended before it was complete.
     Stream(String),
@@ -124,26 +145,17 @@ impl Error {
 
     /// The provider error envelope's `type`, when it sent one.
     pub fn error_type(&self) -> Option<&str> {
-        match self {
-            Self::Status { error_type, .. } => error_type.as_deref(),
-            _ => None,
-        }
+        self.api_error()?.kind.as_deref()
     }
 
     /// The provider error envelope's `code`, when it sent one.
     pub fn code(&self) -> Option<&str> {
-        match self {
-            Self::Status { code, .. } => code.as_deref(),
-            _ => None,
-        }
+        self.api_error()?.code.as_deref()
     }
 
     /// The parameter the provider error envelope blamed, when it named one.
     pub fn param(&self) -> Option<&str> {
-        match self {
-            Self::Status { param, .. } => param.as_deref(),
-            _ => None,
-        }
+        self.api_error()?.param.as_deref()
     }
 
     /// The stable wire classification for this error.
@@ -181,35 +193,48 @@ impl Error {
         }
     }
 
-    /// Whether the endpoint refused the prompt for exceeding the model's
-    /// context window. The meter can read this as the over-limit signal rather
-    /// than guessing from the status.
-    pub fn is_context_length_exceeded(&self) -> bool {
-        self.code() == Some("context_length_exceeded")
-            || self.error_type() == Some("context_length_exceeded")
+    /// Whether the endpoint refused for want of quota or credit.
+    ///
+    /// Only a 429 can say so: the code lives in the same error body as a plain
+    /// rate limit, and the status is what makes the difference between the two
+    /// worth reading.
+    pub fn is_quota(&self) -> bool {
+        const QUOTA: &str = "insufficient_quota";
+        self.status() == Some(429)
+            && self.api_error().is_some_and(|api_error| {
+                api_error.code.as_deref() == Some(QUOTA) || api_error.kind.as_deref() == Some(QUOTA)
+            })
     }
 
-    /// Whether a status error is a permanent refusal even when its status is
-    /// one that normally retries. A quota-exhausted 429 is paid out, not slow.
-    fn is_permanent_status(&self) -> bool {
-        matches!(self, Self::Status { status: 429, .. })
-            && (self.code() == Some("insufficient_quota")
-                || self.error_type() == Some("insufficient_quota"))
+    /// Whether the endpoint refused the request for being longer than the
+    /// model's context window. The meter reads this as the over-limit signal
+    /// rather than guessing from the status.
+    pub fn is_context_length(&self) -> bool {
+        const TOO_LONG: &str = "context_length_exceeded";
+        self.code() == Some(TOO_LONG) || self.error_type() == Some(TOO_LONG)
     }
 
+    fn api_error(&self) -> Option<&ApiError> {
+        match self {
+            Self::Status { api_error, .. } => api_error.as_deref(),
+            _ => None,
+        }
+    }
     /// Whether retrying the same request could succeed.
     ///
     /// This is the whole contract the retry wrapper uses, so it lives on the
     /// error rather than in the wrapper: a provider knows which of its failures
     /// are permanent. 429 and the 5xx family are transient server-side
     /// conditions; 408 and 409 are the client-side timeouts and conflicts that
-    /// the OpenAI-compatible endpoints return for the same reason.
+    /// the OpenAI-compatible endpoints return for the same reason. A 429 that
+    /// says the quota is exhausted is the exception: it only stops when someone
+    /// adds credit.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Connect(_) | Self::Timeout(_) | Self::Stream(_) => true,
             Self::Status { status, .. } => {
-                !self.is_permanent_status()
-                    && (matches!(status, 408 | 409 | 429) || (500..=599).contains(status))
+                (matches!(status, 408 | 409 | 429) || (500..=599).contains(status))
+                    && !self.is_quota()
             }
             Self::Decode(_)
             | Self::Process(_)
@@ -503,6 +528,16 @@ impl fmt::Display for ProviderError {
 
 impl std::error::Error for ProviderError {}
 
+/// An [`ApiError`] for the parts an envelope gave, or none when it gave none.
+fn api_error(
+    kind: Option<String>,
+    code: Option<String>,
+    param: Option<String>,
+) -> Option<Box<ApiError>> {
+    (kind.is_some() || code.is_some() || param.is_some())
+        .then(|| Box::new(ApiError { kind, code, param }))
+}
+
 impl From<ProviderError> for Error {
     fn from(error: ProviderError) -> Self {
         match error {
@@ -519,9 +554,7 @@ impl From<ProviderError> for Error {
                 status,
                 message,
                 retry_after_ms,
-                error_type,
-                code,
-                param,
+                api_error: api_error(error_type, code, param),
             },
             ProviderError::Stream(what) => Self::Stream(what),
             ProviderError::Decode(what) => Self::Decode(what),
@@ -529,9 +562,7 @@ impl From<ProviderError> for Error {
                 status: 400,
                 message,
                 retry_after_ms: None,
-                error_type: Some(code.clone()),
-                code: Some(code),
-                param: None,
+                api_error: api_error(Some(code.clone()), Some(code), None),
             },
         }
     }
@@ -548,17 +579,18 @@ impl TryFrom<Error> for ProviderError {
                 status,
                 message,
                 retry_after_ms,
-                error_type,
-                code,
-                param,
-            } => Ok(Self::Status {
-                status,
-                message,
-                retry_after_ms,
-                error_type,
-                code,
-                param,
-            }),
+                api_error,
+            } => {
+                let api_error = api_error.map(|boxed| *boxed).unwrap_or_default();
+                Ok(Self::Status {
+                    status,
+                    message,
+                    retry_after_ms,
+                    error_type: api_error.kind,
+                    code: api_error.code,
+                    param: api_error.param,
+                })
+            }
             Error::Stream(what) => Ok(Self::Stream(what)),
             Error::Decode(what) => Ok(Self::Decode(what)),
             other => Err(other),

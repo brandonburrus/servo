@@ -40,9 +40,8 @@ When the configured executor is unavailable, `available` shows `no` with the
 reason and the posture lines are omitted. `allow` appears only when the
 effective allowlist is non-empty, `deny` only when deny rules are configured,
 and `egress broker` only in `allowlist` network mode. Status reports the
-`per-session loopback` marker without binding a listener or minting
-credentials; a running session's posture carries the actual
-`127.0.0.1:<port>` address.
+`per-session loopback` marker without binding a listener or minting credentials;
+a running session's posture carries the actual `127.0.0.1:<port>` address.
 
 ## `--json`
 
@@ -69,7 +68,7 @@ widening configuration fails with the same error a session start would report.
 
 ## Related
 
-- [Sandboxing](/docs/concepts/sandboxing/)
+- [Sandboxing](/docs/use/sandbox-and-permissions/)
 - [Configuration](/reference/configuration/config-json/#sandbox)
 - [Sandbox plugin](/reference/built-in-plugins/sandbox/)
 - [Slash command `/sandbox`](/reference/slash-commands/sandbox/)

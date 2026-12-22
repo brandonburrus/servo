@@ -29,6 +29,7 @@ fn a_headless_run_does_not_offer_or_host_ask_user() {
             retry_after_s: None,
             delay_ms: 0,
             usage: None,
+            ..Reply::default()
         },
         Reply {
             assert: Assert::default(),
@@ -38,6 +39,7 @@ fn a_headless_run_does_not_offer_or_host_ask_user() {
             retry_after_s: None,
             delay_ms: 0,
             usage: None,
+            ..Reply::default()
         },
     ]);
 

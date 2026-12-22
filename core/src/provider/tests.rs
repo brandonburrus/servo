@@ -369,6 +369,45 @@ fn leaked(endpoint: &ProviderEndpoint) -> String {
         .to_string()
 }
 
+/// A factory that refuses with a fixed error, to pin how that error is worded
+/// once it is wrapped.
+struct Refusing(fn() -> Error);
+
+impl ProviderFactory for Refusing {
+    fn api(&self) -> &str {
+        "refusing"
+    }
+
+    fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
+        Err((self.0)())
+    }
+}
+
+fn refused(error: fn() -> Error) -> String {
+    super::create_provider(
+        &Refusing(error),
+        &ProviderEndpoint::new("refusing"),
+        "qwen3",
+    )
+    .err()
+    .expect("the factory refuses")
+    .to_string()
+}
+
+#[test]
+fn a_factory_refusal_is_prefixed_once() {
+    let said = refused(|| Error::Invalid("n asks for 3 answers".to_owned()));
+
+    assert_eq!(said, "Invalid: n asks for 3 answers");
+}
+
+#[test]
+fn a_factory_failure_that_is_not_a_refusal_is_still_reported_as_one() {
+    let said = refused(|| Error::Other("could not build the http client".to_owned()));
+
+    assert_eq!(said, "Invalid: could not build the http client");
+}
+
 #[test]
 fn a_factory_that_starts_hands_back_its_provider() {
     let mut endpoint = ProviderEndpoint::new("chat_completions");
@@ -462,6 +501,53 @@ async fn a_failed_model_switch_does_not_print_the_key_the_factory_echoed() {
     assert!(!error.to_string().contains("sk-switch-secret"), "{error}");
     assert!(error.to_string().contains("cannot start qwen3"), "{error}");
     assert!(error.to_string().contains("could not be set up"), "{error}");
+}
+
+/// An answer-discarding knob needs no credential to refuse, so the lazy path
+/// refuses it at startup and at a model switch, not at the first request.
+#[test]
+fn a_body_that_asks_for_a_discarded_answer_is_refused_before_any_key_is_read() {
+    let providers = |extra_body: serde_json::Value| {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let user = dir.path().join("config.json");
+        std::fs::write(
+            &user,
+            serde_json::json!({"providers": {"local": {
+                "base_url": "http://127.0.0.1:1/v1",
+                "api_key_secret": "provider/local",
+                "extra_body": extra_body,
+            }}})
+            .to_string(),
+        )
+        .expect("write");
+        let config = load(
+            &Sources::new(dir.path()).with_user_config(user),
+            Some("local/qwen3"),
+        )
+        .expect("loads");
+        ConfiguredProviders::new(config, BTreeMap::new(), None)
+            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>])
+    };
+
+    let refused = providers(serde_json::json!({"n": 3}));
+    for error in [
+        refused.lazy_primary().err().expect("refused at startup"),
+        refused
+            .resolve("local/qwen3")
+            .err()
+            .expect("refused at a switch"),
+    ] {
+        assert!(
+            error
+                .to_string()
+                .starts_with("Invalid: `n` asks for 3 answers"),
+            "{error}"
+        );
+    }
+
+    let allowed = providers(serde_json::json!({"n": 1}));
+    allowed.lazy_primary().expect("one answer is what is read");
+    allowed.resolve("local/qwen3").expect("and at a switch");
 }
 
 #[tokio::test]

@@ -11,6 +11,9 @@ fn assistant_tool_calls_round_trip() {
                 r#"{"command":"ls"}"#.to_owned(),
             )),
         ],
+        name: None,
+        reasoning_details: None,
+        reasoning_field: None,
     };
     let json = serde_json::to_value(&message).unwrap();
     assert_eq!(
@@ -82,27 +85,12 @@ fn request_params_serialize_sorted() {
         reasoning_effort: None,
         cache_markers: false,
         media: Media::default(),
+        dialect: Default::default(),
     };
     let body = serde_json::to_string(&request).unwrap();
     let effort = body.find("effort").unwrap();
     let temperature = body.find("temperature").unwrap();
     assert!(effort < temperature, "{body}");
-}
-
-#[test]
-fn finish_reason_is_an_open_string() {
-    assert!(FinishReason::new(FinishReason::LENGTH).is_length());
-    assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_length());
-    assert!(!FinishReason::new(FinishReason::STOP).is_unenumerated());
-    assert!(!FinishReason::new(FinishReason::LENGTH).is_unenumerated());
-    assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_unenumerated());
-    assert!(!FinishReason::new(FinishReason::ERROR).is_unenumerated());
-    assert!(FinishReason::new("content_filter").is_unenumerated());
-    assert!(FinishReason::new("something_new").is_unenumerated());
-    assert_eq!(
-        serde_json::to_value(FinishReason::new("content_filter")).unwrap(),
-        serde_json::json!("content_filter")
-    );
 }
 
 #[test]
@@ -132,6 +120,8 @@ fn reasoning_delta_is_its_own_kind() {
     let delta = ModelDelta::Reasoning {
         text: "weighing it".to_owned(),
         opaque: None,
+        details: None,
+        field: None,
     };
     let json = serde_json::to_value(&delta).unwrap();
     assert_eq!(
@@ -201,6 +191,7 @@ fn cache_markers_are_absent_when_off_and_default_to_off() {
         reasoning_effort: None,
         cache_markers: false,
         media: Media::default(),
+        dialect: Default::default(),
     };
     let json = serde_json::to_value(&request).unwrap();
     assert!(json.get("cache_markers").is_none(), "{json}");
@@ -229,6 +220,7 @@ fn request_effort_is_optional_and_round_trips() {
         reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
         cache_markers: false,
         media: Media::default(),
+        dialect: Default::default(),
     };
     let json = serde_json::to_value(&request).unwrap();
     assert_eq!(json["reasoning_effort"], "high");
@@ -250,6 +242,9 @@ fn assistant_reasoning_round_trips_and_is_omitted_when_absent() {
             AssistantBlock::reasoning("weighing it", None),
             AssistantBlock::text("done"),
         ],
+        name: None,
+        reasoning_details: None,
+        reasoning_field: None,
     };
     let json = serde_json::to_value(&thought).unwrap();
     assert_eq!(json["blocks"][0]["type"], "reasoning");
@@ -341,6 +336,7 @@ fn message_text_skips_attachments() {
                 text: "look".to_owned(),
             },
         ],
+        name: None,
     };
     assert_eq!(message.text(), "look");
 }
@@ -359,6 +355,7 @@ fn request_media_is_never_serialized() {
         reasoning_effort: None,
         cache_markers: false,
         media,
+        dialect: Default::default(),
     };
     let json = serde_json::to_value(&request).unwrap();
     assert!(json.get("media").is_none(), "{json}");
@@ -387,5 +384,308 @@ fn media_debug_prints_sizes_not_bytes() {
     assert!(
         !printed.contains("0xAA") && !printed.contains("AA"),
         "{printed}"
+    );
+}
+
+#[test]
+fn usage_reasoning_tokens_are_omitted_unless_reported_and_a_zero_survives() {
+    let silent = Usage {
+        input_tokens: 7,
+        output_tokens: 20,
+        ..Usage::default()
+    };
+    let json = serde_json::to_value(silent).unwrap();
+    assert!(json.get("reasoning_tokens").is_none(), "{json}");
+    assert_eq!(
+        serde_json::from_value::<Usage>(json)
+            .unwrap()
+            .reasoning_tokens,
+        None
+    );
+
+    let reported = Usage {
+        reasoning_tokens: Some(12),
+        ..silent
+    };
+    let json = serde_json::to_value(reported).unwrap();
+    assert_eq!(json["reasoning_tokens"], 12);
+    assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), reported);
+
+    let zeroed = Usage {
+        reasoning_tokens: Some(0),
+        ..silent
+    };
+    let json = serde_json::to_value(zeroed).unwrap();
+    assert_eq!(json["reasoning_tokens"], 0);
+    assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), zeroed);
+}
+
+#[test]
+fn finish_reason_is_an_open_string() {
+    assert!(FinishReason::new(FinishReason::LENGTH).is_length());
+    assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_length());
+    assert_eq!(
+        serde_json::to_value(FinishReason::new("content_filter")).unwrap(),
+        serde_json::json!("content_filter")
+    );
+}
+
+#[test]
+fn a_refusal_is_a_finish_reason_of_its_own() {
+    assert!(FinishReason::new(FinishReason::REFUSAL).is_refusal());
+    assert_eq!(FinishReason::REFUSAL, "refusal");
+    assert!(!FinishReason::new(FinishReason::STOP).is_refusal());
+    assert!(!FinishReason::new(FinishReason::LENGTH).is_refusal());
+    assert!(!FinishReason::new("Refusal").is_refusal());
+}
+
+#[test]
+fn a_user_name_round_trips_and_is_omitted_when_absent() {
+    let named = Message::User {
+        content: vec![ContentPart::Text {
+            text: "hi".to_owned(),
+        }],
+        name: Some("ada".to_owned()),
+    };
+    let json = serde_json::to_value(&named).unwrap();
+    assert_eq!(json["name"], "ada");
+    assert_eq!(serde_json::from_value::<Message>(json).unwrap(), named);
+    assert_eq!(named.name(), Some("ada"));
+
+    let plain = serde_json::to_value(Message::user("hi")).unwrap();
+    assert!(plain.get("name").is_none(), "{plain}");
+    assert_eq!(Message::user("hi").name(), None);
+}
+
+#[test]
+fn a_blank_name_reads_as_absent_and_a_tool_message_has_none() {
+    let blank = Message::User {
+        content: Vec::new(),
+        name: Some("  \t".to_owned()),
+    };
+    assert_eq!(blank.name(), None);
+    let blank = Message::Assistant {
+        blocks: Vec::new(),
+        reasoning_details: None,
+        name: Some(String::new()),
+        reasoning_field: None,
+    };
+    assert_eq!(blank.name(), None);
+    let tool = Message::tool_text(CallId::from("call_1"), "ok");
+    assert_eq!(tool.name(), None);
+}
+
+#[test]
+fn assistant_name_and_reasoning_details_round_trip_and_are_omitted_when_absent() {
+    let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0})];
+    let message = Message::Assistant {
+        blocks: vec![
+            AssistantBlock::reasoning("a", None),
+            AssistantBlock::text("done"),
+        ],
+        reasoning_details: Some(details.clone()),
+        name: Some("helper".to_owned()),
+        reasoning_field: None,
+    };
+    let json = serde_json::to_value(&message).unwrap();
+    assert_eq!(json["name"], "helper");
+    assert_eq!(json["reasoning_details"], serde_json::json!(details));
+    assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
+    assert_eq!(message.reasoning_details(), Some(&details[..]));
+
+    let plain = serde_json::to_value(Message::assistant("done")).unwrap();
+    assert!(plain.get("name").is_none(), "{plain}");
+    assert!(plain.get("reasoning_details").is_none(), "{plain}");
+    assert_eq!(Message::assistant("done").reasoning_details(), None);
+    assert_eq!(Message::user("hi").reasoning_details(), None);
+}
+
+#[test]
+fn an_audio_part_round_trips_needs_its_name_and_adds_no_text() {
+    let part = ContentPart::Audio {
+        media_type: "audio/wav".to_owned(),
+        blob: BlobRef::new("sha256:aud"),
+        name: "memo.wav".to_owned(),
+    };
+    let json = serde_json::to_value(&part).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "type": "audio",
+            "media_type": "audio/wav",
+            "blob": "sha256:aud",
+            "name": "memo.wav"
+        })
+    );
+    assert_eq!(serde_json::from_value::<ContentPart>(json).unwrap(), part);
+
+    let nameless = serde_json::json!({
+        "type": "audio",
+        "media_type": "audio/wav",
+        "blob": "sha256:aud"
+    });
+    assert!(serde_json::from_value::<ContentPart>(nameless).is_err());
+
+    let message = Message::User {
+        content: vec![part],
+        name: None,
+    };
+    assert_eq!(message.text(), "");
+}
+
+#[test]
+fn served_by_omits_what_the_endpoint_did_not_say() {
+    let served = ServedBy {
+        model: Some("gpt-5-2025-08-07".to_owned()),
+        system_fingerprint: None,
+        service_tier: Some("default".to_owned()),
+    };
+    let json = serde_json::to_value(&served).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"model": "gpt-5-2025-08-07", "service_tier": "default"})
+    );
+    assert_eq!(serde_json::from_value::<ServedBy>(json).unwrap(), served);
+    assert_eq!(
+        serde_json::to_value(ServedBy::default()).unwrap(),
+        serde_json::json!({})
+    );
+}
+
+#[test]
+fn a_served_delta_is_its_own_kind() {
+    let delta = ModelDelta::Served(ServedBy {
+        model: Some("m".to_owned()),
+        system_fingerprint: Some("fp_1".to_owned()),
+        service_tier: None,
+    });
+    let json = serde_json::to_value(&delta).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"type": "served", "model": "m", "system_fingerprint": "fp_1"})
+    );
+    assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
+}
+
+#[test]
+fn a_reasoning_delta_keeps_its_details_only_when_it_has_them() {
+    let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a"})];
+    let delta = ModelDelta::Reasoning {
+        text: "a".to_owned(),
+        opaque: None,
+        details: Some(details.clone()),
+        field: None,
+    };
+    let json = serde_json::to_value(&delta).unwrap();
+    assert_eq!(json["details"], serde_json::json!(details));
+    assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
+
+    let legacy = serde_json::json!({"type": "reasoning", "text": "a"});
+    assert_eq!(
+        serde_json::from_value::<ModelDelta>(legacy).unwrap(),
+        ModelDelta::Reasoning {
+            text: "a".to_owned(),
+            opaque: None,
+            details: None,
+            field: None,
+        }
+    );
+}
+
+#[test]
+fn the_default_dialect_is_what_the_encoder_always_sent() {
+    let dialect = Dialect::default();
+    assert!(dialect.is_default());
+    assert_eq!(dialect.system_role, SystemRole::System);
+    assert_eq!(dialect.reasoning_echo, ReasoningEcho::Undeclared);
+    assert!(!dialect.strict_tools);
+    assert!(
+        !Dialect {
+            system_role: SystemRole::Developer,
+            ..Dialect::default()
+        }
+        .is_default()
+    );
+    for reasoning_echo in [ReasoningEcho::None, ReasoningEcho::ReasoningContent] {
+        assert!(
+            !Dialect {
+                reasoning_echo,
+                ..Dialect::default()
+            }
+            .is_default(),
+            "{reasoning_echo:?}"
+        );
+    }
+    assert!(
+        !Dialect {
+            strict_tools: true,
+            ..Dialect::default()
+        }
+        .is_default()
+    );
+}
+
+#[test]
+fn a_dialect_uses_snake_case_names_and_fills_in_what_is_missing() {
+    let dialect = Dialect {
+        system_role: SystemRole::Developer,
+        reasoning_echo: ReasoningEcho::ReasoningDetails,
+        strict_tools: true,
+    };
+    let json = serde_json::to_value(dialect).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "system_role": "developer",
+            "reasoning_echo": "reasoning_details",
+            "strict_tools": true
+        })
+    );
+    assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), dialect);
+    for (echo, name) in [
+        (ReasoningEcho::Undeclared, "undeclared"),
+        (ReasoningEcho::ReasoningContent, "reasoning_content"),
+        (ReasoningEcho::Reasoning, "reasoning"),
+        (ReasoningEcho::ReasoningDetails, "reasoning_details"),
+        (ReasoningEcho::None, "none"),
+    ] {
+        assert_eq!(serde_json::to_value(echo).unwrap(), serde_json::json!(name));
+    }
+    assert_eq!(
+        serde_json::from_value::<Dialect>(serde_json::json!({"system_role": "developer"}))
+            .unwrap()
+            .reasoning_echo,
+        ReasoningEcho::Undeclared
+    );
+    assert!(serde_json::from_value::<SystemRole>(serde_json::json!("assistant")).is_err());
+}
+
+#[test]
+fn a_request_skips_a_default_dialect_and_keeps_any_other() {
+    let mut request = ModelRequest {
+        system_prompt: "sys".to_owned(),
+        messages: vec![Message::user("hi")],
+        tools: Vec::new(),
+        params: Map::new(),
+        reasoning_effort: None,
+        cache_markers: false,
+        dialect: Dialect::default(),
+        media: Media::default(),
+    };
+    let json = serde_json::to_value(&request).unwrap();
+    assert!(json.get("dialect").is_none(), "{json}");
+    assert!(
+        serde_json::from_value::<ModelRequest>(json)
+            .unwrap()
+            .dialect
+            .is_default()
+    );
+
+    request.dialect.system_role = SystemRole::Developer;
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["dialect"]["system_role"], "developer");
+    assert_eq!(
+        serde_json::from_value::<ModelRequest>(json).unwrap(),
+        request
     );
 }

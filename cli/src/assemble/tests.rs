@@ -1166,6 +1166,9 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             reply_blob: Some(BlobRef::new("sha256:raw")),
             reply_sha256: None,
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         },
         CommittedPayload::ToolStarted {
             call_id: CallId::from("call_a"),
@@ -1894,23 +1897,54 @@ fn a_plugin_declared_hook_timeout_is_the_default_and_the_config_overrides_it() {
     assert_eq!(overridden.get("compaction"), Some(&Duration::from_secs(7)));
 }
 
-/// The catalog is fetched while the config leaves either the model's window or
-/// its price to it, once the cache is stale, and never with the fetch turned
-/// off, while the cache is fresh, or when the config states both.
+fn with_url(mut prepared: crate::app::Prepared, url: &str) -> crate::app::Prepared {
+    prepared
+        .env
+        .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
+    prepared
+}
+
+/// A model whose context window the config states, so the window is settled and
+/// only the capability facts the catalog carries can still be missing.
+fn with_configured_window(dir: &std::path::Path, url: &str) -> crate::app::Prepared {
+    with_url(
+        prepared_with(
+            dir,
+            r#"{
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": {
+                    "base_url": "https://api.example.test/v1",
+                    "api_key_env": "PATH",
+                    "models": {"gpt-5": {"context_window": 200000}}
+                }}
+            }"#,
+        ),
+        url,
+    )
+}
+
+const CATALOG_URL: &str = "http://catalog.test/api.json";
+
+fn fetched_at(seconds_ago: u64) -> servo_agent_core::ModelCatalog {
+    servo_agent_core::ModelCatalog::from_catalog(
+        r#"{"other": {"models": {"m": {"limit": {"context": 1000},
+            "cost": {"input": 1, "output": 2}}}}}"#,
+        10_000_000 - seconds_ago,
+    )
+    .expect("a catalog")
+}
+
+/// The catalog is fetched while the config leaves anything it would supply to
+/// it, once the cache is stale, and never with the fetch turned off, while the
+/// cache is fresh, or when the config states all of it.
 #[test]
-fn the_catalog_is_fetched_only_for_an_unstated_window_or_price_with_a_stale_cache() {
+fn the_catalog_is_fetched_only_for_an_unstated_value_with_a_stale_cache() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let with_url = |mut prepared: crate::app::Prepared, url: &str| {
-        prepared
-            .env
-            .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
-        prepared
-    };
     let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
 
-    let unknown = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+    let unknown = with_url(prepared(dir.path()), CATALOG_URL);
     let (url, path) = models_dev_refresh(&unknown, now).expect("asked for");
-    assert_eq!(url, "http://catalog.test/api.json");
+    assert_eq!(url, CATALOG_URL);
     assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
 
     assert!(
@@ -1922,7 +1956,7 @@ fn the_catalog_is_fetched_only_for_an_unstated_window_or_price_with_a_stale_cach
         "an empty variable turns it off"
     );
 
-    let mut fresh = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+    let mut fresh = with_url(prepared(dir.path()), CATALOG_URL);
     let priced = r#"{"other": {"models": {"m": {"limit": {"context": 1000},
             "cost": {"input": 1, "output": 2}}}}}"#;
     fresh.config.catalog =
@@ -1952,9 +1986,9 @@ fn the_catalog_is_fetched_only_for_an_unstated_window_or_price_with_a_stale_cach
     );
 }
 
-/// A stated window and a stated price each settle one half of what the catalog
-/// supplies; only both settle the fetch. A cache rate is not a price, and a
-/// free price is one.
+/// A stated window and a stated price each settle one part of what the catalog
+/// supplies; with the capabilities stated too, only both settle the fetch. A
+/// cache rate is not a price, and a free price is one.
 #[test]
 fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -1970,6 +2004,7 @@ fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
                     "providers": {{"openai": {{
                         "base_url": "https://api.example.test/v1",
                         "api_key_env": "PATH",
+                        "capabilities": {{"reasoning": {{"echo": "none"}}, "parts": ["text"]}},
                         {provider}
                         "models": {{"gpt-5": {{{model}}}}}
                     }}}}
@@ -2013,6 +2048,139 @@ fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
         );
         assert_eq!(models_dev_refresh(&prepared, now).is_some(), asks, "{why}");
     }
+}
+
+/// The catalog also carries capability facts, so a stated window and price do
+/// not settle the fetch while a capability it has a fact for is undeclared.
+#[test]
+fn a_stated_window_and_price_still_ask_the_catalog_for_an_undeclared_capability() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+    let echo = r#""reasoning": {"echo": "reasoning"}"#;
+    let parts = r#""parts": ["text"]"#;
+    let knob = r#""request": {"tool_choice": "auto"}"#;
+    let format = r#""request": {"response_format": "json_object"}"#;
+    let seed = r#""request": {"seed": 7}"#;
+
+    for (capabilities, request, asks, why) in [
+        (String::new(), "", true, "nothing is declared"),
+        (echo.to_owned(), "", true, "the parts are not"),
+        (parts.to_owned(), "", true, "the echo is not"),
+        (format!("{echo}, {parts}"), "", false, "both are"),
+        (
+            format!("{echo}, {parts}"),
+            seed,
+            false,
+            "the catalog has no fact about a seed",
+        ),
+        (
+            format!("{echo}, {parts}"),
+            knob,
+            true,
+            "the catalog can refuse a tool knob",
+        ),
+        (
+            format!("{echo}, {parts}"),
+            format,
+            true,
+            "the catalog can refuse a response format",
+        ),
+        (
+            format!(r#"{echo}, {parts}, "request_params": ["tool_choice"]"#),
+            knob,
+            false,
+            "a declared knob is not checked against the catalog",
+        ),
+    ] {
+        let request = match request {
+            "" => String::new(),
+            request => format!(", {request}"),
+        };
+        let config = format!(
+            r#"{{
+                "model": {{"default": "openai/gpt-5"}},
+                "providers": {{"openai": {{
+                    "base_url": "https://api.example.test/v1",
+                    "api_key_env": "PATH",
+                    "models": {{"gpt-5": {{
+                        "context_window": 200000,
+                        "pricing": {{"input_per_mtok": 1, "output_per_mtok": 2}},
+                        "capabilities": {{{capabilities}}}{request}
+                    }}}}
+                }}}}
+            }}"#
+        );
+        let prepared = with_url(prepared_with(dir.path(), &config), CATALOG_URL);
+        assert_eq!(models_dev_refresh(&prepared, now).is_some(), asks, "{why}");
+    }
+}
+
+/// Capability facts come from the same cache as windows, so a model whose window
+/// is configured still needs the catalog: without a refresh its facts stay empty
+/// or stale for as long as the config states that window.
+#[test]
+fn a_configured_window_does_not_stop_a_stale_cache_from_refreshing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+    let mut stated = with_configured_window(dir.path(), CATALOG_URL);
+    assert!(
+        stated
+            .config
+            .configured_context_window(&stated.config.model)
+            .is_some(),
+        "the window is the config's"
+    );
+    let (url, path) = models_dev_refresh(&stated, now).expect("no cache at all is stale");
+    assert_eq!(url, CATALOG_URL);
+    assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
+
+    stated.config.catalog = fetched_at(2 * 24 * 3600);
+    assert!(
+        models_dev_refresh(&stated, now).is_some(),
+        "a cache older than a day is stale whatever the config states"
+    );
+}
+
+#[test]
+fn a_configured_window_with_a_fresh_cache_of_facts_is_not_refreshed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+    let mut stated = with_configured_window(dir.path(), CATALOG_URL);
+    stated.config.catalog = fetched_at(60);
+    assert!(models_dev_refresh(&stated, now).is_none());
+}
+
+/// A catalog that cannot be reached is tried once a day, not by every session,
+/// and the empty variable that turns the fetch off wins over everything else.
+#[test]
+fn a_configured_window_keeps_the_one_attempt_a_day_rule_and_the_opt_out() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+    let off = with_configured_window(dir.path(), "");
+    assert!(
+        models_dev_refresh(&off, now).is_none(),
+        "an empty variable turns it off for a stale cache too"
+    );
+
+    let mut tried = with_configured_window(dir.path(), CATALOG_URL);
+    let cache = dir.path().join("home/cache/models-dev.json");
+    std::fs::create_dir_all(cache.parent().expect("a parent")).expect("cache dir");
+    std::fs::write(
+        &cache,
+        r#"{"fetched_at": 1, "attempted_at": 9999990, "windows": {}}"#,
+    )
+    .expect("a cache after a failed attempt");
+    tried.config.catalog = servo_agent_core::ModelCatalog::load(&cache);
+    assert!(
+        models_dev_refresh(&tried, now).is_none(),
+        "an attempt ten seconds ago is not repeated"
+    );
+    assert!(
+        models_dev_refresh(&tried, now + Duration::from_secs(2 * 24 * 3600)).is_some(),
+        "tried again two days later"
+    );
 }
 
 /// A zero would switch every hook off, so the floor is one second.

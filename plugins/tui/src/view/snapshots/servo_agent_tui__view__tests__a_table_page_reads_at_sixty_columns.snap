@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view, 60, 24)"
+---
+~/src/servo ⤷ agents/tui-visual-design     1.2k in · 340 out
+╭ Session · 3 messages ────────────────────────────────────╮
+│ Message  Role       Tokens  Record          Commands     │
+│ msg_1    user       ~12     user.message    -            │
+│ msg_2    assistant  ~1.2k   model.response  3 · cargo t… │
+│ msg_3    user       ~8      user.message    -            │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+claude-sonnet-5              j+k Move  Enter Open  Esc Close

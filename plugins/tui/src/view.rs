@@ -37,7 +37,8 @@ use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
-use crate::menu::Menu;
+use crate::menu::{Candidate, Menu};
+use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
 use servo_agent_sdk::CommandLevel;
@@ -73,9 +74,9 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
-    /// The placeholders in the prompt, which stand for a paste too large to show
-    /// and are drawn dim so they read as a stand-in rather than as typed text.
-    pub(crate) held: Vec<Range<usize>>,
+    /// Stretches of the prompt drawn in a role of their own: pasted text, typed
+    /// mentions, and a typed slash command, in that order of precedence.
+    pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
@@ -141,6 +142,9 @@ pub(crate) struct View<'a> {
     pub(crate) picker: Option<&'a Picker>,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<&'a Aside>,
+    /// The page a command is showing over everything between the title and the
+    /// status row, while it waits.
+    pub(crate) page: Option<&'a Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
@@ -185,14 +189,58 @@ pub(crate) struct View<'a> {
     pub(crate) turn_start: usize,
 }
 
+/// What in the field is drawn apart from plain typed text: a paste, a typed
+/// leading slash command, a mid-prompt skill or mention, and a typed shell `!`.
+/// A paste takes precedence over the other marks.
+fn prompt_marks(
+    draft: &crate::input::Draft,
+    candidates: &[Candidate],
+) -> Vec<(Range<usize>, Role)> {
+    let mut marks: Vec<(Range<usize>, Role)> = draft
+        .pasted
+        .iter()
+        .cloned()
+        .map(|range| (range, Role::Paste))
+        .collect();
+    if draft.typed_at(0) && draft.text.starts_with('/') {
+        let end = draft
+            .text
+            .find(char::is_whitespace)
+            .unwrap_or(draft.text.len());
+        marks.push((0..end, Role::Accent));
+    } else if draft.typed_at(0) && draft.text.starts_with('!') {
+        marks.push((0..1, Role::Shell));
+    } else if !draft.text.starts_with(['/', '!']) {
+        marks.extend(
+            crate::mention::ranges(draft)
+                .into_iter()
+                .map(|range| (range, Role::Steer)),
+        );
+        marks.extend(skill_marks(draft, candidates));
+    }
+    marks
+}
+
+/// The typed mid-prompt `/name` words that name a skill of `candidates`, exact
+/// or by alias, for drawing in the accent role. A word only matches when the `/`
+/// begins a word, as the completion list reads it.
+fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
+    crate::menu::inline_skills(draft, candidates)
+        .into_iter()
+        .map(|(range, _)| (range, Role::Accent))
+        .collect()
+}
+
 impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
+        let draft = app.input.as_draft();
+        let prompt = app.input.text();
         Self {
             blocks: &app.blocks,
-            prompt: app.input.text(),
+            prompt,
             cursor: app.input.cursor(),
-            held: app.input.held(),
-            shell: app.input.typed_at(0) && app.input.text().starts_with('!'),
+            marks: prompt_marks(&draft, &app.candidates),
+            shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
             cwd: &app.cwd,
@@ -219,6 +267,7 @@ impl<'a> From<&'a App> for View<'a> {
             menu: app.list(),
             picker: app.picker.as_ref(),
             aside: app.aside.as_ref(),
+            page: app.page.as_ref(),
             startup: app
                 .startup
                 .as_ref()
@@ -430,6 +479,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none()
                 && view.keybinds.is_none()
                 && view.aside.is_none()
+                && view.page.is_none()
                 && !view.force_stop,
         );
     }
@@ -459,6 +509,18 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if view.force_stop {
         settled.force_stop_shown = draw_force_stop(frame, layout[1], view);
+    }
+    // A page is the whole band between the title and the status row: it is what is
+    // being read, not a box over the conversation, so the field, the dock and the
+    // activity row are underneath it and come back as they were.
+    if let Some(open) = view.page {
+        let band = Rect {
+            x: area.x,
+            y: layout[1].y,
+            width: area.width,
+            height: layout[7].y.saturating_sub(layout[1].y),
+        };
+        crate::pager::draw(frame, band, open, view.palette);
     }
     settled
 }
@@ -778,7 +840,8 @@ struct Hint {
 /// with `Tab` — or, when it has nothing to offer and the arrows walk history
 /// instead, closed with `Esc` alone — a picker holds the whole surface and is
 /// moved through with `j`/`k` and closed with `Esc`, a floated answer is closed with
-/// `Esc` and has its scroll keys on its own top edge, a startup question takes
+/// `Esc` and has its scroll keys on its own top edge, a page does the same and says
+/// whether `Esc` closes it or only leaves the row it opened, a startup question takes
 /// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
 /// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
@@ -917,6 +980,40 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    if let Some(page) = view.page {
+        let esc = Hint {
+            keys: vec!["Esc".to_owned()],
+            verb: if page.mode() == Mode::Detail {
+                "Back"
+            } else {
+                "Close"
+            },
+        };
+        return match page.mode() {
+            Mode::List => vec![
+                Hint {
+                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    verb: "Move",
+                },
+                Hint {
+                    keys: vec!["Enter".to_owned()],
+                    verb: "Open",
+                },
+                esc,
+            ],
+            Mode::Read | Mode::Detail => vec![
+                Hint {
+                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    verb: "Scroll",
+                },
+                Hint {
+                    keys: vec!["PgUp/PgDn".to_owned()],
+                    verb: "Page",
+                },
+                esc,
+            ],
+        };
     }
     // The box's own top edge teaches the scroll keys once there is something to
     // scroll, so the row has only the one thing that is true of every box to say.
@@ -2188,16 +2285,9 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
         count => Some(format!("{count} {many}")),
     };
     let mut parts: Vec<String> = Vec::new();
-    let thought = summary.thought.map(|wait| {
-        let base = match hide_timers {
-            true => "Thought".to_owned(),
-            false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
-        };
-        match summary.reasoning_tokens {
-            Some(tokens) => format!("{base} ({} thinking)", count(tokens)),
-            None => base,
-        }
-    });
+    let thought = summary
+        .thought
+        .map(|wait| thought_line(wait, None, hide_timers));
     let has_thought = thought.is_some();
     parts.extend(thought);
     parts.extend(
@@ -3053,7 +3143,9 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
-    let border = view.palette.style(Role::Dim);
+    let border = view
+        .palette
+        .style(if view.shell { Role::Shell } else { Role::Dim });
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
@@ -3081,20 +3173,25 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
             .get(first + index)
             .map(String::as_str)
             .unwrap_or_default();
-        let text = clamp(row_text, room);
+        let (text, cut) = prompt_clamp(row_text, room);
         // Only the row the control is on gives up its cells to it: every other row
         // runs to the right edge, and a row that stopped short of it put the field's
         // border two cells inside itself.
         let taken = if last { tailed } else { 0 };
-        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + taken + 1);
+        let drawn_cells = cells(text) + usize::from(cut);
+        let pad = width.saturating_sub(FIELD_INSET + drawn_cells + taken + 1);
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
-        // A row cut to fit is no longer a stretch of the prompt, so only an intact
-        // one can say which of its characters stand for a paste.
         match offsets.get(first + index) {
-            Some(&at) if text == row_text => {
-                spans.extend(marked(&text, at, &view.held, view.palette.style(Role::Dim)));
+            Some(&at) => {
+                spans.extend(marked_ranges(text, at, &view.marks, view.palette));
+                if cut {
+                    match mark_style(at + text.len(), &view.marks, view.palette) {
+                        Some(style) => spans.push(Span::styled("…", style)),
+                        None => spans.push(Span::raw("…")),
+                    }
+                }
             }
-            _ => spans.push(Span::raw(text)),
+            None => spans.push(Span::raw(text.to_owned())),
         }
         spans.push(Span::raw(" ".repeat(pad)));
         if last {
@@ -3145,6 +3242,12 @@ fn send(view: &View<'_>) -> Arrow {
             word: None,
         };
     }
+    if view.shell {
+        return Arrow {
+            style: view.palette.style(Role::Shell),
+            word: None,
+        };
+    }
     if !view.status.busy() {
         return Arrow {
             style: view.palette.style(Role::Steer),
@@ -3175,20 +3278,34 @@ fn field_edge(left: char, right: char, width: usize, style: Style) -> Line<'stat
     ))
 }
 
-/// What the last reply cost, in the numbers the provider reported.
-///
-/// The reasoning count is one of those numbers only when the provider splits
-/// output tokens: an absent split stays absent rather than reading as zero.
+/// What the last reply cost, in the two numbers that move, and how much of the
+/// output went on thinking when the endpoint said.
 fn tokens(usage: Usage) -> String {
-    let mut said = format!(
+    let spent = format!(
         "{} in · {} out",
         count(usage.input_tokens),
         count(usage.output_tokens)
     );
-    if let Some(reasoning) = usage.reasoning_tokens {
-        said.push_str(&format!(" · {} thinking", count(reasoning)));
+    match usage.reasoning_tokens {
+        Some(reasoning) if reasoning > 0 => format!("{spent} · {} reasoning", count(reasoning)),
+        _ => spent,
     }
-    said
+}
+
+/// The settled thought line: how long the model thought, and what that cost in
+/// tokens when the endpoint reported it. A count of zero is no count, so the line
+/// reads the same as one that was never reported. While the timers are hidden the
+/// duration goes and the token count, which is not a clock, stays.
+fn thought_line(wait: Duration, reasoning_tokens: Option<u64>, hide_timers: bool) -> String {
+    let head = match hide_timers {
+        true => "Thought".to_owned(),
+        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+    };
+    match reasoning_tokens {
+        Some(1) => format!("{head}, 1 token"),
+        Some(tokens) if tokens > 1 => format!("{head}, {} tokens", count(tokens)),
+        _ => head,
+    }
 }
 
 /// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
@@ -3279,6 +3396,7 @@ fn attached(attachment: &Attachment, width: usize, ink: Ink) -> Line<'static> {
     let kind = match attachment.kind {
         AttachmentKind::Image => "Image",
         AttachmentKind::Pdf => "PDF",
+        AttachmentKind::Audio => "Audio",
         AttachmentKind::Document => "Document",
     };
     let name = attachment.name.as_deref().map(plain).unwrap_or_default();
@@ -3530,7 +3648,8 @@ fn thought_rows(
 
 /// Lay out a thought source in its column, without trailing blank rows.
 fn thought_layout(source: &str, room: usize, ink: Ink, style: Style) -> Vec<Line<'static>> {
-    let mut rows = crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style);
+    let mut rows =
+        crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style, MARK);
     while rows
         .last()
         .is_some_and(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
@@ -3854,14 +3973,7 @@ fn block_lines_stream(
                 )),
                 false if suppress_thought && !expanded => None,
                 false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
-                    let base = match hide_timers {
-                        true => "Thought".to_owned(),
-                        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
-                    };
-                    let label = match *reasoning_tokens {
-                        Some(tokens) => format!("{base} ({} thinking)", count(tokens)),
-                        None => base,
-                    };
+                    let label = thought_line(wait, *reasoning_tokens, hide_timers);
                     heading(&label, None, width, ink)
                 }),
             };
@@ -3926,6 +4038,7 @@ fn block_lines_stream(
                     width.saturating_sub(MARK).max(1),
                     ink.chrome,
                     Style::new(),
+                    MARK,
                 )
                 .iter();
             match body.next() {
@@ -3953,6 +4066,7 @@ fn block_lines_stream(
                 width.saturating_sub(MARK).max(1),
                 ink.chrome,
                 Style::new(),
+                MARK,
             ) {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
                 spans.extend(line.spans.iter().cloned());
@@ -4470,6 +4584,45 @@ fn prompt_offsets(prompt: &str, width: usize) -> Vec<usize> {
     offsets
 }
 
+/// The style a mark gives the byte at `at`, if one covers it.
+fn mark_style(at: usize, marks: &[(Range<usize>, Role)], palette: &Palette) -> Option<Style> {
+    marks
+        .iter()
+        .find(|(range, _)| range.contains(&at))
+        .map(|(_, role)| palette.style(*role))
+}
+
+/// `text`, a stretch of the prompt starting at byte `at`, as spans with each mark
+/// drawn in the role it carries. Where marks overlap, the first one listed wins.
+fn marked_ranges(
+    text: &str,
+    at: usize,
+    marks: &[(Range<usize>, Role)],
+    palette: &Palette,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut run = String::new();
+    let mut run_style: Option<Style> = None;
+    for (index, ch) in text.char_indices() {
+        let style = mark_style(at + index, marks, palette);
+        if !run.is_empty() && style != run_style {
+            spans.push(match run_style {
+                Some(style) => Span::styled(std::mem::take(&mut run), style),
+                None => Span::raw(std::mem::take(&mut run)),
+            });
+        }
+        run_style = style;
+        run.push(ch);
+    }
+    if !run.is_empty() {
+        spans.push(match run_style {
+            Some(style) => Span::styled(run, style),
+            None => Span::raw(run),
+        });
+    }
+    spans
+}
+
 /// `text`, a stretch of the prompt starting at byte `at`, as spans with the
 /// placeholders in `held` drawn in `held_style`.
 fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Vec<Span<'static>> {
@@ -4654,6 +4807,20 @@ fn one_line(text: &str, width: usize) -> String {
         .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
         .collect();
     clamp(flat.trim(), width)
+}
+
+/// The longest prefix of `line` that fits in `width` cells, and whether it had to
+/// stop short of the whole line.
+fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
+    let mut used = 0usize;
+    for (at, ch) in line.char_indices() {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width {
+            return (&line[..at], true);
+        }
+        used += wide;
+    }
+    (line, false)
 }
 
 fn clamp(line: &str, width: usize) -> String {

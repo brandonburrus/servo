@@ -68,11 +68,13 @@ fn a_command_doc_is_built_up_from_a_name_and_a_summary() {
         (bare.kind.as_deref(), bare.aliases.is_empty()),
         (None, true)
     );
+    let sub = CommandDoc::new("list", "Lists the reviews");
     let doc = CommandDoc::new("review", "Reviews")
         .with_usage("[pr]")
         .with_kind(Some("Skill".to_owned()))
         .with_details("In full.")
-        .with_aliases(vec!["rv".to_owned()]);
+        .with_aliases(vec!["rv".to_owned()])
+        .with_subcommands(vec![sub.clone()]);
     assert_eq!(doc.spelled(), "/review [pr]");
     assert_eq!(doc.kind.as_deref(), Some("Skill"));
     assert_eq!(
@@ -80,6 +82,8 @@ fn a_command_doc_is_built_up_from_a_name_and_a_summary() {
         ("In full.", ["rv".to_owned()].as_slice())
     );
     assert_eq!(doc.summary, "Reviews");
+    assert_eq!(doc.subcommands, [sub]);
+    assert!(bare.subcommands.is_empty());
 }
 
 /// A registration is an ordinary one unless it names a kind.
@@ -227,4 +231,78 @@ fn a_surface_that_cannot_start_a_turn_refuses_to_submit() {
         matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
         "{error}"
     );
+}
+
+/// A surface with nowhere to show a page says so, so a command can print what it
+/// has instead of showing nothing.
+#[tokio::test]
+async fn a_surface_with_no_pages_refuses_to_show_one() {
+    let error = Bare::default()
+        .page(Page::text("Title", "body"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, crate::Error::Invalid(message) if message.contains("cannot show a page")),
+        "{error}"
+    );
+}
+
+/// A text page holds the text as given, and a table keeps its headings and its
+/// rows in the order they were handed over.
+#[test]
+fn a_page_is_built_from_its_title_and_what_it_holds() {
+    let text = Page::text("System prompt", "line one\nline two");
+    assert_eq!(text.title, "System prompt");
+    assert_eq!(
+        text.content,
+        PageContent::Text("line one\nline two".to_owned())
+    );
+
+    let table = Page::table(
+        "Messages",
+        ["Id", "Role"],
+        vec![PageRow::new(["msg_1", "user"]), PageRow::new(["msg_2"])],
+    );
+    let PageContent::Table { columns, rows } = table.content else {
+        panic!("a table page holds a table");
+    };
+    assert_eq!(columns, ["Id", "Role"]);
+    assert_eq!(rows[0].cells, ["msg_1", "user"]);
+    assert_eq!(
+        rows[1].cells,
+        ["msg_2"],
+        "a short row is kept as it was given"
+    );
+}
+
+/// A row has nothing to open until it is given something.
+#[test]
+fn a_page_row_opens_only_when_it_has_a_detail() {
+    let bare = PageRow::new(["a"]);
+    assert_eq!(bare.detail, None);
+    let rich = PageRow::new(["a"]).with_detail("the whole record");
+    assert_eq!(
+        rich.detail.as_ref().map(|detail| detail.text()),
+        Some(Cow::Borrowed("the whole record"))
+    );
+    assert_eq!(rich.cells, bare.cells, "a detail leaves the cells alone");
+}
+
+/// A lazy detail runs when it is read, and cloning a row shares its provider
+/// rather than building the detail again.
+#[test]
+fn a_lazy_detail_is_built_only_when_read() {
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&reads);
+    let row = PageRow::new(["a"]).with_detail_lazy(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        "built on open".to_owned()
+    });
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let cloned = row.clone();
+    assert_eq!(cloned, row, "a clone shares the same provider");
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let detail = row.detail.as_ref().expect("a detail");
+    assert_eq!(detail.text(), "built on open");
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

@@ -409,6 +409,11 @@ impl HookChain {
         })
     }
 
+    /// Tell every plugin's context whether the endpoint's last answer refused a
+    /// request for being longer than the model's window.
+    pub fn set_rejected_for_length(&self, rejected: bool) {
+        self.inner.state.set_rejected_for_length(rejected);
+    }
     /// The faults this chain records, for a handle to read.
     #[must_use]
     pub fn faults(&self) -> HookFaults {

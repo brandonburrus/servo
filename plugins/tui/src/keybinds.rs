@@ -19,6 +19,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -487,6 +488,71 @@ impl Editor {
     }
 }
 
+/// Keys in the key column: each cap in the key tone, the `+` between caps in
+/// prose, and the list cut with `…` when the column is narrower than the chord.
+fn key_spans(keys: &[Key], room: usize, palette: &Palette) -> Vec<Span<'static>> {
+    let faint = palette.style(Role::Faint);
+    if keys.is_empty() {
+        return vec![Span::styled(list::fit("no key", room), faint)];
+    }
+    let key_style = palette.style(Role::Key);
+    let prose = palette.style(Role::Prose);
+    let mut spans = Vec::new();
+    for (index, key) in keys.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled(", ", prose));
+        }
+        for (cap_index, cap) in key.caps().into_iter().enumerate() {
+            if cap_index > 0 {
+                spans.push(Span::styled("+", prose));
+            }
+            spans.push(Span::styled(cap, key_style));
+        }
+    }
+    fit_spans(spans, room, prose)
+}
+
+fn fit_spans(spans: Vec<Span<'static>>, room: usize, tail: Style) -> Vec<Span<'static>> {
+    let total: usize = spans.iter().map(|span| list::cells(&span.content)).sum();
+    if total <= room {
+        return spans;
+    }
+    if room == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut used = 0;
+    let limit = room - 1;
+    for span in spans {
+        if used >= limit {
+            break;
+        }
+        let left = limit - used;
+        let width = list::cells(&span.content);
+        if width <= left {
+            used += width;
+            out.push(span);
+            continue;
+        }
+        let mut kept = String::new();
+        let mut kept_width = 0;
+        for ch in span.content.chars() {
+            let width = list::cells(&ch.to_string());
+            if kept_width + width > left {
+                break;
+            }
+            kept.push(ch);
+            kept_width += width;
+        }
+        if !kept.is_empty() {
+            out.push(Span::styled(kept, span.style));
+        }
+        break;
+    }
+    out.push(Span::styled("…", tail));
+    out
+}
+
 /// Keys as a person reads a list of them: `Ctrl+B, PageUp`.
 fn spell(keys: &[Key]) -> String {
     match keys.is_empty() {
@@ -585,15 +651,10 @@ pub(crate) fn draw(
         let held = editor.keymap.keys(def.action);
         let changed = held != defaults[def.action as usize];
         let keys = columns.keys;
-        let text = list::fit(&spell(held), keys);
-        let tone = match (held.is_empty(), changed) {
-            (true, _) => faint,
-            (false, true) => palette.style(Role::Accent),
-            (false, false) => prose,
-        };
-        let mut left = vec![Span::styled(text.clone(), tone)];
+        let text_cells = list::cells(&spell(held));
+        let mut left = key_spans(held, keys, palette);
         left.push(Span::raw(
-            " ".repeat(keys.saturating_sub(list::cells(&text)) + list::GAP),
+            " ".repeat(keys.saturating_sub(text_cells) + list::GAP),
         ));
         if columns.context > 0 {
             left.push(Span::styled(
@@ -608,7 +669,11 @@ pub(crate) fn draw(
             ""
         };
         let room = inner.saturating_sub(columns.spent());
-        left.push(Span::styled(list::fit(def.label, room), prose));
+        let label_tone = match changed && !held.is_empty() {
+            true => palette.style(Role::Accent),
+            false => prose,
+        };
+        left.push(Span::styled(list::fit(def.label, room), label_tone));
         let right = match def.fixed {
             true => vec![Span::styled(marker.to_owned(), faint)],
             false => Vec::new(),

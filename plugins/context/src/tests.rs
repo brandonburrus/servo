@@ -12,7 +12,7 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 }
 
 #[test]
-fn the_plugin_installs_the_command_the_policy_and_its_hook() {
+fn the_plugin_installs_the_command_the_policy_and_its_hooks() {
     let contributions = registered(serde_json::json!({})).expect("registers");
 
     let names: Vec<&str> = contributions
@@ -32,7 +32,7 @@ fn the_plugin_installs_the_command_the_policy_and_its_hook() {
         .iter()
         .map(|registered| registered.point())
         .collect();
-    assert_eq!(points, [HookPoint::ToolAfter]);
+    assert_eq!(points, [HookPoint::ModelResponse, HookPoint::ToolAfter]);
 }
 
 #[test]

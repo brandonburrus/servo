@@ -436,6 +436,10 @@
             "null"
           ]
         },
+        "dialect": {
+          "description": "The wire dialect the encoder wrote the request in, kept so a replay\nbuilds the same bytes without asking config or the catalog again.\nAbsent means the default, which is how every earlier log reads.",
+          "$ref": "#/$defs/Dialect"
+        },
         "encoder_version": {
           "type": "integer",
           "format": "uint32",
@@ -598,6 +602,25 @@
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
+        "reasoning_details": {
+          "description": "The structured entries of this reply's reasoning, verbatim, for an\nendpoint that sends them. The next request echoes them back unchanged\nwhere its dialect asks for that, so they are recorded rather than\nrebuilt from the reasoning blocks.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "reasoning_field": {
+          "description": "The field the reasoning arrived in, when not `reasoning_content`, so a\nresumed session echoes it the way the live one did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reply_blob": {
           "description": "The blob holding Servo's decoded reply shape, written by schema\nv1-v3. Schema v4 records only [`reply_sha256`]: the inline blocks,\nfinish reason, and usage already hold the reply, so storing it twice\nspent a file and an fsync per round. The alias keeps old `raw_blob`\nlogs readable.",
           "anyOf": [
@@ -622,6 +645,17 @@
         },
         "req_id": {
           "$ref": "#/$defs/ReqId"
+        },
+        "served": {
+          "description": "Who the endpoint says served this reply. Event-only: it is a fact\nabout the wire reply, not part of what the transcript replays.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "thought_ms": {
           "description": "How long the model spent reasoning, in milliseconds: the window\nbetween its first thought and the first thing it said after thinking.\n`None` when the reply carried no reasoning at all, or when it was read\nback from a log that predates the measurement.\n\nOne field records one window. A turn that thinks, answers and thinks\nagain spends more windows than this, and the ones after the first are\nonly ever seen live: a resumed surface draws the first, which is the\nanswer to how long this reply's reasoning took.",
@@ -1838,6 +1872,31 @@
             "blob",
             "name"
           ]
+        },
+        {
+          "description": "A recording the model listens to. It mirrors [`ContentPart::Document`]: the\nbytes live in the blob store, and the name is what the endpoint is told and\na surface shows.",
+          "type": "object",
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "audio"
+            }
+          },
+          "required": [
+            "type",
+            "media_type",
+            "blob",
+            "name"
+          ]
         }
       ]
     },
@@ -1883,6 +1942,25 @@
         "operation",
         "target"
       ]
+    },
+    "Dialect": {
+      "description": "The places an OpenAI-compatible endpoint's wire format varies, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
+      "type": "object",
+      "properties": {
+        "reasoning_echo": {
+          "$ref": "#/$defs/ReasoningEcho",
+          "default": "undeclared"
+        },
+        "strict_tools": {
+          "description": "Whether each tool schema is rewritten to the strict form the endpoint\nvalidates arguments against.",
+          "type": "boolean",
+          "default": false
+        },
+        "system_role": {
+          "$ref": "#/$defs/SystemRole",
+          "default": "system"
+        }
+      }
     },
     "ErrorKind": {
       "description": "The class of a model-endpoint failure. The spec does not enumerate these, so\nit is an open string: a new class must not break stored logs.",
@@ -2169,13 +2247,74 @@
         }
       ]
     },
+    "ReasoningEcho": {
+      "description": "The shape in which a request echoes a model's earlier reasoning back to it.",
+      "oneOf": [
+        {
+          "description": "Neither config nor the catalog names a shape, so only what arrived as\n`reasoning_content` goes back, under that name, which is what the encoder\nhas always sent. A thought marked with another\n[`ReasoningField`] is not echoed: an endpoint that was never sent it may\nreject a request that carries it.",
+          "type": "string",
+          "const": "undeclared"
+        },
+        {
+          "description": "A plain `reasoning_content` string on the assistant message, whichever\nfield the thought arrived in.",
+          "type": "string",
+          "const": "reasoning_content"
+        },
+        {
+          "description": "A plain `reasoning` string.",
+          "type": "string",
+          "const": "reasoning"
+        },
+        {
+          "description": "The verbatim `reasoning_details` entries.",
+          "type": "string",
+          "const": "reasoning_details"
+        },
+        {
+          "description": "Nothing: the endpoint ignores or rejects an echo.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
     "ReasoningEffort": {
       "description": "How hard a model should think before answering, when its endpoint offers a\ncontrol for it.\n\nLevels are provider-defined tokens (`low`, `high`, ...): the config decides\nwhich ones a model supports and whether one is its default, so a new level\nnever requires a harness change. The value is a single token so it can be\nwritten in config, on the command line, and on the wire without quoting.",
       "type": "string"
     },
+    "ReasoningField": {
+      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "type": "string",
+      "enum": [
+        "reasoning"
+      ]
+    },
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "ServedBy": {
+      "description": "What the endpoint says served a reply, which can differ from what was asked\nfor: a gateway may route a request to another model, and a dated snapshot\nanswers to an alias.",
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "system_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "SessionId": {
       "description": "Identifies a session; also its directory name.",
@@ -2198,6 +2337,21 @@
       "required": [
         "plugin",
         "reason"
+      ]
+    },
+    "SystemRole": {
+      "description": "The role an endpoint gives the instructions at the head of a request.",
+      "oneOf": [
+        {
+          "description": "The role every OpenAI-compatible endpoint accepts.",
+          "type": "string",
+          "const": "system"
+        },
+        {
+          "description": "The role newer OpenAI models want in its place.",
+          "type": "string",
+          "const": "developer"
+        }
       ]
     },
     "ToolCall": {

@@ -49,21 +49,28 @@ async fn generate_within(
     prompt: &str,
     wait: Duration,
 ) -> Result<String, String> {
-    let (provider, _, _) = providers
+    let (provider, _, profile) = providers
         .resolve_summarizer()
         .map_err(|error| error.to_string())?;
-    let request = ModelRequest::new(
+    let mut request = ModelRequest::new(
         SYSTEM_PROMPT.to_owned(),
         vec![Message::user(format!(
             "The first request of the conversation:\n\n{}",
             cut(prompt)
         ))],
         Vec::new(),
-        serde_json::Map::new(),
+        // A title is prose, whatever format the endpoint's `extra_body` asks
+        // for on every request.
+        serde_json::Map::from_iter([("response_format".to_owned(), serde_json::Value::Null)]),
         None,
+        // A title is one small request with its own prompt, so there is no prefix
+        // to keep warm.
         false,
         servo_agent_sdk::Media::default(),
     );
+    // Only the role the summarizer's endpoint wants for instructions: a title
+    // has no reasoning to echo, no knob to send, and no tool to make strict.
+    request.dialect.system_role = profile.dialect.system_role;
     let cancel = CancellationToken::new();
     // The token is cancelled when the wait ends, so a request that is still
     // running does not outlive the title it was for.
@@ -85,8 +92,17 @@ async fn generate_within(
         while let Some(delta) = stream.next().await {
             match delta.map_err(|error| error.to_string())? {
                 ModelDelta::Text { text } => said.push_str(&text),
+                // A refusal arrives as text, and its words are not a title. One the
+                // endpoint's filter cut ends `content_filter` instead.
+                ModelDelta::Finish { finish_reason, .. }
+                    if finish_reason.is_refusal() || finish_reason.as_str() == "content_filter" =>
+                {
+                    return Err("the summarizer declined to give a title".to_owned());
+                }
                 ModelDelta::Finish { .. } => break,
-                ModelDelta::Reasoning { .. } | ModelDelta::ToolCall { .. } => {}
+                ModelDelta::Reasoning { .. }
+                | ModelDelta::Served(_)
+                | ModelDelta::ToolCall { .. } => {}
                 _ => {}
             }
         }

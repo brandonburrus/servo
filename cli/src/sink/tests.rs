@@ -685,6 +685,9 @@ fn responded() -> Event {
             reply_blob: Some(BlobRef::new("blob_1")),
             reply_sha256: None,
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         },
     )
 }
@@ -818,6 +821,36 @@ fn a_plugin_fault_message_cannot_move_the_cursor() {
     let text = String::from_utf8(out.out).expect("the note is text");
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(text.contains("boom"), "{text:?}");
+}
+
+/// A warning can quote what an endpoint called itself or how it ended a
+/// reply, which a terminal must not act on either.
+#[test]
+fn a_warning_cannot_move_the_cursor() {
+    for (message, said) in [
+        (
+            "the endpoint served `gpt\u{1b}[2J-5`",
+            "warning: the endpoint served gpt-5\n",
+        ),
+        ("ended with `a\rb\u{7}`", "warning: ended with ab\n"),
+        ("plain words", "warning: plain words\n"),
+        ("", "warning: \n"),
+    ] {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&Event::committed(
+            12,
+            "2026-01-01T00:00:00Z",
+            CommittedPayload::Warning {
+                code: "served_model".to_owned(),
+                message: message.to_owned(),
+            },
+        ));
+        let text = String::from_utf8(out.out).expect("the note is text");
+        assert_eq!(text, said, "{message:?}");
+    }
 }
 
 #[test]

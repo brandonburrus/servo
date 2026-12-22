@@ -154,6 +154,7 @@ fn info() -> ContextInfo {
         limit: Some(8000),
         edits: Vec::new(),
         prompt_cache: false,
+        rejected_for_length: false,
     }
 }
 
@@ -339,6 +340,53 @@ async fn the_edit_listing_stays_small_however_many_edits_and_however_long_a_summ
         "the long id list is cut: {}",
         ran.out
     );
+}
+
+/// The meter has nothing to show for a request the endpoint refused, because
+/// no reply reported a count. The flag is how the report says why the window
+/// is full anyway.
+#[tokio::test]
+async fn usage_names_a_refusal_for_length_and_the_command_that_makes_room() {
+    let mut refused = info();
+    refused.rejected_for_length = true;
+
+    let ran = run(&["usage"], Some(Holds::new(refused))).await;
+
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let line = ran
+        .out
+        .lines()
+        .find(|line| line.contains("refused"))
+        .unwrap_or_else(|| panic!("a line naming the refusal: {}", ran.out));
+    assert!(line.contains("too long for the model"), "{line}");
+    assert!(line.contains("`context drop`"), "{line}");
+    assert!(line.contains("`context summarize`"), "{line}");
+    assert!(
+        ran.out.contains("messages:") && ran.out.contains("msg_2"),
+        "the rest of the report is unchanged: {}",
+        ran.out
+    );
+}
+
+#[tokio::test]
+async fn usage_says_nothing_of_a_refusal_when_the_last_request_was_taken() {
+    let ran = run(&["usage"], Some(Holds::new(info()))).await;
+    assert!(!ran.out.contains("refused"), "{}", ran.out);
+}
+
+/// With nothing in the context there is nothing to drop, but the endpoint's
+/// answer is still the fact the report leads with.
+#[tokio::test]
+async fn usage_names_a_refusal_even_when_no_message_is_listed() {
+    let refused = ContextInfo {
+        rejected_for_length: true,
+        ..ContextInfo::default()
+    };
+
+    let ran = run(&["usage"], Some(Holds::new(refused))).await;
+
+    assert!(ran.out.contains("refused"), "{}", ran.out);
+    assert!(ran.out.contains("messages: none"), "{}", ran.out);
 }
 
 #[tokio::test]

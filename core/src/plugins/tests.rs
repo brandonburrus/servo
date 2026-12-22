@@ -1319,22 +1319,19 @@ fn redacting_an_error_preserves_its_status_and_retry_metadata() {
         status: 429,
         message: "rate limited with pattern-secret".to_owned(),
         retry_after_ms: Some(1500),
-        error_type: Some("rate_limit_error".to_owned()),
-        code: None,
-        param: None,
+        api_error: Some(Box::new(api_error(Some("rate_limit_error"), None, None))),
     });
     match error {
         Error::Status {
             status,
             message,
             retry_after_ms,
-            error_type,
-            code,
-            param,
+            api_error,
         } => {
-            assert_eq!(error_type.as_deref(), Some("rate_limit_error"));
-            assert_eq!(code, None);
-            assert_eq!(param, None);
+            let api_error = api_error.expect("the envelope is kept");
+            assert_eq!(api_error.kind.as_deref(), Some("rate_limit_error"));
+            assert_eq!(api_error.code, None);
+            assert_eq!(api_error.param, None);
             assert_eq!(status, 429);
             assert_eq!(retry_after_ms, Some(1500));
             assert!(!message.contains("pattern-secret"), "{message}");
@@ -2691,4 +2688,190 @@ fn command_spec_environment_names_are_validated() {
     assert!(!CommandSpec::is_valid_env_name(""));
     assert!(!CommandSpec::is_valid_env_name("1A"));
     assert!(!CommandSpec::is_valid_env_name("A-B"));
+}
+
+/// `ApiError` is non-exhaustive, so a test builds one the way a provider
+/// outside the SDK crate has to: from its default.
+fn api_error(
+    kind: Option<&str>,
+    code: Option<&str>,
+    param: Option<&str>,
+) -> servo_agent_sdk::ApiError {
+    let mut api_error = servo_agent_sdk::ApiError::default();
+    api_error.kind = kind.map(str::to_owned);
+    api_error.code = code.map(str::to_owned);
+    api_error.param = param.map(str::to_owned);
+    api_error
+}
+
+#[test]
+fn redacting_an_error_carries_the_api_error_and_scrubs_its_strings() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let error = boundary.redact_error(Error::Status {
+        status: 400,
+        message: "bad".to_owned(),
+        retry_after_ms: None,
+        api_error: Some(Box::new(api_error(
+            Some("invalid_request_error"),
+            Some("context_length_exceeded"),
+            Some("pattern-secret"),
+        ))),
+    });
+    assert!(error.is_context_length(), "{error:?}");
+    let Error::Status {
+        api_error: Some(api_error),
+        ..
+    } = error
+    else {
+        panic!("a status error keeps its api error");
+    };
+    assert_eq!(api_error.kind.as_deref(), Some("invalid_request_error"));
+    assert!(
+        !api_error
+            .param
+            .as_deref()
+            .unwrap()
+            .contains("pattern-secret"),
+        "{api_error:?}"
+    );
+}
+
+#[test]
+fn an_error_without_an_api_error_stays_without_one_when_redacted() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let error = boundary.redact_error(Error::Status {
+        status: 500,
+        message: "boom".to_owned(),
+        retry_after_ms: None,
+        api_error: None,
+    });
+    assert!(matches!(
+        error,
+        Error::Status {
+            api_error: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_quota_error_is_still_a_quota_error_after_redaction() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let error = boundary.redact_error(Error::Status {
+        status: 429,
+        message: "pattern-secret".to_owned(),
+        retry_after_ms: None,
+        api_error: Some(Box::new(api_error(None, Some("insufficient_quota"), None))),
+    });
+    assert!(!error.is_retryable());
+}
+
+#[test]
+fn a_message_redaction_reaches_the_strings_of_its_reasoning_details() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let mut message = Message::Assistant {
+        blocks: vec![],
+        reasoning_details: Some(vec![serde_json::json!({
+            "type": "reasoning.text",
+            "index": 0,
+            "text": "uses pattern-secret",
+        })]),
+        reasoning_field: None,
+        name: None,
+    };
+    assert!(pass.message(&mut message));
+    let details = message.reasoning_details().expect("details kept");
+    assert_eq!(details[0]["index"], 0);
+    assert!(
+        !details[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("pattern-secret"),
+        "{details:?}"
+    );
+
+    let mut clean = Message::Assistant {
+        blocks: vec![],
+        reasoning_details: Some(vec![serde_json::json!({"text": "fine"})]),
+        reasoning_field: None,
+        name: None,
+    };
+    assert!(!pass.message(&mut clean));
+}
+
+/// An endpoint writes the entries, so it chooses the keys as much as the
+/// values: a secret sent back as a key is the same secret.
+#[test]
+fn redacting_reasoning_details_reaches_the_object_keys_and_loses_no_entry() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    boundary.add_seeds(["stored-secret"]);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let mut details = Some(vec![serde_json::json!({
+        "type": "reasoning.text",
+        "nested": [{"pattern-secret": 1, "stored-secret": 2, "kept": true}],
+    })]);
+
+    assert!(pass.details(&mut details), "a key alone counts as a change");
+
+    let written = serde_json::to_string(&details).unwrap();
+    assert!(!written.contains("pattern-secret"), "{written}");
+    assert!(!written.contains("stored-secret"), "{written}");
+    let entry = &details.as_ref().unwrap()[0];
+    assert_eq!(entry["type"], "reasoning.text");
+    let nested = entry["nested"][0].as_object().unwrap();
+    assert_eq!(
+        nested.len(),
+        3,
+        "two keys redacted alike both stay: {written}"
+    );
+    assert_eq!(nested["kept"], true);
+    let mut values: Vec<u64> = nested
+        .values()
+        .filter_map(serde_json::Value::as_u64)
+        .collect();
+    values.sort_unstable();
+    assert_eq!(values, [1, 2]);
+
+    let mut clean = Some(vec![serde_json::json!({"a": {"b": "c"}})]);
+    assert!(!pass.details(&mut clean));
+    assert_eq!(clean, Some(vec![serde_json::json!({"a": {"b": "c"}})]));
+}
+
+/// A participant name goes to the endpoint like any other field of the
+/// message, so it crosses the same boundary.
+#[test]
+fn a_message_redaction_reaches_the_speaker_name() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let named = |name: &str| {
+        [
+            Message::User {
+                content: Vec::new(),
+                name: Some(name.to_owned()),
+            },
+            Message::Assistant {
+                blocks: vec![],
+                reasoning_details: None,
+                reasoning_field: None,
+                name: Some(name.to_owned()),
+            },
+        ]
+    };
+
+    for mut message in named("pattern-secret") {
+        assert!(
+            pass.message(&mut message),
+            "a name alone counts as a change"
+        );
+        let name = message.name().expect("the speaker is still named");
+        assert!(!name.contains("pattern-secret"), "{name}");
+    }
+    for mut message in named("ada") {
+        assert!(!pass.message(&mut message));
+        assert_eq!(message.name(), Some("ada"));
+    }
+    let mut nameless = Message::user("hi");
+    assert!(!pass.message(&mut nameless));
+    assert_eq!(nameless.name(), None);
 }

@@ -54,7 +54,7 @@ among workspace crates, and is on by default. Disabling it with
 
 - **Published set:** a crate in the published set, with its order derived from
   the manifests by `scripts/publish-crates.sh` and the release skill under
-  [ADR-0041](0041-published-set-from-manifests.md). The release procedure in
+  [ADR-0042](0042-published-set-from-manifests.md). The release procedure in
   [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged,
   and the first release after this decision publishes the crate.
 - **Id and name:** the id is `checkpoints`, plural, matching the crate and the

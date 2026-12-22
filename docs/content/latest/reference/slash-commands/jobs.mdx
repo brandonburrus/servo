@@ -14,6 +14,9 @@ command.
 /jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]
 ```
 
+In the `/help` listing the argument hint is shortened to `/jobs [cmd]`;
+`/help jobs` shows the full usage.
+
 With no arguments, `/jobs` lists the session's jobs.
 
 ## Listing jobs
@@ -68,6 +71,6 @@ Errors and displayed text are redacted before they are printed.
 
 ## Related
 
-- [Background jobs](/docs/concepts/background-jobs/) explains the lifecycle.
+- [Background jobs](/docs/use/background-jobs/) explains the lifecycle.
 - [Jobs plugin](/reference/built-in-plugins/jobs/)
 - [Slash commands](/reference/slash-commands/)

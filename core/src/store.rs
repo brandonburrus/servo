@@ -65,10 +65,13 @@ mod sidecars;
 
 pub(crate) use blobs::read_blob_in;
 use blobs::{blob_matches, blob_name};
+#[cfg(test)]
+use codec::RawRecords;
 #[cfg(feature = "fuzz")]
 pub(crate) use codec::fuzz_torn_tail;
 #[cfg(test)]
 use codec::parse_log;
+pub(crate) use codec::raw_records;
 use codec::{
     LogRecord, gate_log_header, gate_log_schema, last_activity, read_log, read_log_for_fork,
     spill_file, spill_name, truncate, write_log,

@@ -1,51 +1,52 @@
 ---
-title: Installation
-description: "How to install the Servo binary from crates."
+title: Installing Servo
+description: "Install the servo binary, verify it runs, and update it later."
 order: 10
 ---
 
-## Prerequisites
+Install Servo with Cargo, then confirm the `servo` command works. Servo runs on
+macOS and Linux.
 
-To install Servo, you will need the standard Rust toolchain installed on your machine.
-You can install the Rust toolchain manager `rustup` from [here](https://rustup.rs/).
+## Before you start
 
-Once that is installed, verify the toolchain is available by running the following command in your terminal:
+You need the Rust toolchain with Cargo. If you do not have it, install `rustup`
+from [rustup.rs](https://rustup.rs/), then check that Cargo is ready:
 
-```bash
+```sh
 cargo --version
 ```
 
-If you've just installed the toolchain, restart your terminal so `cargo` is available on your `PATH`.
-
-<Callout type="note" label="Servo is in early development">
-Servo runs on macOS and Linux.
-</Callout>
+If your terminal reports that `cargo` is not found, open a new terminal window
+before continuing.
 
 ## Install Servo
 
-The Servo binary is available as a package named `servo-agent` on [crates.io](https://crates.io). Install it by running:
+1. Install the package from [crates.io](https://crates.io):
 
-```sh
-cargo install servo-agent
-```
+   ```sh
+   cargo install servo-agent
+   ```
 
-After installing, confirm the binary is ready for use by running:
+2. Confirm that the binary is on your path and report its version:
 
-```sh
-command -v servo
-servo --version
-```
+   ```sh
+   command -v servo
+   servo --version
+   ```
 
-<Callout type="warning" label="If servo is not found">
-`cargo install` puts the binary in `~/.cargo/bin`. If your shell cannot find
-`servo`, add that directory to your shell profile:
+`command -v servo` prints the path to the binary, and `servo --version` prints a
+version number.
+
+## If `servo` is not found
+
+Cargo installs binaries into `~/.cargo/bin`. If your shell cannot find `servo`,
+add that directory to your shell profile:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-Then open a new terminal and run `servo --version` again.
-</Callout>
+Open a new terminal and run `servo --version` again.
 
 <Callout type="note" label="Release profile">
 `cargo install` builds with Cargo's default release profile and ignores the
@@ -53,9 +54,9 @@ workspace's `dist` profile. Official release and musl artifacts use the `dist`
 profile, which enables LTO, one codegen unit, and symbol stripping.
 </Callout>
 
-## Updating to the latest version
+## Update Servo
 
-To update the Servo binary to the latest version, add the `--force` flag:
+Install again with `--force` to replace the binary with the latest release:
 
 ```sh
 cargo install servo-agent --force
@@ -63,9 +64,8 @@ cargo install servo-agent --force
 
 ## If the build fails
 
-A compile error during `cargo install` usually means your Rust toolchain is
-older than Servo's Rust 2024 edition requirement. Update the toolchain with the
-following command, then open a new terminal and retry the install:
+A compile error during install usually means your Rust toolchain is older than
+Servo requires. Update the toolchain, open a new terminal, and retry:
 
 ```sh
 rustup update
@@ -73,4 +73,5 @@ rustup update
 
 ## Next
 
-Now that `servo` runs, you're ready to [configure a model and provider](/docs/setup-provider/) for Servo to use.
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Starting Your First Session](/docs/first-session/)

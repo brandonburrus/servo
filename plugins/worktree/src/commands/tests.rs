@@ -1151,6 +1151,24 @@ async fn commands_show_paths_under_the_host_home() {
 }
 
 #[test]
+fn the_command_documents_each_form_as_a_subcommand() {
+    let forms: Vec<String> = WorktreeCommand {
+        root: None,
+        home: None,
+        cwd: None,
+    }
+    .subcommands()
+    .iter()
+    .map(|doc| doc.spelled())
+    .collect();
+    assert_eq!(
+        forms,
+        ["/new [name]", "/ls", "/rm [name]"],
+        "the forms it takes are documented"
+    );
+}
+
+#[test]
 fn long_lists_say_how_many_more_and_paths_under_home_fold() {
     let lines: Vec<String> = (0..25).map(|n| format!("line {n}")).collect();
     let text = listed(&lines);

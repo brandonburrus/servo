@@ -761,6 +761,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         FANOUT_CAPACITY,
         open.events().to_vec(),
     );
+    // So a surface that shows the session as it is stored can read the lines behind
+    // the events it was sent.
+    fanout.set_log(open.dir().join(servo_agent_core::EVENTS_FILE));
     let emitter = Emitter::new(fanout.clone());
     if let Some(telemetry) = &telemetry {
         emitter.attach_telemetry(telemetry, &open.meta().id);
@@ -1054,14 +1057,16 @@ pub(crate) fn hook_timeouts(
 }
 
 /// The catalog to fetch and the cache file to write, when this session should ask
-/// models.dev for a fresher list of context windows and prices.
+/// models.dev for a fresher list of context windows, prices, and capability facts.
 ///
-/// A model needs it unless the config states both its `context_window` and its
-/// `pricing`: a stated window or price wins over the catalog's and settles that
-/// half, but the other half is still the catalog's to supply. Cache rates alone do
-/// not price a model. The fetch is skipped while the cache is fresh and has prices
-/// (one an older build wrote has none), within a day of the last attempt (a failed
-/// one included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
+/// A model needs it unless the config states everything the catalog would supply
+/// for it: its `context_window`, its `pricing`, and the capabilities the catalog
+/// has facts about (the reasoning echo, the input parts, and any request knob a
+/// fact could refuse). What is stated wins and settles that part; the rest is
+/// still the catalog's to supply. Cache rates alone do not price a model. The
+/// fetch is skipped while the cache is fresh and has prices and facts (one an
+/// older build wrote lacks them), within a day of the last attempt (a failed one
+/// included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
 /// build's tests, when it is unset. What it fetches is read by the next session:
 /// this one never waits for it.
 pub(crate) fn models_dev_refresh(
@@ -1074,11 +1079,12 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    // Only what the config states is settled: a window or a price the cache
-    // supplies is the very thing a refresh keeps current.
+    // Only what the config states is settled: a window, a price, or a fact the
+    // cache supplies is the very thing a refresh keeps current.
     let model = &prepared.config.model;
     let configured = prepared.config.configured_context_window(model).is_some()
-        && prepared.config.configured_pricing(model);
+        && prepared.config.configured_pricing(model)
+        && prepared.config.configured_capabilities(model);
     let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
     let due = prepared
         .config

@@ -199,6 +199,10 @@ fn confirmation(edit: &ContextEdit, held: &ContextInfo) -> String {
     done
 }
 
+/// What `usage` says when the endpoint's last answer was a refusal for length.
+const REFUSED_FOR_LENGTH: &str = "refused: the endpoint took the last request as too long for the \
+     model; make room with `context drop` or `context summarize`\n";
+
 /// How full the context is, and every message an edit can name.
 fn usage(held: &ContextInfo) -> String {
     let mut report = match (held.last_input_tokens, held.limit) {
@@ -219,6 +223,12 @@ fn usage(held: &ContextInfo) -> String {
              window is not set\n"
             .to_owned(),
     };
+    // The percentage above is the last request that was taken. The one the
+    // endpoint refused reported nothing, so this line is the only place that says
+    // why a window that reads as not full is in fact too small for what is held.
+    if held.rejected_for_length {
+        report.push_str(REFUSED_FOR_LENGTH);
+    }
     if held.entries.is_empty() {
         report.push_str("messages: none\n");
         return report;

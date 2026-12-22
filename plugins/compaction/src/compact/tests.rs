@@ -316,6 +316,26 @@ async fn a_summary_that_did_not_finish_replaces_nothing() {
     }
 }
 
+/// A refusal is ordinary reply text, so without its own ending it would be
+/// committed as the summary and the model would never see the history again.
+#[tokio::test]
+async fn a_summarizer_that_refused_or_was_filtered_replaces_nothing() {
+    for said in ["I can't help with that", ""] {
+        let session = Fake::new(
+            conversation(),
+            Summarizer::EndsEarly(said.to_owned(), servo_agent_sdk::ReplyEnd::Refused),
+        );
+
+        let error = compact(&*session, Trigger::Manual).await.unwrap_err();
+
+        assert!(
+            error.contains("refus") && error.contains("content filter"),
+            "{said:?}: {error}"
+        );
+        assert!(session.edits.lock().unwrap().is_empty(), "{said:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_summarizer_is_offered_no_tools_at_all() {
     let session = Fake::new(conversation(), answers("summary"));

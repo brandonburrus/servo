@@ -460,6 +460,61 @@ fn sigquit_stops_a_running_command_and_exits_three() {
 }
 
 #[test]
+fn a_refusing_endpoint_ends_the_turn_with_its_text_and_a_refusal_warning() {
+    servo_agent_e2e::common::run("refusal");
+}
+
+#[test]
+fn a_thought_is_sent_back_only_the_way_it_arrived_unless_an_echo_is_declared() {
+    servo_agent_e2e::common::run("reasoning-echo");
+}
+
+#[test]
+fn a_spent_quota_is_not_retried_and_is_logged_as_one() {
+    servo_agent_e2e::common::run("quota-not-retried");
+}
+
+#[test]
+fn a_context_length_failure_is_one_request_filed_under_its_own_kind() {
+    servo_agent_e2e::common::run("context-length");
+}
+
+#[test]
+fn a_retry_after_date_and_a_retry_after_ms_are_waited_out() {
+    servo_agent_e2e::common::run("retry-after-date");
+}
+
+#[test]
+fn an_ending_the_loop_has_no_branch_for_warns_and_a_normal_stop_does_not() {
+    servo_agent_e2e::common::run("unknown-ending");
+}
+
+#[test]
+fn reasoning_tokens_reach_the_log_when_the_endpoint_reports_them() {
+    servo_agent_e2e::common::run("reasoning-tokens");
+}
+
+#[test]
+fn a_rerouted_model_and_a_changed_backend_warn_and_a_dated_build_does_not() {
+    servo_agent_e2e::common::run("served-model");
+}
+
+#[test]
+fn a_developer_role_is_sent_replayed_from_the_record_and_refused_when_unknown() {
+    servo_agent_e2e::common::run("developer-role");
+}
+
+#[test]
+fn request_knobs_reach_the_wire_and_the_ones_a_model_cannot_take_are_refused_unsent() {
+    servo_agent_e2e::common::run("request-knobs");
+}
+
+#[test]
+fn a_wav_attachment_is_sent_as_input_audio_and_refused_for_a_model_that_takes_no_audio() {
+    servo_agent_e2e::common::run("audio-attach");
+}
+
+#[test]
 fn background_jobs_start_wake_log_list_and_stop_with_the_session() {
     servo_agent_e2e::common::run("background-jobs");
 }

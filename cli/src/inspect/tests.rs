@@ -346,7 +346,7 @@ fn the_human_response_prints_content_then_accounting() {
     );
     assert!(text.contains("latency 90 ms  thought 40 ms"), "{text}");
     assert!(
-        text.contains("input 20  output 5  cached 4  cache written 6  thinking 3"),
+        text.contains("input 20  output 5  reasoning 3  cached 4  cache written 6"),
         "{text}"
     );
 }
@@ -370,20 +370,25 @@ fn the_human_response_marks_absent_optional_fields() {
     );
     assert!(text.contains("thought -"), "{text}");
     assert!(
-        text.contains("cached -  cache written -  thinking -"),
+        text.contains("output 5  reasoning -  cached -  cache written -"),
         "{text}"
     );
 }
 
-/// A provider that reports no cache counts leaves the JSON field null rather
-/// than zero: a missing report and a miss are different things to a reader.
+/// A provider that reports no cache or reasoning counts leaves the JSON field
+/// null rather than zero: a missing report and a miss are different things to
+/// a reader.
 #[test]
-fn an_unreported_cache_count_is_null_in_the_json_report_and_zero_stays_zero() {
+fn an_unreported_count_is_null_in_the_json_report_and_zero_stays_zero() {
     let mut reply = stored_reply();
     reply.usage.cached_tokens = None;
     reply.usage.cache_write_tokens = Some(0);
     reply.usage.reasoning_tokens = None;
     let report = response_report("01ABC", &reply);
+    assert_eq!(
+        report["response"]["usage"]["reasoning_tokens"],
+        serde_json::Value::Null
+    );
     assert_eq!(
         report["response"]["usage"]["cached_tokens"],
         serde_json::Value::Null

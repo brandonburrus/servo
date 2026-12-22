@@ -6,14 +6,74 @@
 //! `spec/tech/protocols.md`; anything the log does not answer is absent on
 //! purpose rather than guessed.
 
+use std::collections::BTreeMap;
+
 use servo_agent_sdk::{
-    ApprovalRecord, ContextEdit, Escalation, Event, EventPayload, NetworkGrant, QuestionRecord,
-    ReapedRecord, SessionSnapshot, TurnRecord, display_safe,
+    ApprovalRecord, AssistantBlock, CallId, ContextEdit, Escalation, Event, EventPayload, Message,
+    MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionSnapshot, TurnRecord, display_safe,
 };
 
 pub use servo_agent_sdk::tool_result_text;
 #[allow(unused_imports)]
 pub(crate) use servo_agent_sdk::{neutralised, safe_string, shell_message_text};
+
+/// One message an edit can name, with what it adds to the transcript.
+pub(crate) struct Sized {
+    pub(crate) id: MsgId,
+    /// `user`, `developer`, or `assistant`.
+    pub(crate) role: &'static str,
+    /// The text the message adds, in bytes, with the results of its tool calls.
+    pub(crate) bytes: usize,
+}
+
+/// The messages an edit can name, in transcript order, and what each adds.
+///
+/// `messages` pairs each message with the id the log addresses it by. A tool result
+/// has none, and neither has a message the log does not hold, so neither gets an
+/// entry. A tool result is counted into the assistant message that made its call,
+/// which is also what an edit of that message removes.
+///
+/// This is the one rule for what a message costs: `context` reports it to the model
+/// and `/inspect` shows it to a person, and two copies of it would drift.
+pub(crate) fn sized<'a>(
+    messages: impl IntoIterator<Item = (Option<&'a MsgId>, &'a Message)>,
+) -> Vec<Sized> {
+    let mut sizes: Vec<Sized> = Vec::new();
+    let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
+    for (id, message) in messages {
+        if let Message::Tool { tool_call_id, .. } = message {
+            if let Some(owner) = owners.get(tool_call_id) {
+                sizes[*owner].bytes += message.text().len();
+            }
+            continue;
+        }
+        let Some(id) = id else {
+            continue;
+        };
+        let (role, bytes) = match message {
+            Message::User { .. } => ("user", message.text().len()),
+            Message::Developer { .. } => ("developer", message.text().len()),
+            Message::Assistant { blocks, .. } => {
+                let mut arguments = 0;
+                for block in blocks {
+                    if let AssistantBlock::ToolCall(call) = block {
+                        owners.insert(&call.call_id, sizes.len());
+                        arguments += call.arguments_raw.len();
+                    }
+                }
+                ("assistant", message.text().len() + arguments)
+            }
+            Message::Tool { .. } => continue,
+            _ => ("unknown", 0),
+        };
+        sizes.push(Sized {
+            id: id.clone(),
+            role,
+            bytes,
+        });
+    }
+    sizes
+}
 
 fn safe_escalation(mut detail: Escalation) -> Escalation {
     for denial in &mut detail.denials {

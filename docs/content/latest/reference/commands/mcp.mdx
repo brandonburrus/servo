@@ -4,10 +4,10 @@ description: "List the MCP servers this install is configured with, see their to
 order: 31
 ---
 
-`servo mcp` manages the MCP servers the `mcp` plugin connects to. Each configured
-server becomes one command, `mcp-<name>`, and its tools are subcommands of it. This
-command reads and edits that configuration, and shows what each server offers
-without starting a session.
+`servo mcp` manages the MCP servers the `mcp` plugin connects to. Each
+configured server becomes one command, `mcp-<name>`, and its tools are
+subcommands of it. This command reads and edits that configuration, and shows
+what each server offers without starting a session.
 
 ## Synopsis
 
@@ -49,16 +49,17 @@ docs    http   project  ready        4      /work/app/.servo.json
 | `TOOLS` | How many tools a ready server offers, otherwise `-`. |
 | `SOURCE` | The file that defines it. |
 
-A name defined in more than one file is in effect from the file nearest the working
-directory, with a project file beating the user config. The definitions that lose are
-listed after the one that won, as `shadowed by <file>`. A server that fails to start or
-answer is a row with its reason, not a failed command: `ls` still exits 0. A long
-reason is cut to fit its cell, and `--json` carries it whole.
+A name defined in more than one file is in effect from the file nearest the
+working directory, with a project file beating the user config. The definitions
+that lose are listed after the one that won, as `shadowed by <file>`. A server
+that fails to start or answer is a row with its reason, not a failed command:
+`ls` still exits 0. A long reason is cut to fit its cell, and `--json` carries
+it whole.
 
-A project that is not trusted contributes no servers. `ls` says so on stderr, naming the
-project and the `servo trust grant` command that would include it. A trusted project
-server whose exact definition is not approved is listed as `needs approval` and is not
-started or probed.
+A project that is not trusted contributes no servers. `ls` says so on stderr,
+naming the project and the `servo trust grant` command that would include it. A
+trusted project server whose exact definition is not approved is listed as
+`needs approval` and is not started or probed.
 
 `--json` prints one array of objects:
 
@@ -92,30 +93,30 @@ started or probed.
 
 ## `servo mcp tools <name> [--json]`
 
-Connects to one server and lists its tools the way `mcp-<name>` does: each tool's
-name, two spaces, and the first line of its description, cut to 100 characters. A
-server that offers none says so.
+Connects to one server and lists its tools the way `mcp-<name>` does: each
+tool's name, two spaces, and the first line of its description, cut to 100
+characters. A server that offers none says so.
 
-`--json` prints an array of `{name, title?, description?, input_schema}` objects,
-where `input_schema` is the tool's JSON Schema and `title` and `description` are left
-out when the tool has none.
+`--json` prints an array of `{name, title?, description?, input_schema}`
+objects, where `input_schema` is the tool's JSON Schema and `title` and
+`description` are left out when the tool has none.
 
-A name nothing defines exits 2 and lists the names that are defined. A server that
-cannot be started or reached, needs a login, or is an unapproved project server,
-prints the `Error:` and `Hint:` lines and exits 1, because it is the server that failed
-and not the way it was asked about. The approval hint names the terminal-only
-`servo mcp approve <name>` command.
+A name nothing defines exits 2 and lists the names that are defined. A server
+that cannot be started or reached, needs a login, or is an unapproved project
+server, prints the `Error:` and `Hint:` lines and exits 1, because it is the
+server that failed and not the way it was asked about. The approval hint names
+the terminal-only `servo mcp approve <name>` command.
 
 ## `servo mcp add <name> ...`
 
-Writes `mcp.servers.<name>` with a surgical JSONC edit: comments, formatting, and
-unrelated settings are preserved, and the write is atomic. The entry is validated
-exactly as it will be read back before anything is written, so a name or a flag the
-plugin would refuse never reaches the file. A name already defined at that scope, in
-any of its files, is refused with a hint to remove it first.
+Writes `mcp.servers.<name>` with a surgical JSONC edit: comments, formatting,
+and unrelated settings are preserved, and the write is atomic. The entry is
+validated exactly as it will be read back before anything is written, so a name
+or a flag the plugin would refuse never reaches the file. A name already defined
+at that scope, in any of its files, is refused with a hint to remove it first.
 
-A program after `--` makes a stdio server; the program is resolved on `PATH` and its
-arguments are passed unchanged:
+A program after `--` makes a stdio server; the program is resolved on `PATH` and
+its arguments are passed unchanged:
 
 ```sh
 servo mcp add github --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat -- github-mcp-server stdio
@@ -142,18 +143,21 @@ servo mcp add linear --url https://mcp.linear.app/mcp
 | `--oauth-scope SCOPE` | `http`, `sse` | Ask for an OAuth scope. Repeatable. |
 | `--oauth-callback-port PORT` | `http`, `sse` | Listen for the login callback on this port, from 1024 to 65535. |
 
-A value is split at the first `=`, so `--env DSN=host=a` sets `DSN` to `host=a`. A key
-may be given once across `--env` and `--env-secret`, and across `--header` and
-`--header-secret`. A flag that does not fit the transport is refused naming the key.
+A value is split at the first `=`, so `--env DSN=host=a` sets `DSN` to `host=a`
+. A key may be given once across `--env` and `--env-secret`, and across
+`--header` and `--header-secret`. A flag that does not fit the transport is
+refused naming the key.
 
 No flag takes a secret value. `--env-secret`, `--header-secret`, and
-`--oauth-client-secret` take the *name* of a secret that [`servo secret set`](/reference/commands/secret/)
-stores, and the config holds only that reference.
+`--oauth-client-secret` take the *name* of a secret that
+[`servo secret set`](/reference/commands/secret/) stores, and the config holds
+only that reference.
 
-Writing to a project needs the project to be trusted. In an untrusted project the
-command exits 2 with a hint to run [`servo trust grant`](/reference/commands/trust/),
-and nothing is written. Granting trust to a project that defines servers lets their
-programs run on the host, outside the sandbox.
+Writing to a project needs the project to be trusted. In an untrusted project
+the command exits 2 with a hint to run
+[`servo trust grant`](/reference/commands/trust/), and nothing is written.
+Granting trust to a project that defines servers lets their programs run on the
+host, outside the sandbox.
 
 A project entry is not approved by writing it. The command prints where the entry went
 and that the server starts with the next session, or after `/reload` in a running one,
@@ -161,14 +165,14 @@ once you run `servo mcp approve <name>` in the project.
 
 ## `servo mcp rm <name> [--scope user|project]`
 
-Removes the entry from the given scope, `user` by default. In project scope that is the
-nearest project file that defines it. A name the scope does not define is refused,
-naming where it is defined.
+Removes the entry from the given scope, `user` by default. In project scope that
+is the nearest project file that defines it. A name the scope does not define is
+refused, naming where it is defined.
 
-When the removal leaves no file defining the name, the server's stored OAuth login is
-deleted too, and the command says so. A stdio server has no login, so removing one does
-not touch the secret store. If the entry was removed but the store could not delete the
-login, the command reports that and exits 1.
+When the removal leaves no file defining the name, the server's stored OAuth
+login is deleted too, and the command says so. A stdio server has no login, so
+removing one does not touch the secret store. If the entry was removed but the
+store could not delete the login, the command reports that and exits 1.
 
 ## `servo mcp approve <name>`
 
@@ -186,11 +190,11 @@ in user config (user-scope servers are always approved). There is no `/mcp appro
 
 ## `servo mcp login <name>`
 
-Runs the OAuth flow for an `http` or `sse` server that answered with a request for
-authorization: it prints the authorization URL, opens it in the browser, waits for the
-callback on `127.0.0.1`, and stores the credentials in the secret store as
-`mcp/<name>`. It prints the scopes the server granted. A stdio server has no login and
-is refused with exit 2.
+Runs the OAuth flow for an `http` or `sse` server that answered with a request
+for authorization: it prints the authorization URL, opens it in the browser,
+waits for the callback on `127.0.0.1`, and stores the credentials in the secret
+store as `mcp/<name>`. It prints the scopes the server granted. A stdio server
+has no login and is refused with exit 2.
 
 A server that needs a login fails `mcp-<name>` calls with a message naming this
 command; the model cannot run it. An unapproved project server fails the same way with
@@ -198,12 +202,12 @@ the terminal-only `servo mcp approve <name>` hint.
 
 ## Agent access
 
-Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `rm`, `login`, and `approve` and
-their help pages are refused with exit 2 and left out of `servo mcp --help` and the root
-help, which offers `mcp` for listing only. Adding or approving a server can run a
-program on the host outside the sandbox, and a login is interactive, so only a person
-does these.
-`servo mcp ls` and `servo mcp tools` stay available.
+Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `rm`, `login`, and
+`approve` and their help pages are refused with exit 2 and left out of
+`servo mcp --help` and the root help, which offers `mcp` for listing only.
+Adding or approving a server can run a program on the host outside the sandbox,
+and a login is interactive, so only a person does these. `servo mcp ls` and
+`servo mcp tools` stay available.
 
 ## Exit codes
 

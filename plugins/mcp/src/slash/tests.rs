@@ -1569,6 +1569,30 @@ fn the_command_is_named_mcp_and_describes_each_form_it_takes() {
 }
 
 #[test]
+fn the_command_documents_each_form_as_a_subcommand() {
+    let slash = serving(&[]);
+    let forms: Vec<String> = slash
+        .subcommands()
+        .iter()
+        .map(|doc| doc.spelled())
+        .collect();
+    assert_eq!(
+        forms,
+        [
+            "/ls",
+            "/tools <name>",
+            "/add <name> [flags]",
+            "/rm <name>",
+            "/login <name>",
+        ]
+    );
+    let listing = &slash.subcommands()[0];
+    assert_eq!(listing.aliases, ["list"]);
+    let removing = &slash.subcommands()[3];
+    assert_eq!(removing.aliases, ["remove", "delete"]);
+}
+
+#[test]
 fn the_plugin_registers_the_command_beside_the_servers_it_configures() {
     let mut registry = servo_agent_sdk::Registry::new("mcp");
     let plugin = crate::plugin::plugin_with(Arc::new(Fake::serving()));

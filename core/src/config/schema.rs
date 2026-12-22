@@ -95,6 +95,9 @@ pub(super) enum Node {
     Bool,
     /// An array of strings.
     Strings,
+    /// Any JSON value. The extractor owns the check, for a key whose valid forms
+    /// (a string or an object, a number of either sign) the shape cannot say.
+    Any,
     /// An object with exactly these keys.
     Object(&'static [Entry]),
     /// An object with any keys; these ones, when present, must match.
@@ -118,18 +121,37 @@ const CACHING: Node = Node::Object(&[
     entry("write_per_mtok", UserOnly, Reload, Node::Number),
 ]);
 
+/// The `capabilities` block, which a provider and a model each take.
 const CAPABILITIES: Node = Node::Object(&[
     entry(
         "reasoning",
         UserOnly,
         Reload,
-        Node::Object(&[entry("efforts", UserOnly, Reload, Node::Strings)]),
+        // `echo` is Any, so a boolean or a misspelled token gets the extractor's
+        // hint naming the four echo shapes rather than only "a string".
+        Node::Object(&[
+            entry("efforts", UserOnly, Reload, Node::Strings),
+            entry("echo", UserOnly, Reload, Node::Any),
+        ]),
     ),
     entry("parts", UserOnly, Reload, Node::Strings),
+    entry("system_role", UserOnly, Reload, Node::String),
+    entry("request_params", UserOnly, Reload, Node::Strings),
+]);
+
+/// The typed request knobs a model profile sends. Only a model has them.
+const REQUEST: Node = Node::Object(&[
+    entry("tool_choice", UserOnly, Reload, Node::String),
+    entry("parallel_tool_calls", UserOnly, Reload, Node::Bool),
+    entry("response_format", UserOnly, Reload, Node::Any),
+    entry("strict_tools", UserOnly, Reload, Node::Bool),
+    entry("max_completion_tokens", UserOnly, Reload, Node::Integer),
+    entry("seed", UserOnly, Reload, Node::Any),
 ]);
 
 const MODEL_PROFILE: Node = Node::Object(&[
     entry("capabilities", UserOnly, Reload, CAPABILITIES),
+    entry("request", UserOnly, Reload, REQUEST),
     entry("default_reasoning_effort", UserOnly, Reload, Node::String),
     entry("context_window", UserOnly, Reload, Node::Integer),
     entry("pricing", UserOnly, Reload, PRICING),
@@ -345,7 +367,7 @@ fn locate_in(
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
-        Node::String | Node::Integer | Node::Number | Node::Bool | Node::Strings => {
+        Node::String | Node::Integer | Node::Number | Node::Bool | Node::Strings | Node::Any => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -648,6 +670,7 @@ fn walk(
     source: &std::path::Path,
 ) -> Result<(), ConfigError> {
     match node {
+        Node::Any => Ok(()),
         Node::String => expect(value, path, source, "a string", Value::is_string),
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
@@ -850,11 +873,14 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              such as \"32GiB\", \"10MB\", or \"100KiB\", and bare byte numbers are rejected; \
              worktree settings are `worktree.root` and `worktree.auto`",
         ),
+        "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
+            "`roles` is not a capability: model roles are chosen with `model.default`, \
+             `model.summarizer`, and `model.decision` (ADR-0011), not declared per endpoint",
+        ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "provider/model capabilities beyond reasoning efforts and parts are planned for \
-             F112 / S421 / S424 / S425: roles, request params, and reasoning echo; this build \
-             reads only explicitly declared capabilities.reasoning.efforts and \
-             capabilities.parts and never sniffs the endpoint",
+            "capabilities reads `reasoning.efforts`, `reasoning.echo`, `parts`, `system_role`, \
+             and `request_params`, declared per provider or per model; the endpoint is never \
+             probed for a capability",
         ),
         "providers" if last == "credential" => Some(
             "credential references are planned for F13 / S362; use api_key_env or \
@@ -879,8 +905,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
-             `capabilities.reasoning.efforts` (F87), `pricing` (F12), `caching.mode` (F102), and \
-             the cache rates `caching.read_per_mtok` and `caching.write_per_mtok` (F118)",
+             `capabilities`, `pricing` (F12), `caching.mode` (F102), the cache rates \
+             `caching.read_per_mtok` and `caching.write_per_mtok` (F118), and `request` \
+             (F112: tool_choice, parallel_tool_calls, response_format, strict_tools, \
+             max_completion_tokens, seed)",
         ),
         _ if last == "pricing" => Some(
             "pricing is set per provider and per model: use `providers.<name>.pricing` or \

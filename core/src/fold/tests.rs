@@ -12,7 +12,8 @@ fn a_shell_tag_is_neutralised_whatever_its_case() {
 
 use servo_agent_sdk::{
     BlobRef, CallId, CommittedPayload, ContentPart, ErrorKind, EventPayload, FinishReason, Message,
-    MsgId, ReapOutcome, ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
+    MsgId, ReapOutcome, ReasoningField, ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason,
+    Usage,
 };
 
 use super::*;
@@ -132,18 +133,9 @@ fn response(
         req_id: ReqId::from(req_id),
         msg_id: MsgId::from(msg_id),
         blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = None::<String>
-                && !reasoning.is_empty()
-            {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
-            }
-            let text = text.to_owned();
+            let mut blocks = Vec::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 tool_calls
@@ -159,6 +151,9 @@ fn response(
         reply_blob: Some(BlobRef::new("sha256:raw")),
         reply_sha256: None,
         interrupted,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     }
 }
 
@@ -263,27 +258,13 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
     assert_eq!(
         snapshot.messages[1],
         Message::Assistant {
-            blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String>
-                    && !reasoning.is_empty()
-                {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
-                let text = "checking".to_owned();
-                if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
-                }
-                blocks.extend(
-                    (vec![call("call_1")])
-                        .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
-                );
-                blocks
-            }
+            blocks: vec![
+                servo_agent_sdk::AssistantBlock::text("checking"),
+                servo_agent_sdk::AssistantBlock::ToolCall(call("call_1"))
+            ],
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None
         }
     );
     assert_eq!(
@@ -344,27 +325,10 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
     assert_eq!(
         snapshot.messages[1],
         Message::Assistant {
-            blocks: {
-                let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String>
-                    && !reasoning.is_empty()
-                {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
-                let text = String::new();
-                if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
-                }
-                blocks.extend(
-                    (vec![call("call_1")])
-                        .into_iter()
-                        .map(servo_agent_sdk::AssistantBlock::ToolCall),
-                );
-                blocks
-            }
+            blocks: vec![servo_agent_sdk::AssistantBlock::ToolCall(call("call_1"))],
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None
         }
     );
     assert_eq!(
@@ -986,4 +950,76 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
         grant.network,
         Some(NetworkGrant::Hosts(vec!["host".to_owned()]))
     );
+}
+
+/// A reply's structured thought comes back on the message a resumed session
+/// rebuilds, so the next request can echo the entries unchanged.
+#[test]
+fn reasoning_details_fold_onto_the_assistant_message() {
+    let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0})];
+    let mut reply = response("req_1", "msg_2", "done", Vec::new(), false);
+    let CommittedPayload::ModelResponse {
+        reasoning_details, ..
+    } = &mut reply
+    else {
+        unreachable!("response() builds a model.response");
+    };
+    *reasoning_details = Some(details.clone());
+    let snapshot = fold([
+        committed(1, created()),
+        committed(2, user("msg_1", "hi")),
+        committed(3, reply),
+    ]);
+    assert_eq!(snapshot.messages[1].reasoning_details(), Some(&details[..]));
+}
+
+/// The mark that keeps a `reasoning` thought from being sent back has to
+/// survive a resume, and a log written before it existed has none.
+#[test]
+fn the_field_a_thought_arrived_in_folds_onto_the_assistant_message() {
+    let marked_as = |field: Option<ReasoningField>| {
+        let mut reply = response("req_1", "msg_2", "done", Vec::new(), false);
+        let CommittedPayload::ModelResponse {
+            blocks,
+            reasoning_field,
+            ..
+        } = &mut reply
+        else {
+            unreachable!("response() builds a model.response");
+        };
+        blocks.insert(
+            0,
+            servo_agent_sdk::AssistantBlock::reasoning("a thought", None),
+        );
+        *reasoning_field = field;
+        let snapshot = fold([
+            committed(1, created()),
+            committed(2, user("msg_1", "hi")),
+            committed(3, reply),
+        ]);
+        let Message::Assistant {
+            reasoning_field, ..
+        } = &snapshot.messages[1]
+        else {
+            panic!("a reply folds to an assistant message");
+        };
+        *reasoning_field
+    };
+
+    assert_eq!(
+        marked_as(Some(ReasoningField::Reasoning)),
+        Some(ReasoningField::Reasoning)
+    );
+    assert_eq!(marked_as(None), None);
+}
+
+#[test]
+fn a_reply_without_reasoning_details_folds_to_a_message_without_them() {
+    let snapshot = fold([
+        committed(1, created()),
+        committed(2, user("msg_1", "hi")),
+        committed(3, response("req_1", "msg_2", "done", Vec::new(), false)),
+    ]);
+    assert_eq!(snapshot.messages[1].reasoning_details(), None);
+    assert_eq!(snapshot.messages[1], Message::assistant("done"));
 }

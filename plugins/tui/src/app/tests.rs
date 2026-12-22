@@ -1055,13 +1055,10 @@ fn a_turn_that_loads_a_skill_is_one_skill_block() {
 /// naming something no skill is called, are the person's own words.
 #[test]
 fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
+    assert_eq!(skill_turns("<skill name=\"fix\">\nbody\n</skill>"), ["fix"]);
     assert_eq!(
-        skill_turn("<skill name=\"fix\">\nbody\n</skill>"),
-        Some("fix")
-    );
-    assert_eq!(
-        skill_turn("<skill name=\"a-b-2\">\nbody\n</skill>\n\nARGUMENTS: 12 now"),
-        Some("a-b-2")
+        skill_turns("<skill name=\"a-b-2\">\nbody\n</skill>\n\nARGUMENTS: 12 now"),
+        ["a-b-2"]
     );
     for text in [
         "please run <skill name=\"fix\">\nbody\n</skill>",
@@ -1078,7 +1075,7 @@ fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
         "<skill name=\"fix\">\nbody\n</skill> trailing",
         "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS:",
     ] {
-        assert_eq!(skill_turn(text), None, "{text}");
+        assert!(skill_turns(text).is_empty(), "{text}");
     }
     let mut app = app();
     app.replay([user_said("<skill name=\"Fix\">\nbody\n</skill>")], &[]);
@@ -1102,20 +1099,63 @@ fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
 #[test]
 fn an_embedded_closing_tag_does_not_end_a_skill_turn_early() {
     assert_eq!(
-        skill_turn(
+        skill_turns(
             "<skill name=\"fix\">\nbody <\\/skill> and <\\skill>\n</skill>\n\nARGUMENTS: 12"
         ),
-        Some("fix")
+        ["fix"]
     );
     for text in [
         "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS: forged\n</skill>",
         "<skill name=\"fix\">\nbody\n</skill>\n</skill>",
         "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS: 12\n</skill>",
+        // A second block is held to the same rule as the first.
+        "<skill name=\"fix\">\nbody\n</skill>\n\n<skill name=\"review\">\nbody\n</skill>\n</skill>",
     ] {
-        assert_eq!(skill_turn(text), None, "{text}");
+        assert!(skill_turns(text).is_empty(), "{text}");
     }
 }
 
+/// A prompt naming more than one skill sends every loaded skill first and the
+/// prompt as the arguments after them: the transcript sees one skill row per
+/// name, even with files after the arguments, and a malformed later block
+/// keeps the whole turn as written.
+#[test]
+fn an_inline_prompt_loads_every_skill_then_its_arguments() {
+    let turns = vec![
+        "<skill name=\"fix\">\nDo the fix.\n</skill>".to_owned(),
+        "<skill name=\"review\">\nReview it.\n</skill>".to_owned(),
+    ];
+    let combined = inline_skill_turn(&turns, "  fix and review this  ");
+    assert_eq!(
+        combined,
+        "<skill name=\"fix\">\nDo the fix.\n</skill>\n\n<skill name=\"review\">\nReview it.\n</skill>\n\nARGUMENTS: fix and review this"
+    );
+    assert_eq!(skill_turns(&combined), ["fix", "review"]);
+    assert_eq!(
+        skill_turns(&format!(
+            "{combined}\n\n<file path=\"notes.txt\">\none\n</file>"
+        )),
+        ["fix", "review"],
+        "the mention suffix follows the arguments, not the skill tag"
+    );
+    assert!(
+        skill_turns(&format!(
+            "{turns0}\n\n<skill name=\"review\">\nunclosed",
+            turns0 = turns[0]
+        ))
+        .is_empty(),
+        "a malformed second block keeps the first from being read as a skill"
+    );
+
+    assert!(skill_accepted(&combined, "fix and review this"));
+    let redacted = combined.replace("review this", "[redacted] this") + "\n[redacted 1 secret(s)]";
+    assert!(
+        skill_accepted(&redacted, "fix and review this"),
+        "what the session redacts still names the line that became the turn"
+    );
+    assert!(!skill_accepted(&redacted, "fix and review that"));
+    assert!(!skill_accepted(&turns[0], "fix and review this"));
+}
 /// The model loads a skill by running `skill load <name>`; only that whole
 /// command is read as one, and only once it has finished being written.
 #[test]
@@ -2481,6 +2521,31 @@ fn a_document_that_is_not_a_pdf_is_not_drawn_as_one() {
     );
 }
 
+/// A recording is a file a turn carried like an image or a PDF: it is drawn
+/// by its kind and name, not dropped from the turn.
+#[test]
+fn an_audio_file_is_a_file_the_turn_carried() {
+    let mut app = app();
+    app.apply(user_message_of(
+        vec![
+            ContentPart::Audio {
+                media_type: "audio/wav".to_owned(),
+                blob: BlobRef::new("sha256:aud"),
+                name: "memo.wav".to_owned(),
+            },
+            words("transcribe"),
+        ],
+        false,
+    ));
+    assert_eq!(
+        turns(&app),
+        [(
+            "transcribe",
+            [attachment(AttachmentKind::Audio, Some("memo.wav"))].as_slice()
+        )]
+    );
+}
+
 /// The steering dock matches on the words alone, so a steered message that
 /// carried files leaves it exactly as one without them does.
 #[test]
@@ -2597,6 +2662,9 @@ fn reply_payload(text: &str) -> CommittedPayload {
         reply_blob: Some(BlobRef::new("")),
         reply_sha256: None,
         interrupted: false,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     }
 }
 
@@ -3224,6 +3292,209 @@ fn the_completion_list_takes_the_keys_that_move_in_it() {
     );
 }
 
+/// A skill is completed after a `/` that begins a later word, just as a
+/// file is after `@`: the word before is kept, only the skill word is
+/// replaced, and a pasted slash is still somebody else's text.
+#[test]
+fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
+    let mut app = app();
+    app.candidates = vec![
+        Candidate {
+            name: "help".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+            ..Candidate::default()
+        },
+        Candidate {
+            name: "review".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+            kind: crate::menu::Kind::Skill,
+        },
+        Candidate {
+            name: "revise".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+            kind: crate::menu::Kind::Skill,
+        },
+    ];
+    app.input.replace("please /rev");
+    let menu = app.list().expect("a later slash opens the skill list");
+    assert_eq!(menu.source, crate::menu::Source::Skills);
+    assert_eq!(
+        named(&app),
+        Some(vec!["review".to_owned(), "revise".to_owned()]),
+        "ordinary commands do not answer inside a prompt"
+    );
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.input.text(), "please /review ");
+
+    app.input.replace("before /rev after");
+    for _ in 0..6 {
+        app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    }
+    assert_eq!(
+        app.list().map(|menu| menu.source),
+        Some(crate::menu::Source::Skills),
+        "the cursor inside the word opens it"
+    );
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(
+        app.input.text(),
+        "before /review after",
+        "the word after is kept and no space is doubled"
+    );
+
+    app.input.clear();
+    app.paste(" /rev");
+    assert!(
+        app.list().is_none(),
+        "a slash that came in a paste is not a trigger"
+    );
+}
+
+/// A skill named after the lead of a prompt is loaded and sent as the
+/// arguments of that prompt, by canonical name and once, whichever alias was
+/// typed.
+#[test]
+fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
+    let mut app = skills();
+    app.input.replace("What is /okf ?");
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::InlineSkills {
+            line: "What is /okf ?".to_owned(),
+            skills: vec!["okf".to_owned()],
+            steer: false,
+        }
+    );
+
+    app.input
+        .replace("please /REFERENCE and /review and /okf and /review now");
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::InlineSkills {
+            line: "please /REFERENCE and /review and /okf and /review now".to_owned(),
+            skills: vec!["okf".to_owned(), "review".to_owned()],
+            steer: false,
+        },
+        "aliases resolve to the canonical name and a repeated name loads once"
+    );
+
+    for text in [
+        "What is /missing ?",
+        "What is /help ?",
+        "read src/okf now",
+        "see https://x/okf now",
+    ] {
+        app.input.replace(text);
+        let action = pressed(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(action, Action::Send(ref line) if line == text),
+            "{text}: {action:?}"
+        );
+    }
+
+    app.input.replace("What is ");
+    app.paste("/okf ?");
+    assert!(
+        matches!(pressed(&mut app, KeyCode::Enter), Action::Send(ref line) if line == "What is /okf ?"),
+        "a pasted slash names no skill"
+    );
+
+    app.input.replace("/okf now");
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Slash("/okf now".to_owned()),
+        "a leading slash is still the command itself"
+    );
+    app.input.replace("!cat /okf");
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Shell("cat /okf".to_owned()),
+        "a leading bang is still shell mode"
+    );
+}
+
+/// Files named in a line that loads skills mid-prompt follow it as files,
+/// and what could not be read stays beside the line when the skill turn
+/// comes back, just as it does for a prompt with no skill.
+#[test]
+fn an_inline_skill_turn_keeps_its_file_and_its_mention_note() {
+    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+    app.candidates = skills().candidates;
+    chars(&mut app, "What is /okf about @notes.txt and @missing.txt");
+    let Action::InlineSkills { line, skills, .. } = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a prompt naming a skill loads it");
+    };
+    let wire = app.wire(&line);
+    let suffix = wire
+        .strip_prefix(&line)
+        .expect("the line leads the wire text")
+        .to_owned();
+    let files = crate::mention::split(&wire)
+        .map(|(_, files)| files)
+        .unwrap_or_default();
+    app.slashed_with(&line, files);
+
+    let turns = vec!["<skill name=\"okf\">\nUse OKF.\n</skill>".to_owned()];
+    let sent = format!("{}{suffix}", inline_skill_turn(&turns, &line));
+    app.apply(user_said(&sent));
+
+    let loaded: Vec<&str> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Skill { name } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        loaded,
+        skills.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    let Some(Block::User { files, .. }) = app.blocks.first() else {
+        panic!("the typed line is shown first");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "notes.txt");
+    assert!(
+        matches!(
+            app.blocks.last(),
+            Some(Block::Note { kind: NoteKind::Warning, text })
+                if text.contains("`@missing.txt` was sent as typed")
+        ),
+        "the note waited for the skill turn its line became"
+    );
+    assert!(app.mention_notes.is_empty());
+}
+
+/// A line naming a skill steers while a turn runs, under the same setting
+/// and alternate key as a line naming none.
+#[test]
+fn an_inline_skill_line_steers_while_a_turn_runs_when_its_submit_mode_steers() {
+    let mut app = skills();
+    app.status = Status::Working;
+    for (mode, modifiers, steers) in [
+        (SubmitWhileRunning::Steer, KeyModifiers::NONE, true),
+        (SubmitWhileRunning::Steer, KeyModifiers::CONTROL, false),
+        (SubmitWhileRunning::Queue, KeyModifiers::NONE, false),
+        (SubmitWhileRunning::Queue, KeyModifiers::CONTROL, true),
+    ] {
+        app.submit_while_running = mode;
+        app.input.replace("use /okf now");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+            Action::InlineSkills {
+                line: "use /okf now".to_owned(),
+                skills: vec!["okf".to_owned()],
+                steer: steers,
+            },
+            "{mode} with {modifiers:?}"
+        );
+    }
+}
+
 /// A shifted arrow scrolls the transcript even while a list stands open.
 ///
 /// The list takes the plain arrows because the pick moves with them, but a
@@ -3378,6 +3649,31 @@ fn commands() -> App {
             ..Candidate::default()
         })
         .collect();
+    app
+}
+
+fn skills() -> App {
+    let mut app = app();
+    app.candidates = vec![
+        Candidate {
+            name: "help".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+            ..Candidate::default()
+        },
+        Candidate {
+            name: "okf".to_owned(),
+            summary: String::new(),
+            aliases: vec!["reference".to_owned()],
+            kind: crate::menu::Kind::Skill,
+        },
+        Candidate {
+            name: "review".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+            kind: crate::menu::Kind::Skill,
+        },
+    ];
     app
 }
 
@@ -4977,6 +5273,9 @@ fn reply_event_with_tokens(
         reply_blob: Some(BlobRef::new("")),
         reply_sha256: None,
         interrupted: false,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     })
 }
 
@@ -5155,7 +5454,6 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             questions: 0,
             background_jobs: 0,
             skills: 0,
-            reasoning_tokens: None,
         })
     );
     assert!(matches!(
@@ -5202,70 +5500,6 @@ fn a_response_records_its_reasoning_tokens_on_the_usage_and_the_reply() {
     ));
 }
 
-/// A folded group adds the reasoning tokens its replies reported, leaving
-/// the total absent only when no folded reply reported any.
-#[test]
-fn a_group_summary_adds_reasoning_tokens_and_keeps_a_reported_zero() {
-    let blocks = vec![
-        Block::Reply {
-            reasoning: "first".to_owned(),
-            text: String::new(),
-            running: false,
-            thought: Some(Duration::from_millis(1_200)),
-            thinking: false,
-            reasoning_tokens: Some(100),
-        },
-        Block::Reply {
-            reasoning: "second".to_owned(),
-            text: String::new(),
-            running: false,
-            thought: Some(Duration::from_millis(600)),
-            thinking: false,
-            reasoning_tokens: Some(20),
-        },
-        Block::Reply {
-            reasoning: "third".to_owned(),
-            text: String::new(),
-            running: false,
-            thought: Some(Duration::from_millis(500)),
-            thinking: false,
-            reasoning_tokens: None,
-        },
-    ];
-    assert_eq!(
-        summary_stats(&blocks)
-            .expect("something to say")
-            .reasoning_tokens,
-        Some(120)
-    );
-    assert_eq!(
-        summary_stats(&blocks[..1])
-            .expect("something to say")
-            .reasoning_tokens,
-        Some(100)
-    );
-    assert_eq!(
-        summary_stats(&blocks[2..])
-            .expect("something to say")
-            .reasoning_tokens,
-        None
-    );
-    let zero = vec![Block::Reply {
-        reasoning: "first".to_owned(),
-        text: String::new(),
-        running: false,
-        thought: Some(Duration::from_millis(1_200)),
-        thinking: false,
-        reasoning_tokens: Some(0),
-    }];
-    assert_eq!(
-        summary_stats(&zero)
-            .expect("something to say")
-            .reasoning_tokens,
-        Some(0)
-    );
-}
-
 #[test]
 fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     let mut app = condensed();
@@ -5298,7 +5532,6 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             questions: 2,
             background_jobs: 0,
             skills: 0,
-            reasoning_tokens: None,
         }),
         "questions have their own count and the asking call is not a command"
     );
@@ -5433,7 +5666,6 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             questions: 1,
             background_jobs: 0,
             skills: 0,
-            reasoning_tokens: None,
         })
     );
 }
@@ -5529,6 +5761,189 @@ fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure()
     ));
     assert!(matches!(app.blocks[1], Block::Failure { .. }));
     assert_eq!(app.reply, None);
+}
+
+/// An app whose title row has room for the counts at its right end.
+fn titled_app() -> App {
+    let mut app = app();
+    app.cwd = "~/src".to_owned();
+    app
+}
+
+/// A response whose usage carries `reasoning_tokens`, the way the provider
+/// records one: part of the output count, never added to it.
+fn thought_event(reasoning_tokens: Option<u64>) -> StreamItem {
+    let mut item = reply_event(Some("weighing it"), "the answer", Some(1_500));
+    if let StreamItem::Event { event, .. } = &mut item
+        && let EventPayload::ModelResponse { usage, .. } = &mut event.payload
+    {
+        *usage = Usage::new(820, 1_200, None, None).with_reasoning_tokens(reasoning_tokens);
+    }
+    item
+}
+
+/// The whole frame the surface draws for an app, as text.
+fn frame_of(app: &App) -> String {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let mut terminal = Terminal::new(TestBackend::new(80, 20)).expect("terminal");
+    terminal
+        .draw(|frame| {
+            crate::view::draw(frame, &crate::view::View::from(app));
+        })
+        .expect("draw");
+    let buffer = terminal.backend().buffer();
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The thought line names what the thought cost when the endpoint said, and
+/// the title row carries the same count beside the output it is part of.
+#[test]
+fn a_thought_that_reports_its_tokens_says_how_many() {
+    let mut app = titled_app();
+    app.apply(thought_event(Some(420)));
+    let frame = frame_of(&app);
+    assert!(frame.contains("Thought for 1.5s, 420 tokens"), "{frame}");
+    assert!(
+        frame.contains("820 in · 1.2k out · 420 reasoning"),
+        "{frame}"
+    );
+}
+
+/// A count of one is a token, and a long count abbreviates the way the
+/// readout's own counts do.
+#[test]
+fn the_token_count_agrees_with_its_number() {
+    let mut one = titled_app();
+    one.apply(thought_event(Some(1)));
+    let frame = frame_of(&one);
+    assert!(frame.contains("Thought for 1.5s, 1 token\n"), "{frame}");
+    assert!(frame.contains("out · 1 reasoning"), "{frame}");
+
+    let mut many = titled_app();
+    many.apply(thought_event(Some(1_234)));
+    let frame = frame_of(&many);
+    assert!(frame.contains("Thought for 1.5s, 1.2k tokens"), "{frame}");
+    assert!(frame.contains("out · 1.2k reasoning"), "{frame}");
+}
+
+/// An endpoint that reports nothing, and one that reports zero, leave both
+/// lines as they were: a zero is not a thought that cost something.
+#[test]
+fn a_thought_with_no_token_count_leaves_both_lines_as_they_were() {
+    for reported in [None, Some(0)] {
+        let mut app = titled_app();
+        app.apply(thought_event(reported));
+        let frame = frame_of(&app);
+        assert!(
+            frame.contains("Thought for 1.5s\n"),
+            "{reported:?}: {frame}"
+        );
+        assert!(!frame.contains("token"), "{reported:?}: {frame}");
+        assert!(!frame.contains("reasoning"), "{reported:?}: {frame}");
+        assert!(frame.contains("820 in · 1.2k out"), "{reported:?}: {frame}");
+    }
+}
+
+/// A resumed session is drawn from the log, and the log carries the same
+/// response the live surface saw, so the two cannot read differently.
+#[test]
+fn a_resumed_session_draws_the_same_thought_line_as_the_live_one() {
+    let mut live = titled_app();
+    live.apply(thought_event(Some(420)));
+
+    let mut resumed = titled_app();
+    resumed.replay([thought_event(Some(420))], &[]);
+
+    let drawn = frame_of(&resumed);
+    assert!(drawn.contains("Thought for 1.5s, 420 tokens"), "{drawn}");
+    assert_eq!(drawn, frame_of(&live));
+}
+
+/// The condensed summary is a list of parts, and a count of tokens is not a
+/// part: `Thought for 1.5s, 420 tokens and ran 1 command` would read as three.
+#[test]
+fn a_folded_group_summary_does_not_carry_the_tokens() {
+    let mut app = condensed();
+    app.cwd = "~/src".to_owned();
+    let mut thought = reply_event(Some("think"), "", Some(1_500));
+    if let StreamItem::Event { event, .. } = &mut thought
+        && let EventPayload::ModelResponse { usage, .. } = &mut event.payload
+    {
+        usage.reasoning_tokens = Some(420);
+    }
+    app.apply(thought);
+    app.apply(started("c1"));
+    app.apply(finished("c1", Some(0), "ok\n"));
+    app.apply(turn_finished("t1"));
+    let frame = frame_of(&app);
+    assert!(
+        frame.contains("Thought for 1.5s and ran 1 command"),
+        "{frame}"
+    );
+    assert!(!frame.contains("420 tokens"), "{frame}");
+    assert!(
+        frame.contains("420 reasoning"),
+        "the readout still carries them: {frame}"
+    );
+}
+
+/// While a question hides the timers, a settled thought loses its duration and
+/// keeps its token count, which is not a clock.
+#[test]
+fn a_hidden_timer_keeps_the_token_count_on_the_thought_line() {
+    let mut app = titled_app();
+    app.apply(thought_event(Some(420)));
+    app.apply(owner_question("q1", "Name?"));
+    let frame = frame_of(&app);
+    assert!(frame.contains("Thought, 420 tokens"), "{frame}");
+    assert!(!frame.contains("Thought for"), "{frame}");
+}
+
+/// A retry redoes the thought, so the count the attempt before it reported
+/// goes with the clock that measured it.
+#[test]
+fn a_retry_takes_back_the_tokens_the_thought_spent() {
+    let mut app = app();
+    app.blocks = vec![
+        Block::Reply {
+            text: "partial".to_owned(),
+            reasoning: "weighing it".to_owned(),
+            running: true,
+            thought: Some(Duration::from_millis(1_500)),
+            thinking: false,
+            reasoning_tokens: Some(420),
+        },
+        Block::Note {
+            kind: NoteKind::Warning,
+            text: "a block after the reply keeps it from being removed".to_owned(),
+        },
+    ];
+    app.reply = Some(0);
+    app.apply(event(CommittedPayload::ModelRetry {
+        req_id: ReqId::from("r1".to_owned()),
+        attempt: 2,
+        error_kind: ErrorKind::new(ErrorKind::CONNECT),
+        status: None,
+        retry_in_ms: 1,
+    }));
+    assert!(matches!(
+        &app.blocks[0],
+        Block::Reply {
+            thought: None,
+            reasoning_tokens: None,
+            ..
+        }
+    ));
 }
 
 /// An app whose keys are the defaults with `file` laid over them.

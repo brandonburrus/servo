@@ -49,7 +49,7 @@ impl Scenario {
 }
 
 /// What one request gets, and what it must be.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reply {
     /// What the incoming request must carry before this reply is sent.
@@ -75,6 +75,45 @@ pub struct Reply {
     /// what the client reads out of it.
     #[serde(default)]
     pub usage: Option<serde_json::Value>,
+    /// The whole body of a `status` reply, in place of the default
+    /// `{"error":{"message":"scenario failure"}}`. For an endpoint that says what
+    /// kind of failure it is.
+    #[serde(default)]
+    pub error_body: Option<serde_json::Value>,
+    /// Extra response headers, on `status` replies and on normal ones. A value
+    /// may carry `{now+Ns}` or `{now-Ns}`, which becomes the HTTP date that far
+    /// from the moment the reply is sent.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// The model's thought, sent as `reasoning_content`.
+    #[serde(default)]
+    pub reasoning_content: Option<String>,
+    /// The model's thought under the other spelling, `reasoning`.
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    /// Text the endpoint refuses with, sent as `refusal` with no `content`.
+    #[serde(default)]
+    pub refusal: Option<String>,
+    /// The `finish_reason` the endpoint ends the reply with, in place of `stop`
+    /// (or `tool_calls` when the reply asks for commands).
+    #[serde(default)]
+    pub finish_reason: Option<String>,
+    /// Which model answered, spelled the way a gateway reports it.
+    #[serde(default)]
+    pub served: Option<Served>,
+}
+
+/// What the endpoint says about who answered, at the top level of the body (or of
+/// every chunk, when streamed). Each field is sent only when named.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Served {
+    /// The model that answered, which a gateway may have routed elsewhere.
+    pub model: Option<String>,
+    /// The backend configuration that answered; a change means a cold cache.
+    pub system_fingerprint: Option<String>,
+    /// The tier the request was served on.
+    pub service_tier: Option<String>,
 }
 
 /// Assertions on the request a reply answers.
@@ -97,6 +136,10 @@ pub struct Assert {
     pub body_not: Option<String>,
     /// The exact `Authorization` header the request must carry.
     pub authorization: Option<String>,
+    /// How long, at least, since the endpoint sent its previous reply this
+    /// request must have arrived. The only way to show a `Retry-After` was
+    /// waited out and not just retried.
+    pub min_gap_ms: Option<u64>,
     /// Whether the request must be the previous request with more after it: the
     /// same tool schema and the same messages, in the same order, byte for byte
     /// once parsed. This is what a provider's prompt cache reads, so a request
@@ -285,4 +328,39 @@ pub struct EventExpect {
     pub reason: Option<String>,
     /// The `decision` field's value, on `approval.resolved`.
     pub decision: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reply;
+
+    #[test]
+    fn a_reply_reads_every_field_the_endpoint_can_be_scripted_with() {
+        let reply: Reply = serde_saphyr::from_str(
+            r#"
+status: 429
+error_body: { error: { code: insufficient_quota } }
+headers: { retry-after-ms: "1500" }
+refusal: no
+finish_reason: content_filter
+served: { model: other, system_fingerprint: fp, service_tier: flex }
+assert: { min_gap_ms: 100 }
+"#,
+        )
+        .expect("a reply with every new field");
+        assert_eq!(reply.status, Some(429));
+        assert_eq!(reply.headers["retry-after-ms"], "1500");
+        assert_eq!(reply.refusal.as_deref(), Some("no"));
+        assert_eq!(reply.finish_reason.as_deref(), Some("content_filter"));
+        let served = reply.served.expect("served");
+        assert_eq!(served.service_tier.as_deref(), Some("flex"));
+        assert_eq!(reply.assert.min_gap_ms, Some(100));
+    }
+
+    #[test]
+    fn a_misspelled_key_is_an_error_not_a_silent_no_op() {
+        assert!(serde_saphyr::from_str::<Reply>("refusel: no").is_err());
+        assert!(serde_saphyr::from_str::<Reply>("served: { modle: x }").is_err());
+        assert!(serde_saphyr::from_str::<Reply>("assert: { min_gap: 1 }").is_err());
+    }
 }

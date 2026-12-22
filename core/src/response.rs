@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    AssistantBlock, BlobRef, EventPayload, FinishReason, Message, MsgId, ReqId, SessionId,
-    ToolCall, Usage,
+    AssistantBlock, BlobRef, EventPayload, FinishReason, Message, MsgId, ReasoningField, ReqId,
+    SessionId, ToolCall, Usage,
 };
 
 use crate::hash::sha256_hex;
@@ -199,6 +199,14 @@ pub(crate) struct ParsedReply {
     pub(crate) text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reasoning: Option<String>,
+    /// The endpoint's structured reasoning entries, verbatim. A resumed session
+    /// rebuilds the assistant message from the event, and the blob must agree
+    /// with it, or the entries a signed echo depends on could change unnoticed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reasoning_details: Option<Vec<serde_json::Value>>,
+    /// The field `reasoning` arrived in, when not `reasoning_content`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reasoning_field: Option<ReasoningField>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tool_calls: Vec<ToolCall>,
     #[serde(default)]
@@ -217,9 +225,22 @@ impl ParsedReply {
             text: String::new(),
             reasoning: None,
             tool_calls: Vec::new(),
+            reasoning_details: None,
+            reasoning_field: None,
             finish_reason: Some(finish_reason),
             usage,
         }
+    }
+
+    /// The same record with the structured reasoning the reply carried.
+    pub(crate) fn with_reasoning(
+        mut self,
+        reasoning_details: Option<Vec<serde_json::Value>>,
+        reasoning_field: Option<ReasoningField>,
+    ) -> Self {
+        self.reasoning_details = reasoning_details;
+        self.reasoning_field = reasoning_field;
+        self
     }
 
     /// The blocks this blob records, deriving them from the legacy fields when
@@ -295,6 +316,8 @@ pub fn response(
         req_id,
         msg_id,
         blocks,
+        reasoning_details,
+        reasoning_field,
         thought_ms,
         finish_reason,
         usage,
@@ -302,6 +325,7 @@ pub fn response(
         reply_blob,
         reply_sha256,
         interrupted,
+        ..
     } = &event.payload
     else {
         return Err(ResponseError::NotAResponse {
@@ -345,6 +369,8 @@ pub fn response(
             reconcile(
                 &parsed,
                 blocks,
+                reasoning_details.as_deref(),
+                *reasoning_field,
                 finish_reason,
                 usage,
                 *interrupted,
@@ -357,7 +383,8 @@ pub fn response(
             let recorded = reply_sha256
                 .clone()
                 .ok_or(ResponseError::MissingHash { seq })?;
-            let parsed = ParsedReply::from_reply(blocks.clone(), finish_reason.clone(), *usage);
+            let parsed = ParsedReply::from_reply(blocks.clone(), finish_reason.clone(), *usage)
+                .with_reasoning(reasoning_details.clone(), *reasoning_field);
             let bytes = parsed.to_bytes();
             let computed = sha256_hex(&bytes);
             if computed != recorded {
@@ -396,6 +423,8 @@ pub fn response(
 fn reconcile(
     parsed: &ParsedReply,
     blocks: &[AssistantBlock],
+    reasoning_details: Option<&[serde_json::Value]>,
+    reasoning_field: Option<ReasoningField>,
     finish_reason: &FinishReason,
     usage: &Usage,
     interrupted: bool,
@@ -414,6 +443,12 @@ fn reconcile(
     }
     if parsed_message.reasoning() != message.reasoning() {
         return Err(mismatch("reasoning"));
+    }
+    if parsed.reasoning_details.as_deref() != reasoning_details {
+        return Err(mismatch("reasoning_details"));
+    }
+    if parsed.reasoning_field != reasoning_field {
+        return Err(mismatch("reasoning_field"));
     }
     if parsed_message.tool_calls() != message.tool_calls() {
         return Err(mismatch("tool_calls"));

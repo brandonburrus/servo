@@ -5,6 +5,7 @@
 //! given [`FrontendServices`] to print, ask, and switch sessions through, and it is
 //! written once for every frontend rather than once per surface.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -488,6 +489,178 @@ impl PickItem {
     }
 }
 
+/// Something to read or look through that a slash command asks the frontend to
+/// show until the person closes it.
+///
+/// [`print`](FrontendServices::print) adds to the conversation and
+/// [`pick`](FrontendServices::pick) offers a few rows to choose from. A page is for
+/// what is neither: text too long for the conversation, or a table of more rows than
+/// a choice has room for, looked at and left. Nothing on it is logged and nothing on
+/// it reaches the model.
+///
+/// A frontend builds none of its own; a command builds one with [`Page::text`] or
+/// [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Page {
+    /// What the page is, drawn on its top edge.
+    pub title: String,
+    /// What it holds.
+    pub content: PageContent,
+}
+
+impl Page {
+    /// A page of text, drawn exactly as given.
+    #[must_use]
+    pub fn text(title: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Text(text.into()),
+        }
+    }
+
+    /// A page of rows under `columns`, one line each.
+    #[must_use]
+    pub fn table(
+        title: impl Into<String>,
+        columns: impl IntoIterator<Item = impl Into<String>>,
+        rows: Vec<PageRow>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Table {
+                columns: columns.into_iter().map(Into::into).collect(),
+                rows,
+            },
+        }
+    }
+}
+
+/// What a [`Page`] holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PageContent {
+    /// Text drawn exactly as given: wrapped to the width, never cut, scrolled. It is
+    /// not Markdown, so what a record says is what the person reads.
+    Text(String),
+    /// Rows under column headings. The person moves through the rows and opens one
+    /// that has a detail, which is shown as text and closed back to the table.
+    Table {
+        /// One heading per column.
+        columns: Vec<String>,
+        /// One line each, in the order given.
+        rows: Vec<PageRow>,
+    },
+}
+
+/// What opening a [`PageRow`] shows, as text drawn exactly as given.
+///
+/// A detail is either text already in hand or a provider that produces it when the
+/// person opens the row. A table of many rows should use [`lazy`](Self::lazy) for
+/// details that are expensive to build or would hold every record at once; the
+/// provider runs only when the detail is read, not when the row is built or drawn.
+#[derive(Clone)]
+pub struct PageDetail {
+    source: Arc<DetailSource>,
+}
+
+enum DetailSource {
+    Text(Arc<str>),
+    Lazy(Arc<dyn Fn() -> String + Send + Sync>),
+}
+
+impl PageDetail {
+    /// A detail whose text is already in hand.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            source: Arc::new(DetailSource::Text(Arc::from(text.into()))),
+        }
+    }
+
+    /// A detail produced when it is read, which is when the person opens the row.
+    #[must_use]
+    pub fn lazy(provider: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self {
+            source: Arc::new(DetailSource::Lazy(Arc::new(provider))),
+        }
+    }
+
+    /// The detail's text. A lazy provider runs each time this is called, so a
+    /// frontend showing the same open detail across frames should hold the result.
+    #[must_use]
+    pub fn text(&self) -> Cow<'_, str> {
+        match &*self.source {
+            DetailSource::Text(text) => Cow::Borrowed(text),
+            DetailSource::Lazy(provider) => Cow::Owned(provider()),
+        }
+    }
+}
+
+impl fmt::Debug for PageDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &*self.source {
+            DetailSource::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            DetailSource::Lazy(_) => f.write_str("Lazy"),
+        }
+    }
+}
+
+impl PartialEq for PageDetail {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.source, &other.source) {
+            return true;
+        }
+        match (&*self.source, &*other.source) {
+            (DetailSource::Text(left), DetailSource::Text(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for PageDetail {}
+
+/// One row of a table page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PageRow {
+    /// One cell per column, one line each. A row with fewer cells than the table has
+    /// columns leaves the rest empty; extra cells are not drawn.
+    pub cells: Vec<String>,
+    /// What opening the row shows, as text drawn exactly as given. A row with none
+    /// does nothing when it is opened.
+    pub detail: Option<PageDetail>,
+}
+
+impl PageRow {
+    /// A row of `cells` with nothing to open.
+    #[must_use]
+    pub fn new(cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            cells: cells.into_iter().map(Into::into).collect(),
+            detail: None,
+        }
+    }
+
+    /// The same row with text already in hand to open.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(PageDetail::new(detail));
+        self
+    }
+
+    /// The same row with a detail produced only when the person opens it.
+    #[must_use]
+    pub fn with_detail_lazy(
+        mut self,
+        provider: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.detail = Some(PageDetail::lazy(provider));
+        self
+    }
+}
+
 /// A command a frontend runs when the owner types `/<name>`.
 ///
 /// The name is the whole registration: a command that answers to `/exit` as well as
@@ -525,6 +698,15 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// refuses. Empty when the summary is all there is to say.
     fn details(&self) -> &str {
         ""
+    }
+
+    /// The subcommands the command takes, for `/help <name>` to list and
+    /// `/help <name> <subcommand>` to explain.
+    ///
+    /// Empty when it takes no subcommands. Each entry is a [`CommandDoc`] with
+    /// its own name, usage, summary, details, aliases, and subcommands.
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        Vec::new()
     }
 
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
@@ -785,6 +967,19 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
+    /// Show `page` until the person closes it, and return once they have.
+    ///
+    /// The frontend draws it and moves through it, so which keys scroll, open a row,
+    /// and close belong to the frontend rather than to the command. Nothing on it is
+    /// logged. The default refuses, for a surface with nowhere to show one, and the
+    /// command's own error is then what the person is told.
+    async fn page(&self, page: Page) -> Result<()> {
+        let _ = page;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a page".to_owned(),
+        ))
+    }
+
     /// The session lifecycle, for opening, listing, and closing sessions.
     fn sessions(&self) -> Arc<dyn Sessions>;
 
@@ -871,6 +1066,8 @@ pub struct CommandDoc {
     pub details: String,
     /// The other spellings it answers to.
     pub aliases: Vec<String>,
+    /// The subcommands it takes, each documented like a command of its own.
+    pub subcommands: Vec<CommandDoc>,
 }
 
 impl CommandDoc {
@@ -885,6 +1082,7 @@ impl CommandDoc {
             summary: summary.into(),
             details: String::new(),
             aliases: Vec::new(),
+            subcommands: Vec::new(),
         }
     }
 
@@ -913,6 +1111,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
         self.aliases = aliases;
+        self
+    }
+
+    /// The subcommands it takes, as [`SlashCommand::subcommands`] gives them.
+    #[must_use]
+    pub fn with_subcommands(mut self, subcommands: Vec<CommandDoc>) -> Self {
+        self.subcommands = subcommands;
         self
     }
 

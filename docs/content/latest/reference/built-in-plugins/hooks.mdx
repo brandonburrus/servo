@@ -6,8 +6,8 @@ order: 24
 
 `hooks` runs user-configured command and HTTP handlers at lifecycle events. It
 lets a person observe, veto, or answer requests without writing a Rust plugin.
-The default build links it, and it registers nothing until
-`hooks.handlers` names at least one handler.
+The default build links it, and it registers nothing until `hooks.handlers`
+names at least one handler.
 
 ## Contributions
 
@@ -44,8 +44,8 @@ The plugin's declared hook timeout is 600 seconds. The user-only
 }
 ```
 
-`handlers` is a list. Every key is strict; an unknown key or an invalid entry
-is a configuration error naming the file and key.
+`handlers` is a list. Every key is strict; an unknown key or an invalid entry is
+a configuration error naming the file and key.
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -59,11 +59,11 @@ is a configuration error naming the file and key.
 | `timeout_s` | integer | Seconds from 1 through 600. Default `30`. |
 
 A project `.servo.json` may set `hooks` only when the project root is
-[trusted](/docs/concepts/configuration-and-trust/#project-trust). User handlers
+[trusted](/docs/customize/configuration-and-trust/#trust-a-project). User handlers
 and trusted project handlers are concatenated in that order; an untrusted
 project's whole `hooks` block is skipped and the user handlers still run.
-`hooks.disabled` and `hooks.hook_timeout_s` are user-only, so a project file that
-sets either is refused naming the file and key.
+`hooks.disabled` and `hooks.hook_timeout_s` are user-only, so a project file
+that sets either is refused naming the file and key.
 
 Handler ids are `command#<index>` or `http#<index>`, numbered across the merged
 handler list.
@@ -126,17 +126,18 @@ A handler's JSON object may carry these decision fields:
 | `continue: false` with `stopReason` | Block-capable events | Prevents the action with a reason. |
 
 `additionalContext`, `updatedInput`, `systemMessage`, and unknown fields are
-ignored. A non-object reply or an object with no recognized field is a no-op;
-an invalid value in a recognized field is a handler error. Decisions on
+ignored. A non-object reply or an object with no recognized field is a no-op; an
+invalid value in a recognized field is a handler error. Decisions on
 observation-only events are ignored.
 
-A `permission_request` decision is recorded as an `approval.resolved` with `by:
-"hook"` when it decides the request. Failure at any point falls through and
+A `permission_request` decision is recorded as an `approval.resolved` with
+`by: "hook"` when it decides the request. Failure at any point falls through and
 never allows the action.
 
 ## Ordering and failures
 
-Internal plugin hooks run first in priority order. Configured handlers then run
+Internal plugin hooks run first, by phase (`Early`, `Normal`, `Late`, `Last`)
+and then by plugin id. Configured handlers then run
 after them in merged config order, each seeing a read-only copy of the event as
 the internal hooks left it. The first blocking decision short-circuits the
 remaining handlers for that event. Handlers for one event run one at a time.
@@ -165,7 +166,7 @@ is attached; with no owner the request is declined by policy.
 
 Accepted form fields are limited to strings (`minLength`/`maxLength`), numbers
 and integers (`minimum`/`maximum`), booleans, and string enums, with `title`,
-`description`, `propertyOrder`, and `enumNames`/`oneOf` const labels. Invalid
+`description`, `propertyOrder`, and `enumNames` /`oneOf` const labels. Invalid
 or unsupported schemas and URL requests that give no URL are declined with a
 reason. URL mode asks the owner to accept or decline; it never opens a browser.
 An invalid owner answer is retried up to three times, then declined.
@@ -183,9 +184,9 @@ after `/reload` or in the next session. No configured handlers run and no
 
 ## Related
 
-- [Hooks concept](/docs/concepts/hooks/)
+- [Hooks concept](/docs/customize/hooks/)
 - [Hooks SDK reference](/reference/plugin-sdk/hooks/)
 - [Servo events](/reference/servo-events/)
-- [Configuration and trust](/docs/concepts/configuration-and-trust/)
-- [MCP](/docs/concepts/mcp/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [MCP](/docs/customize/mcp/)
 - [Built-in plugins](/reference/built-in-plugins/)

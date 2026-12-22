@@ -57,7 +57,7 @@ fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
 
 fn wire_message(message: &Message) -> Result<Value> {
     Ok(match message {
-        Message::User { content } => match content.as_slice() {
+        Message::User { content, .. } => match content.as_slice() {
             [ContentPart::Text { text }] => json!({ "role": "user", "content": text }),
             parts => Value::Object(Map::from_iter([
                 ("role".to_owned(), json!("user")),

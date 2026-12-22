@@ -1,6 +1,8 @@
 import Blocks from '../components/Blocks.astro';
 import Block from '../components/Block.astro';
 import Callout from '../components/Callout.astro';
+import Kbd from '../components/Kbd.astro';
+import Prompt from '../components/Prompt.astro';
 import Steps from '../components/Steps.astro';
 import KeyValues from '../components/KeyValues.astro';
 import FileTree from '../components/FileTree.astro';
@@ -16,6 +18,8 @@ export const mdxComponents = {
   Blocks,
   Block,
   Callout,
+  Kbd,
+  Prompt,
   Steps,
   KeyValues,
   FileTree,

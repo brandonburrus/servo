@@ -1500,6 +1500,53 @@ fn an_unknown_part_is_refused_naming_the_key_and_the_accepted_kinds() {
 }
 
 #[test]
+fn audio_is_a_kind_of_input_a_config_can_declare() {
+    assert_eq!(Part::parse("audio"), Some(Part::Audio));
+    assert_eq!(Part::Audio.as_str(), "audio");
+    assert!(Part::TOKENS.contains(&"audio"));
+    assert_eq!(
+        Part::parse("Audio"),
+        None,
+        "a token is spelled in lower case"
+    );
+
+    let config = parts_config(
+        json!({"capabilities": {"parts": ["text", "audio"]}}),
+        json!({}),
+    )
+    .expect("audio is accepted in a parts list");
+    let profile = config.reasoning_profile(&config.model);
+    assert!(profile.accepts(Part::Audio));
+    assert!(!profile.accepts(Part::Image));
+}
+
+/// Declaring other kinds still refuses audio, and the error lists it among
+/// the kinds a person may name.
+#[test]
+fn a_model_declared_without_audio_refuses_it_and_the_hint_names_the_kind() {
+    let config = parts_config(
+        json!({"capabilities": {"parts": ["text", "image", "pdf"]}}),
+        json!({}),
+    )
+    .expect("loads");
+    let profile = config.reasoning_profile(&config.model);
+    assert!(!profile.accepts(Part::Audio));
+    assert!(
+        profile
+            .part_refusal("openai", "gpt-5", Part::Audio)
+            .contains("audio"),
+    );
+    assert!(PARTS_CAPABILITIES_HINT.contains("text, image, pdf, audio"));
+    let undeclared = parts_config(json!({}), json!({})).expect("loads");
+    assert!(
+        undeclared
+            .reasoning_profile(&undeclared.model)
+            .accepts(Part::Audio),
+        "an undeclared model is never assumed to refuse a kind"
+    );
+}
+
+#[test]
 fn parts_must_be_an_array_of_strings() {
     for parts in [json!("image"), json!([1]), json!({"image": true})] {
         let error = parts_config(json!({"capabilities": {"parts": parts}}), json!({}))

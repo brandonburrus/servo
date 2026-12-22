@@ -7,10 +7,12 @@ order: 23
 `context` lets the model manage its own context window. It reports how full the
 window is, and it can drop, summarize, or pin messages so that what the model is
 sent stays useful. Nothing is deleted: the session log keeps every message, and
-an edit changes only what the model is sent from the next request on. The default
-build links it; setting `context.disabled: true` in user config removes the
-command, the meter, and the edit-applying policy, and the model is sent the whole
-transcript.
+an edit changes only what the model is sent from the next request on.
+
+The default build links it. Setting `context.disabled: true` in user config
+removes the command, the meter, and the `core.edits` policy. The `compaction`
+policy still applies edits while that plugin is enabled; with both plugins
+disabled, the model is sent the whole transcript.
 
 ## Contributions
 
@@ -23,15 +25,18 @@ transcript.
   result when the window reaches each 10% step from 50%, as a warning from 90%.
 
 The host selects the registered context policy with the highest plugin priority,
-and falls back to the `identity` view of `core` when there is none. That is why
-`servo plugin disable context` is allowed even while a session is using its policy:
-the next `/reload` or session start uses the `identity` view.
+and falls back to the `identity` view of `core` when no plugin registers one.
+With both `context` and `compaction` enabled, the host selects `compaction`.
+
+`servo plugin disable context` is allowed even while a session is using its
+policy: the next `/reload` or session start selects the highest remaining
+policy, or `identity` when none is enabled.
 
 ## The `context` command
 
-The model runs it through `bash`, like any command a plugin installs. It is not a
-`servo` subcommand and has no user-facing form, and it exits 1 when no session is
-hosting it.
+The model runs it through `bash`, like any command a plugin installs. It is not
+a `servo` subcommand and has no user-facing form, and it exits 1 when no session
+is hosting it.
 
 ```sh
 context [usage]                         # tokens used, the window, and every message by id
@@ -41,15 +46,15 @@ context pin <id>...                     # protect messages from a later drop or 
 context unpin <id>...                   # withdraw a pin
 ```
 
-An `<id>` is one that `context usage` lists. `context --help` prints the synopsis, a
-short explanation of the context window and the meter, and a line for each
-subcommand. Each accepted edit is a `context.edit` event in the session log. See
-[Events](/reference/servo-events/).
+An `<id>` is one that `context usage` lists. `context --help` prints the
+synopsis, a short explanation of the context window and the meter, and a line
+for each subcommand. Each accepted edit is a `context.edit` event in the session
+log. See [Events](/reference/servo-events/).
 
 ### `usage`
 
-`context usage`, and a bare `context`, prints the input tokens the last request used
-against the model's window, then one row per message:
+`context usage`, and a bare `context`, prints the input tokens the last request
+used against the model's window, then one row per message:
 
 ```text
 context: 900 of 8000 tokens (11%)
@@ -58,11 +63,12 @@ messages:
   msg_4  assistant  40 bytes  out of view
 ```
 
-Each row is the message's id, its role, its size in bytes, and `pinned`, `out of view`,
-or both (`pinned, out of view`: a message dropped or summarized before it was pinned
-is still out of view, because a pin restores nothing). After the rows come the
-committed edits, numbered in the order they were made, with the text of each summary
-indented under it, so the summary a compaction wrote can be read here:
+Each row is the message's id, its role, its size in bytes, and `pinned`,
+`out of view`, or both (`pinned, out of view`: a message dropped or summarized
+before it was pinned is still out of view, because a pin restores nothing).
+After the rows come the committed edits, numbered in the order they were made,
+with the text of each summary indented under it, so the summary a compaction
+wrote can be read here:
 
 ```text
 edits:
@@ -72,9 +78,9 @@ edits:
      and the tests pass
 ```
 
-The listing is bounded: the last 20 edits, the first 8 ids of each, and the first 600
-characters of a summary, with a note of what was cut. A session with no messages prints
-`messages: none`. The first line depends on what is known:
+The listing is bounded: the last 20 edits, the first 8 ids of each, and the
+first 600 characters of a summary, with a note of what was cut. A session with
+no messages prints `messages: none`. The first line depends on what is known:
 
 | State | First line |
 |---|---|
@@ -84,35 +90,38 @@ characters of a summary, with a note of what was cut. A session with no messages
 | Neither known | `context: usage unknown: no reply has reported it and the model's window is not set` |
 
 A resumed session reports the usage of its last reply. After a context edit or a
-model change that followed that reply, it reports none until the next reply lands.
-A reply that reports
-no usage leaves the last reading in place. A tool result has no
-id of its own: it is addressed through the assistant message that made the call, and
+model change that followed that reply, it reports none until the next reply
+lands. A reply that reports no usage leaves the last reading in place. A tool
+result has no id of its own: it is addressed through the assistant message that
+made the call, and
 that message's size includes its results.
 
 ### Editing
 
-- `context drop <id>...` leaves the messages out of what the model is sent. Dropping
-  the assistant message that made a tool call takes its results with it, so the
-  model is never sent a result without its call.
-- `context summarize <id>... --text <summary>` leaves the messages out and shows the
-  model one message with your summary where the first of them stood. `--text` is
-  required, as `--text <summary>` or `--text=<summary>`, and a blank summary is
-  refused. The model sees the summary as a user message that starts
-  `[summary of earlier context]`. A later summary over the same messages supersedes
-  an earlier one. The summary text is redacted for secrets before it is recorded.
-- `context pin <id>...` protects messages from a later `drop` or `summarize`, and
-  `context unpin <id>...` withdraws the pin. Edits apply in the order they were made,
-  so a pin does not bring back a message an earlier `drop` or `summarize` already
-  removed.
+- `context drop <id>...` leaves the messages out of what the model is sent.
+  Dropping the assistant message that made a tool call takes its results with
+  it, so the model is never sent a result without its call.
+- `context summarize <id>... --text <summary>` leaves the messages out and shows
+  the model one message with your summary where the first of them stood.
+  `--text` is required, as `--text <summary>` or `--text=<summary>`, and a blank
+  summary is refused. The model sees the summary as a user message that starts
+  `[summary of earlier context]`. A later summary over the same messages
+  supersedes an earlier one. The summary text is redacted for secrets before it
+  is recorded.
+- `context pin <id>...` protects messages from a later `drop` or `summarize`,
+  and `context unpin <id>...` withdraws the pin. Edits apply in the order they
+  were made, so a pin does not bring back a message an earlier `drop` or
+  `summarize` already removed.
 
-Each prints what it did, for example `dropped msg_4: the model no longer sees them;
-the log keeps them`. A `drop` or a `summarize` also says that the provider's prompt
-cache is invalidated from the earliest message it names, unless the model's
-[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`:
-messages after that point are sent at full price again, so an edit near the end
-costs less than one near the start. Naming a pinned message in `drop` or `summarize` is refused,
-and the message says to unpin it first.
+Each prints what it did, for example
+`dropped msg_4: the model no longer sees them; the log keeps them`.
+
+A `drop` or a `summarize` also says that the provider's prompt cache is
+invalidated from the earliest message it names, unless the model's
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`
+: messages after that point are sent at full price again, so an edit near the
+end costs less than one near the start. Naming a pinned message in `drop` or
+`summarize` is refused, and the message says to unpin it first.
 
 ### Exit status
 
@@ -122,52 +131,55 @@ and the message says to unpin it first.
 | `1` | A refusal, or no session is hosting the command. Nothing was changed. |
 | `2` | The call was malformed. The usage line is printed on stderr. |
 
-A refusal covers an id the session does not hold, a pinned message named in `drop`
-or `summarize`, a blank summary, and an edit the session log could not record. A
-malformed call covers an unknown subcommand, a subcommand with no ids, `summarize`
-without `--text`, `--text` without a value, an option the subcommand does not take,
-and arguments after `usage`.
+A refusal covers an id the session does not hold, a pinned message named in
+`drop` or `summarize`, a blank summary, and an edit the session log could not
+record. A malformed call covers an unknown subcommand, a subcommand with no ids,
+`summarize` without `--text`, `--text` without a value, an option the subcommand
+does not take, and arguments after `usage`.
 
 ## The meter
 
-A text tool result ends with a line such as `[context 63%]`: how full the model's
-window was at the last reply, in whole percent. The meter speaks the first time the
-window reaches 50% and again at each 10% step above it (60%, 70%, and so on), so
-the model hears about a filling window once per step instead of on every call. The
-line shows the percentage actually reached, so the call that crosses 60% may read
-`[context 63%]`. From 90% the percentage is replaced by a warning that names the
-command:
+A text tool result ends with a line such as `[context 63%]`: how full the
+model's window was at the last reply, in whole percent. The meter speaks the
+first time the window reaches 50% and again at each 10% step above it (60%, 70%,
+and so on), so the model hears about a filling window once per step instead of
+on every call.
+
+The line shows the percentage actually reached, so the call that crosses 60% may
+read `[context 63%]`. From 90% the percentage is replaced by a warning that
+names the command:
 
 ```text
 [context is at 93%, use the `context` command to drop or summarize old messages; try `context --help`]
 ```
 
-- A step is announced once. Later results in the same step carry nothing, and a jump
-  over several steps is announced once.
-- When the window shrinks, for example after a compaction, the meter re-arms. A fall
-  below 50% silences it, and a fall to a lower step makes the next climb past that
-  step news again.
-- The warning follows the same steps: once at 90%, and once more at 100%. Over the
-  window it reads above 100%.
+- A step is announced once. Later results in the same step carry nothing, and a
+  jump over several steps is announced once.
+- When the window shrinks, for example after a compaction, the meter re-arms. A
+  fall below 50% silences it, and a fall to a lower step makes the next climb
+  past that step news again.
+- The warning follows the same steps: once at 90%, and once more at 100%. Over
+  the window it reads above 100%.
 - While the window size is unknown there is no percentage, so the meter stays
-  silent. A percentage worked out against a window the session no longer has, for
-  example after `/model` or `/reload` leaves the window unknown, is dropped, and a
-  window that comes back is announced afresh.
+  silent. A percentage worked out against a window the session no longer has,
+  for example after `/model` or `/reload` leaves the window unknown, is dropped,
+  and a window that comes back is announced afresh.
 - A resumed session meters against its last reply, unless a context edit or a
   model change followed that reply. Results that are not text are left alone.
 
-The line is part of the result the model reads and the log records. `context usage`
-reports exact tokens at any time.
+The line is part of the result the model reads and the log records.
+`context usage` reports exact tokens at any time.
 
 The window comes from `providers.<name>.models.<id>.context_window`, or from the
 cached models.dev catalog when that is unset. See
-[Configuration](/reference/configuration/config-json/#context-window). When neither
-has a value, the window is unknown and Servo says so rather than guessing.
+[Configuration](/reference/configuration/config-json/#context-window). When
+neither has a value, the window is unknown and Servo says so rather than
+guessing.
 
 ## Settings
 
-`context` accepts no plugin-owned settings. The host-owned `context.disabled` and
-`context.hook_timeout_s` keys apply.
+`context` accepts no plugin-owned settings. The host-owned `context.disabled`
+and `context.hook_timeout_s` keys apply.
 
 ## Related
 

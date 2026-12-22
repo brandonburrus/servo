@@ -281,9 +281,9 @@ pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json:
             "usage": {
                 "input_tokens": reply.usage.input_tokens,
                 "output_tokens": reply.usage.output_tokens,
+                "reasoning_tokens": reply.usage.reasoning_tokens,
                 "cached_tokens": reply.usage.cached_tokens,
                 "cache_write_tokens": reply.usage.cache_write_tokens,
-                "reasoning_tokens": reply.usage.reasoning_tokens,
             },
             "latency_ms": reply.latency_ms,
             "interrupted": reply.interrupted,
@@ -360,12 +360,12 @@ pub(crate) fn human_response(reply: &StoredReply) -> String {
     let count = |tokens: Option<u64>| tokens.map_or_else(|| "-".to_owned(), |n| n.to_string());
     let _ = writeln!(
         out,
-        "usage:     input {}  output {}  cached {}  cache written {}  thinking {}",
+        "usage:     input {}  output {}  reasoning {}  cached {}  cache written {}",
         reply.usage.input_tokens,
         reply.usage.output_tokens,
+        count(reply.usage.reasoning_tokens),
         count(reply.usage.cached_tokens),
         count(reply.usage.cache_write_tokens),
-        count(reply.usage.reasoning_tokens),
     );
     out
 }

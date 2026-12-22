@@ -71,6 +71,31 @@
         "blob",
         "name"
       ]
+    },
+    {
+      "description": "A recording the model listens to. It mirrors [`ContentPart::Document`]: the\nbytes live in the blob store, and the name is what the endpoint is told and\na surface shows.",
+      "type": "object",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "audio"
+        }
+      },
+      "required": [
+        "type",
+        "media_type",
+        "blob",
+        "name"
+      ]
     }
   ],
   "$defs": {

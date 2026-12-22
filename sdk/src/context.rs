@@ -49,6 +49,11 @@ pub struct ContextInfo {
     /// built. An edit or a compaction says what it does to that cache only when
     /// this is set.
     pub prompt_cache: bool,
+    /// Whether the endpoint's last answer was a refusal to take the request for
+    /// being longer than the model's window. Set when such a failure ends a
+    /// turn and cleared by the next reply, so a surface can say why the meter
+    /// is full even though no reply reported a count.
+    pub rejected_for_length: bool,
 }
 
 /// The host-selected view of a session's transcript.
@@ -123,7 +128,7 @@ impl ContextPolicy for EditContextPolicy {
         let mut view = Vec::with_capacity(snapshot.messages.len());
         for (index, message) in snapshot.messages.iter().enumerate() {
             let governing = match message {
-                Message::Assistant { blocks } => {
+                Message::Assistant { blocks, .. } => {
                     for block in blocks {
                         if let AssistantBlock::ToolCall(call) = block {
                             call_owner.insert(&call.call_id, index);

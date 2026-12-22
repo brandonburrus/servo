@@ -179,6 +179,75 @@ pub(super) fn gate_schema_line(path: &Path, line: &[u8], number: usize) -> Resul
     Ok(())
 }
 
+/// What [`raw_records`] found in the log.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct RawRecords {
+    /// The line the log holds for each wanted seq it holds, verbatim. Shared so
+    /// every record that names the line holds it without copying it.
+    pub(crate) lines: std::collections::BTreeMap<u64, std::sync::Arc<str>>,
+    /// The numbers, counted from 1, of the complete lines that are not a record: not a
+    /// JSON object, not UTF-8, with no `seq`, or repeating a `seq` an earlier line had.
+    /// Opening the session would have refused such a log; one that was damaged while it
+    /// ran is why a record can be missing, and the caller says so.
+    pub(crate) damaged: Vec<usize>,
+}
+
+/// The lines of the committed records numbered `wanted`, verbatim, as the log at
+/// `path` holds them.
+///
+/// It reads the way an inspector reads: with no lock, so a session another process is
+/// running is the one it can look at, and through the same no-follow open the store
+/// uses, so a link planted where the log should be is not followed. A line with no
+/// newline is a write cut off mid-record and was never committed, so it is neither
+/// returned nor damage. A seq the log does not hold is missing from `lines`, and the
+/// caller says so. Every complete line is checked, wanted or not, because a damaged
+/// line anywhere is a reason a wanted record may not be where it should be.
+///
+/// The whole log is read for each call, which is the ceiling: an inspector that asked
+/// more often than a person opens a view would want an index of where each record
+/// starts.
+///
+/// # Errors
+///
+/// When the log cannot be read, a log that is not there included: a caller that holds
+/// committed events and finds no log has lost it, which is not the same as an empty one.
+pub(crate) fn raw_records(
+    path: &Path,
+    wanted: &std::collections::BTreeSet<u64>,
+) -> Result<RawRecords, StoreError> {
+    #[derive(serde::Deserialize)]
+    struct Numbered {
+        seq: Option<u64>,
+    }
+    let bytes = read_private(path).map_err(|error| StoreError::io(path, error))?;
+    let mut raw = RawRecords::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
+        let Some(text) = line.strip_suffix(b"\n") else {
+            break;
+        };
+        // An object, by its first byte: a derived struct also reads from a JSON array,
+        // which would attribute `[7]` to seq 7, and the store's own reader refuses it.
+        let seq = std::str::from_utf8(text)
+            .ok()
+            .filter(|text| text.starts_with('{'))
+            .and_then(|text| serde_json::from_str::<Numbered>(text).ok())
+            .and_then(|record| record.seq);
+        match seq {
+            Some(seq) if seen.insert(seq) => {
+                if wanted.contains(&seq) {
+                    raw.lines.insert(
+                        seq,
+                        std::sync::Arc::from(String::from_utf8_lossy(text).into_owned()),
+                    );
+                }
+            }
+            _ => raw.damaged.push(index + 1),
+        }
+    }
+    Ok(raw)
+}
+
 /// Drop the torn tail of a log this process holds the lock on.
 ///
 /// Only an incomplete final record is dropped; a complete record that does not

@@ -48,8 +48,9 @@ pub use event::{
 pub use hook::HookPoint;
 pub use log::{LogReadError, visit_committed};
 pub use message::{
-    AssistantBlock, ContentPart, FinishReason, Media, Message, ModelDelta, ModelReply,
-    ModelRequest, ProviderOpaque, ReasoningEffort, ToolCall, Usage, WireRequest,
+    AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
+    ModelRequest, ProviderOpaque, ReasoningEcho, ReasoningEffort, ReasoningField, ServedBy,
+    SystemRole, ToolCall, Usage, WireRequest,
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};

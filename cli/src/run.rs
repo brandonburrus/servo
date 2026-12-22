@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_core::{
-    Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
-};
+use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{ConfigOverride, TuiConfig};
 use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
 use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_SUFFIX};
@@ -678,11 +676,8 @@ pub(crate) fn check_declared_parts(
         let part = servo_agent_core::attachment_part(attachment.kind().map_err(refused)?);
         if !profile.accepts(part) {
             return Err(Fail::new(
-                format!(
-                    "provider `{provider}` model `{model}` is declared not to accept {} input",
-                    part.as_str()
-                ),
-                PARTS_CAPABILITIES_HINT,
+                profile.part_refusal_problem(provider, model, part),
+                profile.part_refusal_hint(),
             ));
         }
     }

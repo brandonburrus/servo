@@ -21,6 +21,9 @@ pub(super) struct TurnState {
     pub(super) degrade_noted: AtomicBool,
     /// Whether the last turn's final reply stopped at the output token limit.
     pub(super) last_reply_truncated: bool,
+    /// Whether that reply was a refusal or one the endpoint's content filter
+    /// ended, which a parent must not take for an answer to its task.
+    pub(super) last_reply_refused: bool,
     /// Where the task that drives this session leaves input for the running turn.
     pub(super) steering: Steering,
 }
@@ -33,6 +36,7 @@ impl TurnState {
             just_announcing: false,
             degrade_noted: AtomicBool::new(false),
             last_reply_truncated: false,
+            last_reply_refused: false,
             steering: Steering::default(),
         }
     }
@@ -40,6 +44,7 @@ impl TurnState {
     /// Reset the per-turn flags before a new turn starts.
     pub(super) fn begin(&mut self) {
         self.last_reply_truncated = false;
+        self.last_reply_refused = false;
         self.degrade_noted.store(false, Ordering::Relaxed);
     }
 }

@@ -4,7 +4,8 @@ description: "Contribute a system prompt block with PromptContribution and Promp
 order: 30
 ---
 
-A plugin adds a block to the session system prompt by implementing `PromptContribution` and registering it with `Registry::prompt`.
+A plugin adds a block to the session system prompt by implementing
+`PromptContribution` and registering it with `Registry::prompt`.
 
 ## Prompt contributions
 
@@ -19,10 +20,12 @@ pub trait PromptContribution: Send + Sync {
 `PromptEnv` carries `os`, `arch`, `workspace_root`, and `date`, fixed while a
 process holds the session. The prompt renders at session start, on resume, and
 on `/reload`, and `date` is the day of the latest render. It is hashed into
-`session.created`, `session.resumed`, or `session.reloaded`. A `None` return omits the block silently.
+`session.created`, `session.resumed`, or `session.reloaded`. A `None` return
+omits the block silently.
 
 Ordering: core base is `0`, the command index is `100`. A block's budget
-attribution in `servo session inspect --system-prompt` is `<plugin id>.<block id>`.
+attribution in `servo session inspect --system-prompt` is
+`<plugin id>.<block id>`.
 
 ## Related
 

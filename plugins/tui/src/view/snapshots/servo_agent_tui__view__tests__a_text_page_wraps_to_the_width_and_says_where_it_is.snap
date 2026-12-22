@@ -1,0 +1,20 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view, 60, 16)"
+---
+~/src/servo ⤷ agents/tui-visual-design     1.2k in · 340 out
+╭ System prompt  ↑↓ scroll · PgUp/PgDn page · Esc close ───╮
+│ Line 1 of a prompt that is long enough to wrap around    │
+│ the edge of a narrow page.                               │
+│ Line 2 of a prompt that is long enough to wrap around    │
+│ the edge of a narrow page.                               │
+│ Line 3 of a prompt that is long enough to wrap around    │
+│ the edge of a narrow page.                               │
+│ Line 4 of a prompt that is long enough to wrap around    │
+│ the edge of a narrow page.                               │
+│ Line 5 of a prompt that is long enough to wrap around    │
+│ the edge of a narrow page.                               │
+│ Line 6 of a prompt that is long enough to wrap around    │
+│ the edge of a narrow page.                               │
+╰────────────────────────────────────────────── 1–12 of 60 ╯
+claude-sonnet-5        j+k Scroll  PgUp/PgDn Page  Esc Close

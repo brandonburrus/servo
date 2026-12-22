@@ -1,3 +1,5 @@
+use servo_agent_sdk::ErrorKind;
+
 use super::*;
 
 fn context() -> Context {
@@ -84,25 +86,36 @@ fn an_answer_outside_the_dialect_names_the_api_and_the_base_url() {
     }
 }
 
+/// A spent quota is filed under its own kind, so it needs its own line:
+/// waiting does not bring credit back.
 #[test]
-fn a_permanent_status_gets_the_same_config_hint_as_a_retryable_one() {
-    for status in [401, 403, 404, 405, 400, 422] {
-        assert_eq!(
-            model_error("http_permanent", Some(status), &context()),
-            model_error("http_status", Some(status), &context()),
-            "{status}"
-        );
-    }
-    let quota = hint("http_permanent", Some(429));
-    assert!(quota.contains("quota"), "{quota}");
-    assert!(!quota.contains("already retried"), "{quota}");
+fn a_spent_quota_names_the_key_whose_account_ran_out() {
+    let said = hint(ErrorKind::QUOTA, Some(429));
+    assert!(said.contains("quota"), "{said}");
+    assert!(said.contains("providers.gw.api_key_env"), "{said}");
+    assert!(said.contains("$GW_API_KEY"), "{said}");
+    assert!(!said.contains("already retried"), "{said}");
+
+    let mut context = context();
+    context.key = KeyHint::Secret {
+        name: "team/gw".to_owned(),
+        default: false,
+    };
+    let said = model_error(ErrorKind::QUOTA, Some(429), &context).expect("a hint");
+    assert!(said.contains("providers.gw.api_key_secret"), "{said}");
+    assert!(said.contains("team/gw"), "{said}");
 }
 
+/// A request past the window is not fixed by checking the body, so the line
+/// says what makes room.
 #[test]
-fn a_context_window_failure_points_at_the_model_and_the_prompt() {
-    let hint = hint("context_length", Some(400));
-    assert!(hint.contains("providers.gw.model"), "{hint}");
-    assert!(hint.contains("context window"), "{hint}");
+fn an_over_long_request_says_how_to_make_room() {
+    for status in [Some(400), Some(413), None] {
+        let said = hint(ErrorKind::CONTEXT_LENGTH, status);
+        assert!(said.contains("context window"), "{said}");
+        assert!(said.contains("/compact"), "{said}");
+        assert!(said.contains("-m"), "{said}");
+    }
 }
 
 #[test]

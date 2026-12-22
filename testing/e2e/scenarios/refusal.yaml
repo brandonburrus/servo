@@ -1,0 +1,23 @@
+# An endpoint that refuses is not an endpoint that answered with nothing. The
+# refusal arrives as streamed `delta.refusal` with no content: the turn still
+# completes and the process exits 0, the refusal text reaches stdout, the reply
+# is logged as ending in `refusal`, and a `refusal` warning says so in the
+# stream, so a script reading `--json` can tell it from an empty answer.
+reply:
+  - text: ~
+    refusal: "I can't help with that request."
+actions:
+  - run: ["run", "--json", "do the forbidden thing"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "I can't help with that request."
+        - 'finish_reason":"refusal'
+        - '"type":"session.warning","code":"refusal"'
+  events:
+    - type: model.response
+    - type: session.warning
+    - type: turn.finished
+      reason: completed

@@ -669,10 +669,22 @@ impl Conversation {
                 if steered {
                     self.committed_steer(&typed);
                 }
-                if let Some(name) = skill_turn(&text) {
-                    self.push_block(Block::Skill {
-                        name: name.to_owned(),
-                    });
+                let skills = skill_turns(&text);
+                if !skills.is_empty() {
+                    let notes = self
+                        .mention_notes
+                        .iter()
+                        .position(|(line, _)| skill_accepted(&typed, line))
+                        .map(|at| self.mention_notes.remove(at).1)
+                        .unwrap_or_default();
+                    for name in skills {
+                        self.push_block(Block::Skill {
+                            name: name.to_owned(),
+                        });
+                    }
+                    for note in notes {
+                        self.warning(note);
+                    }
                 } else if !typed.trim().is_empty() || !attachments.is_empty() {
                     // A message of files alone is still a turn: dropping it
                     // would leave the reply that answers it with nothing above.

@@ -307,3 +307,21 @@ fn configured_payloads_are_pinned_on_the_wire() {
     let json = serde_json::to_string_pretty(&payloads).expect("the payloads serialize");
     insta::assert_snapshot!(json);
 }
+
+/// Like the window, the over-limit flag is the session's fact: every
+/// plugin's context reads the one value the host last set.
+#[test]
+fn every_context_reads_whether_the_last_request_was_refused_for_its_length() {
+    let state = SessionState::new();
+    let id = SessionId::from("sess_1");
+    let first = state.ctx(&id, "/work".as_ref(), "context");
+    let second = state.ctx(&id, "/work".as_ref(), "compaction");
+    assert!(!first.rejected_for_length(), "false until the host says");
+
+    state.set_rejected_for_length(true);
+    assert!(first.rejected_for_length());
+    assert!(second.rejected_for_length());
+
+    state.set_rejected_for_length(false);
+    assert!(!first.rejected_for_length(), "the next reply clears it");
+}

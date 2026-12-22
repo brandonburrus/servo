@@ -1,6 +1,149 @@
+use std::time::Duration;
+
 use axum::http::HeaderMap;
 
 use super::Assert;
+
+use super::{Reply, expand_dates, http_date, respond};
+
+fn body_of(response: axum::response::Response) -> String {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime");
+    let bytes = runtime
+        .block_on(axum::body::to_bytes(response.into_body(), usize::MAX))
+        .expect("the body");
+    String::from_utf8(bytes.to_vec()).expect("utf-8")
+}
+
+fn chunks(body: &str) -> Vec<serde_json::Value> {
+    body.lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str(data).ok())
+        .collect()
+}
+
+fn served() -> super::super::scenario::Served {
+    super::super::scenario::Served {
+        model: Some("other-model".to_owned()),
+        system_fingerprint: Some("fp_1".to_owned()),
+        service_tier: Some("default".to_owned()),
+    }
+}
+
+#[test]
+fn a_failure_with_no_body_of_its_own_says_scenario_failure() {
+    let reply = Reply {
+        status: Some(500),
+        ..Reply::default()
+    };
+    let body = body_of(respond(&reply, false));
+    assert_eq!(body, r#"{"error":{"message":"scenario failure"}}"#);
+}
+
+#[test]
+fn a_failure_carries_the_error_body_and_headers_the_scenario_names() {
+    let reply = Reply {
+        status: Some(429),
+        error_body: Some(serde_json::json!({"error": {"code": "insufficient_quota"}})),
+        headers: [("retry-after-ms".to_owned(), "1500".to_owned())].into(),
+        ..Reply::default()
+    };
+    let response = respond(&reply, false);
+    assert_eq!(response.status(), 429);
+    assert_eq!(response.headers()["retry-after-ms"], "1500");
+    assert_eq!(
+        body_of(response),
+        r#"{"error":{"code":"insufficient_quota"}}"#
+    );
+}
+
+#[test]
+fn a_whole_reply_carries_a_refusal_the_ending_and_the_served_fields() {
+    let reply = Reply {
+        refusal: Some("I cannot help".to_owned()),
+        finish_reason: Some("content_filter".to_owned()),
+        served: Some(served()),
+        headers: [("x-extra".to_owned(), "yes".to_owned())].into(),
+        ..Reply::default()
+    };
+    let response = respond(&reply, false);
+    assert_eq!(response.headers()["x-extra"], "yes");
+    let body: serde_json::Value = serde_json::from_str(&body_of(response)).expect("json");
+    assert_eq!(body["choices"][0]["message"]["refusal"], "I cannot help");
+    assert!(body["choices"][0]["message"]["content"].is_null(), "{body}");
+    assert_eq!(body["choices"][0]["finish_reason"], "content_filter");
+    assert_eq!(body["model"], "other-model");
+    assert_eq!(body["system_fingerprint"], "fp_1");
+    assert_eq!(body["service_tier"], "default");
+}
+
+#[test]
+fn a_streamed_reply_carries_the_refusal_in_pieces_and_the_served_fields_in_each_chunk() {
+    let reply = Reply {
+        refusal: Some("I cannot help with that".to_owned()),
+        finish_reason: Some("weird_reason".to_owned()),
+        served: Some(served()),
+        ..Reply::default()
+    };
+    let body = body_of(respond(&reply, true));
+    let chunks = chunks(&body);
+    let refusal: String = chunks
+        .iter()
+        .filter_map(|chunk| chunk["choices"][0]["delta"]["refusal"].as_str())
+        .collect();
+    assert_eq!(refusal, "I cannot help with that");
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| chunk["choices"][0]["delta"].get("content").is_none())
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| chunk["choices"][0]["finish_reason"] == "weird_reason")
+    );
+    assert!(
+        chunks
+            .iter()
+            .filter(|chunk| !chunk["choices"].as_array().is_some_and(Vec::is_empty))
+            .all(|chunk| chunk["model"] == "other-model"
+                && chunk["system_fingerprint"] == "fp_1"
+                && chunk["service_tier"] == "default"),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_http_date_is_written_the_way_the_header_is_defined() {
+    assert_eq!(http_date(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
+    assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    assert_eq!(http_date(951_782_400), "Tue, 29 Feb 2000 00:00:00 GMT");
+}
+
+#[test]
+fn a_now_placeholder_becomes_a_date_that_far_from_the_clock() {
+    let now = 1_000_000;
+    assert_eq!(expand_dates("{now+2s}", now), http_date(1_000_002));
+    assert_eq!(expand_dates("{now-60s}", now), http_date(999_940));
+    assert_eq!(expand_dates("5", now), "5");
+    assert_eq!(expand_dates("{now+x}", now), "{now+x}");
+}
+
+#[test]
+fn a_minimum_gap_is_met_missed_or_asked_of_the_first_reply() {
+    let asks = Assert {
+        min_gap_ms: Some(100),
+        ..Assert::default()
+    };
+    assert!(asks.check_gap(Some(Duration::from_millis(100))).is_empty());
+    let missed = asks.check_gap(Some(Duration::from_millis(40)));
+    assert_eq!(missed.len(), 1, "{missed:?}");
+    assert!(missed[0].contains("40ms"), "{missed:?}");
+    let first = asks.check_gap(None);
+    assert!(first[0].contains("needs an earlier reply"), "{first:?}");
+    assert!(Assert::default().check_gap(Some(Duration::ZERO)).is_empty());
+}
 
 #[test]
 fn a_pattern_that_does_not_compile_is_reported_whichever_way_it_asserts() {

@@ -158,7 +158,7 @@ acted on, including no-ops, errors, and timeouts, carrying `event`, `handler`,
 `timeout`), `duration_ms`, and an optional redacted `reason`. The event is not a
 transcript message. Plugin hooks keep `plugin.error { plugin, point, message }`
 and the fault policy of
-[ADR-0043](0043-hook-fault-policy-and-staged-events.md), under which gating
+[ADR-0044](0044-hook-fault-policy-and-staged-events.md), under which gating
 hooks fail closed; configured handlers fail open on `Err` and are disabled only
 for panic or timeout until reload (`clear_handlers()`).
 
@@ -188,7 +188,7 @@ elicitation events as non-transcript.
 A configured handler implements `ConfiguredHook` (point, handler id, timeout,
 and a `call` over a read-only `HookPayload`) and is registered with
 `Registry::hook_configured`, beside the typed per-point plugin traits of
-[ADR-0045](0045-typed-plugin-contract-and-host-only-sdk-surface.md), so plugin
+[ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md), so plugin
 hooks and configured handlers share one chain. `HookRunner` offers `fire` and
 `elicit`. Core serialises at `HookPoint` and the SDK carries the wire schemas. Approvals add
 `ApprovalBy::Hook`, and `ESCALATION_KIND = "sandbox.escalation"` names the
@@ -203,7 +203,7 @@ and their docs copies track the published set.
 For project trust (`ADR-0017`), an untrusted project's `hooks.handlers` layer is
 skipped as a whole and `servo config` refuses to write an untrusted project
 file. Trust is bound to the project's content
-([ADR-0042](0042-content-bound-trust-and-host-enforced-narrowing.md)), so a
+([ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)), so a
 changed `hooks` block is asked about again. An approved handler still runs with
 the user's privileges. That risk is accepted with this decision because a
 trusted repository already controls that checkout's agent instructions and

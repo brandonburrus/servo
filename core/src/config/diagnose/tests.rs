@@ -47,6 +47,53 @@ fn collects_multiple_source_errors_and_keeps_valid_sources() {
     );
 }
 
+/// A config that extracts cleanly but would be refused at load, because the
+/// cached catalog says the model cannot take a knob, is an error to doctor too.
+#[test]
+fn a_request_knob_the_cached_catalog_refuses_is_reported_as_a_load_would() {
+    let dir = tempfile::tempdir().expect("temp");
+    let user = dir.path().join("user.json");
+    fs::write(
+        &user,
+        r#"{"providers": {"openai": {"models": {"gpt": {"request": {"tool_choice": "auto"}}}}}}"#,
+    )
+    .expect("write");
+    let home = dir.path().join(".servo");
+    let mut sources = sources(dir.path());
+    sources.user_config = Some(user);
+
+    for (tool_call, refused) in [(false, true), (true, false)] {
+        let catalog = json!({"openai": {"models": {"gpt": {"tool_call": tool_call}}}}).to_string();
+        super::super::ModelCatalog::from_catalog(&catalog, 1)
+            .expect("a catalog")
+            .save(&super::super::ModelCatalog::cache_path(&home))
+            .expect("cache");
+
+        let diagnosis = diagnose(&sources);
+
+        assert_eq!(
+            diagnosis
+                .errors
+                .iter()
+                .any(|error| error.problem().contains("without tool calling")),
+            refused,
+            "{:?}",
+            diagnosis.errors
+        );
+        assert_eq!(
+            diagnosis.errors.iter().any(|error| error.hint().contains(
+                &super::super::ModelCatalog::cache_path(&home)
+                    .display()
+                    .to_string()
+            )),
+            refused,
+            "{:?}",
+            diagnosis.errors
+        );
+        assert!(diagnosis.settings.is_some(), "the rest is still diagnosed");
+    }
+}
+
 #[test]
 fn reports_untrusted_gated_keys_without_failing_trust() {
     let dir = tempfile::tempdir().expect("temp");

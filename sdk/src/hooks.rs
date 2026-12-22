@@ -267,6 +267,21 @@ impl SessionState {
         *lock(&self.cells.view) = view;
     }
 
+    /// Record whether the endpoint's last answer refused the request for being
+    /// longer than the model's window.
+    ///
+    /// The host sets it when such a failure ends a turn and clears it once the
+    /// next reply has been through the `model.response` hooks, so that hook can
+    /// still see the failure the reply recovers from. It is the cheap way for a
+    /// hook to read what [`ContextInfo::rejected_for_length`](crate::ContextInfo)
+    /// says: the handle's `context` copies the session's whole history.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_rejected_for_length(&self, rejected: bool) {
+        self.cells
+            .rejected_for_length
+            .store(rejected, Ordering::Relaxed);
+    }
+
     /// Record whether the session is closing for good, so a `SessionEnd`
     /// hook that is also called when a reload removes its plugin can tell the
     /// two apart.
@@ -337,6 +352,13 @@ impl SessionCtx {
         let mut view = lock(&self.state.view).clone();
         view.context_window = view.context_window.filter(|tokens| *tokens > 0);
         view
+    }
+
+    /// Whether the endpoint's last answer refused the request for being longer
+    /// than the model's window. See [`SessionState::set_rejected_for_length`].
+    #[must_use]
+    pub fn rejected_for_length(&self) -> bool {
+        self.state.rejected_for_length.load(Ordering::Relaxed)
     }
 
     /// `text` with what the host would scrub from it removed: the session's
@@ -483,6 +505,9 @@ struct StateMap {
     /// The session facts every hook shares: the model, its API and window, the
     /// last reply's usage, and the session's depth.
     view: Mutex<SessionView>,
+    /// Whether the last answer refused the request for its length, shared for
+    /// the same reason: it is the session's fact, not any plugin's.
+    rejected_for_length: AtomicBool,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Reentrant hook and elicitation service, when the host gave one.

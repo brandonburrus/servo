@@ -13,9 +13,7 @@ fn only_the_transient_statuses_are_retryable() {
         status,
         message: String::new(),
         retry_after_ms: None,
-        error_type: None,
-        code: None,
-        param: None,
+        api_error: None,
     };
     for retryable in [408, 409, 429, 500, 502, 503, 529, 599] {
         assert!(status(retryable).is_retryable(), "{retryable} should retry");
@@ -34,9 +32,11 @@ fn retry_after_is_carried_by_the_status_error() {
         status: 429,
         message: String::new(),
         retry_after_ms: Some(2_500),
-        error_type: Some("rate_limit_error".into()),
-        code: Some("rate_limit_exceeded".into()),
-        param: None,
+        api_error: Some(Box::new(ApiError {
+            kind: Some("rate_limit_error".into()),
+            code: Some("rate_limit_exceeded".into()),
+            param: None,
+        })),
     };
     assert_eq!(error.code(), Some("rate_limit_exceeded"));
     assert_eq!(error.error_type(), Some("rate_limit_error"));
@@ -66,9 +66,11 @@ fn a_quota_exhausted_rate_limit_is_permanent_and_codes_are_readable() {
         status: 429,
         message: "quota".into(),
         retry_after_ms: None,
-        error_type: Some("insufficient_quota".into()),
-        code: Some("insufficient_quota".into()),
-        param: None,
+        api_error: Some(Box::new(ApiError {
+            kind: Some("insufficient_quota".into()),
+            code: Some("insufficient_quota".into()),
+            param: None,
+        })),
     };
     assert!(!error.is_retryable());
     assert_eq!(error.code(), Some("insufficient_quota"));
@@ -76,11 +78,13 @@ fn a_quota_exhausted_rate_limit_is_permanent_and_codes_are_readable() {
         status: 400,
         message: "too long".into(),
         retry_after_ms: None,
-        error_type: Some("invalid_request_error".into()),
-        code: Some("context_length_exceeded".into()),
-        param: Some("messages".into()),
+        api_error: Some(Box::new(ApiError {
+            kind: Some("invalid_request_error".into()),
+            code: Some("context_length_exceeded".into()),
+            param: Some("messages".into()),
+        })),
     };
-    assert!(context.is_context_length_exceeded());
+    assert!(context.is_context_length());
     assert_eq!(context.param(), Some("messages"));
     assert!(!context.is_retryable());
 }
@@ -92,9 +96,7 @@ fn display_names_the_kind_before_the_detail() {
             status: 429,
             message: "slow down".into(),
             retry_after_ms: None,
-            error_type: None,
-            code: None,
-            param: None,
+            api_error: None
         }
         .to_string(),
         "HTTP 429: slow down"
@@ -188,7 +190,7 @@ fn provider_errors_round_trip_through_the_wide_error_and_refused_maps_to_status(
     let wide: Error = refused.into();
     assert_eq!(wide.kind(), ErrorCode::ProviderStatus);
     assert_eq!(wide.status(), Some(400));
-    assert!(wide.is_context_length_exceeded());
+    assert!(wide.is_context_length());
     assert!(ProviderError::try_from(Error::Process("x".into())).is_err());
 }
 
@@ -235,4 +237,105 @@ fn session_secret_and_plugin_errors_convert_and_redact() {
     let wide: Error = plugin.clone().into();
     assert_eq!(PluginError::try_from(wide).unwrap(), plugin);
     assert_eq!(plugin.to_string(), "plugin hello: boom");
+}
+
+fn rate_limited(api_error: Option<Box<ApiError>>) -> Error {
+    Error::Status {
+        status: 429,
+        message: String::new(),
+        retry_after_ms: None,
+        api_error,
+    }
+}
+
+fn api_error(kind: Option<&str>, code: Option<&str>) -> Option<Box<ApiError>> {
+    Some(Box::new(ApiError {
+        kind: kind.map(str::to_owned),
+        code: code.map(str::to_owned),
+        ..ApiError::default()
+    }))
+}
+
+/// An exhausted quota stays exhausted, so trying again only spends the
+/// retries and delays the message that says what to do.
+#[test]
+fn a_429_for_an_exhausted_quota_is_not_retried() {
+    let by_code = rate_limited(api_error(None, Some("insufficient_quota")));
+    let by_kind = rate_limited(api_error(Some("insufficient_quota"), None));
+    assert!(!by_code.is_retryable());
+    assert!(!by_kind.is_retryable());
+    assert!(by_code.is_quota());
+    assert!(by_kind.is_quota());
+}
+
+#[test]
+fn any_other_429_is_still_retried() {
+    assert!(rate_limited(None).is_retryable());
+    assert!(rate_limited(Some(Box::default())).is_retryable());
+    assert!(rate_limited(api_error(Some("requests"), Some("rate_limit_exceeded"))).is_retryable());
+    assert!(!rate_limited(None).is_quota());
+}
+
+/// The quota code on another status says nothing about pacing: only a 429
+/// is a rate limit that could have been transient.
+#[test]
+fn a_quota_code_on_a_server_error_does_not_change_the_status_rule() {
+    let status = |status| Error::Status {
+        status,
+        message: String::new(),
+        retry_after_ms: None,
+        api_error: api_error(None, Some("insufficient_quota")),
+    };
+    assert!(status(503).is_retryable());
+    assert!(!status(403).is_retryable());
+    assert!(!status(503).is_quota());
+}
+
+#[test]
+fn a_context_length_rejection_is_named_by_its_code() {
+    let over = Error::Status {
+        status: 400,
+        message: "too long".into(),
+        retry_after_ms: None,
+        api_error: api_error(
+            Some("invalid_request_error"),
+            Some("context_length_exceeded"),
+        ),
+    };
+    assert!(over.is_context_length());
+    assert!(!over.is_retryable());
+
+    let other = Error::Status {
+        status: 400,
+        message: "bad".into(),
+        retry_after_ms: None,
+        api_error: api_error(Some("invalid_request_error"), Some("invalid_value")),
+    };
+    assert!(!other.is_context_length());
+    assert!(!rate_limited(None).is_context_length());
+    assert!(!Error::Connect("refused".into()).is_context_length());
+}
+
+#[test]
+fn the_api_error_does_not_change_how_a_status_prints() {
+    let error = Error::Status {
+        status: 429,
+        message: "slow down".into(),
+        retry_after_ms: None,
+        api_error: api_error(Some("x"), Some("insufficient_quota")),
+    };
+    assert_eq!(error.to_string(), "HTTP 429: slow down");
+}
+
+/// Every fallible function in the workspace returns this by value, and the
+/// lint that guards that (`result_large_err`) fires at 128 bytes once an
+/// error holds another error, as the shell's does. The api error is boxed to
+/// stay clear of it; the widest variant is `Plugin`, with its three strings.
+#[test]
+fn an_error_stays_small_enough_to_hold_inside_another() {
+    assert!(
+        std::mem::size_of::<Error>() <= 80,
+        "{} bytes",
+        std::mem::size_of::<Error>()
+    );
 }

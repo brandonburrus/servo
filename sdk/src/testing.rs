@@ -521,6 +521,9 @@ impl FakeSession {
                     reply_blob: None,
                     reply_sha256: None,
                     interrupted: false,
+                    reasoning_details: None,
+                    served: None,
+                    reasoning_field: None,
                 });
             }
             (turn.reason, turn.reply)

@@ -292,6 +292,17 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
         }
     };
     let providers = extracted.providers.clone();
+    // The one refusal a load makes that extraction does not: a request knob the
+    // cached catalog says its model cannot take.
+    let cache = super::catalog_cache(&sources.env);
+    if let Err(error) = extract::check_request_against_catalog(
+        &providers,
+        &super::read_catalog(cache.as_deref()),
+        cache.as_deref(),
+        &origins,
+    ) {
+        diagnosis.errors.push(error);
+    }
     let overridden = overridden_keys(&origins);
     let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
         sources

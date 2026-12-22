@@ -38,7 +38,7 @@ impl Context {
 pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) -> Option<String> {
     let key = context.key();
     let hint = match (kind, status) {
-        ("http_status" | "http_permanent", Some(401 | 403)) => match &context.key {
+        ("http_status", Some(401 | 403)) => match &context.key {
             KeyHint::Env(variable) => format!(
                 "`{key}api_key_env` names `${variable}`: check that it is set in this shell and holds a current key"
             ),
@@ -53,15 +53,11 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
                 )
             }
         },
-        ("http_status" | "http_permanent", Some(404 | 405)) => format!(
+        ("http_status", Some(404 | 405)) => format!(
             "`{}base_url` is `{}`: it has to end where the endpoint's own `/chat/completions` begins",
             key, context.base_url
         ),
-        ("context_length", _) => format!(
-            "the prompt is over the context window of `{}model`: shorten the conversation or choose a model with a larger window",
-            key
-        ),
-        ("http_status" | "http_permanent", Some(400 | 422)) => format!(
+        ("http_status", Some(400 | 422)) => format!(
             "the endpoint rejected the request body: check `{}model` and any `extra_body`",
             key
         ),
@@ -69,19 +65,24 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
             "the endpoint is rate limiting and servo has already retried: wait, or raise the account's limit"
                 .to_owned()
         }
-        ("http_permanent", Some(429)) => {
-            "the endpoint says the account's quota is exhausted and did not retry: raise the account's limit"
-                .to_owned()
-        }
         ("http_status", Some(500..=599)) => {
             "the endpoint failed and servo has already retried: check the provider's status page"
                 .to_owned()
         }
-        ("http_permanent", Some(500..=599)) => {
-            "the endpoint rejected the request with a permanent server error: check the provider's status page"
+        ("http_status", _) => return None,
+        ("quota", _) => {
+            let source = match &context.key {
+                KeyHint::Env(variable) => format!("`{key}api_key_env` (`${variable}`)"),
+                KeyHint::Secret { name, .. } => format!("`{key}api_key_secret` (`{name}`)"),
+            };
+            format!(
+                "the account is out of quota or credit, so servo did not retry: add credit or raise the limit with the provider, or point {source} at another key"
+            )
+        }
+        ("context_length", _) => {
+            "the request is longer than the model's context window: summarize older messages with `/compact` in the terminal UI, or pick a model with a larger window with `-m` or the `model` config key"
                 .to_owned()
         }
-        ("http_status" | "http_permanent", _) => return None,
         ("connect" | "timeout", _) => format!(
             "check the host in `{}base_url` (`{}`) and that the network reaches it",
             key, context.base_url

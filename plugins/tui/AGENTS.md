@@ -5,7 +5,7 @@ whole screen, drawn with ratatui from the session's broadcast stream, and the
 built-in slash commands. It holds view state only; the conversation is whatever
 `servo-agent-sdk`'s `SessionHandle` says. The look is `spec/DESIGN.md`, the
 behavior is `spec/tech/surfaces.md`, and the user-facing pages are
-`docs/content/latest/reference/keybinds.mdx` and
+`docs/content/latest/reference/configuration/keybinds.mdx` and
 `reference/built-in-plugins/tui.mdx`. The composer features (paste, `@` mentions,
 `!`, `Ctrl+E`, `/copy`, `/clear`) are `F28` and the keymap and `/keybinds` are `F93`
 in `spec/ROADMAP.md`.

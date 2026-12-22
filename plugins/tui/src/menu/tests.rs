@@ -72,6 +72,51 @@ fn command(name: &str) -> Candidate {
     }
 }
 
+fn skill(name: &str) -> Candidate {
+    Candidate {
+        name: name.to_owned(),
+        kind: Kind::Skill,
+        ..Candidate::default()
+    }
+}
+
+/// A skill trigger is a `/` that begins a word, wherever the word is in the
+/// line; what is typed is what is before the cursor, and it replaces the word.
+#[test]
+fn a_slash_trigger_is_a_slash_that_begins_a_word() {
+    let said = |text: &str, cursor: usize| slash_at(text, cursor);
+    assert_eq!(
+        said("please /rev", 11),
+        Some(Slash {
+            range: 7..11,
+            query: "rev".to_owned()
+        })
+    );
+    assert_eq!(
+        said("please /rev now", 11),
+        Some(Slash {
+            range: 7..11,
+            query: "rev".to_owned()
+        }),
+        "the cursor in the middle: typed up to it, replaced to the end of the word"
+    );
+    assert_eq!(
+        said("please /rev now", 10),
+        Some(Slash {
+            range: 7..11,
+            query: "re".to_owned()
+        })
+    );
+    assert_eq!(
+        said("src/main.rs", 7),
+        None,
+        "a path inside a word is not one"
+    );
+    assert_eq!(said("https://example.com", 8), None, "nor is a URL");
+    assert_eq!(said("please /rev now", 12), None, "past the word");
+    assert_eq!(said("", 0), None);
+}
+
 /// A mention is an `@` that begins a word, wherever the word is in the line;
 /// what is typed of it is what is before the cursor, and what it replaces is the
 /// whole word.
@@ -188,6 +233,94 @@ fn a_mention_opens_the_files_and_a_slash_opens_the_commands() {
     assert!(none.rows.is_empty());
 }
 
+/// A skill opens after a `/` that begins a later word, and only skills answer:
+/// a command typed there would not run, while a skill can still be named.
+#[test]
+fn a_later_slash_opens_the_skills_and_replaces_only_its_word() {
+    let files = workspace();
+    let candidates = [command("help"), skill("review"), skill("revise")];
+    let text = "please /rev";
+    let menu = Menu::of(&candidates, &files, text, text.len()).expect("a skill is open");
+    assert_eq!(menu.source, Source::Skills);
+    assert_eq!(menu.range, 7..11);
+    assert_eq!(menu.typed, "rev");
+    assert_eq!(
+        menu.rows
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["review", "revise"]
+    );
+    let mut menu = menu;
+    menu.picked = 0;
+    assert_eq!(
+        menu.completed(text),
+        Some(Completion {
+            range: 7..11,
+            text: "/review ".to_owned()
+        })
+    );
+
+    let text = "please /rev now";
+    let menu = Menu::of(&candidates, &files, text, 11).expect("open in the middle");
+    assert_eq!(
+        menu.completed(text),
+        Some(Completion {
+            range: 7..11,
+            text: "/review".to_owned()
+        }),
+        "a space that is already there is not doubled"
+    );
+    assert!(
+        Menu::of(&candidates, &files, "please /review", 14).is_none(),
+        "a spelled skill has nothing left to choose"
+    );
+    assert!(
+        Menu::of(&candidates, &files, "!ls /rev", 8).is_none(),
+        "a shell line is not read for skills"
+    );
+    let none = Menu::of(&candidates, &files, "open /tmp/file", 13)
+        .expect("a later slash opens the skill list");
+    assert_eq!(none.source, Source::Skills);
+    assert!(none.rows.is_empty(), "and says no skill matches");
+    assert_eq!(
+        Menu::of(&candidates, &files, "use /rev and @sr", 16).map(|menu| menu.source),
+        Some(Source::Files),
+        "an @ still answers under the cursor on a line that names a skill"
+    );
+}
+
+/// A slash row's `/name` takes the accent and a file row's `@path` takes steer
+/// blue; the typed part is bold in the same role.
+#[test]
+fn row_marks_take_the_prompt_roles() {
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let accent = palette.style(Role::Accent);
+    let slash = line(60, &skill("review"), "re", false, &palette);
+    let left = &slash.spans[2..5];
+    assert_eq!(left[0].content.as_ref(), "/");
+    assert_eq!(left[0].style, accent);
+    assert_eq!(left[1].content.as_ref(), "re");
+    assert_eq!(left[1].style, accent.add_modifier(Modifier::BOLD));
+    assert_eq!(left[2].content.as_ref(), "view");
+    assert_eq!(left[2].style, accent);
+
+    let steer = palette.style(Role::Steer);
+    let file = Candidate {
+        name: "src/main.rs".to_owned(),
+        kind: Kind::File,
+        ..Candidate::default()
+    };
+    let path = line(60, &file, "sr", false, &palette);
+    let left = &path.spans[2..5];
+    assert_eq!(left[0].content.as_ref(), "@");
+    assert_eq!(left[0].style, steer);
+    assert_eq!(left[1].content.as_ref(), "sr");
+    assert_eq!(left[1].style, steer.add_modifier(Modifier::BOLD));
+    assert_eq!(left[2].content.as_ref(), "c/main.rs");
+    assert_eq!(left[2].style, steer);
+}
+
 /// Taking a row puts a path where the mention was, with the quoting and the
 /// space the kind of row needs, and goes on into a directory.
 #[test]
@@ -250,7 +383,7 @@ fn the_top_edge_names_the_rows_and_stays_the_boxs_width() {
     let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
     let dim = palette.style(Role::Dim);
     for width_in in [80, 40, 27, 26, 12] {
-        for source in [Source::Commands, Source::Files] {
+        for source in [Source::Commands, Source::Skills, Source::Files] {
             let edge = list::titled_edge('╭', '╮', width_in, source.label(), dim);
             assert_eq!(width(&edge), width_in, "{source:?} at {width_in}");
         }

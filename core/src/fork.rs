@@ -242,7 +242,9 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         EventPayload::UserMessage { content, .. } => content
             .iter()
             .filter_map(|part| match part {
-                ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. } => Some(blob),
+                ContentPart::Image { blob, .. }
+                | ContentPart::Document { blob, .. }
+                | ContentPart::Audio { blob, .. } => Some(blob),
                 _ => None,
             })
             .collect(),

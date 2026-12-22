@@ -125,7 +125,7 @@ fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
 
 fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Result<Value> {
     Ok(match message {
-        Message::User { content } => match (content.as_slice(), marking) {
+        Message::User { content, .. } => match (content.as_slice(), marking) {
             ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
             (parts, marking) => {
                 let mut parts = parts

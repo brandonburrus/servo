@@ -52,32 +52,37 @@ The generated profile starts from `(deny default)` and then allows:
   are readable;
 - network according to `sandbox.network` (below).
 
-Protected paths are denied for read and write. The user's home (`HOME`,
-falling back to the account home when unset or empty) contributes `~/.ssh`,
-`~/.gnupg`, and `~/Library/Keychains`; the Servo home (`SERVO_HOME`,
-defaulting to `~/.servo`) contributes `config.json`, `keybinds.json`,
-`secrets.json`, `credentials.json`, `trust.json`, `run`, `sessions`, `history`,
-and `logs`; and the resolved user
-config file (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected
-wherever it points. `sandbox.read_deny` adds read-denied credential and history
-paths, defaulting to `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
+Protected paths are denied for read and write. The user's home (`HOME`, falling
+back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
+and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
+`~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
+`credentials.json`, `trust.json`, `run`, `sessions`, `history`, and `logs`; and
+the resolved user config file (`SERVO_CONFIG`, otherwise
+`<servo_home>/config.json`) is protected wherever it points.
+
+`sandbox.read_deny` adds read-denied credential and history paths, defaulting to
+`~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
 `~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,
 `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`, `~/.config/op`,
 `~/.config/pip/pip.conf`, `~/.docker/config.json`, `~/.git-credentials`,
 `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`,
 `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`, and
 `~/.local/share/fish/fish_history`. Setting it replaces those defaults; project
-layers append, and protected paths remain denied whatever the list says. Paths are canonicalized through their longest existing
-prefix, so an absent protected path is still denied, then deduplicated. The
-current command's own session directory is readable after the protected denies,
-except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
+layers append, and protected paths remain denied whatever the list says.
+
+Paths are canonicalized through their longest existing prefix, so an absent
+protected path is still denied, then deduplicated. The current command's own
+session directory is readable after the protected denies, except its host-owned
+state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
-`dropped.tmp`, `reaped`, and `reaped.tmp`), which stays write-denied. The whole
-Servo home is write-denied except that private session scratch, so `cache` (the
-models.dev prices a cost limit is computed from) cannot be written, renamed, or
-replaced even when the Servo home is inside the workspace. Writes to Git metadata (`config`, `config.worktree`, `hooks`, and
-`commondir`) are denied under every granted root's `.git` entries, nested repositories
-and submodules, and a worktree's resolved `gitdir` and `commondir` targets.
+`dropped.tmp`, `reaped`, and `reaped.tmp`), which stays write-denied.
+
+The whole Servo home is write-denied except that private session scratch, so
+`cache` (the models.dev prices a cost limit is computed from) cannot be written,
+renamed, or replaced even when the Servo home is inside the workspace. Writes to
+Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`) are denied
+under every granted root's `.git` entries, nested repositories and submodules,
+and a worktree's resolved `gitdir` and `commondir` targets.
 
 Before a `bash` command starts, Servo passes only inherited environment variables matching
 `sandbox.env_allow`; provider credentials named by `api_key_env` and
@@ -91,19 +96,23 @@ repository's `objects`, `refs`, `logs`, and `packed-refs`, when the repository
 points back at the workspace. In any checkout, the `worktrees` directory and its
 entries cannot be created, renamed, or removed, and each worktree's `config`,
 `config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
+
 Literal entry denies keep protected paths, own-session state, and their writable
-ancestors from being renamed, removed, or replaced even when the surrounding path
-would otherwise allow them. Host-side session and audit file opens refuse
+ancestors from being renamed, removed, or replaced even when the surrounding
+path would otherwise allow them. Host-side session and audit file opens refuse
 symlinks.
 
-`.servo.json` files from the project root to the working directory, and
-anywhere under the working directory, are write-protected so a sandboxed
-command cannot add project configuration that Servo would later act on outside
-the sandbox. Each `<dir>/.servo.json` from the nearest directory holding `.git`
-down to the working directory (the working directory alone outside a
-repository) gets a literal write deny, whether or not the file exists, and a
-regex deny covers that exact name at any depth below the working directory. The
-denies come after every allow, so a grant does not lift them. Moving a whole
+`.servo.json` files from the project root to the working directory, and anywhere
+under the working directory, are write-protected so a sandboxed command cannot
+add project configuration that Servo would later act on outside the sandbox.
+
+Each `<dir>/.servo.json` from the nearest directory holding `.git` down to the
+working directory (the working directory alone outside a repository) gets a
+literal write deny, whether or not the file exists, and a regex deny covers that
+exact name at any depth below the working directory.
+
+The denies come after every allow, so a grant does not lift them. A file with a
+different name, such as `x.servo.json`, is not protected. Moving a whole
 directory that already holds one into the working directory is not stopped.
 
 In every mode, including `open`, the profile allows a connection to the
@@ -113,40 +122,49 @@ The socket lives under the write-denied `$SERVO_HOME/run/servo-<uid>/`, or in
 `/tmp/servo-<uid>/` when the primary path is too long, unavailable, or lacks a
 UTF-8 servo home. The socket path itself is write-denied; when it is in shared
 `/tmp`, the per-user directory is write-denied as both a path and a literal so a
-command cannot unlink or replace it. `open` mode also allows the macOS DNS socket
-(`/private/var/run/mDNSResponder`), so commands can resolve host names.
+command cannot unlink or replace it.
+
+`open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
+so commands can resolve host names.
 
 ## Denial detection and grants
 
 Every deny rule of a command's profile, `(deny default)` included, carries a
 random tag, which macOS writes to the unified log with each refusal. Each
 session's executor follows one `/usr/bin/log stream` filtered to sandbox
-messages carrying its tag, started before its first command. After a command
-fails, the executor causes a tagged refusal of its own and reads the stream until
-that appears, so earlier refusals have been read. Only file and network refusals
-count. In `allowlist` mode, the destinations the broker refused are tracked
-against the command's proxy credential and reported without the log.
+messages carrying its tag, started before its first command.
+
+After a command fails, the executor causes a tagged refusal of its own and reads
+the stream until that appears, so earlier refusals have been read. Only file and
+network refusals count. In `allowlist` mode, the destinations the broker refused
+are tracked against the command's proxy credential and reported without the log.
 
 If the log stream cannot be started or stops, the executor emits one `warning`
 with code `sandbox.audit` and reports no kernel refusal for the rest of the
 session. Reading the log has been verified for an administrator account only.
 
-A grant applies to one command. Added write paths are placed before the profile's
-write allows, and every protection and write deny comes after them, so protected
-paths, host-owned state, `.servo.json`, and Git metadata still win. A grant
-never opens the network: a kernel-level network refusal has no narrow grant, and
-the network is never opened by a grant. In `allowlist` mode, a refused
-broker destination may be granted only when it names a host and explicit port,
-is not a wildcard, and no hostname deny rule is configured; granted hosts are
-added to that command's proxy credential, which is revoked when the command
-ends. A write grant normally names the parent folder, but grants only the exact
-path when that folder is or holds home, a writable, protected, or write-denied
-root, or holds `.git` or `.servo.json`; paths in shared temporary space, inside
-a protected, writable, or write-denied root, or inside `.git` or `.servo.json`
-are never granted. The process group of a granted command is killed
-when its shell exits. In the terminal interface the approval shows the whole
-sanitized command in a scrollable box and withholds `Run once without the
-sandbox` until you scroll through to its end. [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command)
+A grant applies to one command. Added write paths are placed before the
+profile's write allows, and every protection and write deny comes after them, so
+protected paths, host-owned state, `.servo.json`, and Git metadata still win. A
+grant never opens the network: a kernel-level network refusal has no narrow
+grant, and the network is never opened by a grant.
+
+In `allowlist` mode, a refused broker destination may be granted only when it
+names a host and explicit port, is not a wildcard, and no hostname deny rule is
+configured; granted hosts are added to that command's proxy credential, which is
+revoked when the command ends.
+
+A write grant normally names the parent folder, but grants only the exact path
+when that folder is or holds home, a writable, protected, or write-denied root,
+or holds `.git` or `.servo.json`; paths in shared temporary space, inside a
+protected, writable, or write-denied root, or inside `.git` or `.servo.json` are
+never granted.
+
+The process group of a granted command is killed when its shell exits. In the
+terminal interface the approval shows the whole sanitized command in a
+scrollable box and withholds `Run once without the sandbox` until you scroll
+through to its end.
+[Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
 describes when Servo offers a grant and who answers.
 
 ## Network policy
@@ -161,35 +179,45 @@ In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
 command spawn, the executor mints a fresh 24-byte random credential scoped to
 that command, sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lowercase
 forms to `http://servo:<token>@127.0.0.1:<port>`, replaces inherited values, and
-removes every `no_proxy`/`NO_PROXY` variant; it never sets `NO_PROXY`, because a
-proxy bypass would escape the allowlist. Requests without a valid credential
-get `407`. A destination outside the effective allowlist or inside the deny list
-is refused and audited; deny rules win over allow rules. IP literals are
-canonicalized, treating IPv4-mapped IPv6 addresses as IPv4. The broker caps
-active handlers at 128 (returning `503` and closing beyond the cap), limits
-request headers to 32 KiB, and applies a 30-second read/write timeout to handler
-I/O. Upstream connections share a 30-second dial deadline, dialled in short
-slices that observe shutdown, and transient accept errors are retried with
-bounded backoff while stopping on shutdown. `CONNECT` is refused with `403` and
-audited whenever the policy has any non-IP-literal deny rule, because a tunnel
-cannot inspect the hostname inside TLS; IP-literal deny rules are checked against
-every resolved address before connecting. Plain HTTP accepts only `http://`
-absolute-form, origin-form, or `*` targets with a valid `Host`, rejects other
-targets and malformed headers with `400`, validates the authority, rewrites
-`Host` to the checked destination, strips hop-by-hop headers (including
-`Connection`-listed tokens) and client proxy headers, forwards `Content-Length`
-or chunked bodies, rejects conflicting or unsupported framing, supports
-`Expect: 100-continue` by sending the interim response before relaying the body
-while rejecting other expectations with `417` and stripping `Expect` upstream,
-and handles one request per connection with `Connection: close` before relaying
-the response body. DNS and raw non-HTTP egress from a command are not proxied
-and fail closed.
+removes every `no_proxy` /`NO_PROXY` variant; it never sets `NO_PROXY`, because
+a proxy bypass would escape the allowlist. Requests without a valid credential
+get `407`.
+
+A destination outside the effective allowlist or inside the deny list is refused
+and audited; deny rules win over allow rules. IP literals are canonicalized,
+treating IPv4-mapped IPv6 addresses as IPv4.
+
+The broker caps active handlers at 128 (returning `503` and closing beyond the
+cap), limits request headers to 32 KiB, and applies a 30-second read/write
+timeout to handler I/O. Upstream connections share a 30-second dial deadline,
+dialled in short slices that observe shutdown, and transient accept errors are
+retried with bounded backoff while stopping on shutdown.
+
+`CONNECT` is refused with `403` and audited whenever the policy has any
+non-IP-literal deny rule, because a tunnel cannot inspect the hostname inside
+TLS; IP-literal deny rules are checked against every resolved address before
+connecting.
+
+Plain HTTP accepts only `http://` absolute-form, origin-form, or `*` targets
+with a valid `Host`. It rejects other targets and malformed headers with `400`,
+validates the authority, and rewrites `Host` to the checked destination.
+
+It strips hop-by-hop headers (including `Connection`-listed tokens) and client
+proxy headers, forwards `Content-Length` or chunked bodies, and rejects
+conflicting or unsupported framing.
+
+It supports `Expect: 100-continue` by sending the `100 Continue` interim response
+before relaying the body. Other expectations get `417`, and `Expect` is stripped
+upstream. Each connection handles one request with `Connection: close` before
+relaying the response body.
+
+DNS and raw non-HTTP egress from a command are not proxied and fail closed.
 
 `servo sandbox status` reports `egress broker: per-session loopback` in
 `allowlist` mode without starting a broker or minting credentials; a running
-session's posture reports the actual `127.0.0.1:<port>` address. An executor that
-does not override `posture()` reports its info with an `open` policy and empty
-rules, no broker, and `hosted_boundary_outside_containment` equal to its
+session's posture reports the actual `127.0.0.1:<port>` address. An executor
+that does not override `posture()` reports its info with an `open` policy and
+empty rules, no broker, and `hosted_boundary_outside_containment` equal to its
 sandboxed flag; `none` reports the workspace and `false`.
 
 Denial records carry only metadata: timestamp, destination host, destination
@@ -197,9 +225,10 @@ port, reason, and the session and command ids when known. Host, reason, and
 command id are redacted with the session's redactor before the event or audit
 line is written. Paths, query strings, headers, and bodies are never recorded.
 Audit lines live at `<servo_home>/logs/network-denials.jsonl` in a real `0700`
-directory, opened as a `0600` file without following symlinks. A failed append
-emits a `warning` event with code `sandbox.audit`; a sink-less executor prints
-the redacted warning to stderr.
+directory, opened as a `0600` file without following symlinks.
+
+A failed append emits a `warning` event with code `sandbox.audit`; a sink-less
+executor prints the redacted warning to stderr.
 
 ## Hosted commands
 
@@ -207,8 +236,8 @@ Commands executed inside the harness run in the sandbox. Hosted plugin commands
 that the harness invokes over its hosted boundary run outside this containment;
 `servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
 no session, so it always reports `escalation_grants: 0`;
-[`/permissions`](/reference/slash-commands/permissions/) lists what a session was
-granted.
+[`/permissions`](/reference/slash-commands/permissions/) lists what a session
+was granted.
 
 ## Settings
 
@@ -221,7 +250,7 @@ The plugin declares no settings of its own, and unknown keys are rejected. See
 
 ## Related
 
-- [Sandboxing](/docs/concepts/sandboxing/)
+- [Sandboxing](/docs/use/sandbox-and-permissions/)
 - [Built-in Plugins](/reference/built-in-plugins/)
 - [servo sandbox](/reference/commands/sandbox/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)

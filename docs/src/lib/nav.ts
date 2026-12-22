@@ -2,7 +2,9 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
 import { archivesEnabled } from './build-mode';
 import {
+  appendPluginSdkApiLink,
   archivedReleases,
+  assertKnownVersion,
   CHANGELOG_AREA,
   DOC_GROUP_LABELS,
   DOC_GROUP_ORDER,
@@ -20,7 +22,7 @@ import {
   sectionLandingHref,
   sectionOfKey,
   versionOptions as allVersionOptions,
-  type DocGroup,
+  type AnyDocGroup,
   type IconTone,
   type Manifest,
   type NavEntry,
@@ -76,12 +78,17 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
   if (section === 'docs') return groupNav(items);
   if (items.length === 0) return [];
   const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
-  return [{ area: section, label: SECTION_LABELS[section], items: nestNavEntries(sorted) }];
+  const release = assertKnownVersion(manifest, version);
+  const nested = nestNavEntries(sorted);
+  const withSdkApi = section === 'reference' ? appendPluginSdkApiLink(nested, release) : nested;
+  return [{ area: section, label: SECTION_LABELS[section], items: withSdkApi }];
 }
 
 export function flattenedNav(groups: NavGroup[]): NavEntry[] {
   const flatten = (items: NavEntry[]): NavEntry[] =>
-    items.flatMap((item) => [item, ...flatten(item.children ?? [])]);
+    items.flatMap((item) =>
+      item.external ? [] : [item, ...flatten(item.children ?? [])],
+    );
   return groups.flatMap((group) => flatten(group.items));
 }
 
@@ -164,7 +171,7 @@ export function activeArea(docKey: string | undefined): Section | undefined {
   }
 }
 
-export function activeGroup(docKey: string | undefined): DocGroup | undefined {
+export function activeGroup(docKey: string | undefined): AnyDocGroup | undefined {
   if (!docKey || docKey === 'home') return undefined;
   return parseDocKey(docKey).group;
 }

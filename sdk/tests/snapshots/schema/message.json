@@ -12,6 +12,13 @@
             "$ref": "#/$defs/ContentPart"
           }
         },
+        "name": {
+          "description": "Who spoke, for an endpoint that tells speakers of one role apart.\nRead through [`Message::name`], which treats a blank one as absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "role": {
           "type": "string",
           "const": "user"
@@ -46,6 +53,32 @@
           "items": {
             "$ref": "#/$defs/AssistantBlock"
           }
+        },
+        "name": {
+          "description": "Which assistant spoke. Read through [`Message::name`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning_details": {
+          "description": "The structured form of the reasoning, verbatim from the endpoint.\n\nSome endpoints sign or index each fragment of a thought and refuse a\nlater request whose echo of it was reflowed into plain text, so the\nentries are kept exactly as received instead of being derived from\nthe reasoning blocks.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "reasoning_field": {
+          "description": "The field the reasoning text arrived in, when not `reasoning_content`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningField"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "role": {
           "type": "string",
@@ -225,11 +258,43 @@
             "blob",
             "name"
           ]
+        },
+        {
+          "description": "A recording the model listens to. It mirrors [`ContentPart::Document`]: the\nbytes live in the blob store, and the name is what the endpoint is told and\na surface shows.",
+          "type": "object",
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "audio"
+            }
+          },
+          "required": [
+            "type",
+            "media_type",
+            "blob",
+            "name"
+          ]
         }
       ]
     },
     "ProviderOpaque": {
       "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
+    },
+    "ReasoningField": {
+      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "type": "string",
+      "enum": [
+        "reasoning"
+      ]
     },
     "ToolCall": {
       "description": "A tool call the assistant made, with its arguments unparsed on purpose: a\nparse failure is reported back to the model instead of failing the turn.",

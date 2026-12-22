@@ -26,7 +26,7 @@ fn reply(text: &str, delay_ms: u64, assert: Assert) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms,
-        usage: None,
+        ..Reply::default()
     }
 }
 

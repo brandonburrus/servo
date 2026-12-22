@@ -19,7 +19,10 @@ use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CallId, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest};
+use servo_agent_sdk::{
+    ApiError, CallId, FinishReason, ModelDelta, ModelRequest, ReasoningField, ServedBy, Usage,
+    WireRequest,
+};
 use servo_agent_sdk::{Error, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
@@ -147,6 +150,7 @@ impl ChatCompletions {
         api_key: impl Into<String>,
     ) -> Result<Self> {
         let headers = build_headers(&endpoint.headers)?;
+        refuse_discarded_answers(&endpoint.extra_body)?;
         let timeouts = Timeouts::default();
         let client = crate::provider::shared_http_client()
             .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
@@ -183,6 +187,175 @@ impl ChatCompletions {
     }
 }
 
+/// Refuse a body that asks for an answer servo would read past.
+///
+/// Servo reads one text answer. A request for several answers, log probabilities,
+/// audio, or search annotations is paid for and then thrown away, which is worse
+/// than a refusal because nothing says it happened. It runs over `extra_body` when
+/// the provider is configured and built, and over the merged body of every request
+/// about to be sent ([`refuse_unsendable`]), so neither a configured value, a
+/// request param, nor a hook can send one. `null` is the knob unset, and `n` of 1
+/// or `logprobs` of false asks for nothing extra.
+pub(super) fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> {
+    let set = |key: &str| body.get(key).filter(|value| !value.is_null());
+    let refuse = |key: &str, why: String| {
+        Err(Error::Invalid(format!(
+            "`{key}` {why}; remove `{key}` from the endpoint's extra_body or the request params"
+        )))
+    };
+    if let Some(n) = set("n").and_then(Value::as_f64).filter(|n| *n > 1.0) {
+        return refuse(
+            "n",
+            format!("asks for {n} answers, but servo reads one answer and would discard the rest"),
+        );
+    }
+    if set("logprobs") == Some(&Value::Bool(true)) {
+        return refuse(
+            "logprobs",
+            "adds log probabilities servo does not read, so it would discard them".to_owned(),
+        );
+    }
+    for (key, why) in [
+        (
+            "top_logprobs",
+            "adds log probabilities servo does not read, so it would discard them",
+        ),
+        (
+            "modalities",
+            "asks for output other than text, which servo does not read and would discard",
+        ),
+        (
+            "audio",
+            "asks for spoken output, which servo does not read and would discard",
+        ),
+        (
+            "web_search_options",
+            "adds search citations to the reply, which servo does not read and would discard",
+        ),
+    ] {
+        if set(key).is_some() {
+            return refuse(key, why.to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a request knob whose value the endpoint would reject.
+///
+/// The knobs a model profile sets ride `params` under their wire names, so a bad
+/// value would otherwise reach the endpoint as an opaque 400 on every turn. Only
+/// `params` is checked: `extra_body` is the endpoint's own verbatim config, and
+/// `null` is a knob unset, as it is for the discarded answers above. The two
+/// output limits are checked over the merged body, since the legacy one may come
+/// from either place and OpenAI rejects a request that names both.
+fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Result<()> {
+    let set = |key: &str| params.get(key).filter(|value| !value.is_null());
+    let bad = |key: &str, want: &str| {
+        Err(Error::Invalid(format!(
+            "`{key}` must be {want}; fix `{key}` in the model's request settings"
+        )))
+    };
+    if let Some(value) = set("tool_choice")
+        && !is_tool_choice(value)
+    {
+        return bad(
+            "tool_choice",
+            "auto, none, required, or an object with a `type` (and `function.name` for a function)",
+        );
+    }
+    if let Some(value) = set("parallel_tool_calls")
+        && !value.is_boolean()
+    {
+        return bad("parallel_tool_calls", "true or false");
+    }
+    if let Some(value) = set("max_completion_tokens")
+        && value.as_u64().is_none_or(|tokens| tokens == 0)
+    {
+        return bad("max_completion_tokens", "a whole number above zero");
+    }
+    if let Some(value) = set("seed")
+        && !(value.is_i64() || value.is_u64())
+    {
+        return bad("seed", "a whole number");
+    }
+    if let Some(value) = set("response_format") {
+        validate_response_format(value)?;
+    }
+    let present = |key: &str| body.get(key).is_some_and(|value| !value.is_null());
+    if present("max_tokens") && present("max_completion_tokens") {
+        return Err(Error::Invalid(
+            "`max_tokens` and `max_completion_tokens` are both set, and the endpoint rejects a \
+             request that names both; remove `max_tokens` from the endpoint's extra_body or the \
+             request params"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The refusals for a request about to be sent, over the body the endpoint would
+/// get. [`encode_body`] does not make them: `servo session inspect request`
+/// re-encodes history with it, and a record of what an older build sent has to
+/// verify whatever this build would now refuse.
+fn refuse_unsendable(extra_body: &Map<String, Value>, params: &Map<String, Value>) -> Result<()> {
+    let mut body = extra_body.clone();
+    body.extend(params.clone());
+    refuse_discarded_answers(&body)?;
+    validate_knobs(params, &body)
+}
+
+/// A `tool_choice` the endpoint will take: one of the three strings a model
+/// profile can set, or an object a `model.request` hook wrote to force one tool
+/// or narrow the set. The object's `type` is an open list, so only the function
+/// form, which is useless without a name, is read further.
+fn is_tool_choice(value: &Value) -> bool {
+    match value {
+        Value::String(choice) => matches!(choice.as_str(), "auto" | "none" | "required"),
+        Value::Object(choice) => {
+            let text = |value: Option<&Value>| {
+                value
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            };
+            match choice.get("type").and_then(Value::as_str) {
+                Some("function") => text(choice.get("function").and_then(|f| f.get("name"))),
+                _ => text(choice.get("type")),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// A `response_format` the endpoint will take: a `type` it knows, and for
+/// `json_schema` the named schema it asks for.
+fn validate_response_format(value: &Value) -> Result<()> {
+    let bad = |want: &str| {
+        Err(Error::Invalid(format!(
+            "`response_format` {want}; fix `response_format` in the model's request settings"
+        )))
+    };
+    let Some(kind) = value.get("type").and_then(Value::as_str) else {
+        return bad("must be an object with a `type` of text, json_object, or json_schema");
+    };
+    match kind {
+        "text" | "json_object" => Ok(()),
+        "json_schema" => {
+            let named = value
+                .get("json_schema")
+                .and_then(|schema| schema.get("name"))
+                .and_then(Value::as_str)
+                .is_some_and(|name| !name.is_empty());
+            if named {
+                Ok(())
+            } else {
+                bad("of type json_schema needs a `json_schema` object with a `name`")
+            }
+        }
+        other => bad(&format!(
+            "has an unknown type `{other}`; use text, json_object, or json_schema"
+        )),
+    }
+}
 #[async_trait]
 impl Provider for ChatCompletions {
     fn id(&self) -> &str {
@@ -194,6 +367,7 @@ impl Provider for ChatCompletions {
     }
 
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
+        refuse_unsendable(&self.extra_body, &req.params)?;
         encode_body(&self.model, &self.extra_body, req)
     }
 
@@ -240,7 +414,7 @@ impl Provider for ChatCompletions {
             },
         };
         let status = response.status();
-        let retry_after_ms = retry_after_ms(response.headers());
+        let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
         if !status.is_success() {
             let body = read_body(
                 response,
@@ -262,18 +436,16 @@ impl Provider for ChatCompletions {
                 .map(|message| excerpt(redact_error_text(&self.secrets, message).as_bytes()))
                 .unwrap_or_else(|| excerpt(redact_error_text(&self.secrets, &raw).as_bytes()));
             let detail = detail.trim();
-            return Err(ProviderError::Status {
+            return Err(Error::Status {
                 status: status.as_u16(),
                 message: match detail {
                     "" => url,
                     detail => format!("{url}: {detail}"),
                 },
                 retry_after_ms,
-                error_type: parsed.as_ref().and_then(|error| error.error_type.clone()),
-                code: parsed.as_ref().and_then(|error| error.code.clone()),
-                param: parsed.as_ref().and_then(|error| error.param.clone()),
-            }
-            .into());
+                // From the body as sent: redacting it as text can break its JSON.
+                api_error: api_error_of(&raw, &self.secrets),
+            });
         }
         if !stream {
             let body = read_body(
@@ -399,6 +571,12 @@ struct Events {
 struct Ending {
     finish_reason: Option<String>,
     usage: Option<WireUsage>,
+    /// Set once a non-empty refusal has been read. The ending is decided when the
+    /// stream ends, because whether the reply also made a call is only known then.
+    refused: bool,
+    /// Who served the reply, gathered across every chunk: the usage chunk after
+    /// the ending can be the one that names the model.
+    served: ServedBy,
 }
 
 impl Events {
@@ -598,19 +776,30 @@ impl Events {
             }
             let ChunkDelta {
                 reasoning_content,
+                reasoning,
+                reasoning_details,
                 content,
+                refusal,
                 tool_calls,
                 function_call,
             } = delta;
             // Thought comes before words, and only thinking-mode endpoints send
             // it at all: an endpoint that does not reason leaves the field absent.
-            if let Some(thought) = reasoning_content.filter(|t| !t.is_empty()) {
-                self.ready.push_back(Ok(ModelDelta::Reasoning {
-                    text: thought,
-                    opaque: None,
-                }));
+            // Fragments of `reasoning_details` go out as they came; the reply joins
+            // each to the entry it continues.
+            if let Some(thought) = reasoning_delta(
+                thought(reasoning_content, reasoning),
+                details_of(reasoning_details),
+            ) {
+                self.ready.push_back(Ok(thought));
             }
             if let Some(text) = content.filter(|text| !text.is_empty()) {
+                self.ready.push_back(Ok(ModelDelta::Text { text }));
+            }
+            // A refusal is the reply's text: it is what the model said instead of
+            // answering, and a surface shows it the way it shows any answer.
+            if let Some(text) = refusal.filter(|text| !text.is_empty()) {
+                self.ending.refused = true;
                 self.ready.push_back(Ok(ModelDelta::Text { text }));
             }
             let carries_modern = !tool_calls.is_empty();
@@ -663,6 +852,7 @@ impl Events {
                 self.ending.finish_reason = finish_reason;
             }
         }
+        chunk.served.note_in(&mut self.ending.served);
         // The chunk that carries usage carries no choices, so this is read after
         // them whether or not any arrived.
         if let Some(usage) = chunk.usage {
@@ -679,8 +869,12 @@ impl Events {
             return;
         }
         self.finished = true;
-        let finish_reason = canonical_finish(self.ending.finish_reason.take());
+        let refused = self.ending.refused && self.shape.is_none();
+        let finish_reason = canonical_finish(self.ending.finish_reason.take(), refused);
         let usage = self.ending.usage.take().map(WireUsage::into_usage);
+        if let Some(served) = served_delta(std::mem::take(&mut self.ending.served)) {
+            self.ready.push_back(Ok(served));
+        }
         self.ready.push_back(Ok(ModelDelta::Finish {
             finish_reason,
             usage: usage.unwrap_or_default(),
@@ -769,13 +963,49 @@ fn cancelled() -> Error {
 /// The deprecated spelling of the ending that means the model made a call.
 const FUNCTION_CALL_FINISH: &str = "function_call";
 
-/// Translate the one deprecated ending into servo's vocabulary. Every other
-/// reason is passed through as the endpoint wrote it, because the set is open.
-fn canonical_finish(reason: Option<String>) -> FinishReason {
-    match reason {
+/// The most characters kept of a name or code an endpoint reports.
+const MAX_LABEL_CHARS: usize = 256;
+
+/// A name or code an endpoint reports, fit to be printed and logged: without
+/// control characters, which a terminal would act on, or bidirectional controls,
+/// which it would reorder the line around, and no longer than
+/// [`MAX_LABEL_CHARS`].
+fn label(text: &str) -> String {
+    printable(text).take(MAX_LABEL_CHARS).collect()
+}
+
+/// `text` without the control and bidirectional characters.
+fn printable(text: &str) -> impl Iterator<Item = char> {
+    text.chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+}
+
+/// Unicode's `Bidi_Control` set. These are format characters, so
+/// [`char::is_control`] does not cover them.
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Translate the endpoint's ending into servo's vocabulary.
+///
+/// The deprecated `function_call` ending becomes `tool_calls`. A reply that only
+/// refused (`refused`: it said so and made no call) ends as a `refusal` where the
+/// endpoint said `stop`, because endpoints report a refusal as an ordinary stop
+/// and the loop would otherwise see an empty reply that finished normally. Any
+/// other ending is passed through as the endpoint wrote it, because the set is
+/// open: a refusal cut off by `length` or `content_filter` is that ending.
+fn canonical_finish(reason: Option<String>, refused: bool) -> FinishReason {
+    match reason.map(|reason| label(&reason)) {
+        None if refused => FinishReason::new(FinishReason::REFUSAL),
         None => FinishReason::new(FinishReason::STOP),
         Some(reason) if reason == FUNCTION_CALL_FINISH => {
             FinishReason::new(FinishReason::TOOL_CALLS)
+        }
+        Some(reason) if refused && reason == FinishReason::STOP => {
+            FinishReason::new(FinishReason::REFUSAL)
         }
         Some(reason) => FinishReason::new(reason),
     }
@@ -795,40 +1025,97 @@ fn transport(error: reqwest::Error, secrets: &servo_agent_sdk::EndpointSecrets) 
     }
 }
 
-/// How long the endpoint asked the caller to wait, in milliseconds, from
-/// `retry-after-ms` (milliseconds), `Retry-After` seconds, or an HTTP-date.
-fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
-    retry_after_ms_at(headers, std::time::SystemTime::now())
+/// How long the endpoint asked to wait, in milliseconds, measured at `now`.
+///
+/// Endpoints say it three ways, and the most precise wins: `retry-after-ms`
+/// (OpenAI and Azure send it, and rounding a 200 ms hint up to a second would
+/// only slow the retry), then `Retry-After` in whole seconds, then `Retry-After`
+/// as an HTTP date. The date is measured against `now`, which the caller passes
+/// in so a test names the clock instead of racing it; one already past is a wait
+/// of zero, not a refusal to wait. A header that is not a wait at all, or a
+/// negative one, is skipped, and with nothing left the backoff paces the retry.
+/// Only the IMF-fixdate form of the date is read: it is the one HTTP requires
+/// servers to send, and jiff reads neither obsolete form for free.
+///
+/// A value too large for the arithmetic saturates rather than wraps. The retry
+/// wrapper clamps whatever this says to its own ceiling, so a hostile or broken
+/// hint costs one maximum wait and no more.
+fn retry_after_ms(headers: &HeaderMap, now: jiff::Timestamp) -> Option<u64> {
+    let text = |name: &str| headers.get(name)?.to_str().ok().map(str::trim);
+    text(RETRY_AFTER_MS)
+        .and_then(milliseconds)
+        .or_else(|| text(RETRY_AFTER.as_str()).and_then(|value| seconds_or_date(value, now)))
 }
 
-fn retry_after_ms_at(headers: &HeaderMap, now: std::time::SystemTime) -> Option<u64> {
-    if let Some(value) = headers
-        .get(HeaderName::from_static("retry-after-ms"))
-        .and_then(|value| value.to_str().ok())
+/// The header OpenAI-compatible endpoints use for a wait finer than a second.
+const RETRY_AFTER_MS: &str = "retry-after-ms";
+
+/// A count of milliseconds written as digits with an optional fraction, rounded
+/// up. Floats are not involved: `1e3`, `inf`, a sign, and `.5` are not waits.
+fn milliseconds(value: &str) -> Option<u64> {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if whole.is_empty()
+        || !digits(whole)
+        || !digits(fraction)
+        || (fraction.is_empty() && value.contains('.'))
     {
-        if let Ok(milliseconds) = value.trim().parse::<u64>() {
-            return Some(milliseconds);
-        }
-        if let Ok(milliseconds) = value.trim().parse::<f64>()
-            && milliseconds.is_finite()
-            && milliseconds >= 0.0
-        {
-            return Some(milliseconds.ceil().min(u64::MAX as f64) as u64);
-        }
+        return None;
     }
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
+    // Digits that overflow a `u64` are a number too big to wait, not a bad one.
+    let whole = whole.parse::<u64>().unwrap_or(u64::MAX);
+    let rounds_up = fraction.bytes().any(|byte| byte != b'0');
+    Some(whole.saturating_add(u64::from(rounds_up)))
+}
+
+/// `Retry-After` as whole seconds, else as an HTTP date measured at `now`.
+fn seconds_or_date(value: &str, now: jiff::Timestamp) -> Option<u64> {
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        let seconds = value.parse::<u64>().unwrap_or(u64::MAX);
         return Some(seconds.saturating_mul(1_000));
     }
-    if let Ok(seconds) = value.parse::<f64>()
-        && seconds.is_finite()
-        && seconds >= 0.0
-    {
-        return Some((seconds * 1_000.0).ceil().min(u64::MAX as f64) as u64);
+    let date = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(value)
+        .ok()?;
+    let wait = date.duration_since(now).as_millis();
+    Some(u64::try_from(wait.max(0)).unwrap_or(u64::MAX))
+}
+
+/// What an endpoint's error body said about itself, each field redacted and then
+/// made fit to print.
+///
+/// The envelope is `{"error": {"type", "code", "param", "message"}}`. Reading is
+/// tolerant because endpoints are not uniform: `code` is a string at OpenAI and a
+/// number at others, and a gateway's error page is not JSON at all. Anything
+/// that is not that shape, or says none of the three fields, is `None` and the
+/// failure keeps only its message, as it always did.
+///
+/// The message is never read for a code. Two phrases that mean "too long" or "no
+/// quota" are not a contract, and a wrong guess here would stop a retry that
+/// should have happened.
+fn api_error_of(body: &str, secrets: &servo_agent_sdk::EndpointSecrets) -> Option<Box<ApiError>> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let error = value.get("error")?.as_object()?;
+    // The unprintable characters go before the redaction looks, so one cannot
+    // split the key and then be stripped out of it.
+    let clean = |text: &str| {
+        let text: String = printable(text).collect();
+        Some(label(&redact_error_text(secrets, &text))).filter(|text| !text.is_empty())
+    };
+    let field = |name: &str| match error.get(name)? {
+        Value::String(text) => clean(text),
+        Value::Number(number) if name == "code" => clean(&number.to_string()),
+        _ => None,
+    };
+    let (kind, code, param) = (field("type"), field("code"), field("param"));
+    if kind.is_none() && code.is_none() && param.is_none() {
+        return None;
     }
-    let date = httpdate::parse_http_date(value).ok()?;
-    let wait = date.duration_since(now).unwrap_or_default();
-    Some(wait.as_millis().try_into().unwrap_or(u64::MAX))
+    let mut api_error = ApiError::default();
+    api_error.kind = kind;
+    api_error.code = code;
+    api_error.param = param;
+    Some(Box::new(api_error))
 }
 
 /// Remove the endpoint's credentials and shared credential patterns from text
@@ -848,16 +1135,19 @@ fn redact_error(error: Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Err
             status,
             message,
             retry_after_ms,
-            error_type,
-            code,
-            param,
+            api_error,
         } => Error::Status {
             status,
             message: clean(&message),
             retry_after_ms,
-            error_type: error_type.map(|text| clean(&text)),
-            code: code.map(|text| clean(&text)),
-            param: param.map(|text| clean(&text)),
+            // Edited in place because the type is non-exhaustive: it cannot
+            // be rebuilt from outside its crate.
+            api_error: api_error.map(|mut api_error| {
+                api_error.kind = api_error.kind.map(|text| clean(&text));
+                api_error.code = api_error.code.map(|text| clean(&text));
+                api_error.param = api_error.param.map(|text| clean(&text));
+                api_error
+            }),
         },
         Error::Stream(text) => Error::Stream(clean(&text)),
         Error::Decode(text) => Error::Decode(clean(&text)),
@@ -908,17 +1198,16 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         return Err(ProviderError::Decode("the reply carried no choices".to_owned()).into());
     };
     let mut deltas = Vec::new();
-    if let Some(thought) = choice
-        .message
-        .reasoning_content
-        .filter(|text| !text.is_empty())
-    {
-        deltas.push(ModelDelta::Reasoning {
-            text: thought,
-            opaque: None,
-        });
-    }
+    deltas.extend(reasoning_delta(
+        thought(choice.message.reasoning_content, choice.message.reasoning),
+        details_of(choice.message.reasoning_details),
+    ));
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
+        deltas.push(ModelDelta::Text { text });
+    }
+    let refusal = choice.message.refusal.filter(|text| !text.is_empty());
+    let refused = refusal.is_some();
+    if let Some(text) = refusal {
         deltas.push(ModelDelta::Text { text });
     }
     let has_modern_calls = !choice.message.tool_calls.is_empty();
@@ -934,7 +1223,9 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     // The older single-call shape is the same call under another spelling. The
     // modern one wins when a reply somehow carries both, so one message cannot
     // become two calls.
+    let mut called = has_modern_calls;
     if !has_modern_calls && let Some(call) = choice.message.function_call {
+        called = true;
         deltas.push(ModelDelta::ToolCall {
             index: 0,
             id: Some(CallId::new(LEGACY_CALL_ID)),
@@ -943,8 +1234,11 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
             opaque: None,
         });
     }
+    let mut served = ServedBy::default();
+    envelope.served.note_in(&mut served);
+    deltas.extend(served_delta(served));
     deltas.push(ModelDelta::Finish {
-        finish_reason: canonical_finish(choice.finish_reason),
+        finish_reason: canonical_finish(choice.finish_reason, refused && !called),
         usage: envelope
             .usage
             .map(WireUsage::into_usage)
@@ -953,8 +1247,94 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     Ok(deltas)
 }
 
+/// The top-level fields that say who served a reply, on a whole body and on
+/// every streamed chunk alike.
+#[derive(Default, Deserialize)]
+struct WireServed {
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    system_fingerprint: Option<String>,
+    #[serde(default)]
+    service_tier: Option<String>,
+}
+
+impl WireServed {
+    /// Fold these fields into `into`. The latest non-empty value of each field
+    /// wins: a gateway can repeat the model on every chunk, or send an empty one
+    /// on the usage chunk, and neither should erase what was said.
+    fn note_in(self, into: &mut ServedBy) {
+        for (from, to) in [
+            (self.model, &mut into.model),
+            (self.system_fingerprint, &mut into.system_fingerprint),
+            (self.service_tier, &mut into.service_tier),
+        ] {
+            if let Some(value) = from
+                .map(|value| label(&value))
+                .filter(|value| !value.is_empty())
+            {
+                *to = Some(value);
+            }
+        }
+    }
+}
+
+/// The thought of one message or chunk: `reasoning_content`, else `reasoning`,
+/// with the field it came from when that was `reasoning`. An empty one is not a
+/// thought, so a blank in one spelling does not hide the other.
+fn thought(
+    reasoning_content: Option<String>,
+    reasoning: Option<String>,
+) -> Option<(String, Option<ReasoningField>)> {
+    reasoning_content
+        .filter(|text| !text.is_empty())
+        .map(|text| (text, None))
+        .or_else(|| {
+            reasoning
+                .filter(|text| !text.is_empty())
+                .map(|text| (text, Some(ReasoningField::Reasoning)))
+        })
+}
+
+/// The structured reasoning entries a message or chunk carried, verbatim. Only a
+/// non-empty array counts: the entries are echoed back to the endpoint, so a shape
+/// this does not recognise is dropped rather than guessed at.
+fn details_of(value: Option<Value>) -> Option<Vec<Value>> {
+    match value {
+        Some(Value::Array(entries)) if !entries.is_empty() => Some(entries),
+        _ => None,
+    }
+}
+
+/// One reasoning delta, when there is a thought or entries to carry. Entries with
+/// no text yield an empty `text`, which a surface draws as nothing.
+fn reasoning_delta(
+    thought: Option<(String, Option<ReasoningField>)>,
+    details: Option<Vec<Value>>,
+) -> Option<ModelDelta> {
+    (thought.is_some() || details.is_some()).then(|| {
+        let (text, field) = thought.unwrap_or_default();
+        ModelDelta::Reasoning {
+            text,
+            opaque: None,
+            details,
+            field,
+        }
+    })
+}
+
+/// The one served-by delta a reply carries, and only when it said something.
+fn served_delta(served: ServedBy) -> Option<ModelDelta> {
+    let said = served.model.is_some()
+        || served.system_fingerprint.is_some()
+        || served.service_tier.is_some();
+    said.then_some(ModelDelta::Served(served))
+}
+
 #[derive(Deserialize)]
 struct Envelope {
+    #[serde(flatten)]
+    served: WireServed,
     #[serde(default)]
     choices: Vec<Choice>,
     #[serde(default)]
@@ -976,6 +1356,17 @@ struct WireMessage {
     content: Option<String>,
     #[serde(default)]
     reasoning_content: Option<String>,
+    /// The other spelling of the thought, from gateways that do not use
+    /// `reasoning_content`.
+    #[serde(default)]
+    reasoning: Option<String>,
+    /// Structured reasoning entries, kept verbatim. Read loosely: a field that is
+    /// not an array is no details rather than a reply that fails to decode.
+    #[serde(default)]
+    reasoning_details: Option<Value>,
+    /// What the model said instead of answering. `null` on every reply that did.
+    #[serde(default)]
+    refusal: Option<String>,
     #[serde(default)]
     tool_calls: Vec<WireCall>,
     /// The deprecated single-call spelling. Read when `tool_calls` is empty.
@@ -1008,6 +1399,8 @@ struct WireFunctionCall {
 
 #[derive(Deserialize)]
 struct Chunk {
+    #[serde(flatten)]
+    served: WireServed,
     #[serde(default)]
     choices: Vec<ChunkChoice>,
     #[serde(default)]
@@ -1034,8 +1427,18 @@ struct ChunkDelta {
     /// endpoints send it, and it has to be sent back or the next request fails.
     #[serde(default)]
     reasoning_content: Option<String>,
+    /// The other spelling of the thought, from gateways that do not use
+    /// `reasoning_content`.
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_details: Option<Value>,
     #[serde(default)]
     content: Option<String>,
+    /// The refusal, streamed a fragment at a time. Present as `null` on the
+    /// chunks of a reply that did not refuse.
+    #[serde(default)]
+    refusal: Option<String>,
     #[serde(default)]
     tool_calls: Vec<ChunkCall>,
     /// The deprecated single-call spelling, streamed a fragment at a time.
@@ -1160,18 +1563,21 @@ struct WireUsage {
     cache_creation_input_tokens: Option<u64>,
 }
 
+/// The output side of the usage object. Reasoning tokens are already part of
+/// `completion_tokens`, so they are carried beside the output count and never added
+/// to it.
+#[derive(Deserialize)]
+struct CompletionDetails {
+    #[serde(default)]
+    reasoning_tokens: Option<u64>,
+}
+
 #[derive(Deserialize)]
 struct PromptDetails {
     #[serde(default)]
     cached_tokens: Option<u64>,
     #[serde(default)]
     cache_write_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct CompletionDetails {
-    #[serde(default)]
-    reasoning_tokens: Option<u64>,
 }
 
 impl WireUsage {

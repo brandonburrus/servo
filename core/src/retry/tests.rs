@@ -52,6 +52,25 @@ fn a_retry_after_is_a_floor_and_the_ceiling_still_wins() {
     );
 }
 
+/// The endpoint's hint reaches here as a `Duration` built from whatever
+/// the provider parsed, so the largest one it can send is the case that
+/// shows the ceiling is a clamp and not a refusal.
+#[test]
+fn a_hint_of_any_size_waits_one_ceiling_and_is_not_a_refusal() {
+    let policy = RetryPolicy::default();
+    let hinted = Error::Status {
+        status: 429,
+        message: String::new(),
+        retry_after_ms: Some(u64::MAX),
+        api_error: None,
+    };
+    assert!(hinted.is_retryable());
+    assert_eq!(
+        policy.delay_with(1, hinted.retry_after(), |_| 0),
+        Duration::from_secs(60)
+    );
+}
+
 #[test]
 fn a_wait_is_never_wider_than_the_ceiling() {
     let policy = RetryPolicy {
@@ -120,9 +139,7 @@ fn status(status: u16) -> Error {
         status,
         message: "no".to_owned(),
         retry_after_ms: None,
-        error_type: None,
-        code: None,
-        param: None,
+        api_error: None,
     }
 }
 
@@ -190,9 +207,13 @@ async fn a_quota_status_is_permanent_and_not_retried() {
         status: 429,
         message: "quota spent".into(),
         retry_after_ms: Some(0),
-        error_type: Some("insufficient_quota".into()),
-        code: Some("insufficient_quota".into()),
-        param: None,
+        api_error: Some(Box::new({
+            let mut api_error = servo_agent_sdk::ApiError::default();
+            api_error.kind = Some("insufficient_quota".into());
+            api_error.code = Some("insufficient_quota".into());
+            api_error.param = None;
+            api_error
+        })),
     }]);
     let outcome = attempt_with_retry(
         &RetryPolicy::immediate(),
@@ -204,32 +225,7 @@ async fn a_quota_status_is_permanent_and_not_retried() {
     assert!(matches!(outcome, Err(Error::Status { status: 429, .. })));
     assert_eq!(trip.attempts.get(), 1);
     assert!(trip.notices().is_empty());
-    assert_eq!(error_kind(&status(400)).as_str(), ErrorKind::HTTP_PERMANENT);
-}
-
-#[tokio::test]
-async fn a_retry_after_over_the_policy_ceiling_fails_without_retrying() {
-    let trip = Trip::new(vec![
-        Error::Status {
-            status: 429,
-            message: "later".into(),
-            retry_after_ms: Some(120_000),
-            error_type: None,
-            code: None,
-            param: None,
-        },
-        status(429),
-    ]);
-    let outcome = attempt_with_retry(
-        &RetryPolicy::immediate(),
-        &CancellationToken::new(),
-        || trip.attempt(),
-        |notice| trip.notice(notice),
-    )
-    .await;
-    assert!(matches!(outcome, Err(Error::Status { status: 429, .. })));
-    assert_eq!(trip.attempts.get(), 1, "waiting two minutes is not clamped");
-    assert!(trip.notices().is_empty());
+    assert_eq!(error_kind(&status(400)).as_str(), ErrorKind::HTTP_STATUS);
 }
 
 #[tokio::test(start_paused = true)]
@@ -238,9 +234,7 @@ async fn a_retry_after_inside_the_ceiling_is_honored() {
         status: 429,
         message: "later".into(),
         retry_after_ms: Some(5_000),
-        error_type: None,
-        code: None,
-        param: None,
+        api_error: None,
     }]);
     let policy = RetryPolicy {
         base: Duration::from_millis(1),
@@ -268,21 +262,29 @@ async fn permanent_quota_and_context_length_have_distinct_log_kinds() {
         status: 429,
         message: "quota".into(),
         retry_after_ms: None,
-        error_type: Some("insufficient_quota".into()),
-        code: None,
-        param: None,
+        api_error: Some(Box::new({
+            let mut api_error = servo_agent_sdk::ApiError::default();
+            api_error.kind = Some("insufficient_quota".into());
+            api_error.code = None;
+            api_error.param = None;
+            api_error
+        })),
     };
     assert!(!quota.is_retryable());
-    assert_eq!(error_kind(&quota).as_str(), ErrorKind::HTTP_PERMANENT);
+    assert_eq!(error_kind(&quota).as_str(), ErrorKind::QUOTA);
     let context = Error::Status {
         status: 400,
         message: "too long".into(),
         retry_after_ms: None,
-        error_type: Some("invalid_request_error".into()),
-        code: Some("context_length_exceeded".into()),
-        param: Some("messages".into()),
+        api_error: Some(Box::new({
+            let mut api_error = servo_agent_sdk::ApiError::default();
+            api_error.kind = Some("invalid_request_error".into());
+            api_error.code = Some("context_length_exceeded".into());
+            api_error.param = Some("messages".into());
+            api_error
+        })),
     };
-    assert!(context.is_context_length_exceeded());
+    assert!(context.is_context_length());
     assert_eq!(error_kind(&context).as_str(), ErrorKind::CONTEXT_LENGTH);
     assert_eq!(
         error_kind(&Error::Timeout("slow".into())).as_str(),
@@ -358,4 +360,47 @@ fn the_notice_reports_the_wait_in_whole_milliseconds() {
     };
     assert_eq!(notice.retry_in_ms(), 1_500);
     assert_eq!(notice.kind().as_str(), "http_status");
+}
+
+fn status_with(status: u16, code: Option<&str>) -> Error {
+    Error::Status {
+        status,
+        message: String::new(),
+        retry_after_ms: None,
+        api_error: code.map(|code| {
+            let mut api_error = servo_agent_sdk::ApiError::default();
+            api_error.code = Some(code.to_owned());
+            Box::new(api_error)
+        }),
+    }
+}
+
+#[test]
+fn a_429_for_an_exhausted_quota_is_logged_as_quota() {
+    assert_eq!(
+        error_kind(&status_with(429, Some("insufficient_quota"))).as_str(),
+        ErrorKind::QUOTA
+    );
+}
+
+#[test]
+fn a_context_length_rejection_is_logged_as_context_length() {
+    assert_eq!(
+        error_kind(&status_with(400, Some("context_length_exceeded"))).as_str(),
+        ErrorKind::CONTEXT_LENGTH
+    );
+}
+
+/// Every other status failure keeps the kind it always had, whatever its
+/// body said, so a log's reader sees no new class it did not ask for.
+#[test]
+fn other_status_failures_keep_the_http_status_kind() {
+    for error in [
+        status_with(429, None),
+        status_with(429, Some("rate_limit_exceeded")),
+        status_with(400, Some("invalid_value")),
+        status_with(503, Some("insufficient_quota")),
+    ] {
+        assert_eq!(error_kind(&error).as_str(), ErrorKind::HTTP_STATUS);
+    }
 }

@@ -2,8 +2,10 @@
 
 ## 2026-12-22
 
-- [ADR-0048](adr/0048-tool-after-redaction-faults-and-inline-replies.md) amends
-  ADR-0044 and ADR-0047: a faulting redaction hook does not deny a tool result,
+- Merged `main` into the review remediation branch. `main` holds ADR-0041, so the
+  branch's records are renumbered 0042 to 0049.
+- [ADR-0049](adr/0049-tool-after-redaction-faults-and-inline-replies.md) amends
+  ADR-0045 and ADR-0048: a faulting redaction hook does not deny a tool result,
   and schema v4 stores the reply inline with `reply_sha256`. The session docs no
   longer say each committed event is synced on its own.
 - Every config key states its project scope and its apply timing on its entry in
@@ -16,6 +18,18 @@
   (`ARCH-38`, reduced scope), unless a context edit or a model change followed
   it. Automatic compaction may now run on the first turn after a resume
   ([sessions](tech/sessions.md#resume-and-recovery)).
+- Review fixes to the Chat Completions field coverage (`F112`). Entries of
+  `reasoning_details` that arrive together are kept as sent, and a later delta's
+  entry keeps the fields it first supplies. The refusals for a request about to be
+  sent no longer run when a stored one is re-encoded. The error envelope is read
+  before redaction can break it. The summarizer child and the title request send a
+  `null` `response_format`, which also turns off one set in `extra_body`, and an
+  answer ended by the content filter is no title. A `model.request` hook that
+  leaves no tool drops the profile's tool knobs, and may set `tool_choice` to the
+  object form. A `text` `response_format` needs no structured output. Updated
+  [config](tech/config.md), [providers](tech/providers.md),
+  [sessions](tech/sessions.md), and
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
 
 ## 2026-12-21
 
@@ -24,11 +38,61 @@
   traits, `create` and `resume` take `OpenOptions` in place of the values the
   terminal surface needed, and `EventSink` moved to the SDK. `-c` overrides are
   passed to each config read instead of being held in a process-wide value.
+- Merged the Chat Completions field coverage (`F112`) with the work that landed
+  beside it. Its ADR is renumbered to
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md), because
+  `0028` went to the worktree plugin, and its facts live in the `ModelCatalog` cache
+  beside the prices. A configured window and price no longer settle the models.dev
+  fetch on their own: the capabilities the catalog has facts for must be declared too.
+  A request that offers no tool leaves out the `tool_choice` and `parallel_tool_calls`
+  knobs, a side question's copy leaves out a forced `tool_choice`, and `servo doctor`
+  reports a knob the cached catalog refuses. A title request the summarizer refuses
+  gives no title rather than the refusal as one. An answer-discarding knob in
+  `extra_body` is still refused at session start, although providers are now built on
+  first use. Updated [config](tech/config.md),
+  [providers](tech/providers.md), and [surfaces](tech/surfaces.md).
+- A child session's first turn that ends as `refusal` or `content_filter` reports
+  `ReplyEnd::Refused` (a breaking SDK change), so compaction keeps the history instead
+  of committing a refusal as its summary. Updated
+  [plugin system](tech/plugin-system.md) and [providers](tech/providers.md).
+- `request.tool_choice: "required"` goes only on the first model request of a turn,
+  so a turn can end. Updated [config](tech/config.md) and
+  [providers](tech/providers.md).
+- A file is read as MP3 only when it opens on an ID3v2 tag of revision 2 to 4 or an
+  MPEG Layer III frame header, so a UTF-16 text file is not sent as audio. Updated
+  [providers](tech/providers.md).
+- A 400, 415, or 422 on a request that carried a file points at
+  `capabilities.parts` for a model whose kinds the catalog narrowed too. Updated
+  [providers](tech/providers.md).
+- A summarizer child is sent no `request.response_format`, so a model configured for
+  JSON answers still writes a prose summary. Updated [config](tech/config.md) and
+  [plugin system](tech/plugin-system.md).
+- The `prompt_cache` warning for a changed `system_fingerprint` is given once per new
+  fingerprint per session, and a model switch or reload forgets the last one. Updated
+  [agent loop](tech/agent-loop.md), [providers](tech/providers.md), and the
+  [roadmap](ROADMAP.md).
+- A served model counts as the requested one only when equal, tagged (`@`, `:`), or
+  suffixed with a build number of three digits or more, so `gpt-5-mini` served for
+  `gpt-5` is named. Updated [agent loop](tech/agent-loop.md),
+  [providers](tech/providers.md), and the [roadmap](ROADMAP.md).
+- The served names, finish reason, and error fields an endpoint reports lose control
+  characters, are cut at 256 characters, and are redacted like the reply's text, and a
+  printed warning carries no terminal escapes. Updated
+  [protocols](tech/protocols.md) and [providers](tech/providers.md).
+- A knob the cached catalog refuses names the cache file beside
+  `capabilities.request_params` as the ways out. Updated [config](tech/config.md).
+- With no declared or cataloged echo, only a thought that arrived as
+  `reasoning_content` is sent back; one that arrived as `reasoning` is recorded with
+  `reasoning_field` and not sent. Updated [providers](tech/providers.md),
+  [config](tech/config.md), [protocols](tech/protocols.md), the
+  [roadmap](ROADMAP.md), and
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
 - Publish `servo-agent-plugin-jobs` (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so its manifest sets `publish = true` and the release tooling
   derives the published set and its order from the workspace manifests
-  ([ADR-0041](adr/0041-published-set-from-manifests.md)).
+  ([ADR-0042](adr/0042-published-set-from-manifests.md)).
+
 ## 2026-12-20
 
 - Implemented environment diagnostics (`F90`: `S288`, `S289`, `S326`) and the
@@ -96,6 +160,30 @@
 
 ## 2026-12-19
 
+- Closed `S425`: the catalog's audio input fact now decides an undeclared
+  `capabilities.parts`. A model the catalog lists with other inputs but not audio
+  resolves to `text`, `image`, and `pdf`, so a recording is refused with a message that
+  names the catalog and the declaration that overrides it; a model it lists with audio
+  or says nothing about is sent every kind, and a declaration at either level always
+  wins. This is [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)
+  as written, so the ADR's Decision is unchanged and only its Consequences note is
+  updated. `F112` is complete.
+- Shipped `F112`, Chat Completions field coverage, except one open slice. `S418`,
+  `S419`, `S420`, `S421`, `S423`, `S424`, and `S426` are done and `S417` was already:
+  refusals, `reasoning_tokens`, the served model and fingerprint warnings, the error
+  envelope with the `quota` and `context_length` kinds, the three reasoning echo shapes
+  and `reasoning_details`, the typed model `request` object, and `retry-after-ms` and
+  HTTP-date pacing, with the `capabilities` keys and the catalog `facts` of
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
+  `S425` stays open: `developer`, `name`, and wav and mp3 audio ship, but the catalog's
+  audio input fact is cached and never read, so an undeclared `capabilities.parts` still
+  sends audio to a model the catalog lists without it. Resolving it means either
+  consulting the fact or amending the ADR. Corrected the specs against the code:
+  the `dialect` on `model.request` is written whole, not member by member; `name` has no
+  event field, so a rebuilt message has none; the served-model check also accepts a
+  shortened id; and `--attach` and `capabilities.parts` take audio. `session inspect
+  response` now carries `reasoning_tokens`.
+
 - Implemented ephemeral side questions (`F55`: `S148`, `S149`, `S473`; `S474` waits for the next release,
   [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md)). `/btw <question>` asks the model about the conversation
   and shows the answer in a box over the terminal that closes with a key, while a running turn keeps drawing
@@ -157,8 +245,42 @@
   reports repricing stored usage at the prices of now, a provider named like a catalog
   provider but pointed elsewhere, and inferred prices making caps bind. `/cost` and
   `/usage` (`S74`, `S330`) stay planned.
+- Delivered `S71` and `S331` under `F26`: `/system-prompt` and `/inspect` in the TUI,
+  both as pages. A page is a new surface object, `FrontendServices::page(Page)`
+  (`Page::text`, `Page::table` whose `PageRow`s open to a detail), defaulted to a
+  refusal so existing frontends compile, drawn over everything between the title and
+  the status row in the picker's frame (now shared through `list::top` and
+  `list::bottom`) and specified as the Page component in `DESIGN.md`. `open_view`
+  stays the name reserved for canvases. Text on a page is drawn as given, wrapped and
+  never cut, with escapes and bidirectional overrides spelled out. The session
+  publishes its prompt report (`SessionHandle::system_prompt`) into the cell its
+  hosted handle already shares for `context`, at start, after a reload, and when tools
+  are turned off; `SessionHandle::inspect` is built from the fanout's committed
+  events, and the line behind each record is read verbatim from `events.jsonl`
+  without the lock (`Fanout::set_log` tells the fanout where its log is). The size of
+  a message is one function, `fold::sized`, shared by `context` and `/inspect`.
+  `S332` and `S333` (pruning from `/inspect`) are not built: the current-turn guard
+  they need exists nowhere yet, and the contract for it has not been reviewed.
 
 ## 2026-12-18
+
+- Planned the rest of `F112`, Chat Completions field coverage, and dropped its
+  `(proposed)` marker. [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)
+  decides that a capability is declared in config, or read per model from the
+  models.dev catalog cache (`S456`), and is never probed from the endpoint; unknown
+  means sent and a declaration always wins. This replaces the "sniffed once per
+  endpoint and cached" wording in `S421`, `S424`, and `S425` and the matching
+  sentence of [ADR-0011](adr/0011-config-shape-and-trust.md), which it amends. Reworded
+  `S417` to `S421` and `S423` to `S426` to the target behavior: reasoning tokens on the
+  thought line and status readout, refusal as text plus finish reason `refusal`, an
+  error envelope with `quota` and `context_length` kinds and a `ContextInfo` flag for
+  the meter, served model and fingerprint warnings, three reasoning echo shapes plus
+  `reasoning_details`, typed `request` knobs on the model profile, `developer` role,
+  `name`, audio parts as wav and mp3, and `retry-after-ms` and HTTP-date pacing.
+  Updated [config](tech/config.md) (new `capabilities` keys, the string form of
+  `reasoning.echo`, the model `request` object, and a sample that no longer lists model
+  roles as capabilities), [providers](tech/providers.md),
+  [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md).
 
 - Delivered `F27`, themes (`S75`, `S353`, `S76`, [ADR-0033](adr/0033-themes.md)).
   Servo's colours are selectable: five built-in themes (`dark`, the default;

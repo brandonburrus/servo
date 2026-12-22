@@ -4,7 +4,8 @@ description: "The SDK Error enum, retry classification, and how plugin errors be
 order: 70
 ---
 
-Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant tells callers whether a failure is retryable and how the host reports it.
+Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant
+tells callers whether a failure is retryable and how the host reports it.
 
 ## Errors
 
@@ -12,27 +13,38 @@ Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant tel
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 pub enum Error {
-    Connect(..), Timeout(..),
-    Status { status, message, retry_after_ms, error_type, code, param },
+    Connect(..), Timeout(..), Status { status, message, retry_after_ms, api_error },
     Stream(..), Decode(..), Process(..), Invalid(..), Reentrant(..),
-    Locked(..), Secret { .. }, Other(..),
+    Locked(..), Secret { .. }, Plugin { .. }, Other(..),
 }
 ```
 
 The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`,
-`error_type()`, `code()`, `param()`, `is_context_length_exceeded()`, and
+`error_type()`, `code()`, `param()`, `is_quota()`, `is_context_length()`, and
 `is_retryable()` (true for `Connect`, `Timeout`, `Stream`, and statuses `408`,
-`409`, `429`, and `5xx`). A `429` whose `code` or `type` is `insufficient_quota`
-is permanent and returns false. `retry_after_ms` comes from `retry-after-ms`,
-`Retry-After` seconds, or an HTTP-date; a hint over the 60s retry ceiling fails
-without another attempt. The status envelope keeps `type`, `code`, and `param`
-on `Error::Status`, redacted like `message`, and `context_length_exceeded` sets
-the over-limit signal. Construct the variant you mean, for example
-`Error::Invalid(...)` for bad arguments and `Error::Other(...)` for an unexpected
-plugin failure. Errors returned from a command become `-32003` and exit `1` at the shim.
-In a hook, an error, panic, timeout, or invalid answer discards the hook's
-changes to a scratch copy and follows its fault policy. Gating points fail
-closed: the hook stays active and the call returns `Stop` or `Deny` with reason
+`409`, `429`, and `5xx`, except a `429` that is a spent quota). Construct the
+variant you mean, for example `Error::Invalid(...)` for bad arguments and
+`Error::Other(...)` for an unexpected plugin failure.
+
+`api_error` is what the response's `{"error": {"type", "code", "param"}}` object
+said, as an `Option<Box<ApiError>>` whose three fields, `kind`, `code`, and
+`param`, are optional strings (`code` is read whether the endpoint wrote it as a
+string or a number). They are redacted like `message`, and `error_type()`,
+`code()`, and `param()` read them. A provider fills `api_error` in when the body
+has that shape and leaves it `None` otherwise.
+
+`is_quota()` is true for a `429` whose `code` or `type` is `insufficient_quota`,
+which is permanent and so not retried. `is_context_length()` is true when `code`
+or `type` is `context_length_exceeded`, and that sets the over-limit signal.
+They decide the `quota` and `context_length` values of `error_kind`.
+`retry_after_ms` is the endpoint's own wait, whether it wrote `retry-after-ms`,
+`Retry-After` in seconds, or `Retry-After` as a date; a hint over the 60s retry
+ceiling is cut to 60s and the request is retried.
+
+Errors returned from a command become `-32003` and exit `1` at the shim. In a
+hook, an error, panic, timeout, or invalid answer discards the hook's changes to
+a scratch copy and follows its fault policy. Gating points fail closed: the hook
+stays active and the call returns `Stop` or `Deny` with reason
 `the hook faulted: <message>`. Observer and bookkeeping points fail open: only
 that hook is turned off for the session. The first fault from a plugin in a
 session emits `plugin.error`.
@@ -57,4 +69,7 @@ fn parse_limit(raw: Option<&str>) -> Result<u32> {
 }
 ```
 
-Calling `parse_limit(None)` returns `Err(Error::Invalid(...))`, which a command reports as `-32003` and exit `1` at the shim. `Error::Status { status: 429, .. }` and `Error::Timeout(..)` return `true` from `is_retryable()`.
+Calling `parse_limit(None)` returns `Err(Error::Invalid(...))`, which a command
+reports as `-32003` and exit `1` at the shim.
+`Error::Status { status: 429, .. }` and `Error::Timeout(..)` return `true` from
+`is_retryable()`.

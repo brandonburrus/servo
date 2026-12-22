@@ -20,7 +20,7 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{
     ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Message, MsgId,
-    SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
+    PromptReport, SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -330,7 +330,8 @@ impl ReasoningSelector {
     }
 }
 
-/// What a session says about its context, for the handle a command runs with.
+/// What a session says about its context and its prompt, for the handle a command
+/// runs with and the one a frontend shows.
 ///
 /// The session that owns the transcript is blocked on the command while it runs,
 /// so the command cannot ask it: the session publishes into this cell instead,
@@ -342,6 +343,9 @@ pub struct SharedContext(Arc<Published>);
 #[derive(Debug, Default)]
 struct Published {
     info: Mutex<ContextInfo>,
+    /// The prompt the next request carries and what it costs, set when the session
+    /// starts and each time a reload rebuilds it. `None` until the session has one.
+    prompt: Mutex<Option<PromptReport>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<TranscriptEntry>>,
@@ -361,6 +365,25 @@ impl SharedContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// The prompt the session last published, or `None` before it has.
+    #[must_use]
+    pub fn prompt(&self) -> Option<PromptReport> {
+        self.0
+            .prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Publish the prompt as the next request carries it.
+    pub fn set_prompt(&self, report: PromptReport) {
+        *self
+            .0
+            .prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report);
     }
 
     /// Publish the context as it stands now.
@@ -1039,6 +1062,14 @@ impl SessionOps for CurrentSession {
 
 #[async_trait]
 impl SessionDriver for CurrentSession {
+    // Read from what the session published, like the context: the prompt is the
+    // session's to change and a command or a frontend only looks at it.
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        self.lineage.hosting.context.prompt().ok_or_else(|| {
+            Error::Other("the session has not published its system prompt".to_owned())
+        })
+    }
+
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(self.cannot_drive())
     }
@@ -1299,6 +1330,10 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
             spec: &spec,
         })
         .await?;
+    // Here rather than in each host, so no composition root can forget it.
+    if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
+        session.omit_response_format();
+    }
     let id = session.id().clone();
     // The child resolves its own directory, so its own children default to that
     // one rather than to this session's. Its commands and model are its own too:

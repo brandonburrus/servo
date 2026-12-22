@@ -4,6 +4,7 @@
 //! request writes means adding the next module and bumping [`ENCODER_VERSION`],
 //! so stored requests can always be re-encoded by the version that wrote them.
 
+mod strict;
 mod v1;
 mod v2;
 mod v3;

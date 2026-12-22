@@ -115,7 +115,8 @@ pub use context::{
 };
 #[cfg(feature = "protocol")]
 pub use error::{
-    Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError, SessionError,
+    ApiError, Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError,
+    SessionError,
 };
 #[cfg(feature = "plugin")]
 pub use events::{DiscardEvents, EventSink};
@@ -125,9 +126,10 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, PickItem,
-    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand,
-    SlashCommandEntry, SlashCommandOptions, SubmitWhileRunning, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, Page,
+    PageContent, PageDetail, PageRow, PickItem, PromptAdornment, PromptAdornmentEnv,
+    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+    SubmitWhileRunning, TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -198,9 +200,9 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    ApprovalReport, ChildSpec, Delivery, EventStream, ModelInfo, ReasoningInfo, ReloadReport,
-    ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned, StreamItem,
-    TurnOutcome,
+    ApprovalReport, ChildSpec, Delivery, EventStream, InspectedMessage, Inspection, ModelInfo,
+    PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, TurnOutcome,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

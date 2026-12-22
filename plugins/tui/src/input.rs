@@ -139,6 +139,19 @@ impl Input {
         draft
     }
 
+    /// The field as a draft in its own coordinates, with held text still shown as
+    /// its placeholder and every pasted stretch marked.
+    pub(crate) fn as_draft(&self) -> Draft {
+        Draft {
+            text: self.text.clone(),
+            pasted: self
+                .pastes
+                .iter()
+                .map(|paste| paste.range.clone())
+                .collect(),
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.cursor = 0;
         self.text.clear();

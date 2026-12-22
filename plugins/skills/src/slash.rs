@@ -1,17 +1,14 @@
 //! `/<skill-name> [args]`: a person invoking a skill by name. What it takes after
 //! the name is the skill's `argument-hint`, and nothing when the skill gives none.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand};
 
 use crate::catalog::Skill;
-use crate::command;
 use crate::skill::one_line;
-
-/// The longest description a list is given before it is cut at a word.
-const SUMMARY_MAX: usize = 80;
+use crate::{command, load};
 
 /// The longest `argument-hint` `/help` shows after the name.
 const USAGE_MAX: usize = 30;
@@ -24,15 +21,14 @@ const USAGE_MAX: usize = 30;
 #[derive(Debug)]
 pub(crate) struct SkillSlash {
     skill: Skill,
-    usage: String,
     summary: String,
-    details: String,
+    usage: String,
+    details: OnceLock<String>,
 }
 
 impl SkillSlash {
     pub(crate) fn new(skill: Skill) -> Self {
-        let details = one_line(&skill.description);
-        let summary = cut_at_word(&details, SUMMARY_MAX);
+        let summary = one_line(&skill.description);
         let usage = skill
             .argument_hint
             .as_deref()
@@ -40,28 +36,50 @@ impl SkillSlash {
             .unwrap_or_default();
         Self {
             skill,
-            usage,
             summary,
-            details,
+            usage,
+            details: OnceLock::new(),
         }
     }
 }
 
-/// `text` cut to at most `max` characters at the last word that fits, with `…` for
-/// what is left out. A word longer than half of what fits is cut where it is: a
-/// list that keeps one word and drops the rest has said nothing.
-fn cut_at_word(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let kept: String = text.chars().take(max - 1).collect();
-    let on_a_boundary = text.chars().nth(max - 1).is_some_and(char::is_whitespace);
-    let kept = match kept.rfind(' ') {
-        Some(space) if !on_a_boundary && space >= max / 2 => &kept[..space],
-        _ => &kept,
+/// What `/help <skill>` shows besides the summary it already prints: the skill's
+/// metadata and the reference files it carries, so the description is not said
+/// twice and the files it can point the model at can be reached from help.
+fn help_details(skill: &Skill) -> String {
+    let invocation = match (skill.user_invocable, skill.model_invocable) {
+        (true, true) => "you and the model",
+        (true, false) => "you only; the model cannot invoke it",
+        (false, true) => "the model only",
+        (false, false) => "neither",
     };
-    let kept = kept.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
-    format!("{kept}…")
+    let hint = skill
+        .argument_hint
+        .as_deref()
+        .map(|hint| format!("`{hint}`"))
+        .unwrap_or_else(|| "none".to_owned());
+    let mut text = format!(
+        "- Scope: {}\n- Path: `{}`\n- Argument hint: {hint}\n- Invocation: {invocation}",
+        skill.scope.as_str(),
+        skill.dir.display()
+    );
+    text.push_str("\n\n**Reference files**\n\n");
+    let listing = load::reference_files(&skill.dir);
+    if listing.files.is_empty() && !listing.stopped {
+        text.push_str("None.");
+        return text;
+    }
+    for file in &listing.files {
+        text.push_str(&format!("- `./{file}`\n"));
+    }
+    match (listing.more, listing.stopped) {
+        (0, false) => {}
+        (0, true) => text.push_str("- ... and more, not counted\n"),
+        (more, false) => text.push_str(&format!("- ... and {more} more\n")),
+        (more, true) => text.push_str(&format!("- ... and at least {more} more\n")),
+    }
+    text.truncate(text.trim_end().len());
+    text
 }
 
 /// An `argument-hint` as `/help` has room for it: whole, or cut with `…` after the
@@ -139,7 +157,7 @@ impl SlashCommand for SkillSlash {
     }
 
     fn details(&self) -> &str {
-        &self.details
+        self.details.get_or_init(|| help_details(&self.skill))
     }
 
     async fn run(

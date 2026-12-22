@@ -6,24 +6,26 @@ order: 54
 
 `/reload` rebuilds the session from the current configuration without starting a
 new session. It re-reads user and trusted project config (any `-c` overrides
-Servo was started with still apply), reloads the plugin set
-and re-renders the system prompt, then swaps in rebuilt hook chains, commands,
-provider, executor, context policy, slash commands, prompt, and redaction.
-Subsequent turns use the new wiring; the transcript and session ID stay the same.
-A reload never takes redaction away: if the reloaded plugin set has no redactor,
-as after disabling `secrets`, the session and the children it spawns afterwards
-keep the one it had until the session ends.
-The level set with [`/effort`](/reference/slash-commands/effort/) stays in force
-while the reloaded model still declares it. A level it no longer declares is
-cleared, so the model's configured default applies, and a reload whose provider
-cannot carry the resulting level is refused.
-Logging and telemetry settings are not re-applied: changes to them take effect at
-the next session start or resume.
+Servo was started with still apply), reloads the plugin set and re-renders the
+system prompt, then swaps in rebuilt hook chains, commands, provider, executor,
+context policy, slash commands, prompt, and redaction.
 
-It takes no arguments and is idle-only. While a turn, a hosted plugin command, or a command you
-ran with `!` is running, `/reload` refuses rather than interrupting it. If any step fails, the
-session keeps its previous prompt, plugins, hooks, commands, provider, executor,
-and policy.
+Subsequent turns use the new wiring; the transcript and session ID stay the
+same. A reload never takes redaction away: if the reloaded plugin set has no
+redactor, as after disabling `secrets`, the session and the children it spawns
+afterwards keep the one it had until the session ends. The level set with
+[`/effort`](/reference/slash-commands/effort/) stays in force while the reloaded
+model still declares it.
+
+A level it no longer declares is cleared, so the model's configured default
+applies, and a reload whose provider cannot carry the resulting level is
+refused. Logging and telemetry settings are not re-applied: changes to them take
+effect at the next session start or resume.
+
+It takes no arguments and is idle-only. While a turn, a hosted plugin command,
+or a command you ran with `!` is running, `/reload` refuses rather than
+interrupting it. If any step fails, the session keeps its previous prompt,
+plugins, hooks, commands, provider, executor, and policy.
 
 On success `/reload` reports the new prompt hash, the enabled plugins, and the
 slash commands now routable by the surface. The prompt body and secrets are not
@@ -43,9 +45,9 @@ It also lists warnings, none of which stops the reload:
 
 The prompt hash changes only when the rendered prompt does: a reload that
 changes it starts a new cached prefix on the next request and says so, and one
-that does not leaves the prefix as it was and says nothing. A plugin that owns a frontend takes effect only in
-the next session; use `/plugin` to change enablement and see when each change
-applies.
+that does not leaves the prefix as it was and says nothing. A plugin that owns a
+frontend takes effect only in the next session; use `/plugin` to change
+enablement and see when each change applies.
 
 ## See also
 

@@ -136,6 +136,9 @@ fn model_response(
         reply_blob: Some(BlobRef::new("blob_test")),
         reply_sha256: None,
         interrupted,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     }
 }
 
@@ -618,6 +621,9 @@ fn model_response_and_user_message_respect_content_opt_in() {
         reply_blob: Some(BlobRef::new("blob_1")),
         reply_sha256: None,
         interrupted: false,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     };
     let user = EventPayload::UserMessage {
         msg_id: MsgId::from("msg_0"),
@@ -777,6 +783,7 @@ fn reasoning_events_record_the_effort_they_use() {
             body_sha256: Sha256Hex::new("b".repeat(64)),
             body_len: 12,
             cache_markers: false,
+            dialect: Default::default(),
         },
     );
     handle.observe(

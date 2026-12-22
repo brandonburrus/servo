@@ -10,7 +10,7 @@ use std::sync::Arc;
 use servo_agent_sdk::{EditContextPolicy, Manifest, Plugin, PluginConfig, Registry, Result};
 
 use command::ContextCommand;
-use meter::MeterLine;
+use meter::{MeterLine, RefusalNote};
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -34,6 +34,7 @@ impl Plugin for Context {
         config.expect_no_settings()?;
         registry.command(Arc::new(ContextCommand));
         registry.context_policy(Arc::new(EditContextPolicy));
+        registry.hook_model_response(Arc::new(RefusalNote));
         registry.hook_tool_after(Arc::new(MeterLine));
         Ok(())
     }

@@ -31,15 +31,22 @@ impl<'a> ModelRound<'a> {
     }
 
     /// Ask the model one round: build the request, then attempt and stream it.
-    pub(super) async fn run(&self, cancel: &CancellationToken) -> Round {
-        match self.build(cancel).await {
+    ///
+    /// `opening` marks the request that opens the turn, the only one a forced
+    /// `tool_choice` goes on.
+    pub(super) async fn run(&self, cancel: &CancellationToken, opening: bool) -> Round {
+        match self.build(cancel, opening).await {
             Ok(built) => self.attempt(built, cancel).await,
             Err(round) => round,
         }
     }
 
     /// Build the request for this round, running request hooks and redaction.
-    async fn build(&self, cancel: &CancellationToken) -> std::result::Result<BuiltRequest, Round> {
+    async fn build(
+        &self,
+        cancel: &CancellationToken,
+        opening: bool,
+    ) -> std::result::Result<BuiltRequest, Round> {
         let snapshot = self.session.context_snapshot();
         let policy_id = self.session.context_policy.id().to_owned();
         let context_edits = snapshot.edits.len() as u64;
@@ -48,16 +55,13 @@ impl<'a> ModelRound<'a> {
         let mut request = ModelRequest::new(
             self.session.prompt.text().to_owned(),
             self.session.context_policy.view(&snapshot),
-            if self.session.tools_disabled {
-                Vec::new()
-            } else {
-                ToolDefinition::bash()
-            },
-            self.session.settings.params.clone(),
+            self.session.request_tools(),
+            self.session.request_params(opening),
             self.session.effective_effort().cloned(),
             self.session.settings.reasoning.caching == CacheMode::Markers,
             servo_agent_sdk::Media::default(),
         );
+        request.dialect = self.session.settings.reasoning.dialect;
         let mut messages_changed = false;
         // Asked once per round rather than per attempt: a hook that describes the
         // request is describing the round, and a retry is the same round sent again.
@@ -72,6 +76,17 @@ impl<'a> ModelRound<'a> {
             if verdict.is_stop() {
                 return Err(Round::Stopped(verdict));
             }
+        }
+        // The tool knobs were filled in before the hooks ran. An endpoint rejects
+        // them on a request with no tool, so when a hook left none, those still
+        // as the profile set them come off. One a hook wrote itself differs and
+        // stays. `strict_tools` needs nothing: it only rewrites the tools sent.
+        if request.tools.is_empty() {
+            let configured = &self.session.settings.reasoning.request;
+            request.params.retain(|key, value| {
+                !matches!(key.as_str(), "tool_choice" | "parallel_tool_calls")
+                    || configured.get(key) != Some(value)
+            });
         }
         if let Some(pass) = self.session.redaction.pass() {
             pass.request(&mut request);
@@ -106,8 +121,8 @@ impl<'a> ModelRound<'a> {
                 code: ATTACHMENTS_WARNING.to_owned(),
                 message: format!(
                     "{} attachments already in this conversation were left out of the request: \
-                     provider `{}` model `{}` is declared not to accept them. They stay in the \
-                     log and are sent again to a model that takes them",
+                     provider `{}` model `{}` {}. They stay in the log and are sent again to a \
+                     model that takes them",
                     left_out
                         .iter()
                         .map(|part| part.as_str())
@@ -115,6 +130,12 @@ impl<'a> ModelRound<'a> {
                         .join(" and "),
                     self.session.settings.provider,
                     self.session.settings.model,
+                    if self.session.settings.reasoning.parts_from_catalog {
+                        "is listed without audio input in the models.dev catalog, and declaring \
+                         capabilities.parts with audio overrides it"
+                    } else {
+                        "is declared not to accept them"
+                    },
                 ),
             });
         }
@@ -238,6 +259,7 @@ impl<'a> ModelRound<'a> {
                     system_prompt_sha256,
                     body_sha256,
                     body_len: wire.body.len() as u64,
+                    dialect: request.dialect,
                 });
                 // A request the log could not take must not reach the network:
                 // this runs on every attempt, so a retry cannot slip past it.
@@ -376,8 +398,11 @@ impl<'a> ModelRound<'a> {
                 });
                 // An endpoint that refuses a request carrying a file, for a model
                 // nobody said refuses files, is most likely telling us the model
-                // cannot read it. Said once, where the person can act on it.
-                if self.session.settings.reasoning.parts.is_none()
+                // cannot read it. Said once, where the person can act on it. A list
+                // the catalog narrowed counts as nobody saying: it only rules out
+                // audio, which never reaches the request.
+                if (self.session.settings.reasoning.parts.is_none()
+                    || self.session.settings.reasoning.parts_from_catalog)
                     && matches!(redacted.status(), Some(400 | 415 | 422))
                     && request.messages.iter().any(carries_attachment)
                 {
@@ -385,7 +410,7 @@ impl<'a> ModelRound<'a> {
                         code: ATTACHMENTS_WARNING.to_owned(),
                         message: format!(
                             "the endpoint refused a request that carried an attachment; if \
-                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
+                             `{}` cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
                              servo refuses them before sending",
                             self.session.settings.model
                         ),
@@ -446,7 +471,8 @@ impl Session {
     /// a second copy of data the event already carries.
     pub(super) fn parsed_reply_hash_for(&self, reply: &Reply, finish: &FinishReason) -> Sha256Hex {
         let parsed =
-            crate::response::ParsedReply::from_reply(reply.blocks(), finish.clone(), reply.usage);
+            crate::response::ParsedReply::from_reply(reply.blocks(), finish.clone(), reply.usage)
+                .with_reasoning(reply.reasoning_details.clone(), reply.reasoning_field);
         sha256_hex(&parsed.to_bytes())
     }
 
@@ -473,6 +499,19 @@ impl Session {
                     ReplyBlock::ToolCall { .. } => {}
                 }
             }
+            pass.details(&mut reply.reasoning_details);
+            // Who served it and why it ended are the endpoint's own strings too.
+            if let Some(served) = &mut reply.served {
+                pass.optional(&mut served.model);
+                pass.optional(&mut served.system_fingerprint);
+                pass.optional(&mut served.service_tier);
+            }
+            if let Some(finish) = &mut reply.finish {
+                let mut ending = finish.as_str().to_owned();
+                if pass.text(&mut ending) {
+                    *finish = FinishReason::new(ending);
+                }
+            }
             for call in reply.calls.values_mut() {
                 pass.optional(&mut call.name);
                 pass.arguments(&mut call.arguments);
@@ -489,6 +528,11 @@ impl Session {
                 .run_model_response(ModelResponseInput::new(seen), Some(cancel))
                 .await;
         }
+        // After the hooks, so the one that reports the failure this reply
+        // recovers from still reads it.
+        if self.rejected_for_length {
+            self.set_rejected_for_length(false);
+        }
         let msg_id = MsgId::from(self.mint("msg"));
         // Set before the commit and cleared once the transcript holds the reply:
         // the sink the commit hands the event to can panic, and a log that names
@@ -501,6 +545,9 @@ impl Session {
             req_id: reply.req_id,
             msg_id,
             blocks,
+            reasoning_details: reply.reasoning_details,
+            reasoning_field: reply.reasoning_field,
+            served: reply.served,
             finish_reason: finish,
             usage: reply.usage,
             latency_ms: reply.latency_ms,

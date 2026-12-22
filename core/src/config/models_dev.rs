@@ -1,12 +1,14 @@
-//! Context windows and prices read from the models.dev catalog, as a fallback
-//! behind config.
+//! What Servo reads from the models.dev catalog, as a fallback behind config: a
+//! model's context window, what it costs, and a few facts about it (the field its
+//! reasoning arrives in, tool calling, structured output, audio input) that fill a
+//! capability the config leaves undeclared (ADR-0041).
 //!
-//! From each model the catalog gives the context window and what it costs: the
-//! input and output rates, the cache read and write rates, and the rates a longer
-//! prompt pays instead. The catalog is fetched at most once a day into a cache
-//! file, and a session reads the cache, never the network, so a lookup cannot slow
-//! or fail a turn. A model the cache does not know has an unknown window and no
-//! price.
+//! A price is the input and output rates, the cache read and write rates, and the
+//! rates a longer prompt pays instead. The catalog is fetched at most once a day
+//! into a cache file, and a session reads the cache, never the network, so a
+//! lookup cannot slow or fail a turn. A model or field the cache does not know is
+//! unknown: an unknown window stays unknown, an unpriced model has no price, and
+//! an unknown fact means the config's default applies.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -16,9 +18,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::value::MapAccessDeserializer;
-use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{PriceCatalog, Pricing, Rates, Tier};
+use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, Tier};
 
 /// Where the catalog is fetched from unless `SERVO_MODELS_DEV_URL` says otherwise.
 pub const DEFAULT_URL: &str = "https://models.dev/api.json";
@@ -40,8 +43,78 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 /// The cache's file name under the servo home.
 const CACHE_FILE: &str = "models-dev.json";
 
-/// What the cache knows: each provider's models, their context windows, and what
-/// they charge.
+/// What the catalog says about one model beyond its window. A field the catalog
+/// does not state, or that the consulted listings disagree about, is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFacts {
+    /// The field the model's reasoning arrives and is echoed in: only
+    /// `reasoning_content` and `reasoning_details` are published, so only those
+    /// two ever appear here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_field: Option<ReasoningEcho>,
+    /// Whether the model supports tool calling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call: Option<bool>,
+    /// Whether the model supports structured output. Loosely defined upstream,
+    /// so it is trusted only to refuse, never to enable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_output: Option<bool>,
+    /// Whether audio is among the model's input modalities: true when listed,
+    /// false when other inputs are listed without it, unknown when none are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_input: Option<bool>,
+}
+
+impl ModelFacts {
+    /// Read the facts out of one catalog model object.
+    fn from_model(model: &Value) -> Self {
+        let reasoning_field = match model
+            .get("interleaved")
+            .and_then(|interleaved| interleaved.get("field"))
+            .and_then(Value::as_str)
+        {
+            Some("reasoning_content") => Some(ReasoningEcho::ReasoningContent),
+            Some("reasoning_details") => Some(ReasoningEcho::ReasoningDetails),
+            _ => None,
+        };
+        let audio_input = model
+            .get("modalities")
+            .and_then(|modalities| modalities.get("input"))
+            .and_then(Value::as_array)
+            .filter(|inputs| !inputs.is_empty())
+            .map(|inputs| inputs.iter().any(|input| input.as_str() == Some("audio")));
+        Self {
+            reasoning_field,
+            tool_call: model.get("tool_call").and_then(Value::as_bool),
+            structured_output: model.get("structured_output").and_then(Value::as_bool),
+            audio_input,
+        }
+    }
+
+    /// The facts every one of `listings` agrees on, field by field.
+    fn agreed(listings: &[&Self]) -> Self {
+        fn same<T: Copy + PartialEq>(
+            listings: &[&ModelFacts],
+            field: impl Fn(&ModelFacts) -> Option<T>,
+        ) -> Option<T> {
+            let first = field(listings.first()?);
+            listings
+                .iter()
+                .all(|facts| field(facts) == first)
+                .then_some(first)
+                .flatten()
+        }
+        Self {
+            reasoning_field: same(listings, |facts| facts.reasoning_field),
+            tool_call: same(listings, |facts| facts.tool_call),
+            structured_output: same(listings, |facts| facts.structured_output),
+            audio_input: same(listings, |facts| facts.audio_input),
+        }
+    }
+}
+
+/// What the cache knows: each provider's models, their context windows, what they
+/// charge, and the per-model facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelCatalog {
     fetched_at: u64,
@@ -49,6 +122,12 @@ pub struct ModelCatalog {
     attempted_at: u64,
     /// Shared by clones, as the prices are: every config holds the catalog.
     windows: Arc<BTreeMap<String, BTreeMap<String, u64>>>,
+    /// Every listed model, windowed or not, so a listing that says nothing about a
+    /// field still counts when listings are compared.
+    facts: Arc<BTreeMap<String, BTreeMap<String, ModelFacts>>>,
+    /// Whether the cache file carried a `facts` key at all. One written before the
+    /// facts existed did not, and is stale until a refresh writes them.
+    has_facts: bool,
     prices: PriceCatalog,
 }
 
@@ -88,10 +167,22 @@ impl ModelCatalog {
             }
         })?;
         let mut windows = BTreeMap::new();
+        let mut facts = BTreeMap::new();
         let mut prices = BTreeMap::new();
         for (provider, entry) in providers {
             let Some(entry) = entry else { continue };
             let Some(models) = entry.models else { continue };
+            let listed: BTreeMap<String, ModelFacts> = models
+                .iter()
+                .filter(|(_, model)| model.is_object)
+                .map(|(id, model)| {
+                    let stated = Value::Object(model.facts.clone());
+                    (id.clone(), ModelFacts::from_model(&stated))
+                })
+                .collect();
+            if !listed.is_empty() {
+                facts.insert(provider.clone(), listed);
+            }
             let known: BTreeMap<String, u64> = models
                 .iter()
                 .filter_map(|(id, model)| {
@@ -117,6 +208,8 @@ impl ModelCatalog {
             fetched_at,
             attempted_at: fetched_at,
             windows: Arc::new(windows),
+            facts: Arc::new(facts),
+            has_facts: true,
             prices: PriceCatalog::new(prices),
         })
     }
@@ -131,10 +224,15 @@ impl ModelCatalog {
             return Self::default();
         };
         let windows = serde_json::from_value(cache.windows).unwrap_or_default();
+        let facts: Option<BTreeMap<_, _>> = cache
+            .facts
+            .and_then(|facts| serde_json::from_value(facts).ok());
         Self {
             fetched_at: cache.fetched_at.0.unwrap_or(0),
             attempted_at: cache.attempted_at.0.unwrap_or(0),
             windows: Arc::new(windows),
+            has_facts: facts.is_some(),
+            facts: Arc::new(facts.unwrap_or_default()),
             prices: cache.prices.0,
         }
     }
@@ -155,6 +253,14 @@ impl ModelCatalog {
             "windows".to_owned(),
             serde_json::to_value(self.windows.as_ref()).unwrap_or_default(),
         );
+        // Written only when it was read or fetched: saving an old cache to record an
+        // attempt must not make it look like one that already has the facts.
+        if self.has_facts {
+            cache.insert(
+                "facts".to_owned(),
+                serde_json::to_value(self.facts.as_ref()).unwrap_or_default(),
+            );
+        }
         cache.insert("prices".to_owned(), saved_prices_value(&self.prices));
         // Every save writes a file of its own, so sessions saving at once cannot
         // rename each other's half-written or already-renamed temp file.
@@ -196,6 +302,29 @@ impl ModelCatalog {
         seen.all(|window| *window == first).then_some(first)
     }
 
+    /// What the catalog says about `model` served by the provider named `provider`.
+    ///
+    /// The same rule as [`context_window`](Self::context_window), field by field: the provider's own
+    /// listing answers when it has the model; otherwise every provider that lists
+    /// the model is consulted, and a field they do not all agree on is unknown,
+    /// because a wrong fact is worse than none.
+    #[must_use]
+    pub fn facts(&self, provider: &str, model: &str) -> ModelFacts {
+        if let Some(own) = self
+            .facts
+            .get(provider)
+            .and_then(|models| models.get(model))
+        {
+            return *own;
+        }
+        let listings: Vec<&ModelFacts> = self
+            .facts
+            .values()
+            .filter_map(|models| models.get(model))
+            .collect();
+        ModelFacts::agreed(&listings)
+    }
+
     /// What the catalog says models charge, looked up by the same provider rule as
     /// [`context_window`](Self::context_window), except that a model any provider
     /// lists without a usable price is never priced by agreement.
@@ -219,14 +348,16 @@ impl ModelCatalog {
     }
 
     /// Whether a session should ask for a fresh catalog: there is none, or it
-    /// lacks windows or priced models (a cache written before prices were kept has
-    /// none), or it is older than `max_age`, or it claims to come from the future.
+    /// lacks windows, priced models, or facts (a cache written before prices or
+    /// facts were kept has none), or it is older than `max_age`, or it claims to
+    /// come from the future.
     #[must_use]
     pub fn is_stale(&self, now: SystemTime, max_age: Duration) -> bool {
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         self.windows.is_empty()
+            || !self.has_facts
             || self.prices.is_empty()
             || self.fetched_at > now
             || now - self.fetched_at > max_age.as_secs()
@@ -308,6 +439,11 @@ impl<'de> Deserialize<'de> for RawProvider {
 struct RawModel {
     limit: OptionalMap<RawLimit>,
     cost: OptionalMap<RawCost>,
+    /// The keys [`ModelFacts`] reads, kept as the catalog wrote them.
+    facts: Map<String, Value>,
+    /// Whether the listing was an object at all; anything else states nothing
+    /// and is not compared with other listings.
+    is_object: bool,
 }
 
 impl<'de> Deserialize<'de> for RawModel {
@@ -322,9 +458,15 @@ impl<'de> Deserialize<'de> for RawModel {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut model = RawModel::default();
+                let mut model = RawModel {
+                    is_object: true,
+                    ..RawModel::default()
+                };
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
+                        "interleaved" | "tool_call" | "structured_output" | "modalities" => {
+                            model.facts.insert(key, map.next_value::<Value>()?);
+                        }
                         "limit" => {
                             model.limit = map.next_value::<OptionalMap<RawLimit>>()?;
                         }
@@ -849,6 +991,7 @@ struct RawCache {
     fetched_at: LenientU64,
     attempted_at: LenientU64,
     windows: Value,
+    facts: Option<Value>,
     prices: SavedPrices,
 }
 
@@ -870,6 +1013,7 @@ impl<'de> Deserialize<'de> for RawCache {
                         "fetched_at" => cache.fetched_at = map.next_value()?,
                         "attempted_at" => cache.attempted_at = map.next_value()?,
                         "windows" => cache.windows = map.next_value()?,
+                        "facts" => cache.facts = Some(map.next_value()?),
                         "prices" => cache.prices = map.next_value()?,
                         _ => {
                             let _ = map.next_value::<IgnoredAny>()?;

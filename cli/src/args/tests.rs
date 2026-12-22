@@ -971,6 +971,18 @@ fn attach_without_a_path_says_what_it_takes() {
 }
 
 #[test]
+fn the_attach_hint_and_help_name_every_kind_of_file_it_takes() {
+    let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
+    let help = help(HelpTopic::Run, Access::Human);
+    let hint = fail.hint;
+
+    for text in [&hint, &help] {
+        assert!(text.contains("audio"), "{text}");
+        assert!(text.contains("WAV") && text.contains("MP3"), "{text}");
+    }
+}
+
+#[test]
 fn attach_is_listed_in_the_run_help() {
     let help = help(HelpTopic::Run, Access::Human);
     assert!(help.contains("--attach <path>"), "{help}");

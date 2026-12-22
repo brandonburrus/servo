@@ -34,12 +34,12 @@ impl Provider for Echo {
     }
 
     fn encode(&self, req: &ModelRequest) -> servo_agent_sdk::Result<servo_agent_sdk::WireRequest> {
-        let asked: String = req
+        let mut asked: String = req
             .messages
             .iter()
             .rev()
             .find_map(|message| match message {
-                Message::User { content } => Some(
+                Message::User { content, .. } => Some(
                     content
                         .iter()
                         .filter_map(|part| match part {
@@ -51,6 +51,10 @@ impl Provider for Echo {
                 _ => None,
             })
             .unwrap_or_default();
+        // Echoed back, so a test can see what a child was sent for the knob.
+        if let Some(format) = req.params.get("response_format") {
+            asked.push_str(&format!(" +response_format={format}"));
+        }
         Ok(servo_agent_sdk::WireRequest::new(asked.into_bytes()))
     }
 
@@ -83,6 +87,25 @@ impl Provider for Echo {
                 }),
             ])
             .boxed());
+        }
+        // `refused:` declines in words and `filtered:` is cut by the endpoint's
+        // content filter: both are text that is not an answer.
+        for (prefix, ending) in [
+            ("refused:", FinishReason::REFUSAL),
+            ("filtered:", "content_filter"),
+        ] {
+            if asked.starts_with(prefix) {
+                return Ok(futures::stream::iter(vec![
+                    Ok(ModelDelta::Text {
+                        text: "I can't help with that".to_owned(),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(ending),
+                        usage: servo_agent_sdk::Usage::default(),
+                    }),
+                ])
+                .boxed());
+            }
         }
         if asked.starts_with("partial:") {
             return Ok(futures::stream::iter(vec![Ok(ModelDelta::Text {
@@ -334,6 +357,56 @@ fn handle_with(
         children.clone(),
     );
     (handle, host, children)
+}
+
+/// A summarizer answers in prose, and the model's `response_format` would
+/// force the summary into the shape the person's own answers take. It sends a
+/// `null`, which also beats a format the endpoint's `extra_body` adds. Any
+/// other child is sent what its model is configured with.
+#[tokio::test]
+async fn a_summarizer_child_is_not_sent_the_models_response_format() {
+    let dir = tempdir("child-summarizer-format");
+    let mut reasoning = crate::config::ReasoningProfile::default();
+    reasoning.request.insert(
+        "response_format".to_owned(),
+        serde_json::json!({"type": "json_object"}),
+    );
+    let host = std::sync::Arc::new(Host {
+        cwd: dir.clone(),
+        asked: Mutex::new(Vec::new()),
+        ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+        reasoning,
+    });
+    let handle = CurrentSession::handle(
+        Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
+        host,
+        Emitter::new(std::sync::Arc::new(DiscardEvents)),
+        Children::new(),
+    );
+
+    let summarizer = handle
+        .spawn(
+            servo_agent_sdk::ChildSpec::new("say it")
+                .with_model_role(servo_agent_sdk::ModelRole::Summarizer),
+        )
+        .await
+        .expect("spawned");
+    assert_eq!(summarizer.reply, "echo: say it +response_format=null");
+    assert_eq!(
+        summarizer.session.ask("again").await.expect("it answers"),
+        "echo: again +response_format=null",
+        "a follow-up turn is not sent it either"
+    );
+
+    let other = handle
+        .spawn(servo_agent_sdk::ChildSpec::new("say it"))
+        .await
+        .expect("spawned");
+    assert_eq!(
+        other.reply,
+        r#"echo: say it +response_format={"type":"json_object"}"#
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// A child's reasoning surface is its own: the parent's override and its
@@ -1561,6 +1634,30 @@ async fn a_spawn_says_whether_the_reply_is_whole() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A refusal or a filtered reply finishes its turn like any other, and its
+/// text is still handed back, but the caller is told it is no answer.
+#[tokio::test]
+async fn a_spawn_says_when_the_reply_was_refused_or_filtered() {
+    let dir = tempdir("child-reply-refused");
+    let (handle, _host) = handle(&dir, 0);
+
+    for task in ["refused: say it", "filtered: say it"] {
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new(task))
+            .await
+            .expect("a refusal is still a reply");
+
+        assert_eq!(spawned.reply, "I can't help with that", "{task}");
+        assert_eq!(spawned.end, servo_agent_sdk::ReplyEnd::Refused, "{task}");
+        assert_eq!(
+            spawned.session.ask("say it").await.expect("it answers"),
+            "echo: say it",
+            "{task}: the child is still usable"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test]
 async fn an_interrupted_opening_turn_is_reported_as_interrupted_with_what_arrived() {
     let dir = tempdir("child-reply-interrupted");
@@ -1747,6 +1844,9 @@ fn a_reply_is_read_from_the_current_turn_only() {
                 );
                 blocks
             },
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
         },
         Message::user("second"),
         Message::Assistant {
@@ -1771,6 +1871,9 @@ fn a_reply_is_read_from_the_current_turn_only() {
                 );
                 blocks
             },
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
         },
     ];
     assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));
@@ -2147,6 +2250,7 @@ fn published_context() -> servo_agent_sdk::ContextInfo {
         limit: Some(8000),
         edits: Vec::new(),
         prompt_cache: false,
+        rejected_for_length: false,
     }
 }
 
@@ -2406,6 +2510,9 @@ fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
                     );
                     blocks
                 },
+                reasoning_details: None,
+                reasoning_field: None,
+                name: None,
             },
         ),
         TranscriptEntry::new(
@@ -2485,6 +2592,9 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
                         "{}".to_owned(),
                     ),
                 )],
+                reasoning_details: None,
+                reasoning_field: None,
+                name: None,
             },
         ),
         TranscriptEntry::new(

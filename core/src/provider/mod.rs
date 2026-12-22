@@ -86,9 +86,15 @@ pub fn create_provider(
     endpoint: &ProviderEndpoint,
     model: &str,
 ) -> Result<Arc<dyn Provider>> {
-    factory
-        .create(endpoint, model)
-        .map_err(|error| Error::Invalid(scrub(error.to_string(), endpoint)))
+    factory.create(endpoint, model).map_err(|error| {
+        // `Error::Invalid` prints its own prefix, so a refusal is unwrapped
+        // before it is wrapped again rather than reported as `Invalid: Invalid:`.
+        let message = match error {
+            Error::Invalid(message) => message,
+            other => other.to_string(),
+        };
+        Error::Invalid(scrub(message, endpoint))
+    })
 }
 
 /// The factory error with every credential `endpoint` carries replaced.
@@ -260,11 +266,17 @@ impl ConfiguredProviders {
         Ok((provider, choice, reasoning, values))
     }
 
+    /// The factory for `endpoint`, once the refusals that need no credential are
+    /// made. Building the provider waits for the first request, so they are made
+    /// here, where a session starts and a model switch is validated.
     fn factory_for(
         &self,
         model: &crate::config::ResolvedModel,
         endpoint: &Endpoint,
     ) -> Result<Arc<dyn ProviderFactory>> {
+        if endpoint.api == crate::config::DEFAULT_API {
+            chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
+        }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
             Error::Invalid(format!(

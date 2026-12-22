@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    BashOutput, CallId, HookPhase, HookPoint, RegisteredHook, SessionCtx, SessionId,
-    ToolAfterAnswer, Usage,
+    BashOutput, CallId, FinishReason, HookPhase, HookPoint, ModelReply, RegisteredHook, SessionCtx,
+    SessionId, ToolAfterAnswer, Usage,
 };
 
 use super::*;
@@ -243,6 +243,106 @@ async fn the_meter_sits_on_its_own_line_whatever_the_output_ended_with() {
     );
     reply(&state, 7);
     assert_eq!(metered(&ctx, output("")).await.text, "[context 70%]");
+}
+
+fn refusal_line() -> &'static str {
+    "[the endpoint refused the last request as too long for the model, use the `context` \
+     command to drop or summarize old messages; try `context --help`]"
+}
+
+/// A reply that follows a refusal for length, as the session shows it to the
+/// hooks: the flag is still set while the reply is read, and cleared after.
+async fn recovered(state: &SessionState, ctx: &SessionCtx, input_tokens: u64) {
+    state.set_rejected_for_length(true);
+    reply(state, input_tokens);
+    ModelResponseHook::call(
+        &RefusalNote,
+        ModelResponseInput::new(ModelReply::new(
+            "ok".to_owned(),
+            Vec::new(),
+            FinishReason::new(FinishReason::STOP),
+            Usage::default(),
+        )),
+        ctx,
+    )
+    .await
+    .expect("the hook answers");
+    state.set_rejected_for_length(false);
+}
+
+/// The refusal produced no reply, so the next reply is the first thing the
+/// meter can attach it to, and it speaks whatever percentage that reply left.
+#[tokio::test]
+async fn the_first_result_after_a_refusal_for_length_names_it_below_every_step() {
+    let state = session();
+    let ctx = ctx(&state);
+    recovered(&state, &ctx, 800).await;
+
+    let after = metered(&ctx, output("hi")).await;
+
+    assert_eq!(after.text, format!("hi\n{}", refusal_line()));
+    assert_eq!(after.output_lines, 2, "the counts follow the text");
+    assert_eq!(
+        metered(&ctx, output("again")).await.text,
+        "again",
+        "it is said once"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_for_length_is_named_even_when_the_window_is_not_set() {
+    let state = SessionState::new();
+    let ctx = ctx(&state);
+    recovered(&state, &ctx, 800).await;
+
+    assert_eq!(
+        metered(&ctx, output("hi")).await.text,
+        format!("hi\n{}", refusal_line())
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_follows_no_refusal_is_not_told_of_one() {
+    let state = session();
+    let ctx = ctx(&state);
+    reply(&state, 800);
+
+    assert_eq!(metered(&ctx, output("hi")).await.text, "hi");
+}
+
+/// The refusal line is one line, and it does not use up a step: the percentage
+/// the window is at is still news at the next result.
+#[tokio::test]
+async fn the_refusal_line_does_not_use_up_the_percentage_step() {
+    let state = session();
+    let ctx = ctx(&state);
+    recovered(&state, &ctx, 7600).await;
+
+    assert_eq!(
+        metered(&ctx, output("a")).await.text,
+        format!("a\n{}", refusal_line())
+    );
+    assert_eq!(
+        metered(&ctx, output("b")).await.text,
+        format!("b\n{}", warning(95))
+    );
+}
+
+/// Bytes that are not text cannot take a line, so the refusal waits for a
+/// result that can.
+#[tokio::test]
+async fn a_binary_result_leaves_the_refusal_for_the_next_result() {
+    let state = session();
+    let ctx = ctx(&state);
+    recovered(&state, &ctx, 800).await;
+    let mut bytes = output("");
+    bytes.binary = true;
+    assert_eq!(metered(&ctx, bytes).await.text, "");
+
+    assert_eq!(
+        metered(&ctx, output("hi")).await.text,
+        format!("hi\n{}", refusal_line())
+    );
 }
 
 #[tokio::test]

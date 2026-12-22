@@ -35,9 +35,11 @@ Trusted: yes
 
 Records the current project root and its current content digest in the trust
 store and prints `Trusted /path/to/project.`; granting an already trusted root
-with the same content says so and still exits 0. Trusting a project lets its `.servo.json` set plugin/built-in entries. Security-owned keys (provider endpoints and credentials, sandbox,
-telemetry, logging, `bash.env_strip`, host-owned plugin controls, `experimental`,
-and `trust.*`) remain user-only even for a trusted project.
+with the same content says so and still exits 0. Trusting a project lets its
+`.servo.json` set plugin/built-in entries. Security-owned keys (provider
+endpoints and credentials, sandbox, telemetry, logging, `bash.env_strip`,
+host-owned plugin controls, `experimental`, and `trust.*`) remain user-only even
+for a trusted project.
 
 The store is versioned JSON (`version: 2`, sorted `trusted` entries of `root` and
 `content_sha256`, plus an optional sorted `approvals` array of
@@ -60,15 +62,16 @@ was granted for. Revoking a root that was not trusted says so and exits 0.
 
 Headless runs (`servo run`) never prompt: an untrusted project whose config sets
 gated keys exits 2 with an error naming the root and keys and a hint to run
-`servo trust grant`. Bare `servo` asks inside the TUI before opening a session:
-a question box replaces the prompt field and offers `Trust` and `Decline`
-(`j`/`k` or the arrow keys move, Enter or Space chooses, and Esc or Ctrl-C
-declines). It asks for any untrusted project workspace (a repository or a
-directory with project config), even when the config sets no gated keys.
-Accepting records the root and its current content digest and loads the
-project's config; the answer re-checks the content and refuses the grant if it
-changed while the question was open. Declining follows the
-user-only `trust.deny_behavior`:
+`servo trust grant`.
+
+Bare `servo` asks inside the TUI before opening a session: a question box
+replaces the prompt field and offers `Trust` and `Decline` (`j`/`k` or the arrow
+keys move, Enter or Space chooses, and Esc or Ctrl-C declines). It asks for any
+untrusted project workspace (a repository or a directory with project config),
+even when the config sets no gated keys. Accepting records the root and its
+current content digest and loads the project's config; the answer re-checks the
+content and refuses the grant if it changed while the question was open.
+Declining follows the user-only `trust.deny_behavior`:
 
 - `quit` (default): exit without starting a session.
 - `no_config`: start with every layer of the untrusted project's config skipped
@@ -87,6 +90,6 @@ permissions on the trust store.
 
 ## Related
 
-- [Configuration and trust](/docs/concepts/configuration-and-trust/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
 - [config.json reference](/reference/configuration/config-json/)
 - [servo secret](/reference/commands/secret/)

@@ -39,6 +39,14 @@ pub enum ContentPart {
         /// The name the endpoint is told and a surface shows.
         name: String,
     },
+    /// A recording the model listens to. It mirrors [`ContentPart::Document`]: the
+    /// bytes live in the blob store, and the name is what the endpoint is told and
+    /// a surface shows.
+    Audio {
+        media_type: String,
+        blob: BlobRef,
+        name: String,
+    },
 }
 
 /// Provider-owned metadata attached to one message block.
@@ -172,12 +180,30 @@ impl AssistantBlock {
 pub enum Message {
     User {
         content: Vec<ContentPart>,
+        /// Who spoke, for an endpoint that tells speakers of one role apart.
+        /// Read through [`Message::name`], which treats a blank one as absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Developer {
         content: String,
     },
     Assistant {
         blocks: Vec<AssistantBlock>,
+        /// The structured form of the reasoning, verbatim from the endpoint.
+        ///
+        /// Some endpoints sign or index each fragment of a thought and refuse a
+        /// later request whose echo of it was reflowed into plain text, so the
+        /// entries are kept exactly as received instead of being derived from
+        /// the reasoning blocks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_details: Option<Vec<Value>>,
+        /// The field the reasoning text arrived in, when not `reasoning_content`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_field: Option<ReasoningField>,
+        /// Which assistant spoke. Read through [`Message::name`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Tool {
         tool_call_id: CallId,
@@ -199,6 +225,17 @@ impl<'de> Deserialize<'de> for Message {
             .ok_or_else(|| serde::de::Error::missing_field("role"))?
             .to_owned();
         let mut object = value.as_object().cloned().unwrap_or_default();
+        // A null or mistyped optional field reads as absent, as the other
+        // legacy fields below do.
+        fn optional<T: serde::de::DeserializeOwned>(
+            object: &mut Map<String, Value>,
+            key: &str,
+        ) -> Option<T> {
+            object
+                .remove(key)
+                .and_then(|value| serde_json::from_value::<Option<T>>(value).ok())
+                .flatten()
+        }
         match role.as_str() {
             "user" => {
                 let content = object
@@ -207,7 +244,8 @@ impl<'de> Deserialize<'de> for Message {
                     .and_then(|value| {
                         serde_json::from_value(value).map_err(serde::de::Error::custom)
                     })?;
-                Ok(Self::User { content })
+                let name = optional(&mut object, "name");
+                Ok(Self::User { content, name })
             }
             "developer" => {
                 let content = object
@@ -219,10 +257,18 @@ impl<'de> Deserialize<'de> for Message {
                 Ok(Self::Developer { content })
             }
             "assistant" => {
+                let reasoning_details = optional(&mut object, "reasoning_details");
+                let reasoning_field = optional(&mut object, "reasoning_field");
+                let name = optional(&mut object, "name");
                 if let Some(blocks) = object.remove("blocks") {
                     let blocks =
                         serde_json::from_value(blocks).map_err(serde::de::Error::custom)?;
-                    return Ok(Self::Assistant { blocks });
+                    return Ok(Self::Assistant {
+                        blocks,
+                        reasoning_details,
+                        reasoning_field,
+                        name,
+                    });
                 }
                 // Schema v2 and earlier wrote the Chat Completions shape:
                 // `content`, `tool_calls`, and an optional `reasoning` string.
@@ -247,7 +293,12 @@ impl<'de> Deserialize<'de> for Message {
                     blocks.push(AssistantBlock::text(text));
                 }
                 blocks.extend(calls.into_iter().map(AssistantBlock::ToolCall));
-                Ok(Self::Assistant { blocks })
+                Ok(Self::Assistant {
+                    blocks,
+                    reasoning_details,
+                    reasoning_field,
+                    name,
+                })
             }
             "tool" => {
                 let tool_call_id: CallId = object
@@ -285,6 +336,7 @@ impl Message {
     pub fn user(text: impl Into<String>) -> Self {
         Self::User {
             content: vec![ContentPart::Text { text: text.into() }],
+            name: None,
         }
     }
 
@@ -299,12 +351,20 @@ impl Message {
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::Assistant {
             blocks: vec![AssistantBlock::text(text)],
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
         }
     }
 
     #[must_use]
     pub fn assistant_blocks(blocks: Vec<AssistantBlock>) -> Self {
-        Self::Assistant { blocks }
+        Self::Assistant {
+            blocks,
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
+        }
     }
 
     #[must_use]
@@ -330,7 +390,7 @@ impl Message {
     #[must_use]
     pub fn blocks(&self) -> &[AssistantBlock] {
         match self {
-            Self::Assistant { blocks } => blocks,
+            Self::Assistant { blocks, .. } => blocks,
             Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => &[],
         }
     }
@@ -360,20 +420,50 @@ impl Message {
         (!text.is_empty()).then_some(text)
     }
 
+    /// The structured reasoning this message carries, entry by entry as the
+    /// endpoint sent it.
+    #[must_use]
+    pub fn reasoning_details(&self) -> Option<&[Value]> {
+        match self {
+            Self::Assistant {
+                reasoning_details, ..
+            } => reasoning_details.as_deref(),
+            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => None,
+        }
+    }
+
+    /// Who spoke, when the message names a speaker.
+    ///
+    /// A blank name is absent: an endpoint refuses an empty one, and a name that
+    /// is only whitespace says nothing a reader could use. A tool message never
+    /// has one, because the endpoint takes none there, and a developer message is
+    /// the harness's own words, which have no speaker to name.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::User { name, .. } | Self::Assistant { name, .. } => {
+                name.as_deref().filter(|name| !name.trim().is_empty())
+            }
+            Self::Developer { .. } | Self::Tool { .. } => None,
+        }
+    }
+
     /// The text of a message. Attachments contribute nothing, since there is no
     /// faithful text rendering of them, and reasoning is not answer text.
     #[must_use]
     pub fn text(&self) -> String {
         match self {
-            Self::User { content } | Self::Tool { content, .. } => content
+            Self::User { content, .. } | Self::Tool { content, .. } => content
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
-                    ContentPart::Image { .. } | ContentPart::Document { .. } => None,
+                    ContentPart::Image { .. }
+                    | ContentPart::Document { .. }
+                    | ContentPart::Audio { .. } => None,
                 })
                 .collect(),
             Self::Developer { content } => content.clone(),
-            Self::Assistant { blocks } => blocks
+            Self::Assistant { blocks, .. } => blocks
                 .iter()
                 .filter_map(|block| match block {
                     AssistantBlock::Text { text } => Some(text.as_str()),
@@ -443,6 +533,8 @@ impl FinishReason {
     pub const STOP: &'static str = "stop";
     pub const LENGTH: &'static str = "length";
     pub const TOOL_CALLS: &'static str = "tool_calls";
+    /// The model declined to answer. The reply's text is what it said instead.
+    pub const REFUSAL: &'static str = "refusal";
     /// The reply broke off and what arrived was recorded anyway, so a resume shows
     /// what the model had said instead of a turn that produced nothing.
     pub const ERROR: &'static str = "error";
@@ -464,15 +556,11 @@ impl FinishReason {
         self.0 == Self::LENGTH
     }
 
-    /// Whether servo enumerates this ending and knows how to continue it. An
-    /// endpoint's `content_filter` and any reason servo does not know end the turn
-    /// with a warning rather than reading as an empty stop.
+    /// A refusal ends the turn with a warning: the text is the model's own
+    /// explanation, not an answer to the request.
     #[must_use]
-    pub fn is_unenumerated(&self) -> bool {
-        !matches!(
-            self.0.as_str(),
-            Self::STOP | Self::LENGTH | Self::TOOL_CALLS | Self::ERROR
-        )
+    pub fn is_refusal(&self) -> bool {
+        self.0 == Self::REFUSAL
     }
 }
 
@@ -590,6 +678,98 @@ impl fmt::Debug for Media {
     }
 }
 
+/// The role an endpoint gives the instructions at the head of a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SystemRole {
+    /// The role every OpenAI-compatible endpoint accepts.
+    #[default]
+    System,
+    /// The role newer OpenAI models want in its place.
+    Developer,
+}
+
+/// The shape in which a request echoes a model's earlier reasoning back to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReasoningEcho {
+    /// Neither config nor the catalog names a shape, so only what arrived as
+    /// `reasoning_content` goes back, under that name, which is what the encoder
+    /// has always sent. A thought marked with another
+    /// [`ReasoningField`] is not echoed: an endpoint that was never sent it may
+    /// reject a request that carries it.
+    #[default]
+    Undeclared,
+    /// A plain `reasoning_content` string on the assistant message, whichever
+    /// field the thought arrived in.
+    ReasoningContent,
+    /// A plain `reasoning` string.
+    Reasoning,
+    /// The verbatim `reasoning_details` entries.
+    ReasoningDetails,
+    /// Nothing: the endpoint ignores or rejects an echo.
+    None,
+}
+
+/// The wire field a reply's reasoning text arrived in, recorded only when that
+/// was not `reasoning_content`. A log written before the field existed holds only
+/// `reasoning_content` text, so absent means exactly that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReasoningField {
+    Reasoning,
+}
+
+/// The places an OpenAI-compatible endpoint's wire format varies, as the encoder
+/// sees them.
+///
+/// The default is the encoder's original behavior, so a request that sets none of
+/// these encodes to the same bytes as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+#[non_exhaustive]
+pub struct Dialect {
+    pub system_role: SystemRole,
+    pub reasoning_echo: ReasoningEcho,
+    /// Whether each tool schema is rewritten to the strict form the endpoint
+    /// validates arguments against.
+    pub strict_tools: bool,
+}
+
+impl Dialect {
+    #[must_use]
+    pub fn with_system_role(mut self, system_role: SystemRole) -> Self {
+        self.system_role = system_role;
+        self
+    }
+
+    #[must_use]
+    pub fn with_reasoning_echo(mut self, reasoning_echo: ReasoningEcho) -> Self {
+        self.reasoning_echo = reasoning_echo;
+        self
+    }
+
+    #[must_use]
+    pub fn with_strict_tools(mut self, strict_tools: bool) -> Self {
+        self.strict_tools = strict_tools;
+        self
+    }
+
+    /// Whether every choice is the original one, which is when a record leaves
+    /// the dialect out.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The whole request the model answers, in servo's own shape.
 ///
 /// `params` holds provider knobs (temperature, reasoning effort) and is the only
@@ -612,6 +792,14 @@ pub struct ModelRequest {
     /// record of the request keeps it, so the same bytes can be built again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cache_markers: bool,
+    /// The wire dialect the endpoint speaks, as far as the encoder varies by it.
+    ///
+    /// An input to the encoding like `cache_markers`: the session resolves it
+    /// from config and the model catalog, and the record of the request keeps it,
+    /// so a replay builds the same bytes without asking the catalog again. The
+    /// default is what the encoder sent before dialects existed.
+    #[serde(default, skip_serializing_if = "Dialect::is_default")]
+    pub dialect: Dialect,
     /// The bytes behind the attachments in `messages`. See [`Media`].
     #[serde(skip)]
     pub media: Media,
@@ -636,6 +824,7 @@ impl ModelRequest {
             params,
             reasoning_effort,
             cache_markers,
+            dialect: Dialect::default(),
             media,
         }
     }
@@ -726,6 +915,36 @@ impl ModelReply {
     }
 }
 
+/// What the endpoint says served a reply, which can differ from what was asked
+/// for: a gateway may route a request to another model, and a dated snapshot
+/// answers to an alias.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ServedBy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+}
+
+impl ServedBy {
+    #[must_use]
+    pub fn new(
+        model: Option<String>,
+        system_fingerprint: Option<String>,
+        service_tier: Option<String>,
+    ) -> Self {
+        Self {
+            model,
+            system_fingerprint,
+            service_tier,
+        }
+    }
+}
+
 /// Bytes ready to put on the wire. The provider owns the URL, headers, and
 /// auth, so nothing about transport appears here.
 #[derive(Clone, PartialEq, Eq)]
@@ -781,7 +1000,16 @@ pub enum ModelDelta {
         /// encrypted reasoning item.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opaque: Option<ProviderOpaque>,
+        /// The structured entries this fragment carried, verbatim, for an
+        /// endpoint that streams them beside the text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<Vec<Value>>,
+        /// The field `text` arrived in, when not `reasoning_content`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<ReasoningField>,
     },
+    /// Who the endpoint says served the reply. Sent once, before `Finish`.
+    Served(ServedBy),
     Text {
         text: String,
     },

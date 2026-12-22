@@ -104,6 +104,7 @@ fn reply(text: &str) -> Reply {
         retry_after_s: None,
         delay_ms: 0,
         usage: None,
+        ..Reply::default()
     }
 }
 
@@ -119,6 +120,7 @@ fn bash(command: &str, description: &str) -> Reply {
         retry_after_s: None,
         delay_ms: 0,
         usage: None,
+        ..Reply::default()
     }
 }
 
@@ -200,6 +202,9 @@ impl Drop for HookServer {
 }
 
 fn serve(mut stream: TcpStream, seen: Arc<Mutex<Vec<Received>>>) {
+    // A BSD kernel (macOS) hands an accepted stream the listener's nonblocking
+    // flag, so a request that had not arrived yet would be dropped unrecorded.
+    stream.set_nonblocking(false).expect("a blocking stream");
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("read timeout");

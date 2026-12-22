@@ -347,6 +347,7 @@ async fn user_message_and_model_request_are_scrubbed() {
                 content: vec![ContentPart::Text {
                     text: "user stored-secret-value".to_owned(),
                 }],
+                name: None,
             },
             Message::Assistant {
                 blocks: {
@@ -370,6 +371,9 @@ async fn user_message_and_model_request_are_scrubbed() {
                     );
                     blocks
                 },
+                reasoning_details: None,
+                reasoning_field: None,
+                name: None,
             },
             Message::Tool {
                 tool_call_id: CallId::from("call_1"),
@@ -391,7 +395,7 @@ async fn user_message_and_model_request_are_scrubbed() {
         "{}",
         request.system_prompt
     );
-    let Message::User { content } = &request.messages[0] else {
+    let Message::User { content, .. } = &request.messages[0] else {
         panic!("user")
     };
     let ContentPart::Text { text } = &content[0] else {
@@ -415,6 +419,51 @@ async fn user_message_and_model_request_are_scrubbed() {
         panic!("tool")
     };
     assert!(!request.messages[2].text().contains("stored-secret-value"));
+}
+
+#[tokio::test]
+async fn the_model_request_hook_redacts_the_speaker_names() {
+    let (_dir, store) = test_store();
+    store
+        .set(
+            "provider/openai",
+            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+        )
+        .unwrap();
+    let hook = RedactionHook::new(store);
+    let (_state, ctx) = context();
+    let named = |name: &str| {
+        vec![
+            Message::User {
+                content: vec![],
+                name: Some(name.to_owned()),
+            },
+            Message::Assistant {
+                blocks: Vec::new(),
+                reasoning_details: None,
+                name: Some(name.to_owned()),
+                reasoning_field: None,
+            },
+        ]
+    };
+    let mut request = ModelRequest::new(
+        String::new(),
+        [named("stored-secret-value"), named("ada")].concat(),
+        Vec::new(),
+        serde_json::Map::new(),
+        None,
+        false,
+        servo_agent_sdk::Media::default(),
+    );
+    run_model_request(&hook, &mut request, &ctx).await;
+
+    for message in &request.messages[..2] {
+        let name = message.name().expect("the speaker is still named");
+        assert!(!name.contains("stored-secret-value"), "{name}");
+    }
+    for message in &request.messages[2..] {
+        assert_eq!(message.name(), Some("ada"));
+    }
 }
 
 #[tokio::test]
@@ -642,6 +691,9 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
                 ]).into_iter().map(servo_agent_sdk::AssistantBlock::ToolCall));
                 blocks
             },
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
         }],
         Vec::new(),
         serde_json::Map::new(),

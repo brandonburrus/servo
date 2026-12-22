@@ -96,7 +96,13 @@ impl ModelRequestHook for RedactionHook {
         let mut request = input.request;
         for message in &mut request.messages {
             match message {
-                Message::User { content } => {
+                Message::User { content, name } => {
+                    if let Some(name) = name {
+                        let redaction = redactor.redact(name, &known);
+                        if redaction.count > 0 {
+                            *name = redaction.text;
+                        }
+                    }
                     for part in content {
                         if let ContentPart::Text { text } = part {
                             let redaction = redactor.redact(text, &known);
@@ -112,7 +118,13 @@ impl ModelRequestHook for RedactionHook {
                         *content = redaction.text;
                     }
                 }
-                Message::Assistant { blocks } => {
+                Message::Assistant { blocks, name, .. } => {
+                    if let Some(name) = name {
+                        let redaction = redactor.redact(name, &known);
+                        if redaction.count > 0 {
+                            *name = redaction.text;
+                        }
+                    }
                     for block in blocks {
                         match block {
                             servo_agent_sdk::AssistantBlock::Text { text }

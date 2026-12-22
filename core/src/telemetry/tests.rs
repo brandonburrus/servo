@@ -136,6 +136,7 @@ fn model_request(req: &str) -> EventPayload {
         body_len: 12,
         reasoning_effort: None,
         cache_markers: false,
+        dialect: Default::default(),
     }
 }
 
@@ -175,6 +176,9 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
         reply_blob: Some(blob()),
         reply_sha256: None,
         interrupted: false,
+        reasoning_details: None,
+        served: None,
+        reasoning_field: None,
     }
 }
 
@@ -974,6 +978,9 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
             reply_blob: Some(blob()),
             reply_sha256: None,
             interrupted: true,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         });
         trace.observe(&EventPayload::TurnFinished {
             turn_id: TurnId::from("turn-1"),

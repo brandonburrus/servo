@@ -9,6 +9,7 @@ use crate::config::Part;
 pub fn part(kind: AttachmentKind) -> Part {
     match kind {
         AttachmentKind::Pdf => Part::Pdf,
+        AttachmentKind::Wav | AttachmentKind::Mp3 => Part::Audio,
         AttachmentKind::Png | AttachmentKind::Jpeg | AttachmentKind::Gif | AttachmentKind::Webp => {
             Part::Image
         }

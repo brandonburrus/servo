@@ -6,9 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Escalation,
+    ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
     FinishReason, ForkedFrom, HookPoint, ProviderOpaque, QuestionId, QuestionOutcome,
-    ReasoningEffort, ToolCall, Usage, id_type,
+    ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -199,12 +199,13 @@ impl ErrorKind {
     pub const CONNECT: &'static str = "connect";
     pub const TIMEOUT: &'static str = "timeout";
     pub const HTTP_STATUS: &'static str = "http_status";
-    /// A status the endpoint returned that trying again cannot change.
-    pub const HTTP_PERMANENT: &'static str = "http_permanent";
     /// The endpoint refused the prompt for exceeding the context window.
     pub const CONTEXT_LENGTH: &'static str = "context_length";
     pub const STREAM: &'static str = "stream";
     pub const DECODE: &'static str = "decode";
+    /// The account is out of quota or credit. Permanent: a retry spends the
+    /// attempts and only delays the message that says what to do.
+    pub const QUOTA: &'static str = "quota";
     /// A failure the provider could not classify. Never retried.
     pub const OTHER: &'static str = "other";
 
@@ -1053,6 +1054,11 @@ event_payload! {
         /// the wire bytes and never of the transcript. Absent means no markers.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         cache_markers: bool,
+        /// The wire dialect the encoder wrote the request in, kept so a replay
+        /// builds the same bytes without asking config or the catalog again.
+        /// Absent means the default, which is how every earlier log reads.
+        @serde(default, skip_serializing_if = "Dialect::is_default")
+        dialect: Dialect,
         /// The transcript message ids this request cites, as schema v1-v3
         /// recorded them. Schema v4 records [`message_count`] and
         /// [`message_ids_hash`] instead; old logs remain readable.
@@ -1103,6 +1109,20 @@ event_payload! {
         msg_id: MsgId,
         /// The reply's ordered blocks, with any provider metadata each carries.
         blocks: Vec<AssistantBlock>,
+        /// The structured entries of this reply's reasoning, verbatim, for an
+        /// endpoint that sends them. The next request echoes them back unchanged
+        /// where its dialect asks for that, so they are recorded rather than
+        /// rebuilt from the reasoning blocks.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reasoning_details: Option<Vec<Value>>,
+        /// The field the reasoning arrived in, when not `reasoning_content`, so a
+        /// resumed session echoes it the way the live one did.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reasoning_field: Option<ReasoningField>,
+        /// Who the endpoint says served this reply. Event-only: it is a fact
+        /// about the wire reply, not part of what the transcript replays.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        served: Option<ServedBy>,
         /// How long the model spent reasoning, in milliseconds: the window
         /// between its first thought and the first thing it said after thinking.
         /// `None` when the reply carried no reasoning at all, or when it was read
