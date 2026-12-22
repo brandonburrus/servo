@@ -1759,3 +1759,22 @@ fn debugging_the_service_shows_where_it_keeps_jobs_and_no_environment() {
     assert!(debug.contains("guard_dir"), "{debug}");
     assert!(!debug.contains("super-secret"), "{debug}");
 }
+
+#[tokio::test]
+async fn stopping_everything_also_settles_guards_no_job_claims() {
+    let root = dir();
+    let executor = Arc::new(FakeExecutor::reaping([Ok(Reaped::Stopped { pid: 5 })]));
+    let bg = background(executor.clone(), root.path());
+    std::fs::create_dir_all(bg.guard_dir()).expect("guards");
+    let guard = bg.guard_dir().join("orphan.guard");
+    std::fs::write(&guard, "guard").expect("write");
+    let other = bg.guard_dir().join("notes.txt");
+    std::fs::write(&other, "not a guard").expect("write");
+
+    bg.stop_all().await.expect("everything stopped");
+
+    assert_eq!(*executor.reaped.lock().expect("reaps"), [guard.clone()]);
+    assert!(!guard.exists() && other.exists());
+    let job = bg.status("orphan").await.expect("listed");
+    assert!(matches!(job.state, BackgroundState::Killed(_)));
+}

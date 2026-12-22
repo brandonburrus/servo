@@ -394,3 +394,75 @@ fn accepted_approval_and_telemetry_settings_are_carried_through() {
     assert_eq!(otlp.protocol, OtlpProtocol::Http);
     assert!(otlp.include_content);
 }
+
+#[test]
+fn a_dialect_or_request_value_of_the_wrong_kind_says_what_kind_it_was() {
+    let cases = [
+        (json!({"system_role": true}), "a boolean"),
+        (json!({"system_role": []}), "an array"),
+        (json!({"system_role": {}}), "an object"),
+        (json!({"system_role": null}), "null"),
+        (json!({"system_role": 3}), "`3`"),
+        (json!({"system_role": "root"}), "`root`"),
+    ];
+    for (capabilities, wanted) in cases {
+        let said = refusal(model(json!({"capabilities": capabilities.clone()})))
+            .unwrap_or_else(|| panic!("{capabilities} was accepted"));
+        assert!(
+            said.contains("system_role") && said.contains(wanted),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_default_reasoning_effort_that_is_not_an_effort_is_refused() {
+    let said = refusal(model(json!({"default_reasoning_effort": "very hard"}))).expect("refused");
+    assert!(
+        said.contains("providers.acme.models.m1.default_reasoning_effort is invalid"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_sandbox_entry_that_could_widen_or_mislead_is_refused() {
+    let cases = [
+        (
+            json!({"network": {"allow": "a.com"}}),
+            "sandbox.network.allow is not an array",
+        ),
+        (
+            json!({"network": {"deny": [1]}}),
+            "sandbox.network.deny contains a non-string rule",
+        ),
+        (
+            json!({"read_deny": ["~/a/../.ssh"]}),
+            "is not a path under the user's home",
+        ),
+        (
+            json!({"read_deny": ["relative/path"]}),
+            "is not a path under the user's home",
+        ),
+        (
+            json!({"env_allow": [""]}),
+            "not an environment variable name",
+        ),
+        (
+            json!({"env_allow": ["*"]}),
+            "not an environment variable name",
+        ),
+        (
+            json!({"env_allow": ["A*B"]}),
+            "not an environment variable name",
+        ),
+        (
+            json!({"env_allow": ["A-B"]}),
+            "not an environment variable name",
+        ),
+    ];
+    for (sandbox, wanted) in cases {
+        let said = refusal(json!({"sandbox": sandbox.clone()}))
+            .unwrap_or_else(|| panic!("{sandbox} was accepted"));
+        assert!(said.contains(wanted), "{sandbox}: {said}");
+    }
+}

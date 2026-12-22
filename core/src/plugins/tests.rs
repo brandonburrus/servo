@@ -3137,3 +3137,103 @@ fn a_boundary_is_debugged_by_ids_and_never_by_secret_values() {
     assert!(debug.contains("test-store"), "{debug}");
     assert!(!debug.contains("seeded-credential-value"), "{debug}");
 }
+
+#[test]
+fn a_context_policy_cannot_wrap_over_identity_or_wrap_nothing() {
+    for (id, wraps, wanted) in [
+        ("identity", "edits", "wrapping identity context policy"),
+        ("compact", "", "wrapping an empty id"),
+    ] {
+        let error = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("first").with_policy_wrapping(id, wraps),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .expect_err("refused");
+        assert!(error.problem().contains(wanted), "{error}");
+    }
+}
+
+#[test]
+fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_session() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let set = PluginSet::load(
+        &arced(vec![
+            TestPlugin::new("alpha")
+                .with_provider("served-api")
+                .with_executor("vm"),
+        ]),
+        &settings("{}"),
+        &[],
+        "servo",
+    )
+    .expect("loads");
+    let runtime = |api: &str, sandbox: &str| {
+        let user = dir.path().join("config.json");
+        std::fs::write(
+            &user,
+            json!({
+                "providers": {"p": {"api": api, "base_url": "u", "api_key_env": "K"}},
+                "sandbox": {"mode": sandbox},
+            })
+            .to_string(),
+        )
+        .expect("write");
+        let mut sources = crate::config::Sources::new(dir.path());
+        sources.user_config = Some(user);
+        crate::config::load_prompt_config(&sources)
+            .expect("a prompt setup")
+            .runtime
+    };
+
+    set.validate_runtime(&runtime("served-api", "vm"))
+        .expect("both are implemented");
+
+    let error = set
+        .validate_runtime(&runtime("messages", "vm"))
+        .expect_err("no encoder");
+    assert!(error.problem().contains("api `messages`"), "{error}");
+    assert!(error.hint().contains("planned"), "{error}");
+
+    let error = set
+        .validate_runtime(&runtime("other", "vm"))
+        .expect_err("no provider");
+    assert!(
+        error.hint().contains("registered apis: served-api"),
+        "{error}"
+    );
+
+    let error = set
+        .validate_runtime(&runtime("served-api", "jail"))
+        .expect_err("no executor");
+    assert!(
+        error.problem().contains("`jail`") && error.hint().contains("registered executors: vm"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_external_command_is_listed_in_the_index_beside_hosted_ones_in_priority_order() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut plugins = ext_plugins("ext", vec![spec("zz-external")], executable(dir.path()));
+    plugins.extend(arced(vec![
+        TestPlugin::new("late")
+            .with_priority(900)
+            .with_command("aaa", "say hello"),
+    ]));
+
+    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+
+    let index = set.index();
+    assert_eq!(
+        index
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["zz-external", "aaa"]
+    );
+    assert_eq!(index[0].summary, "external command");
+}
