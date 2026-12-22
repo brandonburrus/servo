@@ -98,8 +98,12 @@ async fn generate_within(
         while let Some(delta) = stream.next().await {
             match delta.map_err(|error| error.to_string())? {
                 ModelDelta::Text { text } => said.push_str(&text),
-                // A refusal arrives as text, and its words are not a title.
-                ModelDelta::Finish { finish_reason, .. } if finish_reason.is_refusal() => {
+                // A refusal arrives as text, and its words are not a title. One the
+                // endpoint's filter cut ends `content_filter` instead.
+                ModelDelta::Finish { finish_reason, .. }
+                    if finish_reason.is_refusal()
+                        || finish_reason.as_str() == "content_filter" =>
+                {
                     return Err("the summarizer declined to give a title".to_owned());
                 }
                 ModelDelta::Finish { .. } => break,
@@ -445,6 +449,42 @@ mod tests {
         ]);
         let error = generate(&host(&provider), "hello").await.unwrap_err();
         assert_eq!(error, "the summarizer declined to give a title");
+    }
+
+    /// A refusal the endpoint's filter cut ends `content_filter`, and what text
+    /// came before the cut is not a title either.
+    #[tokio::test]
+    async fn an_answer_the_content_filter_cut_is_not_a_title() {
+        let provider = Scripted::with(vec![
+            Ok(ModelDelta::Text {
+                text: "I can't help with".to_owned(),
+            }),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new("content_filter"),
+                usage: Usage::default(),
+            }),
+        ]);
+        let error = generate(&host(&provider), "hello").await.unwrap_err();
+        assert_eq!(error, "the summarizer declined to give a title");
+    }
+
+    /// Only those two endings are refused: a title cut at the token limit is
+    /// still a title.
+    #[tokio::test]
+    async fn an_answer_cut_at_the_token_limit_is_still_a_title() {
+        let provider = Scripted::with(vec![
+            Ok(ModelDelta::Text {
+                text: "Fix the parser".to_owned(),
+            }),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::LENGTH),
+                usage: Usage::default(),
+            }),
+        ]);
+        assert_eq!(
+            generate(&host(&provider), "hello").await.as_deref(),
+            Ok("Fix the parser")
+        );
     }
 
     #[tokio::test]

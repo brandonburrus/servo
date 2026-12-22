@@ -570,8 +570,9 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 | `auto_title` | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. |
 
 The title request runs beside the first turn and never holds it up. A summarizer
-that is unreachable, slow, or answers with nothing leaves the first line of the
-message as the title, without a warning. A resumed or forked session is not
+that is unreachable, slow, answers with nothing, or refuses or has its answer
+ended by the content filter leaves the first line of the message as the title,
+without a warning. A resumed or forked session is not
 titled again, and a name you give with [`/rename`](/reference/slash-commands/rename/)
 is never replaced by a generated one. A summarizer on a different provider than
 the default model is reached at that provider's own endpoint and key.
