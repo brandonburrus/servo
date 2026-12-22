@@ -1773,7 +1773,10 @@ async fn stopping_everything_also_settles_guards_no_job_claims() {
 
     bg.stop_all().await.expect("everything stopped");
 
-    assert_eq!(*executor.reaped.lock().expect("reaps"), [guard.clone()]);
+    assert_eq!(
+        *executor.reaped.lock().expect("reaps"),
+        std::slice::from_ref(&guard)
+    );
     assert!(!guard.exists() && other.exists());
     let job = bg.status("orphan").await.expect("listed");
     assert!(matches!(job.state, BackgroundState::Killed(_)));
