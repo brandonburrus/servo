@@ -11,7 +11,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md)
 
-- [ ] **F65 — Session RPC service (proposed)** (M14) (P3) (after `F4`)
+- [ ] **F65 — Session RPC service (proposed)** (M13) (P3) (after `F4`)
   - [ ] **S180** — Expose session operations to out-of-process clients over a wire-protocol RPC; the transport, framing, and wire format are chosen later, and no client depends on stdio.
   - [ ] **S181** — Negotiate the protocol version and report server version, plugins, and capabilities.
   - [ ] **S249** — Open a session in the requested workspace and return its ID.
@@ -27,18 +27,18 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S259** — Return the workspace prompt, tool definitions, and per-contribution sizes.
   - [ ] **S260** — Verify every supported operation over the chosen RPC transport, including writer-lock denial and reattachment to the event stream after reconnect.
   - [ ] **S168** — Drive a full session through the session RPC wire types over an in-process transport once the RPC contract is chosen, beyond individual wire round trips.
-- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F65`)
+- [ ] **F67 — Visual session inspector** (M13) (P3) (after `F22`, `F65`)
   - [ ] **S184** — View events, prompt/context, and stored requests and their verification status.
   - [ ] **S323** — Inspect a pending diff in depth: per-file hunks, syntax highlighting, and side-by-side or unified layout, with no editing. The rich surface is desktop and web; the TUI keeps the basic review from `S296`.
-- [ ] **F69 — Additional desktop inputs** (M14) (P3)
+- [ ] **F69 — Additional desktop inputs** (M13) (P3)
   - [ ] **S188** — Attach an image and inspect how it reaches the request (after `F14`).
-- [ ] **F66 — Shared desktop sessions** (M14) (P3) (after `F65`)
+- [ ] **F66 — Shared desktop sessions** (M13) (P3) (after `F65`)
   - [ ] **S182** — Drive a `servo` process from Tauri without linking the TUI.
   - [ ] **S183** — Open CLI sessions from desktop and vice versa, while enforcing the existing writer lock.
-- [ ] **F68 — Extensions and canvases** (M14) (P3) (after `F66`)
+- [ ] **F68 — Extensions and canvases** (M13) (P3) (after `F66`)
   - [ ] **S185** — Design and document the extension/canvas contribution boundary.
   - [ ] **S186** — Open a canvas through that boundary and manage it independently of the session turn.
   - [ ] **S187** — Deliver a first browser canvas distinct from browser access to Servo itself.
-- [ ] **F70 — Cross-client read-only following (conditional)** (M14) (P3) (after `F65`)
+- [ ] **F70 — Cross-client read-only following (conditional)** (M13) (P3) (after `F65`)
   - [ ] **S190** — Revisit this if a desktop surface needs to watch an active CLI session.
   - [ ] **S191** — If needed, follow committed events without a writer lock and report interrupted or lagged viewing accurately.

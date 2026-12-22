@@ -11,7 +11,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md)
 
-- [ ] **F71 — Browser surface** (M14) (P3) (after `F65`, `F36`)
+- [ ] **F71 — Browser surface** (M13) (P3) (after `F65`, `F36`)
   - [ ] **S192** — Define a local access boundary and expose only authorized sessions, transcripts, and session operations.
   - [ ] **S193** — Verify access outside the boundary cannot start a turn or acquire a writer lock.
   - [ ] **S359** — `servo web` serves the web app on loopback, prints the URL only once it is listening, exits non-zero when the port cannot be bound, and applies the access boundary from `S192` rather than inventing a second one. Binding a non-loopback address requires an explicit flag that names the exposure.

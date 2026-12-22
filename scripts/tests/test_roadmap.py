@@ -92,23 +92,6 @@ class RoadmapTests(unittest.TestCase):
         self.assertLess(text.index("[F3]"), text.index("[F2]"))
         self.assertLess(text.index("[F2]"), text.index("[F4]"))
 
-    def test_open_features_follow_the_order_milestones_are_listed_in(self) -> None:
-        self.write(
-            "milestones.md",
-            MILESTONES + "- [ ] **M9 — Ninth.** Text. **Requires:** `F8`.\n"
-            "- [ ] **M5 — Fifth.** Text. **Requires:** `F7`.\n",
-        )
-        self.write(
-            "open/e01-core.md",
-            OPEN + "- [ ] **F7 — Fifth work** (M5) (P2)\n"
-            "- [ ] **F8 — Ninth work** (M9) (P2)\n"
-            "- [ ] **F9 — Unplaced (deferred)**\n",
-        )
-        self.assertEqual(self.run_script()[0], 0)
-        text = self.index.read_text(encoding="utf-8")
-        self.assertLess(text.index("| [F8]"), text.index("| [F7]"))
-        self.assertLess(text.index("| [F4]"), text.index("| [F9]"))
-
     def test_an_epic_with_nothing_open_shows_zero(self) -> None:
         (self.spec_dir / "roadmap/open/e01-core.md").unlink()
         self.assertEqual(self.run_script()[0], 0)

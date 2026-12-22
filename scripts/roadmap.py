@@ -144,19 +144,9 @@ def milestone_table(spec_dir: Path, features: list[Feature]) -> str:
     return table("| ID | Milestone | Status | Required features still open |", rows)
 
 
-def milestone_order(spec_dir: Path) -> dict[str, int]:
-    """Rank milestones by where they appear, because their IDs do not follow the plan."""
-    text = (spec_dir / "roadmap" / "milestones.md").read_text(encoding="utf-8")
-    matches = (MILESTONE.match(line) for line in text.splitlines())
-    return {match[2]: rank for rank, match in enumerate(filter(None, matches))}
-
-
-def open_table(spec_dir: Path, features: list[Feature]) -> str:
-    rank = milestone_order(spec_dir)
+def open_table(features: list[Feature]) -> str:
     waiting = [feature for feature in features if not feature.done]
-    waiting.sort(
-        key=lambda f: (f.priority, rank.get(f.milestone, len(rank)), int(f.id[1:]))
-    )
+    waiting.sort(key=lambda f: (f.priority, int(f.milestone[1:] or 0), int(f.id[1:])))
     rows = []
     for feature in waiting:
         priority = "" if feature.priority == NO_PRIORITY else f"P{feature.priority}"
@@ -193,7 +183,7 @@ def render(spec_dir: Path, text: str) -> str:
     features = load_features(spec_dir)
     blocks = {
         "milestones": milestone_table(spec_dir, features),
-        "open": open_table(spec_dir, features),
+        "open": open_table(features),
         "epics": epic_table(spec_dir, features),
     }
     for name, body in blocks.items():

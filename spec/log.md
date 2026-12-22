@@ -5,8 +5,12 @@
 - Reordered the [roadmap](ROADMAP.md) by owner decision: subagents, command permissions,
   agent visibility, providers, session management, hardening and release, desktop and web,
   automations, plugin RPC and clients, workflows, then platforms.
-  [Milestones](roadmap/milestones.md) are listed in that order. `M4`, `M6`, and `M15` are
-  closed, `M17` is retired, and `M18` to `M20` are new. Added `F124` to `F132`. Dropped
+  [Milestones](roadmap/milestones.md) are renumbered `M1` to `M17` in that order, with
+  `M1` to `M6` delivered. From the old numbers: turn control `M6` is `M5`, budgets `M15` is
+  `M6`, subagents stay `M7`, providers `M8` is `M10`, session operations `M10` is `M11`,
+  distribution and performance `M5` is `M12`, desktop `M14` is `M13`, extensions `M9` is
+  `M15`, automation and review `M13` is `M16`, and portability `M16` is `M17`. The old
+  `M17` is split between `M13` and `M15`. `M8`, `M9`, and `M14` are new. Added `F124` to `F132`. Dropped
   `/init` (`F99`), prompt templates (`F96`), and the FreeHand comparison (`F63`) with its
   PRD metric; folded named agents (`F97`) into `F54`. Updated the PRD, architecture,
   journeys, open questions, quality, and config.
