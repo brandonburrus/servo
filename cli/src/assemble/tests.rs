@@ -1401,10 +1401,13 @@ async fn an_explicit_effort_is_wired_into_the_session_and_hosted_handle() {
     })
     .await
     .expect("a session");
-    let expected = ReasoningInfo {
-        effort: Some("high".to_owned()),
-        supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()],
-    };
+    let expected = ReasoningInfo::default()
+        .with_effort(Some("high".to_owned()))
+        .with_supported(vec![
+            "low".to_owned(),
+            "medium".to_owned(),
+            "high".to_owned(),
+        ]);
     assert_eq!(built.session.reasoning_info(), expected);
     assert_eq!(built.hosted.reasoning(), expected);
 }
@@ -1443,10 +1446,13 @@ async fn the_configured_default_effort_is_effective_without_a_flag() {
     })
     .await
     .expect("a session");
-    let expected = ReasoningInfo {
-        effort: Some("medium".to_owned()),
-        supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()],
-    };
+    let expected = ReasoningInfo::default()
+        .with_effort(Some("medium".to_owned()))
+        .with_supported(vec![
+            "low".to_owned(),
+            "medium".to_owned(),
+            "high".to_owned(),
+        ]);
     assert_eq!(built.session.reasoning_info(), expected);
     assert_eq!(built.hosted.reasoning(), expected);
 }

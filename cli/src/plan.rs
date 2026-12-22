@@ -181,17 +181,22 @@ impl SessionPlan {
         if let Some(effort) = &effort {
             validate_reasoning(prepared, &reasoning, effort)?;
         }
-        let reasoning_selector = ReasoningSelector::new(ReasoningInfo {
-            effort: effort
-                .as_ref()
-                .or(reasoning.default.as_ref())
-                .map(|effort| effort.as_str().to_owned()),
-            supported: reasoning
-                .supported
-                .iter()
-                .map(|effort| effort.as_str().to_owned())
-                .collect(),
-        });
+        let reasoning_selector = ReasoningSelector::new(
+            ReasoningInfo::default()
+                .with_effort(
+                    effort
+                        .as_ref()
+                        .or(reasoning.default.as_ref())
+                        .map(|effort| effort.as_str().to_owned()),
+                )
+                .with_supported(
+                    reasoning
+                        .supported
+                        .iter()
+                        .map(|effort| effort.as_str().to_owned())
+                        .collect(),
+                ),
+        );
         let identity = Identity::pending();
         let context = SharedContext::default();
         let faults = HookFaults::default();

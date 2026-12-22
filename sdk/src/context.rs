@@ -221,11 +221,23 @@ impl ContextEdit {
 
 /// A summary the model is still shown, and the messages it stands in for.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Summary {
     /// The messages this summary replaces now: those no later edit has taken over.
     pub ids: Vec<MsgId>,
     /// What the summary says.
     pub text: String,
+}
+
+impl Summary {
+    /// `text` in place of the messages `ids`.
+    #[must_use]
+    pub fn new(ids: Vec<MsgId>, text: impl Into<String>) -> Self {
+        Self {
+            ids,
+            text: text.into(),
+        }
+    }
 }
 
 /// The summaries still in force, in the order they were committed.

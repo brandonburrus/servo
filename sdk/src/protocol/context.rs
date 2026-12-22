@@ -13,6 +13,7 @@ use crate::protocol::{ContextEdit, MsgId};
 /// removes.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContextEntry {
     pub id: MsgId,
     /// `user` or `assistant`.
@@ -26,10 +27,26 @@ pub struct ContextEntry {
     pub steered: bool,
 }
 
+impl ContextEntry {
+    /// An entry that did not arrive as a steer.
+    #[must_use]
+    pub fn new(id: impl Into<MsgId>, role: impl Into<Cow<'static, str>>, bytes: usize) -> Self {
+        Self {
+            id: id.into(),
+            role: role.into(),
+            bytes,
+            steered: false,
+        }
+    }
+
+    with_fields!(with_steered => steered: bool);
+}
+
 /// What a session's context holds and how full it is, for a command that
 /// reports it or edits it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContextInfo {
     /// Every message an edit can name, in transcript order.
     pub entries: Vec<ContextEntry>,
@@ -52,6 +69,18 @@ pub struct ContextInfo {
     /// turn and cleared by the next reply, so a surface can say why the meter
     /// is full even though no reply reported a count.
     pub rejected_for_length: bool,
+}
+
+impl ContextInfo {
+    with_fields!(
+        with_entries => entries: Vec<ContextEntry>,
+        with_last_input_tokens => last_input_tokens: Option<u64>,
+        with_limit => limit: Option<u64>,
+        with_summarizer_limit => summarizer_limit: Option<u64>,
+        with_edits => edits: Vec<ContextEdit>,
+        with_prompt_cache => prompt_cache: bool,
+        with_rejected_for_length => rejected_for_length: bool,
+    );
 }
 
 #[cfg(test)]

@@ -152,23 +152,19 @@ fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk:
         .servo_home
         .as_ref()
         .map(|home| servo_agent_sdk::network_denials_path(home));
-    servo_agent_sdk::ExecutorContext {
-        workspace: paths.cwd.clone(),
-        session_dir: None,
-        session_id: None,
-        home: paths.user_home.clone(),
-        servo_home: paths.servo_home.clone(),
-        user_config: paths.user_config.clone(),
-        temp_dir: std::env::temp_dir(),
-        read_deny: servo_agent_sdk::resolve_read_deny(
-            paths.user_home.as_deref(),
-            &setup.sandbox.read_deny,
-        ),
-        policy: setup.sandbox.network.clone(),
-        audit_path,
-        audit: None,
-        redactor: None,
-    }
+    servo_agent_sdk::ExecutorContext::new(
+        paths.cwd.clone(),
+        paths.user_home.clone(),
+        paths.servo_home.clone(),
+        paths.user_config.clone(),
+        std::env::temp_dir(),
+    )
+    .with_read_deny(servo_agent_sdk::resolve_read_deny(
+        paths.user_home.as_deref(),
+        &setup.sandbox.read_deny,
+    ))
+    .with_policy(setup.sandbox.network.clone())
+    .with_audit_path(audit_path)
 }
 
 impl Report {

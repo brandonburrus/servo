@@ -729,12 +729,10 @@ impl Factory {
             LoggingCell::default(),
             ProjectConfigPolicy::default(),
             Vec::new(),
-            Arc::new(Mutex::new(ApprovalReport {
-                asks: true,
-                headless: servo_agent_sdk::protocol::ApprovalPolicy::Never,
-                roots: Vec::new(),
-                hosts: Vec::new(),
-            })),
+            Arc::new(Mutex::new(
+                ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
+                    .with_asks(true),
+            )),
         );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

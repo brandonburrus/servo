@@ -44,10 +44,7 @@ impl ExecChild for FakeChild {
             gate.notified().await;
         }
         self.waits.fetch_add(1, Ordering::SeqCst);
-        Ok(ExitStatus {
-            code: Some(0),
-            signal: None,
-        })
+        Ok(ExitStatus::new(Some(0), None))
     }
 }
 

@@ -1297,14 +1297,10 @@ fn executor_context_uses_the_active_redaction_boundary() {
     assert!(!redacted.contains("sk-added-after-shell"), "{redacted}");
 
     let audit = context.audit.as_ref().expect("a session audit sink");
-    audit.record(&NetworkDenial {
-        session_id: None,
-        command_id: Some("sk-added-after-shell-command".to_owned()),
-        host: "example.com".to_owned(),
-        port: 443,
-        reason: "blocked sk-added-after-shell".to_owned(),
-        timestamp_ms: 42,
-    });
+    audit.record(
+        &NetworkDenial::new("example.com", 443, "blocked sk-added-after-shell", 42)
+            .with_command_id(Some("sk-added-after-shell-command".to_owned())),
+    );
     let captured = events.0.lock().expect("capture lock");
     let event = captured.first().expect("a committed event");
     let servo_agent_sdk::EventPayload::PluginEvent { data, .. } = &event.payload else {
@@ -1382,14 +1378,15 @@ fn audit_records_redact_the_broker_host_before_committing() {
     let emitter = Emitter::new(events.clone());
     let context = prepared.executor_context(&dir.path().join("work"), None, Some(&emitter));
     let audit = context.audit.as_ref().expect("a session audit sink");
-    audit.record(&NetworkDenial {
-        session_id: None,
-        command_id: Some("sk-prompt-secret-command".to_owned()),
-        host: "sk-prompt-secret.example.com".to_owned(),
-        port: 443,
-        reason: "blocked sk-prompt-secret host".to_owned(),
-        timestamp_ms: 42,
-    });
+    audit.record(
+        &NetworkDenial::new(
+            "sk-prompt-secret.example.com",
+            443,
+            "blocked sk-prompt-secret host",
+            42,
+        )
+        .with_command_id(Some("sk-prompt-secret-command".to_owned())),
+    );
 
     let captured = events.0.lock().expect("capture lock");
     let event = captured.first().expect("a committed event");

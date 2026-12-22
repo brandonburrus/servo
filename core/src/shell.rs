@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::resolve_dir;
 use servo_agent_sdk::{
     CallId, Capabilities, Denial, Error, Executor, ExitStatus, Grant, Reaped, Signal, SpawnSpec,
-    Stdin,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
@@ -841,15 +840,13 @@ impl Shell {
         self.executor.prepare().await;
         let child = self
             .executor
-            .spawn(SpawnSpec {
-                program: "bash".to_owned(),
-                args: vec!["-c".to_owned(), call.command.to_owned()],
-                cwd: cwd.to_path_buf(),
-                env: self.env.clone(),
-                stdin: Stdin::Null,
-                command_id: Some(call.call_id.to_owned()),
-                grant: call.grant.cloned(),
-            })
+            .spawn(
+                SpawnSpec::new("bash", cwd.to_path_buf())
+                    .with_args(vec!["-c".to_owned(), call.command.to_owned()])
+                    .with_env(self.env.clone())
+                    .with_command_id(Some(call.call_id.to_owned()))
+                    .with_grant(call.grant.cloned()),
+            )
             .map_err(ShellError::Executor)?;
         // The record is written as the very first thing after `spawn` returns:
         // before any output is read, before the child is asked for anything else,

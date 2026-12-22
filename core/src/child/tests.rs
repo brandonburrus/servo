@@ -432,10 +432,11 @@ async fn a_child_uses_its_own_reasoning_profile_and_does_not_inherit_the_parents
             ..Default::default()
         },
     });
-    let parent_reasoning = crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo {
-        effort: Some("high".to_owned()),
-        supported: vec!["low".to_owned(), "high".to_owned()],
-    });
+    let parent_reasoning = crate::child::ReasoningSelector::new(
+        servo_agent_sdk::ReasoningInfo::default()
+            .with_effort(Some("high".to_owned()))
+            .with_supported(vec!["low".to_owned(), "high".to_owned()]),
+    );
     let parent = CurrentSession::handle(
         Hosting::new("sess_parent".into(), 0, &dir)
             .with_identity(Identity::created())
@@ -450,18 +451,20 @@ async fn a_child_uses_its_own_reasoning_profile_and_does_not_inherit_the_parents
         .expect("the child starts");
     assert_eq!(
         parent_reasoning.get(),
-        servo_agent_sdk::ReasoningInfo {
-            effort: Some("high".to_owned()),
-            supported: vec!["low".to_owned(), "high".to_owned()],
-        },
+        servo_agent_sdk::ReasoningInfo::default()
+            .with_effort(Some("high".to_owned()))
+            .with_supported(vec!["low".to_owned(), "high".to_owned()]),
         "the parent's surface was not changed"
     );
     assert_eq!(
         spawned.session.reasoning(),
-        servo_agent_sdk::ReasoningInfo {
-            effort: Some("medium".to_owned()),
-            supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned(),],
-        },
+        servo_agent_sdk::ReasoningInfo::default()
+            .with_effort(Some("medium".to_owned()))
+            .with_supported(vec![
+                "low".to_owned(),
+                "medium".to_owned(),
+                "high".to_owned(),
+            ]),
         "the child starts on its own default and declares its own levels"
     );
     std::fs::remove_dir_all(&dir).ok();
@@ -2186,28 +2189,13 @@ async fn a_handle_inside_a_command_names_its_session() {
 /// What a session publishes about its context: two messages and a request that
 /// used 900 of 8000 tokens.
 fn published_context() -> servo_agent_sdk::ContextInfo {
-    servo_agent_sdk::ContextInfo {
-        entries: vec![
-            servo_agent_sdk::ContextEntry {
-                id: "msg_1".into(),
-                role: "user".into(),
-                bytes: 12,
-                steered: false,
-            },
-            servo_agent_sdk::ContextEntry {
-                id: "msg_2".into(),
-                role: "assistant".into(),
-                bytes: 40,
-                steered: false,
-            },
-        ],
-        last_input_tokens: Some(900),
-        limit: Some(8000),
-        summarizer_limit: None,
-        edits: Vec::new(),
-        prompt_cache: false,
-        rejected_for_length: false,
-    }
+    servo_agent_sdk::ContextInfo::default()
+        .with_entries(vec![
+            servo_agent_sdk::ContextEntry::new("msg_1", "user", 12),
+            servo_agent_sdk::ContextEntry::new("msg_2", "assistant", 40),
+        ])
+        .with_last_input_tokens(Some(900))
+        .with_limit(Some(8000))
 }
 
 /// A handle inside a command reports the context its session published and

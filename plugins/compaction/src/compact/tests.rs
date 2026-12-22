@@ -48,10 +48,7 @@ fn steered_conversation() -> ContextInfo {
         entry("msg_2", "assistant", 900),
         entry("msg_3", "user", 100),
         entry("msg_4", "assistant", 800),
-        ContextEntry {
-            steered: true,
-            ..entry("msg_5", "user", 50)
-        },
+        entry("msg_5", "user", 50).with_steered(true),
         entry("msg_6", "assistant", 60),
     ];
     info

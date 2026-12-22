@@ -420,32 +420,22 @@ pub(crate) mod fake {
     }
 
     pub(crate) fn entry(id: &str, role: &'static str, bytes: usize) -> ContextEntry {
-        ContextEntry {
-            id: id.into(),
-            role: role.into(),
-            bytes,
-            steered: false,
-        }
+        ContextEntry::new(id, role, bytes)
     }
 
     /// q1 a1 q2 a2 | q3 a3: the last turn is `msg_5` and `msg_6`.
     pub(crate) fn conversation() -> ContextInfo {
-        ContextInfo {
-            entries: vec![
+        ContextInfo::default()
+            .with_entries(vec![
                 entry("msg_1", "user", 100),
                 entry("msg_2", "assistant", 900),
                 entry("msg_3", "user", 100),
                 entry("msg_4", "assistant", 800),
                 entry("msg_5", "user", 50),
                 entry("msg_6", "assistant", 60),
-            ],
-            last_input_tokens: Some(7000),
-            limit: Some(8000),
-            summarizer_limit: None,
-            edits: Vec::new(),
-            prompt_cache: false,
-            rejected_for_length: false,
-        }
+            ])
+            .with_last_input_tokens(Some(7000))
+            .with_limit(Some(8000))
     }
 
     #[async_trait]
@@ -478,16 +468,12 @@ pub(crate) mod fake {
                 }
             };
             match behaviour {
-                Summarizer::Answers(reply) => Ok(Spawned {
-                    end: servo_agent_sdk::ReplyEnd::Complete,
-                    session: Self::child(),
+                Summarizer::Answers(reply) => Ok(Spawned::new(
+                    Self::child(),
                     reply,
-                }),
-                Summarizer::EndsEarly(reply, end) => Ok(Spawned {
-                    end,
-                    session: Self::child(),
-                    reply,
-                }),
+                    servo_agent_sdk::ReplyEnd::Complete,
+                )),
+                Summarizer::EndsEarly(reply, end) => Ok(Spawned::new(Self::child(), reply, end)),
                 Summarizer::Fails(message) => Err(Error::Other(message)),
                 Summarizer::Failures(..) => unreachable!("resolved above"),
                 Summarizer::Pending => std::future::pending().await,

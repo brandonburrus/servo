@@ -45,12 +45,7 @@ pub(crate) struct PendingQuestion {
 /// A session nobody configured asks no one and refuses.
 impl Default for OwnerRequests {
     fn default() -> Self {
-        Self::new(ApprovalReport {
-            asks: false,
-            headless: ApprovalPolicy::Never,
-            roots: Vec::new(),
-            hosts: Vec::new(),
-        })
+        Self::new(ApprovalReport::new(ApprovalPolicy::Never))
     }
 }
 

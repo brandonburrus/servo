@@ -68,13 +68,12 @@ impl Setup {
             servo_home: self.has_home.then(|| home.path().to_path_buf()),
         });
         let state = SessionState::new();
-        state.set_view(SessionView {
-            model: self.model.map(|(provider, model)| ModelRef {
-                provider: provider.to_owned(),
-                model: model.to_owned(),
-            }),
-            ..Default::default()
-        });
+        state.set_view(
+            SessionView::default().with_model(
+                self.model
+                    .map(|(provider, model)| ModelRef::new(provider.to_owned(), model.to_owned())),
+            ),
+        );
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&warnings);
         state.set_warner(Arc::new(move |plugin: &str, message: &str| {
@@ -817,13 +816,8 @@ async fn a_cost_limit_names_the_model_that_has_no_known_price_after_a_switch() {
     rig.start_turn("turn_1").await;
     assert_eq!(rig.ask_small().await, ModelRequestAnswer::unchanged());
 
-    rig.state.set_view(SessionView {
-        model: Some(ModelRef {
-            provider: "local".to_owned(),
-            model: "qwen".to_owned(),
-        }),
-        ..Default::default()
-    });
+    rig.state
+        .set_view(SessionView::default().with_model(Some(ModelRef::new("local", "qwen"))));
     assert_eq!(
         rig.ask_small().await,
         ModelRequestAnswer::stop_for(
@@ -899,13 +893,8 @@ async fn a_second_model_that_reports_no_usage_gets_its_own_warning() {
     .build();
     rig.answer(0, 0).await;
 
-    rig.state.set_view(SessionView {
-        model: Some(ModelRef {
-            provider: "local".to_owned(),
-            model: "qwen".to_owned(),
-        }),
-        ..Default::default()
-    });
+    rig.state
+        .set_view(SessionView::default().with_model(Some(ModelRef::new("local", "qwen"))));
     rig.answer(0, 0).await;
     rig.answer(0, 0).await;
 

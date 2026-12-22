@@ -32,21 +32,16 @@ impl Tree {
 
     fn context(&self, workspace: &str, policy: NetworkPolicy) -> ExecutorContext {
         let home = self.root.join("home");
-        ExecutorContext {
-            workspace: self.root.join(workspace),
-            session_dir: Some(home.join(".servo/sessions/s")),
-            session_id: None,
-            servo_home: Some(home.join(".servo")),
-            user_config: Some(home.join(".config/servo/config.jsonc")),
-            home: Some(home),
-            // Outside the system temporary directory, so it renders as scratch.
-            temp_dir: PathBuf::from("/zz-servo-snapshot/tmp"),
-            read_deny: vec![self.root.join("private")],
-            policy,
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        }
+        ExecutorContext::new(
+            self.root.join(workspace),
+            Some(home.clone()),
+            Some(home.join(".servo")),
+            Some(home.join(".config/servo/config.jsonc")),
+            PathBuf::from("/zz-servo-snapshot/tmp"),
+        )
+        .with_session_dir(Some(home.join(".servo/sessions/s")))
+        .with_read_deny(vec![self.root.join("private")])
+        .with_policy(policy)
     }
 
     /// The profile with the tree's location, which differs by machine, replaced
@@ -108,11 +103,9 @@ fn the_profile_of_a_linked_worktree_matches_its_snapshot() {
     );
     let gitdir = tree.root.join("main/.git/worktrees/wt");
     tree.write("wt/.git", &format!("gitdir: {}\n", gitdir.display()));
-    let allowlist = NetworkPolicy {
-        mode: NetworkMode::Allowlist,
-        allow: vec![HostPort::parse("example.com:443").expect("rule")],
-        deny: Vec::new(),
-    };
+    let allowlist = NetworkPolicy::default()
+        .with_mode(NetworkMode::Allowlist)
+        .with_allow(vec![HostPort::parse("example.com:443").expect("rule")]);
     let context = tree.context("wt", allowlist);
 
     let profile = render(&context, Some(4242), None, None);

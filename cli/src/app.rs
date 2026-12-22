@@ -759,25 +759,24 @@ impl Prepared {
             }) as std::sync::Arc<dyn AuditSink>
         });
         let home = user_home(&self.env);
-        servo_agent_sdk::ExecutorContext {
-            workspace: workspace.to_path_buf(),
-            session_dir,
-            session_id,
-            read_deny: servo_agent_sdk::resolve_read_deny(
-                home.as_deref(),
-                &self.config.sandbox.read_deny,
-            ),
+        let read_deny =
+            servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
+        servo_agent_sdk::ExecutorContext::new(
+            workspace.to_path_buf(),
             home,
-            servo_home: self.home.clone(),
-            user_config: self.user_config.clone(),
-            temp_dir: session
+            self.home.clone(),
+            self.user_config.clone(),
+            session
                 .map(servo_agent_core::OpenSession::temp_dir)
                 .unwrap_or_else(std::env::temp_dir),
-            policy: self.config.sandbox.network.clone(),
-            audit_path,
-            audit,
-            redactor: Some(redactor),
-        }
+        )
+        .with_session_dir(session_dir)
+        .with_session_id(session_id)
+        .with_read_deny(read_deny)
+        .with_policy(self.config.sandbox.network.clone())
+        .with_audit_path(audit_path)
+        .with_audit(audit)
+        .with_redactor(Some(redactor))
     }
 }
 

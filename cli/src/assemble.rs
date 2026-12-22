@@ -901,12 +901,10 @@ pub(crate) fn effective_approval(
     approve: Option<ApprovalPolicy>,
     configured: &PermissionsConfig,
 ) -> ApprovalReport {
-    ApprovalReport {
-        asks,
-        headless: approve.unwrap_or(configured.headless),
-        roots: configured.roots.clone(),
-        hosts: configured.hosts.clone(),
-    }
+    ApprovalReport::new(approve.unwrap_or(configured.headless))
+        .with_asks(asks)
+        .with_roots(configured.roots.clone())
+        .with_hosts(configured.hosts.clone())
 }
 
 impl SessionRefresher for CliRefresher {

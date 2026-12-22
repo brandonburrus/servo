@@ -54,14 +54,16 @@ impl Audit {
             }
         }
         if let Some(sink) = &self.sink {
-            sink.record(&NetworkDenial {
-                session_id: self.session_id.clone(),
-                command_id: redacted_command,
-                host: redacted_host,
-                port,
-                reason: redacted_reason,
-                timestamp_ms: u64::try_from(millis).unwrap_or(u64::MAX),
-            });
+            sink.record(
+                &NetworkDenial::new(
+                    redacted_host,
+                    port,
+                    redacted_reason,
+                    u64::try_from(millis).unwrap_or(u64::MAX),
+                )
+                .with_session_id(self.session_id.clone())
+                .with_command_id(redacted_command),
+            );
         }
     }
 }

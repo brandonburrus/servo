@@ -3904,15 +3904,10 @@ async fn an_abandoned_turn_stops_the_command_it_was_running() {
     // What a call leaves behind when its future is dropped mid-await: the
     // group is still running and only its record says so.
     let mut running = executor
-        .spawn(servo_agent_sdk::SpawnSpec {
-            program: "bash".to_owned(),
-            args: vec!["-c".to_owned(), "sleep 30".to_owned()],
-            cwd: cwd.clone(),
-            env: Vec::new(),
-            stdin: servo_agent_sdk::Stdin::Null,
-            command_id: None,
-            grant: None,
-        })
+        .spawn(
+            servo_agent_sdk::SpawnSpec::new("bash", cwd.clone())
+                .with_args(vec!["-c".to_owned(), "sleep 30".to_owned()]),
+        )
         .expect("the command starts");
     let record = records
         .path()
@@ -4746,12 +4741,7 @@ fn configured_session(
 }
 
 fn asks(asks: bool, headless: servo_agent_sdk::ApprovalPolicy) -> servo_agent_sdk::ApprovalReport {
-    servo_agent_sdk::ApprovalReport {
-        asks,
-        headless,
-        roots: Vec::new(),
-        hosts: Vec::new(),
-    }
+    servo_agent_sdk::ApprovalReport::new(headless).with_asks(asks)
 }
 
 /// A hook that writes down who was asked what, and how many times the
@@ -10123,21 +10113,14 @@ async fn a_reload_changes_who_answers_the_requests_that_follow() {
         ),
         Emitter::new(Arc::new(Keeps::default())),
     );
-    let always = servo_agent_sdk::ApprovalReport {
-        asks: false,
-        headless: servo_agent_sdk::ApprovalPolicy::Always,
-        roots: Vec::new(),
-        hosts: Vec::new(),
-    };
+    let always = servo_agent_sdk::ApprovalReport::new(servo_agent_sdk::ApprovalPolicy::Always);
     session.set_approvals(always.clone());
     let handle = session.approvals();
     let path = cwd.path().to_path_buf();
-    let never = servo_agent_sdk::ApprovalReport {
-        asks: always.asks,
-        headless: servo_agent_sdk::ApprovalPolicy::Never,
-        roots: always.roots.clone(),
-        hosts: always.hosts.clone(),
-    };
+    let never = servo_agent_sdk::ApprovalReport::new(servo_agent_sdk::ApprovalPolicy::Never)
+        .with_asks(always.asks)
+        .with_roots(always.roots.clone())
+        .with_hosts(always.hosts.clone());
     let refreshed_approval = never.clone();
     session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
         let mut fresh = refresh(&path, reload_prompt("after"));
@@ -10313,11 +10296,10 @@ fn policy(
             .map(|name| servo_agent_sdk::HostPort::parse(name).expect("a host"))
             .collect()
     };
-    servo_agent_sdk::NetworkPolicy {
-        mode,
-        allow: hosts(allow),
-        deny: hosts(deny),
-    }
+    servo_agent_sdk::NetworkPolicy::default()
+        .with_mode(mode)
+        .with_allow(hosts(allow))
+        .with_deny(hosts(deny))
 }
 
 /// The warnings of a reload that moves a session confined as `before` to
@@ -12459,10 +12441,10 @@ async fn a_hook_reads_the_provider_and_model_the_session_asks_now() {
         .expect("turn");
 
     let model = |provider: &str, model: &str| {
-        Some(servo_agent_sdk::ModelRef {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-        })
+        Some(servo_agent_sdk::ModelRef::new(
+            provider.to_owned(),
+            model.to_owned(),
+        ))
     };
     assert_eq!(
         *seen.lock().unwrap(),

@@ -135,28 +135,18 @@ impl SessionDriver for Holds {
 }
 
 fn entry(id: &str, role: &'static str, bytes: usize) -> ContextEntry {
-    ContextEntry {
-        id: id.into(),
-        role: role.into(),
-        bytes,
-        steered: false,
-    }
+    ContextEntry::new(id, role, bytes)
 }
 
 fn info() -> ContextInfo {
-    ContextInfo {
-        entries: vec![
+    ContextInfo::default()
+        .with_entries(vec![
             entry("msg_2", "user", 12),
             entry("msg_4", "assistant", 40),
             entry("msg_6", "user", 7),
-        ],
-        last_input_tokens: Some(900),
-        limit: Some(8000),
-        summarizer_limit: None,
-        edits: Vec::new(),
-        prompt_cache: false,
-        rejected_for_length: false,
-    }
+        ])
+        .with_last_input_tokens(Some(900))
+        .with_limit(Some(8000))
 }
 
 struct Ran {
@@ -379,10 +369,7 @@ async fn usage_says_nothing_of_a_refusal_when_the_last_request_was_taken() {
 /// answer is still the fact the report leads with.
 #[tokio::test]
 async fn usage_names_a_refusal_even_when_no_message_is_listed() {
-    let refused = ContextInfo {
-        rejected_for_length: true,
-        ..ContextInfo::default()
-    };
+    let refused = ContextInfo::default().with_rejected_for_length(true);
 
     let ran = run(&["usage"], Some(Holds::new(refused))).await;
 
@@ -442,10 +429,7 @@ async fn drop_pin_and_unpin_commit_one_edit_naming_every_id() {
 }
 
 fn cached() -> ContextInfo {
-    ContextInfo {
-        prompt_cache: true,
-        ..info()
-    }
+    info().with_prompt_cache(true)
 }
 
 #[tokio::test]

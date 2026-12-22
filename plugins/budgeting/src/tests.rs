@@ -178,13 +178,9 @@ fn model_response_hook(contributions: &Contributions) -> Arc<dyn ModelResponseHo
 
 fn ctx(model: Option<(&str, &str)>) -> SessionCtx {
     let state = SessionState::new();
-    state.set_view(SessionView {
-        model: model.map(|(provider, model)| ModelRef {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-        }),
-        ..Default::default()
-    });
+    state.set_view(SessionView::default().with_model(
+        model.map(|(provider, model)| ModelRef::new(provider.to_owned(), model.to_owned())),
+    ));
     state.ctx(&SessionId::from("sess_1"), Path::new("/work"), PLUGIN_ID)
 }
 

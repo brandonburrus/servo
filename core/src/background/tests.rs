@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
 use std::task::{Context, Poll};
 
-use servo_agent_sdk::ExecutorInfo;
+use servo_agent_sdk::{ExecutorInfo, Stdin};
 use tokio::io::ReadBuf;
 
 use super::*;
@@ -73,10 +73,7 @@ impl SpawnPlan {
     fn exit(code: i32) -> Self {
         Self {
             output: Vec::new(),
-            wait: WaitPlan::Exits(ExitStatus {
-                code: Some(code),
-                signal: None,
-            }),
+            wait: WaitPlan::Exits(ExitStatus::new(Some(code), None)),
             fail_guard: false,
             signal: None,
             output_gate: None,
@@ -361,10 +358,7 @@ fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
-const EXIT_ZERO: ExitStatus = ExitStatus {
-    code: Some(0),
-    signal: None,
-};
+const EXIT_ZERO: ExitStatus = ExitStatus::new(Some(0), None);
 
 #[tokio::test]
 async fn start_passes_exact_argv_cwd_and_environment_without_a_shell() {
@@ -539,18 +533,11 @@ async fn a_running_job_keeps_its_guard_and_becomes_terminal_when_it_exits() {
     assert_eq!(still.started_at_ms, started.started_at_ms);
     assert!(still.ended_at_ms.is_none());
 
-    tx.send(ExitStatus {
-        code: Some(7),
-        signal: None,
-    })
-    .unwrap();
+    tx.send(ExitStatus::new(Some(7), None)).unwrap();
     let finished = bg.wait("live", Some(Duration::from_secs(2))).await.unwrap();
     assert_eq!(
         finished.state,
-        BackgroundState::Exited(ExitStatus {
-            code: Some(7),
-            signal: None,
-        })
+        BackgroundState::Exited(ExitStatus::new(Some(7), None))
     );
     assert!(finished.ended_at_ms.is_some());
     assert!(bg.active_ids().is_empty());
@@ -665,10 +652,7 @@ async fn reconcile_settles_stale_guards_and_keeps_unverified_records() {
     assert!(report.failed.is_empty());
     assert_eq!(
         bg.status("stopped").await.unwrap().state,
-        BackgroundState::Killed(ExitStatus {
-            code: None,
-            signal: Some(9),
-        })
+        BackgroundState::Killed(ExitStatus::new(None, Some(9)))
     );
     assert!(!bg.guard_dir().join("stopped.guard").exists());
     assert!(bg.guard_dir().join("ignored.txt").exists());
@@ -683,10 +667,7 @@ async fn reconcile_settles_stale_guards_and_keeps_unverified_records() {
     assert_eq!(report.reaped, [Reaped::Gone]);
     assert_eq!(
         bg.status("gone").await.unwrap().state,
-        BackgroundState::Killed(ExitStatus {
-            code: None,
-            signal: Some(9),
-        })
+        BackgroundState::Killed(ExitStatus::new(None, Some(9)))
     );
     assert!(!bg.guard_dir().join("gone.guard").exists());
 
@@ -818,10 +799,7 @@ async fn retry_reap_clears_an_unverified_job_only_after_the_executor_agrees() {
     let status = bg.retry_reap("stuck").await.unwrap();
     assert_eq!(
         status.state,
-        BackgroundState::Killed(ExitStatus {
-            code: None,
-            signal: Some(9),
-        })
+        BackgroundState::Killed(ExitStatus::new(None, Some(9)))
     );
     assert!(status.unverified.is_none());
     assert!(!bg.guard_dir().join("stuck.guard").exists());
@@ -963,10 +941,7 @@ fn workdir(root: &Path) -> PathBuf {
 }
 
 fn exit_of(code: i32) -> ExitStatus {
-    ExitStatus {
-        code: Some(code),
-        signal: None,
-    }
+    ExitStatus::new(Some(code), None)
 }
 
 #[tokio::test]
@@ -1618,7 +1593,7 @@ fn status(state: BackgroundState, unverified: Option<&str>) -> BackgroundStatus 
 
 #[test]
 fn the_wake_prompt_says_how_each_job_ended_and_never_guesses_an_unverified_one() {
-    let exit = |code, signal| ExitStatus { code, signal };
+    let exit = |code, signal| ExitStatus::new(code, signal);
     let event = BackgroundWakeEvent {
         jobs: vec![
             ("a".to_owned(), status(BackgroundState::Running, None)),

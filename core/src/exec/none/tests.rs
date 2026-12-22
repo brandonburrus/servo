@@ -15,18 +15,17 @@ fn the_executor_says_it_confines_nothing() {
 fn the_posture_reports_the_network_the_executor_actually_enforces() {
     let mut context =
         ExecutorContext::new(std::env::temp_dir(), None, None, None, std::env::temp_dir());
-    let enforced = NetworkPolicy {
-        mode: NetworkMode::Open,
-        allow: Vec::new(),
-        deny: Vec::new(),
-    };
+    let enforced = NetworkPolicy::default().with_mode(NetworkMode::Open);
     for policy in [
         NetworkPolicy::default(),
-        NetworkPolicy {
-            mode: NetworkMode::Allowlist,
-            allow: vec![HostPort::parse("api.example.com:443").expect("a valid allow rule")],
-            deny: vec![HostPort::parse("blocked.example.com").expect("a valid deny rule")],
-        },
+        NetworkPolicy::default()
+            .with_mode(NetworkMode::Allowlist)
+            .with_allow(vec![
+                HostPort::parse("api.example.com:443").expect("a valid allow rule"),
+            ])
+            .with_deny(vec![
+                HostPort::parse("blocked.example.com").expect("a valid deny rule"),
+            ]),
     ] {
         context.policy = policy;
         let posture = LocalExecutor::with_context(context.clone()).posture();
@@ -54,15 +53,10 @@ async fn the_built_in_executor_factory_is_always_available_and_runs_commands() {
         ))
         .expect("an executor");
     let mut child = executor
-        .spawn(SpawnSpec {
-            program: "/bin/sh".to_owned(),
-            args: vec!["-c".to_owned(), "exit 3".to_owned()],
-            cwd: std::env::temp_dir(),
-            env: Vec::new(),
-            stdin: servo_agent_sdk::Stdin::Null,
-            command_id: None,
-            grant: None,
-        })
+        .spawn(
+            SpawnSpec::new("/bin/sh", std::env::temp_dir())
+                .with_args(vec!["-c".to_owned(), "exit 3".to_owned()]),
+        )
         .expect("spawns");
 
     assert_eq!(child.wait().await.expect("waits").code, Some(3));

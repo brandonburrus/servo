@@ -644,10 +644,7 @@ impl ExecChild for StubChild {
     }
 
     async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
-        Ok(ExitStatus {
-            code: Some(0),
-            signal: None,
-        })
+        Ok(ExitStatus::new(Some(0), None))
     }
 }
 
@@ -1641,10 +1638,7 @@ async fn a_nonzero_exit_is_a_result() {
 fn a_result_is_the_header_and_the_output_under_it() {
     let bare = Outcome {
         denials: Vec::new(),
-        status: ExitStatus {
-            code: Some(0),
-            signal: None,
-        },
+        status: ExitStatus::new(Some(0), None),
         stopped: None,
         duration: Duration::from_millis(1200),
         cwd: PathBuf::from("/work"),

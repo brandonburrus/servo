@@ -1575,11 +1575,9 @@ async fn serve_idle(
                 steering,
             )
             .await;
-            let _ = reply.send(result.map(|choice| ModelInfo {
-                provider: choice.provider,
-                model: choice.model,
-                api: choice.api,
-            }));
+            let _ = reply.send(
+                result.map(|choice| ModelInfo::new(choice.provider, choice.model, choice.api)),
+            );
             finish_idle(mailbox, session, ids, queue, idle, steering, left, false).await
         }
         call => serve(call, session, ids, queue).await,
@@ -1713,11 +1711,10 @@ async fn serve(
             Served::Continue
         }
         Call::SetModel { spec, reply } => {
-            let result = session.set_model(&spec).await.map(|choice| ModelInfo {
-                provider: choice.provider,
-                model: choice.model,
-                api: choice.api,
-            });
+            let result = session
+                .set_model(&spec)
+                .await
+                .map(|choice| ModelInfo::new(choice.provider, choice.model, choice.api));
             let _ = reply.send(result);
             Served::Continue
         }

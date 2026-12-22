@@ -59,12 +59,9 @@ fn harness_with_log(
         PathBuf::from("/work"),
         emitter.clone(),
     );
-    let requests = Arc::new(OwnerRequests::new(ApprovalReport {
-        asks,
-        headless: ApprovalPolicy::Never,
-        roots: Vec::new(),
-        hosts: Vec::new(),
-    }));
+    let requests = Arc::new(OwnerRequests::new(
+        ApprovalReport::new(ApprovalPolicy::Never).with_asks(asks),
+    ));
     let clocks = Arc::new(CallClocks::default());
     let service = Arc::new(ElicitationService::new(
         Arc::clone(&requests),

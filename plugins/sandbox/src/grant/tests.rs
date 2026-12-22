@@ -14,11 +14,7 @@ impl Fixture {
             writable: vec![PathBuf::from("/work"), PathBuf::from("/private/tmp")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             entries: vec![PathBuf::from("/home/me")],
-            policy: NetworkPolicy {
-                mode,
-                allow: Vec::new(),
-                deny: Vec::new(),
-            },
+            policy: NetworkPolicy::default().with_mode(mode),
         }
     }
 

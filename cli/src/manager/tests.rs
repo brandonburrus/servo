@@ -701,10 +701,9 @@ fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
 }
 
 fn reasoning(effort: Option<&str>) -> ReasoningInfo {
-    ReasoningInfo {
-        effort: effort.map(str::to_owned),
-        supported: vec!["low".to_owned(), "high".to_owned()],
-    }
+    ReasoningInfo::default()
+        .with_effort(effort.map(str::to_owned))
+        .with_supported(vec!["low".to_owned(), "high".to_owned()])
 }
 
 /// An effort the person chose before the first prompt goes with the session

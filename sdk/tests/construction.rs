@@ -5,11 +5,13 @@
 use std::path::PathBuf;
 
 use servo_agent_sdk::{
-    ConfigApply, ConfigChange, ConfigEntry, ConfigScope, HookListing, Listing, OpenOptions,
-    PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
-    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, Presentation,
-    PromptAdornmentSlot, SettingChange, SettingEdit, SettingEditReport, StartupAnswer,
-    SubmitWhileRunning, ThemeEntry, ThemeList, WorktreeRemoved,
+    ApprovalPolicy, ApprovalReport, ConfigApply, ConfigChange, ConfigEntry, ConfigScope,
+    ContextEntry, ContextInfo, ExecutorContext, ExitStatus, HookListing, Listing, ModelInfo,
+    ModelRef, NetworkDenial, NetworkMode, NetworkPolicy, OpenOptions, PluginAdornmentListing,
+    PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
+    PluginStatusListing, PluginToggle, Presentation, PromptAdornmentSlot, ReasoningInfo,
+    SessionView, SettingChange, SettingEdit, SettingEditReport, SpawnSpec, StartupAnswer,
+    SubmitWhileRunning, Summary, ThemeEntry, ThemeList, WorktreeRemoved,
 };
 
 #[test]
@@ -110,4 +112,70 @@ fn manager_types_are_built_from_their_required_fields() {
         .with_branch(Some("servo/fix".to_owned()))
         .with_kept_because(Some("unmerged".to_owned()));
     assert_eq!(removed.kept_because.as_deref(), Some("unmerged"));
+}
+
+#[test]
+fn context_and_hook_views_are_built_from_their_required_fields() {
+    let entry = ContextEntry::new("msg_1", "user", 5);
+    assert_eq!(
+        (entry.role.as_ref(), entry.bytes, entry.steered),
+        ("user", 5, false)
+    );
+
+    let info = ContextInfo::default()
+        .with_entries(vec![entry.with_steered(true)])
+        .with_summarizer_limit(Some(10))
+        .with_prompt_cache(true);
+    assert!(info.entries[0].steered && info.prompt_cache && !info.rejected_for_length);
+    assert_eq!((info.limit, info.summarizer_limit), (None, Some(10)));
+
+    let view = SessionView::default()
+        .with_model(Some(ModelRef::new("local", "qwen")))
+        .with_depth(1);
+    assert_eq!(view.model.map(|model| model.model), Some("qwen".to_owned()));
+    assert_eq!((view.depth, view.api), (1, None));
+
+    let summary = Summary::new(Vec::new(), "gist");
+    assert!(summary.ids.is_empty() && summary.text == "gist");
+}
+
+#[test]
+fn session_reports_are_built_from_their_required_fields() {
+    let reasoning = ReasoningInfo::default().with_supported(vec!["low".to_owned()]);
+    assert_eq!((reasoning.effort, reasoning.supported.len()), (None, 1));
+
+    let approval = ApprovalReport::new(ApprovalPolicy::Never);
+    assert!(!approval.asks && approval.roots.is_empty() && approval.hosts.is_empty());
+    assert!(approval.with_asks(true).asks);
+
+    assert_eq!(ModelInfo::new("p", "m", "chat").api, "chat");
+}
+
+#[test]
+fn execution_types_are_built_from_their_required_fields() {
+    let spec = SpawnSpec::new("bash", "/w")
+        .with_args(vec!["-c".to_owned()])
+        .with_command_id(Some("job".to_owned()));
+    assert!(spec.env.is_empty() && spec.grant.is_none());
+    assert_eq!(
+        (spec.args.len(), spec.command_id.as_deref()),
+        (1, Some("job"))
+    );
+
+    let exit = ExitStatus::new(None, Some(9));
+    assert!(!exit.success());
+    assert!(ExitStatus::new(Some(0), None).success());
+
+    let denial = NetworkDenial::new("example.com", 443, "blocked", 7);
+    assert!(denial.session_id.is_none() && denial.command_id.is_none());
+
+    let policy = NetworkPolicy::default().with_mode(NetworkMode::Open);
+    assert!(policy.allow.is_empty() && policy.deny.is_empty());
+
+    let context = ExecutorContext::new("/w", None, None, None, "/tmp")
+        .with_policy(policy)
+        .with_read_deny(Vec::new())
+        .with_audit_path(Some(PathBuf::from("/a.jsonl")));
+    assert_eq!(context.policy.mode, NetworkMode::Open);
+    assert!(context.read_deny.is_empty() && context.audit.is_none());
 }

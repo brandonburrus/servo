@@ -1389,14 +1389,14 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     stop_if_abandoned.disarm();
     let answered = answered?;
 
-    Ok(Spawned {
-        end: answered.end,
-        session: Arc::new(ChildSession {
+    Ok(Spawned::new(
+        Arc::new(ChildSession {
             lineage: child_lineage,
             driver,
         }),
-        reply: answered.text,
-    })
+        answered.text,
+        answered.end,
+    ))
 }
 
 /// How a child that ended on `last` ended, for the hooks at its end.

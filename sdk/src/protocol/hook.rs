@@ -107,11 +107,23 @@ impl std::fmt::Display for HookPoint {
 /// looks the table up with exactly these two strings.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ModelRef {
     /// The provider id, as `providers.<id>` in the config.
     pub provider: String,
     /// The model id the provider is asked for.
     pub model: String,
+}
+
+impl ModelRef {
+    /// `model` of `provider`.
+    #[must_use]
+    pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+        }
+    }
 }
 
 /// What a hook can read about the session it runs in.
@@ -120,6 +132,7 @@ pub struct ModelRef {
 /// turn beside a context window from another.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SessionView {
     /// The provider and model the session asks now.
     pub model: Option<ModelRef>,
@@ -131,6 +144,16 @@ pub struct SessionView {
     pub last_usage: Option<Usage>,
     /// How many child sessions deep this session is; the root is zero.
     pub depth: u8,
+}
+
+impl SessionView {
+    with_fields!(
+        with_model => model: Option<ModelRef>,
+        with_api => api: Option<String>,
+        with_context_window => context_window: Option<u64>,
+        with_last_usage => last_usage: Option<Usage>,
+        with_depth => depth: u8,
+    );
 }
 
 #[cfg(test)]

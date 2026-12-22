@@ -194,6 +194,7 @@ impl fmt::Display for HostPort {
 
 /// The network policy a session runs under.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NetworkPolicy {
     /// The chosen mode.
     #[serde(default)]
@@ -268,6 +269,12 @@ impl NetworkPolicy {
             })
         }
     }
+
+    with_fields!(
+        with_mode => mode: NetworkMode,
+        with_allow => allow: Vec<HostPort>,
+        with_deny => deny: Vec<HostPort>,
+    );
 }
 
 /// What one executor enforces, for status, the prompt, and diagnostics.
@@ -361,6 +368,7 @@ impl SandboxPosture {
 /// The record carries only metadata about the destination and the denial: never
 /// a request line, path, header, TLS payload, or credential the command used.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NetworkDenial {
     /// The session the command belongs to, when one is open.
     pub session_id: Option<SessionId>,
@@ -374,6 +382,31 @@ pub struct NetworkDenial {
     pub reason: String,
     /// Milliseconds since the Unix epoch.
     pub timestamp_ms: u64,
+}
+
+impl NetworkDenial {
+    /// A refusal attributed to no session or command yet.
+    #[must_use]
+    pub fn new(
+        host: impl Into<String>,
+        port: u16,
+        reason: impl Into<String>,
+        timestamp_ms: u64,
+    ) -> Self {
+        Self {
+            session_id: None,
+            command_id: None,
+            host: host.into(),
+            port,
+            reason: reason.into(),
+            timestamp_ms,
+        }
+    }
+
+    with_fields!(
+        with_session_id => session_id: Option<SessionId>,
+        with_command_id => command_id: Option<String>,
+    );
 }
 
 /// Where an executor sends denials so the harness can record them as events.
@@ -483,6 +516,7 @@ pub fn env_allowed(name: &str, patterns: &[String]) -> bool {
 
 /// Per-session context an executor factory builds an executor for.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ExecutorContext {
     /// The workspace commands run in.
     pub workspace: PathBuf,
@@ -561,6 +595,16 @@ impl ExecutorContext {
             redactor: None,
         }
     }
+
+    with_fields!(
+        with_session_dir => session_dir: Option<PathBuf>,
+        with_session_id => session_id: Option<SessionId>,
+        with_read_deny => read_deny: Vec<PathBuf>,
+        with_policy => policy: NetworkPolicy,
+        with_audit_path => audit_path: Option<PathBuf>,
+        with_audit => audit: Option<Arc<dyn AuditSink>>,
+        with_redactor => redactor: Option<Arc<dyn TextRedactor>>,
+    );
 }
 
 /// A plugin that supplies one selectable sandbox executor.

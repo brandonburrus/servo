@@ -1261,7 +1261,9 @@ impl Session {
             .iter()
             .map(|effort| effort.as_str().to_owned())
             .collect();
-        ReasoningInfo { effort, supported }
+        ReasoningInfo::default()
+            .with_effort(effort)
+            .with_supported(supported)
     }
 
     /// The effort the next model request carries, if any.
@@ -1436,31 +1438,33 @@ impl Session {
     /// Tell the hooks the model and its window and publish the context a command
     /// can read, as the transcript stands now.
     fn sync_context(&self) {
-        self.hooks.set_view(servo_agent_sdk::SessionView {
-            model: Some(servo_agent_sdk::ModelRef {
-                provider: self.settings.provider.clone(),
-                model: self.settings.model.clone(),
-            }),
-            api: Some(self.settings.api.clone()),
-            context_window: self.settings.reasoning.context_window,
-            last_usage: self.last_usage,
-            depth: self.settings.depth,
-        });
+        self.hooks.set_view(
+            servo_agent_sdk::SessionView::default()
+                .with_model(Some(servo_agent_sdk::ModelRef::new(
+                    self.settings.provider.clone(),
+                    self.settings.model.clone(),
+                )))
+                .with_api(Some(self.settings.api.clone()))
+                .with_context_window(self.settings.reasoning.context_window)
+                .with_last_usage(self.last_usage)
+                .with_depth(self.settings.depth),
+        );
         if let Some(shared) = &self.context_share {
             shared.sync_transcript(self.transcript.entries());
-            shared.set(ContextInfo {
-                entries: self.context_entries(),
-                last_input_tokens: self.last_usage.map(|usage| usage.input_tokens),
-                limit: self.settings.reasoning.context_window,
-                summarizer_limit: self
-                    .settings
-                    .providers
-                    .as_ref()
-                    .and_then(|providers| providers.summarizer_window()),
-                edits: Vec::new(),
-                prompt_cache: self.settings.reasoning.caching != CacheMode::None,
-                rejected_for_length: self.rejected_for_length,
-            });
+            shared.set(
+                ContextInfo::default()
+                    .with_entries(self.context_entries())
+                    .with_last_input_tokens(self.last_usage.map(|usage| usage.input_tokens))
+                    .with_limit(self.settings.reasoning.context_window)
+                    .with_summarizer_limit(
+                        self.settings
+                            .providers
+                            .as_ref()
+                            .and_then(|providers| providers.summarizer_window()),
+                    )
+                    .with_prompt_cache(self.settings.reasoning.caching != CacheMode::None)
+                    .with_rejected_for_length(self.rejected_for_length),
+            );
         }
     }
 
@@ -1489,11 +1493,9 @@ impl Session {
         );
         sizes
             .into_iter()
-            .map(|size| ContextEntry {
-                steered: self.transcript.is_steered(&size.id),
-                id: size.id,
-                role: size.role.into(),
-                bytes: size.bytes,
+            .map(|size| {
+                let steered = self.transcript.is_steered(&size.id);
+                ContextEntry::new(size.id, size.role, size.bytes).with_steered(steered)
             })
             .collect()
     }
@@ -3941,16 +3943,16 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
         PathBuf::from(&settings.cwd),
         emitter,
     );
-    chain.set_view(servo_agent_sdk::SessionView {
-        model: Some(servo_agent_sdk::ModelRef {
-            provider: settings.provider.clone(),
-            model: settings.model.clone(),
-        }),
-        api: Some(settings.api.clone()),
-        context_window: settings.reasoning.context_window,
-        last_usage: None,
-        depth: settings.depth,
-    });
+    chain.set_view(
+        servo_agent_sdk::SessionView::default()
+            .with_model(Some(servo_agent_sdk::ModelRef::new(
+                settings.provider.clone(),
+                settings.model.clone(),
+            )))
+            .with_api(Some(settings.api.clone()))
+            .with_context_window(settings.reasoning.context_window)
+            .with_depth(settings.depth),
+    );
     chain.set_session_dir(settings.session_dir.clone());
     chain
 }

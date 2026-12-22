@@ -83,11 +83,7 @@ impl Executor for LocalExecutor {
             Some(self.context.workspace.clone()),
             Vec::new(),
             Vec::new(),
-            NetworkPolicy {
-                mode: NetworkMode::Open,
-                allow: Vec::new(),
-                deny: Vec::new(),
-            },
+            NetworkPolicy::default().with_mode(NetworkMode::Open),
             None,
             false,
             0,

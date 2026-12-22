@@ -24,17 +24,19 @@ use crate::layout::{git_write_patterns, project_file_pattern};
 use crate::profile::MACH_SERVICES;
 
 fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
-    NetworkPolicy {
-        mode,
-        allow: allow
-            .iter()
-            .map(|rule| HostPort::parse(rule).expect("test rule"))
-            .collect(),
-        deny: deny
-            .iter()
-            .map(|rule| HostPort::parse(rule).expect("test rule"))
-            .collect(),
-    }
+    NetworkPolicy::default()
+        .with_mode(mode)
+        .with_allow(
+            allow
+                .iter()
+                .map(|rule| HostPort::parse(rule).expect("test rule"))
+                .collect(),
+        )
+        .with_deny(
+            deny.iter()
+                .map(|rule| HostPort::parse(rule).expect("test rule"))
+                .collect(),
+        )
 }
 
 fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
@@ -843,20 +845,16 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
     }
     std::fs::write(ssh.join("id_rsa"), "private key").expect("key");
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: None,
-            session_id: None,
-            home: Some(home.clone()),
-            servo_home: Some(home.join(".servo")),
-            user_config: None,
-            temp_dir: workspace.clone(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(home.clone()),
+                Some(home.join(".servo")),
+                None,
+                workspace.clone(),
+            )
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     let target = canonical(&outside).join("a.txt");
@@ -926,20 +924,16 @@ async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
     }
     std::fs::write(servo_home.join("secrets.json"), "secret").expect("secret");
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: None,
-            session_id: None,
-            home: Some(home.clone()),
-            servo_home: Some(servo_home.clone()),
-            user_config: None,
-            temp_dir: workspace.clone(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(home.clone()),
+                Some(servo_home.clone()),
+                None,
+                workspace.clone(),
+            )
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
 
@@ -1020,20 +1014,16 @@ fn home_scratch(name: &str) -> tempfile::TempDir {
 #[cfg(target_os = "macos")]
 fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
     MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.to_path_buf(),
-            session_dir: None,
-            session_id: None,
-            home: Some(root.join("home")),
-            servo_home: Some(root.join("home/.servo")),
-            user_config: None,
-            temp_dir: std::env::temp_dir(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.to_path_buf(),
+                Some(root.join("home")),
+                Some(root.join("home/.servo")),
+                None,
+                std::env::temp_dir(),
+            )
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor")
 }
 
@@ -1188,20 +1178,10 @@ fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {
 async fn a_network_off_lookup_is_never_offered_a_grant() {
     let root = scratch("closed-dns");
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: root.clone(),
-            session_dir: None,
-            session_id: None,
-            home: None,
-            servo_home: None,
-            user_config: None,
-            temp_dir: std::env::temp_dir(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(root.clone(), None, None, None, std::env::temp_dir())
+                .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     // curl exits 7 when it cannot connect; anything else means it did.
     let lookup = "/usr/bin/curl -s -m 1 -o /dev/null \
@@ -1229,20 +1209,16 @@ async fn sandbox_exec_keeps_the_price_cache_readable_and_unwritable_inside_the_w
     std::fs::create_dir_all(&cache).expect("cache directory");
     std::fs::write(cache.join("models-dev.json"), "{\"prices\":1}").expect("a cache");
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: None,
-            session_id: None,
-            home: Some(root.join("home")),
-            servo_home: Some(servo_home.clone()),
-            user_config: None,
-            temp_dir: std::env::temp_dir(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(root.join("home")),
+                Some(servo_home.clone()),
+                None,
+                std::env::temp_dir(),
+            )
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     let file = cache.join("models-dev.json");
 
@@ -1325,20 +1301,17 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
     std::fs::write(ssh.join("id_rsa"), "private key").expect("ssh file");
 
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: Some(session.clone()),
-            session_id: None,
-            home: Some(home.clone()),
-            servo_home: Some(home.join(".servo")),
-            user_config: None,
-            temp_dir: std::env::temp_dir(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(home.clone()),
+                Some(home.join(".servo")),
+                None,
+                std::env::temp_dir(),
+            )
+            .with_session_dir(Some(session.clone()))
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     let posture = executor.posture();
     assert!(posture.sandboxed);
@@ -1513,20 +1486,17 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
     }
 
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: Some(session.clone()),
-            session_id: None,
-            home: None,
-            servo_home: Some(servo_home.clone()),
-            user_config: None,
-            temp_dir: root.join("temp"),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                None,
+                Some(servo_home.clone()),
+                None,
+                root.join("temp"),
+            )
+            .with_session_dir(Some(session.clone()))
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     std::fs::create_dir_all(root.join("temp")).expect("temp");
 
@@ -1674,20 +1644,17 @@ async fn sandbox_exec_protects_worktree_git_pointer_commondir_and_protected_ance
     std::fs::write(servo_home.join("config.json"), "{}").expect("servo config");
 
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: Some(session.clone()),
-            session_id: None,
-            home: None,
-            servo_home: Some(servo_home.clone()),
-            user_config: None,
-            temp_dir: root.join("temp"),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                None,
+                Some(servo_home.clone()),
+                None,
+                root.join("temp"),
+            )
+            .with_session_dir(Some(session.clone()))
+            .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     std::fs::create_dir_all(root.join("temp")).expect("temp");
 
@@ -1766,20 +1733,10 @@ async fn sandbox_exec_allows_signals_only_to_same_sandbox_processes() {
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: None,
-            session_id: None,
-            home: None,
-            servo_home: None,
-            user_config: None,
-            temp_dir: root.clone(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(workspace.clone(), None, None, None, root.clone())
+                .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     let (status, output) = run(
             &executor,
@@ -1834,20 +1791,10 @@ async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
         panic!("dispatcher socket was never reached");
     });
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: None,
-            session_id: None,
-            home: None,
-            servo_home: None,
-            user_config: None,
-            temp_dir: root.clone(),
-            read_deny: Vec::new(),
-            policy: NetworkPolicy::default(),
-            audit_path: None,
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(workspace.clone(), None, None, None, root.clone())
+                .with_read_deny(Vec::new()),
+        )
         .expect("executor");
     let env = vec![(
         "SERVO_SOCKET".to_owned(),
@@ -1932,20 +1879,12 @@ async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_de
     let allow_rule = format!("127.0.0.1:{upstream_port}");
     let policy = policy(NetworkMode::Allowlist, &[&allow_rule], &[]);
     let executor = MacosExecutorFactory
-        .create(&ExecutorContext {
-            workspace: workspace.clone(),
-            session_dir: None,
-            session_id: None,
-            home: None,
-            servo_home: None,
-            user_config: None,
-            temp_dir: std::env::temp_dir(),
-            read_deny: Vec::new(),
-            policy,
-            audit_path: Some(audit_path.clone()),
-            audit: None,
-            redactor: None,
-        })
+        .create(
+            &ExecutorContext::new(workspace.clone(), None, None, None, std::env::temp_dir())
+                .with_read_deny(Vec::new())
+                .with_policy(policy)
+                .with_audit_path(Some(audit_path.clone())),
+        )
         .expect("executor");
     let posture = executor.posture();
     let broker = posture.egress_broker.expect("broker address");
@@ -2083,20 +2022,15 @@ fn layout_separates_user_home_from_servo_home() {
     for file in ["config.json", "secrets.json", "credentials.json"] {
         std::fs::write(servo_home.join(file), "{}").expect("file");
     }
-    let context = ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home.clone()),
-        servo_home: Some(servo_home.clone()),
-        user_config: None,
-        temp_dir: temp.clone(),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
-    };
+    let context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        None,
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
     let layout = Layout::from_context(&context);
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     for relative in [".ssh", ".gnupg", "Library/Keychains"] {
@@ -2190,19 +2124,16 @@ fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
     for dir in [&home, &servo_home, &workspace, &session, &session_tmp] {
         std::fs::create_dir_all(dir).expect("dir");
     }
-    let context = |temp: PathBuf| ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home.clone()),
-        servo_home: Some(servo_home.clone()),
-        user_config: None,
-        temp_dir: temp,
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
+    let context = |temp: PathBuf| {
+        ExecutorContext::new(
+            workspace.clone(),
+            Some(home.clone()),
+            Some(servo_home.clone()),
+            None,
+            temp,
+        )
+        .with_session_dir(Some(session.clone()))
+        .with_read_deny(Vec::new())
     };
     let expected_scratch = normalized(&session_tmp);
     for temp in [
@@ -2256,20 +2187,17 @@ fn layout_rejects_a_session_scratch_that_escapes_through_a_symlink() {
         std::fs::create_dir_all(dir).expect("dir");
     }
     std::os::unix::fs::symlink(&target, session.join("tmp")).expect("symlink");
-    let layout = Layout::from_context(&ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home),
-        servo_home: Some(servo_home),
-        user_config: None,
-        temp_dir: root.join("temp"),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
-    });
+    let layout = Layout::from_context(
+        &ExecutorContext::new(
+            workspace.clone(),
+            Some(home),
+            Some(servo_home),
+            None,
+            root.join("temp"),
+        )
+        .with_session_dir(Some(session.clone()))
+        .with_read_deny(Vec::new()),
+    );
     assert!(!layout.scratch.is_empty(), "fallback temp is valid");
     assert!(
         !layout.scratch.contains(&normalized(&session.join("tmp"))),
@@ -2291,20 +2219,15 @@ fn layout_falls_back_to_servo_state_under_user_home() {
         std::fs::create_dir_all(dir).expect("dir");
     }
     std::fs::write(home.join(".servo/config.json"), "{}").expect("file");
-    let context = ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home.clone()),
-        servo_home: None,
-        user_config: None,
-        temp_dir: temp.clone(),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
-    };
+    let context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        None,
+        None,
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
     let layout = Layout::from_context(&context);
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     assert!(
@@ -2342,19 +2265,9 @@ fn layout_denies_writes_to_the_price_cache_and_pins_its_entries_but_leaves_it_re
     for dir in [&servo_home, &workspace, &temp] {
         std::fs::create_dir_all(dir).expect("dir");
     }
-    let context = |servo_home: Option<PathBuf>| ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: None,
-        session_id: None,
-        home: None,
-        servo_home,
-        user_config: None,
-        temp_dir: temp.clone(),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
+    let context = |servo_home: Option<PathBuf>| {
+        ExecutorContext::new(workspace.clone(), None, servo_home, None, temp.clone())
+            .with_read_deny(Vec::new())
     };
 
     let layout = Layout::from_context(&context(Some(servo_home.clone())));
@@ -2428,20 +2341,15 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
         format!("{}\n", root.join("store/main/.git").display()),
     )
     .expect("commondir");
-    let context = ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home.clone()),
-        servo_home: Some(servo_home.clone()),
-        user_config: Some(custom_config.clone()),
-        temp_dir: temp.clone(),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
-    };
+    let context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        Some(custom_config.clone()),
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
     let layout = Layout::from_context(&context);
     let canonical_root = std::fs::canonicalize(&root).expect("canonical root");
     for path in [
@@ -2495,10 +2403,9 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
             layout.write_denied_patterns
         );
     }
-    let worktree_layout = Layout::from_context(&ExecutorContext {
-        workspace: worktree.clone(),
-        ..context
-    });
+    let mut worktree_context = context;
+    worktree_context.workspace = worktree.clone();
+    let worktree_layout = Layout::from_context(&worktree_context);
     for path in [
         root.join("store/main/.git/config"),
         root.join("store/main/.git/config.worktree"),
@@ -2517,20 +2424,15 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
         );
     }
 
-    let worktree_context = ExecutorContext {
-        workspace: worktree.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home.clone()),
-        servo_home: Some(servo_home.clone()),
-        user_config: None,
-        temp_dir: temp.clone(),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
-    };
+    let worktree_context = ExecutorContext::new(
+        worktree.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        None,
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
     let worktree_layout = Layout::from_context(&worktree_context);
     for path in [
         root.join("store/main/.git/config"),
@@ -2763,20 +2665,17 @@ fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
     }
     std::fs::write(servo_home.join("config.json"), "{}").expect("file");
     let audit_path = servo_home.join("logs/network-denials.jsonl");
-    let mut context = ExecutorContext {
-        workspace: workspace.clone(),
-        session_dir: Some(session.clone()),
-        session_id: None,
-        home: Some(home.clone()),
-        servo_home: Some(servo_home.clone()),
-        user_config: None,
-        temp_dir: std::env::temp_dir(),
-        read_deny: Vec::new(),
-        policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
-        audit_path: Some(audit_path.clone()),
-        audit: None,
-        redactor: None,
-    };
+    let mut context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new())
+    .with_policy(policy(NetworkMode::Allowlist, &["example.com"], &[]))
+    .with_audit_path(Some(audit_path.clone()));
     let posture = MacosExecutorFactory.posture(&context).expect("posture");
     assert_eq!(posture.executor, "macos");
     assert!(posture.available);
@@ -3875,20 +3774,16 @@ fn host_header_formats_default_ports_and_brackets_ipv6() {
 }
 
 fn layout_for(workspace: &Path) -> Layout {
-    Layout::from_context(&ExecutorContext {
-        workspace: workspace.to_path_buf(),
-        session_dir: None,
-        session_id: None,
-        home: None,
-        servo_home: None,
-        user_config: None,
-        temp_dir: std::env::temp_dir(),
-        read_deny: Vec::new(),
-        policy: NetworkPolicy::default(),
-        audit_path: None,
-        audit: None,
-        redactor: None,
-    })
+    Layout::from_context(
+        &ExecutorContext::new(
+            workspace.to_path_buf(),
+            None,
+            None,
+            None,
+            std::env::temp_dir(),
+        )
+        .with_read_deny(Vec::new()),
+    )
 }
 
 fn rendered(layout: Layout) -> String {

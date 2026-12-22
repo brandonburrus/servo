@@ -305,10 +305,7 @@ impl ExecChild for ExitedChild {
     }
 
     async fn wait(&mut self) -> Result<servo_agent_sdk::ExitStatus> {
-        Ok(servo_agent_sdk::ExitStatus {
-            code: Some(0),
-            signal: None,
-        })
+        Ok(servo_agent_sdk::ExitStatus::new(Some(0), None))
     }
 }
 

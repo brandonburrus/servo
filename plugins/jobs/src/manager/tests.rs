@@ -360,10 +360,10 @@ impl BackgroundProcesses for FakeBackground {
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or(BackgroundState::Exited(servo_agent_sdk::ExitStatus {
-                code: Some(0),
-                signal: None,
-            }));
+            .unwrap_or(BackgroundState::Exited(servo_agent_sdk::ExitStatus::new(
+                Some(0),
+                None,
+            )));
         let mut done = current;
         done.state = state;
         done.ended_at_ms = Some(200);
@@ -430,10 +430,8 @@ impl BackgroundProcesses for FakeBackground {
                 continue;
             };
             if settle.contains(&id) && status.unverified.is_none() && status.is_running() {
-                status.state = BackgroundState::Exited(servo_agent_sdk::ExitStatus {
-                    code: Some(0),
-                    signal: None,
-                });
+                status.state =
+                    BackgroundState::Exited(servo_agent_sdk::ExitStatus::new(Some(0), None));
                 status.ended_at_ms = Some(200);
             }
             report.push((id, status.clone()));
@@ -457,10 +455,7 @@ impl BackgroundProcesses for FakeBackground {
             .get(id)
             .cloned()
             .ok_or_else(|| Error::Invalid("unknown job".to_owned()))?;
-        done.state = BackgroundState::Killed(servo_agent_sdk::ExitStatus {
-            code: None,
-            signal: Some(15),
-        });
+        done.state = BackgroundState::Killed(servo_agent_sdk::ExitStatus::new(None, Some(15)));
         done.ended_at_ms = Some(250);
         done.unverified = None;
         self.jobs
@@ -514,10 +509,8 @@ impl BackgroundProcesses for FakeBackground {
             return Err(Error::Process("secret stop failed".to_owned()));
         }
         for (id, status) in self.jobs.lock().unwrap().iter_mut() {
-            status.state = BackgroundState::Killed(servo_agent_sdk::ExitStatus {
-                code: None,
-                signal: Some(15),
-            });
+            status.state =
+                BackgroundState::Killed(servo_agent_sdk::ExitStatus::new(None, Some(15)));
             status.ended_at_ms = Some(300);
             status.unverified = None;
             let _ = fs::remove_file(self.guard_dir.join(format!("{id}.guard")));

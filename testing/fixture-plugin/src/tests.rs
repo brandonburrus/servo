@@ -160,11 +160,11 @@ impl SessionOps for Stub {
         if let Ok(mut asked) = self.0.lock() {
             *asked = Some(spec);
         }
-        Ok(Spawned {
-            end: servo_agent_sdk::ReplyEnd::Complete,
-            session: Arc::new(Stub(Shared::default())),
+        Ok(Spawned::new(
+            Arc::new(Stub(Shared::default())),
             reply,
-        })
+            servo_agent_sdk::ReplyEnd::Complete,
+        ))
     }
 }
 

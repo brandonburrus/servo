@@ -399,23 +399,11 @@ async fn a_later_success_clears_the_failure_and_compacts() {
 async fn changing_the_model_or_window_retries_without_waiting_out_backoff() {
     let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
     replied(&rig.state, 7900);
-    set_model(
-        &rig.state,
-        Some(ModelRef {
-            provider: "alpha".to_owned(),
-            model: "one".to_owned(),
-        }),
-    );
+    set_model(&rig.state, Some(ModelRef::new("alpha", "one")));
 
     turn_starts(&rig, 80).await;
     assert_eq!(rig.fake.specs.lock().unwrap().len(), 1);
-    set_model(
-        &rig.state,
-        Some(ModelRef {
-            provider: "beta".to_owned(),
-            model: "two".to_owned(),
-        }),
-    );
+    set_model(&rig.state, Some(ModelRef::new("beta", "two")));
     turn_starts(&rig, 80).await;
     assert_eq!(rig.fake.specs.lock().unwrap().len(), 2, "model changed");
 

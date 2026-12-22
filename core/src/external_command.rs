@@ -237,17 +237,13 @@ impl ExternalCommand {
         self.executor.prepare().await;
         let child = self
             .executor
-            .spawn(SpawnSpec {
-                program,
-                args,
-                cwd,
-                env,
-                stdin,
-                command_id: Some(self.spec.name.clone()),
-                // A plugin's own command is confined as the session is and never
-                // asks to be rerun.
-                grant: None,
-            })
+            .spawn(
+                SpawnSpec::new(program, cwd)
+                    .with_args(args)
+                    .with_env(env)
+                    .with_stdin(stdin)
+                    .with_command_id(Some(self.spec.name.clone())),
+            )
             .map_err(|error| {
                 Error::Process(format!(
                     "command `{}` could not start `{}`: {error}",

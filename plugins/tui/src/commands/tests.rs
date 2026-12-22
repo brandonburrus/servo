@@ -159,10 +159,11 @@ impl Fake {
             refuse: false,
             switches: Mutex::new(Vec::new()),
             posture: None,
-            reasoning: Mutex::new(ReasoningInfo {
-                effort: effort.map(str::to_owned),
-                supported: supported.iter().map(|level| (*level).to_owned()).collect(),
-            }),
+            reasoning: Mutex::new(
+                ReasoningInfo::default()
+                    .with_effort(effort.map(str::to_owned))
+                    .with_supported(supported.iter().map(|level| (*level).to_owned()).collect()),
+            ),
             refuse_reasoning: false,
             efforts: Mutex::new(Vec::new()),
             finished: false,
@@ -355,11 +356,7 @@ impl SessionDriver for Fake {
         if self.refuse {
             return Err(Error::Other("the log refused `model.changed`".into()));
         }
-        Ok(ModelInfo {
-            provider: "fake".into(),
-            model: spec.to_owned(),
-            api: "fake".into(),
-        })
+        Ok(ModelInfo::new("fake", spec.to_owned(), "fake"))
     }
 
     async fn reload(&self) -> Result<ReloadReport> {
@@ -2005,17 +2002,16 @@ async fn changelog_refuses_arguments() {
 /// network allowlist and paths, and never changes anything.
 #[tokio::test]
 async fn sandbox_reports_the_sessions_posture() {
-    let policy = servo_agent_sdk::NetworkPolicy {
-        mode: servo_agent_sdk::NetworkMode::Allowlist,
-        allow: vec![
+    let policy = servo_agent_sdk::NetworkPolicy::default()
+        .with_mode(servo_agent_sdk::NetworkMode::Allowlist)
+        .with_allow(vec![
             servo_agent_sdk::HostPort::parse("example.com:443").expect("rule"),
             servo_agent_sdk::HostPort::parse("shadowed.test:443").expect("rule"),
-        ],
-        deny: vec![
+        ])
+        .with_deny(vec![
             servo_agent_sdk::HostPort::parse("*.blocked.test").expect("rule"),
             servo_agent_sdk::HostPort::parse("shadowed.test").expect("rule"),
-        ],
-    };
+        ]);
     let posture = servo_agent_sdk::SandboxPosture::new(
         "macos".to_owned(),
         true,
@@ -2074,12 +2070,10 @@ fn record(
 fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
     use std::path::PathBuf;
 
-    let report = ApprovalReport {
-        asks: true,
-        headless: ApprovalPolicy::Never,
-        roots: vec![PathBuf::from("/opt/out")],
-        hosts: vec!["example.test".to_owned()],
-    };
+    let report = ApprovalReport::new(ApprovalPolicy::Never)
+        .with_asks(true)
+        .with_roots(vec![PathBuf::from("/opt/out")])
+        .with_hosts(vec!["example.test".to_owned()]);
     let grant = Some(Capabilities::new(
         vec!["/opt/out".to_owned()],
         Some(NetworkGrant::Open),
@@ -2117,12 +2111,7 @@ fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
 
 #[test]
 fn permissions_name_a_hook_as_the_granter() {
-    let report = ApprovalReport {
-        asks: true,
-        headless: ApprovalPolicy::Never,
-        roots: Vec::new(),
-        hosts: Vec::new(),
-    };
+    let report = ApprovalReport::new(ApprovalPolicy::Never).with_asks(true);
 
     let said = permissions_markdown(
         report,
@@ -2141,12 +2130,7 @@ fn permissions_name_a_hook_as_the_granter() {
 
 #[test]
 fn permissions_with_nothing_granted_says_so() {
-    let report = ApprovalReport {
-        asks: false,
-        headless: ApprovalPolicy::Always,
-        roots: Vec::new(),
-        hosts: Vec::new(),
-    };
+    let report = ApprovalReport::new(ApprovalPolicy::Always);
 
     let said = permissions_markdown(report, &[]);
 

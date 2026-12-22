@@ -286,12 +286,11 @@ fn session_hooked(
         ),
         Emitter::new(Arc::new(keeps.clone())),
     );
-    session.set_approvals(ApprovalReport {
-        asks,
-        headless,
-        roots: vec![PathBuf::from("/opt/out")],
-        hosts: Vec::new(),
-    });
+    session.set_approvals(
+        ApprovalReport::new(headless)
+            .with_asks(asks)
+            .with_roots(vec![PathBuf::from("/opt/out")]),
+    );
     session
 }
 
@@ -665,31 +664,26 @@ fn a_changed_report_is_what_the_next_request_sees() {
     let approvals = Approvals::default();
     assert_eq!(approvals.report().headless, ApprovalPolicy::Never);
 
-    approvals.set_report(ApprovalReport {
-        asks: true,
-        headless: ApprovalPolicy::Always,
-        roots: vec![PathBuf::from("/opt/out")],
-        hosts: vec!["example.test".to_owned()],
-    });
+    approvals.set_report(
+        ApprovalReport::new(ApprovalPolicy::Always)
+            .with_asks(true)
+            .with_roots(vec![PathBuf::from("/opt/out")])
+            .with_hosts(vec!["example.test".to_owned()]),
+    );
 
     assert_eq!(
         approvals.report(),
-        ApprovalReport {
-            asks: true,
-            headless: ApprovalPolicy::Always,
-            roots: vec![PathBuf::from("/opt/out")],
-            hosts: vec!["example.test".to_owned()],
-        }
+        ApprovalReport::new(ApprovalPolicy::Always)
+            .with_asks(true)
+            .with_roots(vec![PathBuf::from("/opt/out")])
+            .with_hosts(vec!["example.test".to_owned()])
     );
 }
 
 fn report(headless: ApprovalPolicy, roots: &[&str], hosts: &[&str]) -> ApprovalReport {
-    ApprovalReport {
-        asks: false,
-        headless,
-        roots: roots.iter().map(PathBuf::from).collect(),
-        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
-    }
+    ApprovalReport::new(headless)
+        .with_roots(roots.iter().map(PathBuf::from).collect())
+        .with_hosts(hosts.iter().map(|host| (*host).to_owned()).collect())
 }
 
 #[test]

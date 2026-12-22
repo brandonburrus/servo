@@ -28,6 +28,7 @@ pub enum Stdin {
 /// exactly what a command can see, and a sandbox has nothing to strip. Order is
 /// preserved so a spawn is reproducible and a test can pin the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SpawnSpec {
     /// The program to run, resolved by the executor (a sandbox may rewrite it).
     pub program: String,
@@ -60,6 +61,14 @@ impl SpawnSpec {
             grant: None,
         }
     }
+
+    with_fields!(
+        with_args => args: Vec<String>,
+        with_env => env: Vec<(String, String)>,
+        with_stdin => stdin: Stdin,
+        with_command_id => command_id: Option<String>,
+        with_grant => grant: Option<Grant>,
+    );
 }
 
 /// A signal aimed at a whole process group.
@@ -94,6 +103,7 @@ impl Signal {
 /// as 128 plus the signal number; the transcript records the cause instead of
 /// guessing at a number, so both fields are kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExitStatus {
     /// The exit code, when the child exited on its own.
     pub code: Option<i32>,
@@ -115,6 +125,12 @@ impl ExitStatus {
             (None, Some(sig)) => 128 + sig,
             (None, None) => -1,
         }
+    }
+
+    /// How a process ended: its exit code, or the signal that stopped it.
+    #[must_use]
+    pub const fn new(code: Option<i32>, signal: Option<i32>) -> Self {
+        Self { code, signal }
     }
 }
 
@@ -165,6 +181,7 @@ pub trait ProcessSignal: Send + Sync {
 
 /// What an executor says about itself, for `servo session inspect` and the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExecutorInfo {
     /// Whether commands are confined. The model is told, because it changes what
     /// can succeed.

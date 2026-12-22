@@ -733,15 +733,10 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         "so a pin of one is refused"
     );
 
-    shared.set(servo_agent_sdk::ContextInfo {
-        entries: vec![servo_agent_sdk::ContextEntry {
-            id: "msg_1".into(),
-            role: "user".into(),
-            bytes: 5,
-            steered: false,
-        }],
-        ..Default::default()
-    });
+    shared.set(
+        servo_agent_sdk::ContextInfo::default()
+            .with_entries(vec![servo_agent_sdk::ContextEntry::new("msg_1", "user", 5)]),
+    );
     driven
         .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
         .await
@@ -2439,29 +2434,28 @@ mod through_a_driver {
     fn wake_prompt_names_each_settled_job_and_its_outcome() {
         let mut unverified = background_status(BackgroundState::Running);
         unverified.unverified = Some("the guard was unreadable".to_owned());
-        let event = BackgroundWakeEvent {
-            jobs: vec![
-                (
-                    "build".to_owned(),
-                    background_status(BackgroundState::Exited(servo_agent_sdk::ExitStatus {
-                        code: Some(0),
-                        signal: None,
-                    })),
-                ),
-                (
-                    "watch".to_owned(),
-                    background_status(BackgroundState::Killed(servo_agent_sdk::ExitStatus {
-                        code: None,
-                        signal: Some(9),
-                    })),
-                ),
-                (
-                    "wait".to_owned(),
-                    background_status(BackgroundState::Running),
-                ),
-                ("odd".to_owned(), unverified),
-            ],
-        };
+        let event =
+            BackgroundWakeEvent {
+                jobs: vec![
+                    (
+                        "build".to_owned(),
+                        background_status(BackgroundState::Exited(
+                            servo_agent_sdk::ExitStatus::new(Some(0), None),
+                        )),
+                    ),
+                    (
+                        "watch".to_owned(),
+                        background_status(BackgroundState::Killed(
+                            servo_agent_sdk::ExitStatus::new(None, Some(9)),
+                        )),
+                    ),
+                    (
+                        "wait".to_owned(),
+                        background_status(BackgroundState::Running),
+                    ),
+                    ("odd".to_owned(), unverified),
+                ],
+            };
         assert_eq!(
             wake_prompt(&event),
             "Background jobs you asked to wake on settled:\n\

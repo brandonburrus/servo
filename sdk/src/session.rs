@@ -818,6 +818,7 @@ impl TurnOutcome {
 
 /// The reasoning effort a session is asking for and what its model supports.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
     pub effort: Option<String>,
@@ -825,8 +826,16 @@ pub struct ReasoningInfo {
     pub supported: Vec<String>,
 }
 
+impl ReasoningInfo {
+    with_fields!(
+        with_effort => effort: Option<String>,
+        with_supported => supported: Vec<String>,
+    );
+}
+
 /// Who answers a session's approval requests.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ApprovalReport {
     /// Whether a person is asked. When not, `headless` answers.
     pub asks: bool,
@@ -840,8 +849,28 @@ pub struct ApprovalReport {
     pub hosts: Vec<String>,
 }
 
+impl ApprovalReport {
+    /// A session that asks nothing and has approved nothing.
+    #[must_use]
+    pub fn new(headless: ApprovalPolicy) -> Self {
+        Self {
+            asks: false,
+            headless,
+            roots: Vec::new(),
+            hosts: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_asks => asks: bool,
+        with_roots => roots: Vec<PathBuf>,
+        with_hosts => hosts: Vec<String>,
+    );
+}
+
 /// The model a session is asking now.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ModelInfo {
     /// The provider id, as the config resolved it.
     pub provider: String,
@@ -849,6 +878,22 @@ pub struct ModelInfo {
     pub model: String,
     /// The encoder serving the provider.
     pub api: String,
+}
+
+impl ModelInfo {
+    /// `model` of `provider`, reached through `api`.
+    #[must_use]
+    pub fn new(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        api: impl Into<String>,
+    ) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+            api: api.into(),
+        }
+    }
 }
 
 /// How the child's first turn ended, which says whether its reply can be trusted
@@ -870,6 +915,7 @@ pub enum ReplyEnd {
 
 /// A child session, and what it answered when it was started.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Spawned {
     /// The handle that drives the child, for follow-up turns.
     pub session: Arc<dyn SessionHandle>,
@@ -877,6 +923,18 @@ pub struct Spawned {
     pub reply: String,
     /// Whether that reply is the whole answer.
     pub end: ReplyEnd,
+}
+
+impl Spawned {
+    /// A child that replied `reply` and ended as `end` says.
+    #[must_use]
+    pub fn new(session: Arc<dyn SessionHandle>, reply: impl Into<String>, end: ReplyEnd) -> Self {
+        Self {
+            session,
+            reply: reply.into(),
+            end,
+        }
+    }
 }
 
 impl fmt::Debug for Spawned {

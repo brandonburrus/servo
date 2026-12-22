@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeEvent, BackgroundWakeListener, Error, ExecChild, Executor, ExitStatus,
-    ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec, Stdin,
+    ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -572,15 +572,11 @@ impl Background {
         })?;
         drop(reserved);
 
-        let mut child = match executor.spawn(SpawnSpec {
-            program: argv[0].clone(),
-            args: argv[1..].to_vec(),
-            cwd: cwd.to_path_buf(),
-            env,
-            stdin: Stdin::Null,
-            command_id: None,
-            grant: None,
-        }) {
+        let mut child = match executor.spawn(
+            SpawnSpec::new(argv[0].clone(), cwd.to_path_buf())
+                .with_args(argv[1..].to_vec())
+                .with_env(env),
+        ) {
             Ok(child) => child,
             Err(error) => {
                 let _ = std::fs::remove_file(&guard_path);
@@ -1225,17 +1221,11 @@ async fn supervise(
         log.push(redaction.finish().as_bytes()).await;
     }
     log.close().await;
-    let exit = exited.unwrap_or(Ok(ExitStatus {
-        code: None,
-        signal: None,
-    }));
+    let exit = exited.unwrap_or(Ok(ExitStatus::new(None, None)));
     let state = match exit {
         Ok(status) if status.signal.is_some() => BackgroundState::Killed(status),
         Ok(status) => BackgroundState::Exited(status),
-        Err(_) => BackgroundState::Killed(ExitStatus {
-            code: None,
-            signal: None,
-        }),
+        Err(_) => BackgroundState::Killed(ExitStatus::new(None, None)),
     };
     let settle_failure = if wait_failure.is_none() {
         match signal {
@@ -1325,10 +1315,7 @@ fn file_mtime_ms(path: &Path) -> Option<u64> {
 }
 
 fn reaped_kill_status() -> ExitStatus {
-    ExitStatus {
-        code: None,
-        signal: Some(9),
-    }
+    ExitStatus::new(None, Some(9))
 }
 
 fn create_private_file(path: &Path) -> io::Result<File> {
