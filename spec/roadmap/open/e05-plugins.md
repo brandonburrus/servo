@@ -11,15 +11,21 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e05-plugins.md](../delivered/e05-plugins.md)
 
-- [ ] **F54 — Subagents** (M7) (P1) (after `F5`, `F6`)
-  - [ ] **S146** — Provide an `agent` plugin command that delegates a bounded task through the existing in-process child session API with a model, context, and commands no broader than the parent's grant; it adds no new `servo run` path or loop. Review argument spelling before implementation. A child's prompt drops the prompt blocks of a plugin whose commands the child does not host, so a child without `skill` is not told about skills ([ADR-0024](../../adr/0024-publish-the-skills-plugin.md)).
-  - [ ] **S147** — Return the child's answer and account for cancellation and failure.
-  - [ ] **S464** — Load agent definitions that follow the cross-harness agent file standard from `~/.servo/` and `~/.agents/`, and from a trusted project, with the same name resolving by a stated precedence and a conflict reported rather than silently picked, as `S305` does for skills.
-  - [ ] **S319** — Give each agent its own instructions, model selection, and command grant no broader than the invocation's own; an unavailable model or command is refused, not downgraded silently.
-  - [ ] **S320** — Select an agent for a run and a subagent delegation, and report which definition file was used.
-  - [ ] **S511** — Run several children of one session at the same time, up to a limit, and keep each result and failure separate.
-  - [ ] **S512** — Give a child that edits files its own worktree, and define how its changes come back to the parent's checkout (after `F101`).
-  - [ ] **S513** — Count a child's requests, tokens, and cost against its parent's limits, so a limit on a session bounds everything it started (after `F12`).
+- [ ] **F54 — Subagents** (M7) (P1) (after `F5`, `F6`) ([ADR-0056](../../adr/0056-subagents-are-background-jobs.md), [spec](../../tech/subagents.md))
+  - [ ] **S146** — Add the `agent` command with `run`, which starts a child session no broader than its parent, waits with the shell timeout paused, and prints its answer.
+  - [ ] **S147** — Deliver each ended agent's last message to its parent, during a turn or as a new one, as a report that never carries developer authority, exactly once across a crash.
+  - [ ] **S539** — Hold child sessions in the background service with `agent start`, `list`, and `stop`, sharing job IDs, wakes, and cleanup, with `--only` on `job list` and `job wake`.
+  - [ ] **S540** — Send a message to a running agent or continue one that ended with `agent send`, and read its conversation with `agent transcript`.
+  - [ ] **S541** — Start an agent with a copy of the parent's conversation with `--fork`.
+  - [ ] **S511** — Run several agents at once, with a caution past `agents.caution_at`, a queue past `agents.max_running`, and a depth limit, where an agent waiting on its own agents holds no slot.
+  - [ ] **S512** — Give an agent its own worktree with `--worktree`, starting from the parent's files with uncommitted changes, and return a branch with the command that takes only its work, running no repository hook (after `F101`).
+  - [ ] **S513** — Count what an agent spends against every session above it, with a smaller limit for one agent and a default for all (after `F12`).
+  - [ ] **S464** — Load Markdown definitions from Servo's folders and then other tools' folders, the project's only when it is trusted, reporting duplicates, unreadable files, and unused fields.
+  - [ ] **S319** — Give each definition its own instructions, model, effort, commands, and limits, and refuse one whose model is missing or whose restriction cannot be kept.
+  - [ ] **S542** — Run an agent with no write access to the project, enforced by the sandbox, passed down to what it starts, and refused where nothing enforces it.
+  - [ ] **S320** — Run a headless session as a definition with `servo run --agent`.
+  - [ ] **S543** — Start, watch, message, and stop agents from `/agents`, telling the parent what the owner did.
+  - [ ] **S544** — Settle agents as interrupted after a crash, deliver what was not delivered, and continue one only when asked.
 - [ ] **F98 — Local model provider plugin (proposed)** (M10) (P2)
   - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
   - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.

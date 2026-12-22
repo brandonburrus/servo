@@ -67,7 +67,7 @@ How later features map onto the API (validation of "zero loop changes"):
 
 | Feature | Mechanism |
 |---|---|
-| Subagents | `agent` command → `spawn(ChildSpec)` with a task, optional model and command filter → print the returned reply |
+| Subagents (planned, `F54`) | `agent` starts a child session held by the background service, and its answer reaches the parent as a developer message ([subagents](subagents.md)) |
 | `/btw` (`F55`) | slash command → `ephemeral_fork()` → `ask(framed question)` inside a future handed to `FrontendServices::aside` → the surface shows the answer in a box and drops the future, and with it the fork ([ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)) |
 | Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |

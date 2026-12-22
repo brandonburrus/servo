@@ -38,14 +38,14 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0026 | [Publish the MCP plugin as the eleventh crate](0026-publish-the-mcp-plugin.md) | Proposed, amends 0013, 0016, 0020, 0022, 0024, amended by 0029 | 2026-12-17 |
 | 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Proposed, amends 0008, 0009, amended by 0036 | 2026-12-18 |
 | 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Proposed, amends 0011, 0013, 0017, 0020, amended by 0029 | 2026-12-18 |
-| 0029 | [Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Proposed, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034 | 2026-12-18 |
+| 0029 | [Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Proposed, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034, 0056 | 2026-12-18 |
 | 0030 | [A person's shell command is a session call with its own events, folded to a user message](0030-person-run-shell-commands.md) | Proposed, amends 0003, 0018 | 2026-12-18 |
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Proposed, amends 0011, 0029 | 2026-12-19 |
 | 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Proposed, amends 0013, 0029, amended by 0034 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Proposed, amends 0011 | 2026-12-18 |
 | 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Proposed, amends 0013, 0015, 0024, 0029, 0032 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Proposed | 2026-12-19 |
-| 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027 | 2026-12-21 |
+| 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027, amended by 0056 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Proposed, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin as the sixteenth crate](0038-publish-the-jobs-plugin.md) | Proposed, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Proposed | 2026-12-21 |
@@ -54,3 +54,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
 | 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Proposed, amends 0011, 0018 | 2026-12-22 |
 | 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |
+| 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Proposed, amends 0029, 0036 | 2026-12-22 |

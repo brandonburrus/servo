@@ -54,12 +54,14 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Enforce a budget plugin. ([plugin](../../plugins/budgeting/src/lib.rs), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [request limit](../../testing/e2e/scenarios/budget-requests.yaml), [cost limit](../../testing/e2e/scenarios/budget-cost.yaml), [resume](../../testing/e2e/scenarios/budget-resume.yaml))
   - [x] Write a local diagnostic log.
 - [ ] **M7 — Subagents.** Delegate to subagents that run in parallel, in their own worktrees, inside the parent's limits. **Requires:** `F7`, `F54`, `F55`, `F101`.
-  Design first: how a child's spending counts against its parent, and how its changes come back.
+  The design is [subagents](../tech/subagents.md). Its end-to-end tests are the acceptance test.
   **Exit gate:**
-  - [ ] Demonstrate a cancelable subagent.
-  - [ ] Run two children at once, each editing files in its own worktree.
-  - [ ] Stop a child at its parent's limit.
-  - [ ] Select a named agent from its definition file.
+  - [ ] Run several agents at once, redirect one, stop one, and receive every result.
+  - [ ] Run two agents that each edit files in their own worktree, and take only their work.
+  - [ ] Stop a whole tree at the parent's limit.
+  - [ ] Refuse a write from a read-only agent.
+  - [ ] Run a named agent from its definition file, in a session and headless.
+  - [ ] Continue an agent after Servo was killed.
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
 - [ ] **M8 — Command permissions.** Check commands before they run, by rule or by asking the owner. **Requires:** `F38`.
   The model-decided mode (`F124`) follows in `M10`.

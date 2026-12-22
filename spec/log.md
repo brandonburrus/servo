@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- Designed subagents (`F54`): the planned [subagents](tech/subagents.md) spec and
+  [ADR-0056](adr/0056-subagents-are-background-jobs.md), which amends ADR-0029 and ADR-0036.
+  Rewrote the `F54` slices and the `M7` gate to match, adding `S539` to `S544`. The roadmap
+  no longer names a cross-tool standard for agent files, because none was found.
 - Reordered the [roadmap](ROADMAP.md) by owner decision: subagents, command permissions,
   agent visibility, providers, session management, hardening and release, desktop and web,
   automations, plugin RPC and clients, workflows, then platforms.
