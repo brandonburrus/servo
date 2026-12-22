@@ -1961,13 +1961,12 @@ body.has-no-chrome {
   justify-content: center;
   min-width: 1.55em;
   padding: 1px 6px 2px;
-  border: 1px solid color-mix(in srgb, var(--user) 28%, var(--rule-strong));
-  border-bottom-color: color-mix(in srgb, var(--user) 46%, var(--rule-strong));
+  border: 1px solid color-mix(in srgb, var(--rule-strong) 90%, var(--prose));
   border-radius: 5px;
-  background: color-mix(in srgb, var(--user) 12%, transparent);
+  background: color-mix(in srgb, var(--surface-strong) 82%, var(--rule-strong));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--user) 12%, transparent),
-    0 1px 0 color-mix(in srgb, var(--rule-strong) 75%, transparent);
+    inset 0 1px 0 var(--glass-highlight),
+    0 1px 0 color-mix(in srgb, var(--glass-shadow) 75%, transparent);
   color: var(--user);
   font-family: var(--mono);
   font-size: 0.82em;
