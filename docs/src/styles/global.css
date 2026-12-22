@@ -3767,20 +3767,20 @@ details[open] > summary .ft-icon--open {
 /* ---------- Search dialog ---------- */
 
 .search-dialog {
-  width: min(660px, calc(100% - 28px));
+  width: min(640px, calc(100% - 28px));
   max-height: min(76vh, 42rem);
-  margin: 9vh auto auto;
+  margin: 8vh auto auto;
   padding: 0;
-  border-radius: 22px;
-  border: 1px solid color-mix(in srgb, var(--rule) 72%, transparent);
-  background: color-mix(in srgb, var(--surface-strong) 92%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(1.4);
-  backdrop-filter: blur(28px) saturate(1.4);
+  border-radius: 18px;
+  border: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--surface-strong) 94%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
   color: var(--prose);
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
-    0 36px 80px -30px var(--glass-shadow),
-    0 10px 24px -14px var(--glass-shadow);
+    0 30px 60px -26px var(--glass-shadow),
+    0 4px 12px -6px var(--glass-shadow);
   overflow: hidden;
 }
 
@@ -3993,14 +3993,22 @@ html.has-liquid-glass .site-header::after {
 .search-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px 14px 18px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-  transition: box-shadow var(--dur-fast) ease;
+  gap: 10px;
+  min-height: 46px;
+  margin: 12px 12px 0;
+  padding: 0 8px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--rule) 85%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--page) 50%, transparent);
+  transition:
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
 }
 
 .search-bar:focus-within {
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 46%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--rule));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 .search-icon-wrap {
@@ -4008,17 +4016,14 @@ html.has-liquid-glass .site-header::after {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+  width: 18px;
+  height: 18px;
+  color: var(--dim);
+  transition: color var(--dur-fast) ease;
 }
 
 .search-bar:focus-within .search-icon-wrap {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-strong));
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--accent);
 }
 
 .search-icon {
@@ -4032,9 +4037,9 @@ html.has-liquid-glass .site-header::after {
   background: transparent;
   color: var(--prose);
   font: inherit;
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 500;
-  padding: 6px 0;
+  padding: 10px 0;
   outline: none;
 }
 
@@ -4048,14 +4053,15 @@ html.has-liquid-glass .site-header::after {
   align-items: center;
   gap: 5px;
   flex: none;
-  padding: 5px 8px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--rule) 85%, transparent);
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  min-height: 28px;
+  padding: 3px 7px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--rule) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
   color: var(--dim);
   font-family: var(--mono);
-  font-size: 0.68rem;
-  line-height: 1.3;
+  font-size: 0.66rem;
+  line-height: 1.35;
   cursor: pointer;
   transition:
     background var(--dur-fast) ease,
@@ -4074,9 +4080,9 @@ html.has-liquid-glass .site-header::after {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 18px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
-  background: color-mix(in srgb, var(--page) 34%, transparent);
+  padding: 10px 18px 9px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 72%, transparent);
+  background: transparent;
   font-size: 0.78rem;
   color: var(--dim);
 }
@@ -4087,19 +4093,20 @@ html.has-liquid-glass .site-header::after {
   gap: 6px;
   color: var(--dim);
   font-size: 0.76rem;
-  font-weight: 520;
-  letter-spacing: 0.01em;
+  font-weight: 500;
+  letter-spacing: normal;
 }
 
 .search-filters select {
   min-height: 30px;
-  padding: 4px 9px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--rule) 85%, transparent);
-  background: color-mix(in srgb, var(--surface-strong) 78%, transparent);
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--rule) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
   color: var(--prose);
   font: inherit;
   font-size: 0.79rem;
+  font-weight: 500;
   cursor: pointer;
   transition:
     border-color var(--dur-fast) ease,
@@ -4113,12 +4120,14 @@ html.has-liquid-glass .site-header::after {
 
 #search-count {
   margin-left: auto;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-  background: color-mix(in srgb, var(--band) 68%, transparent);
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+  background: color-mix(in srgb, var(--band) 60%, transparent);
   color: var(--dim);
-  font-size: 0.72rem;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
@@ -4130,17 +4139,17 @@ html.has-liquid-glass .site-header::after {
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .search-status {
   align-self: center;
   max-width: 44ch;
   margin: 0;
-  padding: 34px 18px;
+  padding: 32px 18px;
   text-align: center;
   font-size: 0.9rem;
   line-height: 1.55;
@@ -4150,9 +4159,9 @@ html.has-liquid-glass .site-header::after {
 .search-result {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 11px 13px;
-  border-radius: 12px;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid transparent;
   color: var(--prose);
   text-decoration: none;
@@ -4167,7 +4176,7 @@ html.has-liquid-glass .site-header::after {
 }
 
 .search-result[data-selected='true'] {
-  background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 80%, transparent);
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   color: var(--prose);
 }
@@ -4215,9 +4224,9 @@ html.has-liquid-glass .site-header::after {
 .search-result-excerpt mark {
   padding: 0 2px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--queued) 26%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 85%, transparent);
   color: var(--prose);
-  font-weight: 560;
+  font-weight: 600;
 }
 
 .search-more {
@@ -4265,9 +4274,9 @@ html.has-liquid-glass .site-header::after {
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-  padding: 10px 18px;
-  border-top: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
-  background: color-mix(in srgb, var(--page) 34%, transparent);
+  padding: 9px 18px 11px;
+  border-top: 1px solid color-mix(in srgb, var(--rule) 72%, transparent);
+  background: transparent;
   font-size: 0.72rem;
   color: var(--dim);
 }
@@ -4286,19 +4295,10 @@ html.has-liquid-glass .site-header::after {
 }
 
 .search-footer kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  padding: 2px 5px;
+  min-width: 19px;
+  padding: 1px 5px 2px;
   border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--rule) 80%, transparent);
-  background: color-mix(in srgb, var(--surface-strong) 80%, transparent);
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--rule) 75%, transparent);
-  font-family: var(--mono);
-  font-size: 0.65rem;
-  line-height: 1.35;
-  color: var(--dim);
+  font-size: 0.67rem;
 }
 
 .search-engine {
@@ -4956,17 +4956,19 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
     width: calc(100% - 20px);
     margin-top: 4vh;
     max-height: 86vh;
-    border-radius: 18px;
+    border-radius: 16px;
   }
 
   .search-bar {
-    gap: 9px;
-    padding: 11px 12px 11px 13px;
+    gap: 8px;
+    min-height: 44px;
+    margin: 10px 10px 0;
+    padding: 0 6px 0 10px;
   }
 
   .search-icon-wrap {
-    width: 32px;
-    height: 32px;
+    width: 18px;
+    height: 18px;
   }
 
   .search-input {
@@ -4982,7 +4984,7 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
   }
 
   .search-footer {
-    padding: 9px 13px;
+    padding: 9px 13px 10px;
   }
 
   .search-engine {
