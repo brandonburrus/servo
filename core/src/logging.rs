@@ -12,7 +12,6 @@ use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -32,7 +31,7 @@ use crate::redact::Redactions;
 pub const LOGGING_WARNING_CODE: &str = "logging.file";
 /// Fixed operator-facing detail; it never carries a path or an OS message.
 pub const LOGGING_WARNING_MESSAGE: &str =
-    "local log file could not be written; file logging is off for this process";
+    "local log file could not be written; lines are lost until a retry succeeds";
 
 const LOG_DIR: &str = "logs";
 const ACTIVE_LOG: &str = "servo.log";
@@ -41,12 +40,23 @@ const ARCHIVE_PREFIX: &str = "servo.log.";
 const KEPT_ARCHIVES: usize = 6;
 const LOCK_WAIT: Duration = Duration::from_millis(100);
 const LOCK_POLL: Duration = Duration::from_millis(1);
+/// How long the sink waits after a failed write before it tries again, doubled
+/// for each failure in a row up to [`RETRY_MAX`].
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// A sink that failed and is not tried again before `delay` has passed.
+#[derive(Clone, Copy, Debug)]
+struct Pause {
+    since: SystemTime,
+    delay: Duration,
+}
 
 impl std::fmt::Debug for Inner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Inner")
             .field("logs_dir", &self.logs_dir)
-            .field("failed", &self.failed)
+            .field("pause", &self.pause)
             .finish()
     }
 }
@@ -79,7 +89,7 @@ struct Inner {
     active: PathBuf,
     lock: PathBuf,
     now: Arc<dyn Fn() -> SystemTime + Send + Sync>,
-    failed: AtomicBool,
+    pause: Mutex<Option<Pause>>,
     /// The local date and file identity of the active file after this
     /// process's last write, so a rotation by another process invalidates it.
     day: Mutex<Option<DayState>>,
@@ -103,7 +113,7 @@ impl LocalLog {
                 lock: logs_dir.join(LOCK_FILE),
                 logs_dir,
                 now: Arc::new(SystemTime::now),
-                failed: AtomicBool::new(false),
+                pause: Mutex::new(None),
                 day: Mutex::new(None),
                 warning: Mutex::new(WarningState {
                     pending: false,
@@ -123,7 +133,7 @@ impl LocalLog {
                 lock: logs_dir.join(LOCK_FILE),
                 logs_dir,
                 now,
-                failed: AtomicBool::new(false),
+                pause: Mutex::new(None),
                 day: Mutex::new(None),
                 warning: Mutex::new(WarningState {
                     pending: false,
@@ -138,7 +148,7 @@ impl LocalLog {
     /// once when a process first resolves logging, so an unwritable location is
     /// reported before any event is written.
     pub fn initialize(&self) -> bool {
-        if self.inner.failed.load(Ordering::Acquire) {
+        if self.is_paused() {
             return false;
         }
         let result = (|| -> std::io::Result<()> {
@@ -215,7 +225,14 @@ impl LocalLog {
 
     /// Latch a sink failure and arm the single warning.
     fn fail(&self) {
-        self.inner.failed.store(true, Ordering::Release);
+        {
+            let mut pause = self.pause();
+            let delay = pause.map_or(RETRY_FIRST, |last| (last.delay * 2).min(RETRY_MAX));
+            *pause = Some(Pause {
+                since: (self.inner.now)(),
+                delay,
+            });
+        }
         let mut warning = self
             .inner
             .warning
@@ -226,8 +243,21 @@ impl LocalLog {
         }
     }
 
-    fn is_failed(&self) -> bool {
-        self.inner.failed.load(Ordering::Acquire)
+    fn pause(&self) -> std::sync::MutexGuard<'_, Option<Pause>> {
+        self.inner
+            .pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the sink is still waiting out a failure. A clock set back to
+    /// before the failure ends the wait rather than stretching it.
+    fn is_paused(&self) -> bool {
+        self.pause().is_some_and(|pause| {
+            (self.inner.now)()
+                .duration_since(pause.since)
+                .is_ok_and(|waited| waited < pause.delay)
+        })
     }
 
     pub(crate) fn claim_warning(&self, session: &SessionId) -> bool {
@@ -290,9 +320,9 @@ impl LocalLog {
     }
 
     /// Append one already-formatted line, rotating and pruning under the
-    /// advisory lock first. Returns false when the sink has failed.
+    /// advisory lock first. Returns false when the line was not written.
     fn append(&self, line: &str) -> bool {
-        if self.is_failed() {
+        if self.is_paused() {
             return false;
         }
         let result = self.append_inner(line);
@@ -300,6 +330,7 @@ impl LocalLog {
             self.fail();
             return false;
         }
+        *self.pause() = None;
         true
     }
 
@@ -422,7 +453,7 @@ impl LocalLogHandle {
 
     /// Write one record for a committed event, if the level accepts it.
     pub(crate) fn observe(&self, session: &SessionId, payload: &EventPayload) {
-        if self.level == LogLevel::Off || self.log.is_failed() {
+        if self.level == LogLevel::Off || self.log.is_paused() {
             return;
         }
         let Some((level, name, fields)) = self.render(payload) else {
@@ -490,7 +521,7 @@ impl LocalLogHandle {
     }
 
     fn emit(&self, level: LogLevel, name: &str, fields: Fields) {
-        if self.level == LogLevel::Off || !self.level.allows(level) || self.log.is_failed() {
+        if self.level == LogLevel::Off || !self.level.allows(level) || self.log.is_paused() {
             return;
         }
         let line = format!(

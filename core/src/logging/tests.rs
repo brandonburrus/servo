@@ -994,7 +994,7 @@ fn failed_initialization_reports_one_shutdown_warning_for_the_process() {
 }
 
 #[test]
-fn mid_run_write_failure_latches_off_and_warns_once() {
+fn mid_run_write_failure_pauses_the_sink_and_warns_once() {
     let (dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     assert!(log.initialize());
     let logs = dir.path().join("logs");
@@ -1048,7 +1048,7 @@ fn a_rotation_by_another_process_does_not_rotate_the_new_active_file() {
 }
 
 #[test]
-fn an_active_file_that_cannot_be_opened_latches_off_and_warns_once() {
+fn an_active_file_that_cannot_be_opened_pauses_the_sink_and_warns_once() {
     let (dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     assert!(log.initialize());
     let active = dir.path().join("logs").join("servo.log");
@@ -1433,7 +1433,7 @@ fn rotation_hardens_active_and_existing_archive_permissions() {
 }
 
 #[test]
-fn a_held_lock_fails_the_sink_without_blocking_and_warns_once() {
+fn a_held_lock_pauses_the_sink_without_blocking_and_warns_once() {
     let (dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     assert!(log.initialize());
     let lock_path = dir.path().join("logs").join(".servo.log.lock");
@@ -1543,4 +1543,73 @@ fn hook_and_elicitation_content_is_omitted_unless_wanted() {
     assert!(!text.contains("not this command"), "{text}");
     assert!(!text.contains("Need your name"), "{text}");
     assert!(!text.contains("no_owner"), "{text}");
+}
+
+/// The lines the active log holds, in order, by the message each one carried.
+fn messages(dir: &tempfile::TempDir) -> String {
+    fs::read_to_string(log_path(dir)).unwrap_or_default()
+}
+
+fn hold_lock(dir: &tempfile::TempDir) -> nix::fcntl::Flock<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.path().join("logs").join(".servo.log.lock"))
+        .expect("lock file");
+    nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive).expect("hold lock")
+}
+
+/// Another process holding the lock for a moment costs the lines written while
+/// the sink waits, not the rest of the process's log.
+#[test]
+fn a_lock_timeout_is_retried_after_a_pause() {
+    let (dir, clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    assert!(log.initialize());
+    let held = hold_lock(&dir);
+    handle.observe(&session(), &warning("lost-to-the-lock"));
+    drop(held);
+    handle.observe(&session(), &warning("lost-in-the-pause"));
+    clock.advance(1);
+    handle.observe(&session(), &warning("written-again"));
+
+    let written = messages(&dir);
+    assert!(written.contains("written-again"), "{written}");
+    assert!(!written.contains("lost-to-the-lock"), "{written}");
+    assert!(!written.contains("lost-in-the-pause"), "{written}");
+    assert_eq!(log.take_shutdown_warning(), Some(LOGGING_WARNING_MESSAGE));
+}
+
+/// Each failure in a row waits twice as long, up to a minute, so a broken log
+/// is not retried on every line.
+#[test]
+fn a_pause_doubles_with_each_failure_up_to_a_minute() {
+    let (dir, clock, log, _) = setup(LogLevel::Info, true, 1_780_000_000);
+    assert!(log.initialize());
+    let active = log_path(&dir);
+    fs::create_dir_all(&active).expect("block active file");
+    for pause in [1, 2, 4, 8, 16, 32, 60, 60] {
+        assert!(!log.append("fails"), "{pause}");
+        clock.advance(pause - 1);
+        assert!(log.is_paused(), "still pausing one second short of {pause}");
+        clock.advance(1);
+        assert!(!log.is_paused(), "retries after {pause}");
+    }
+    fs::remove_dir(&active).expect("unblock");
+    assert!(log.append("works"));
+    // A success starts the next pause from a second again.
+    fs::remove_file(&active).expect("rm");
+    fs::create_dir_all(&active).expect("block again");
+    assert!(!log.append("fails"));
+    clock.advance(1);
+    assert!(!log.is_paused());
+}
+
+#[test]
+fn a_clock_set_back_does_not_leave_the_sink_paused() {
+    let (dir, clock, log, _) = setup(LogLevel::Info, true, 1_780_000_000);
+    assert!(log.initialize());
+    fs::create_dir_all(log_path(&dir)).expect("block active file");
+    assert!(!log.append("fails"));
+    clock.set(1_780_000_000 - 3_600);
+    assert!(!log.is_paused());
 }

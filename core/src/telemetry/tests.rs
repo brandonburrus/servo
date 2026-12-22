@@ -20,6 +20,7 @@ struct Collector {
     fail: bool,
     stall: bool,
     delay: Option<Duration>,
+    fail_first: usize,
 }
 
 impl Collector {
@@ -38,6 +39,14 @@ impl Collector {
         }
     }
 
+    /// A collector that is down for the first `attempts` exports.
+    fn down_for(attempts: usize) -> Self {
+        Self {
+            fail_first: attempts,
+            ..Self::default()
+        }
+    }
+
     fn stalled() -> Self {
         Self {
             stall: true,
@@ -52,9 +61,9 @@ impl Collector {
 
 impl SdkSpanExporter for Collector {
     fn export(&self, batch: Vec<SpanData>) -> impl Future<Output = OTelSdkResult> + Send {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         let spans = Arc::clone(&self.spans);
-        let fail = self.fail;
+        let fail = self.fail || attempt < self.fail_first;
         let stall = self.stall;
         let delay = self.delay;
         async move {
@@ -1321,6 +1330,62 @@ async fn failed_export_warns_once_and_sessions_continue() {
     assert_eq!(collector.attempts.load(Ordering::SeqCst), 1);
     telemetry.shutdown(Duration::from_secs(1));
     assert_eq!(collector.attempts.load(Ordering::SeqCst), 1);
+}
+
+/// One finished turn, which ends a span, then a flush that exports it.
+async fn traced_turn(telemetry: &Telemetry, emitter: &Emitter, turn: &str) {
+    emitter.commit(CommittedPayload::TurnStarted {
+        turn_id: TurnId::from(turn),
+    });
+    emitter.commit(CommittedPayload::TurnFinished {
+        turn_id: TurnId::from(turn),
+        reason: TurnReason::Completed,
+        stopped_by: None,
+    });
+    telemetry.flush().await;
+}
+
+/// A collector that was down for a moment gets later spans: the failure costs
+/// the spans finished while the exporter waits, not the rest of the process.
+#[tokio::test]
+async fn a_collector_that_comes_back_gets_spans_again() {
+    let collector = Collector::down_for(1);
+    let telemetry = telemetry(collector.clone(), false);
+    let emitter = Emitter::new(Arc::new(Recorder::default()));
+    emitter.attach_telemetry(&telemetry, &SessionId::from("sess-1"));
+    emitter.commit(session_created("sess-1"));
+
+    traced_turn(&telemetry, &emitter, "turn-1").await;
+    traced_turn(&telemetry, &emitter, "turn-2").await;
+    assert_eq!(collector.attempts.load(Ordering::SeqCst), 1, "no retry yet");
+
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    traced_turn(&telemetry, &emitter, "turn-3").await;
+
+    assert_eq!(collector.attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(collector.spans.lock().expect("spans").len(), 1);
+    telemetry.shutdown(Duration::from_secs(1));
+}
+
+/// Each failure in a row waits twice as long, up to a minute, and a success
+/// starts again from a second.
+#[test]
+fn an_export_pause_doubles_up_to_a_minute_and_resets_on_success() {
+    let latch = Latch::default();
+    let mut now = Instant::now();
+    assert!(!latch.is_paused_at(now));
+    for pause in [1, 2, 4, 8, 16, 32, 60, 60] {
+        latch.fail_at(now);
+        assert!(
+            latch.is_paused_at(now + Duration::from_secs(pause - 1)),
+            "{pause}"
+        );
+        now += Duration::from_secs(pause);
+        assert!(!latch.is_paused_at(now), "{pause}");
+    }
+    latch.recover();
+    latch.fail_at(now);
+    assert!(!latch.is_paused_at(now + Duration::from_secs(1)));
 }
 
 #[tokio::test]

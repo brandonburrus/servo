@@ -238,7 +238,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `include_content` (boolean, default `false`): when true, interaction content is
     exported; credentials are never exported, even then. Config is reloaded for each
     session create or resume, so opt-in and `include_content` follow that session's
-    config while the process's one exporter, queue, and failure latch stay shared.
+    config while the process's one exporter, queue, and retry pause stay shared.
 - **Local diagnostic log.** `logging` holds:
   - `level` (`error`, `warn`, `info`, `debug`, `trace`, or `off`; default `info`):
     the minimum level written to `<servo_home>/logs/servo.log`. An invalid value is

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use opentelemetry::trace::{
     Span, SpanBuilder, SpanContext, SpanKind, Status, TraceContextExt, Tracer, TracerProvider as _,
@@ -38,8 +38,12 @@ use crate::redact::Redactions;
 pub const TELEMETRY_WARNING_CODE: &str = "telemetry.export";
 /// The fixed warning text. It never includes the endpoint or exporter error.
 pub const TELEMETRY_WARNING_MESSAGE: &str =
-    "trace export failed and is disabled for this process; the session continues";
+    "trace export failed; spans are dropped until a retry succeeds, and the session continues";
 
+/// How long export waits after a failure before it is tried again, doubled for
+/// each failure in a row up to [`RETRY_MAX`].
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(60);
 /// How long one export attempt may take before it is treated as failed.
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a session-end flush waits for queued spans.
@@ -91,18 +95,57 @@ struct WarningState {
     consumed: bool,
 }
 
+/// Export failed and is not tried again before `delay` has passed.
+#[derive(Clone, Copy, Debug)]
+struct Pause {
+    since: Instant,
+    delay: Duration,
+}
+
 #[derive(Debug, Default)]
 struct Latch {
+    /// Whether export has ever failed, which is what the one warning reports.
     failed: AtomicBool,
+    pause: Mutex<Option<Pause>>,
     warning: Mutex<WarningState>,
 }
 
 impl Latch {
+    fn pause(&self) -> std::sync::MutexGuard<'_, Option<Pause>> {
+        self.pause.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_paused_at(&self, now: Instant) -> bool {
+        self.pause()
+            .is_some_and(|pause| now.saturating_duration_since(pause.since) < pause.delay)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.is_paused_at(Instant::now())
+    }
+
+    fn fail_at(&self, now: Instant) {
+        {
+            let mut pause = self.pause();
+            let delay = pause.map_or(RETRY_FIRST, |last| (last.delay * 2).min(RETRY_MAX));
+            *pause = Some(Pause { since: now, delay });
+        }
+        self.warn_once();
+    }
+
+    fn recover(&self) {
+        *self.pause() = None;
+    }
+
     fn is_failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
 
     fn fail(&self) {
+        self.fail_at(Instant::now());
+    }
+
+    fn warn_once(&self) {
         let first = !self.failed.swap(true, Ordering::AcqRel);
         if first {
             let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
@@ -545,14 +588,13 @@ fn spawn_worker<E, F>(
             }
             exporter.set_resource(&resource);
             let mut batch: Vec<SpanData> = Vec::with_capacity(MAX_BATCH);
-            let mut failed = false;
             loop {
                 let message = match receiver.recv_timeout(BATCH_WINDOW) {
                     Ok(message) => Some(message),
                     Err(mpsc::RecvTimeoutError::Timeout) => None,
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        if !batch.is_empty() && !failed {
-                            let _ = export_batch(&runtime, &mut exporter, &mut batch, &latch);
+                        if !batch.is_empty() {
+                            export_batch(&runtime, &mut exporter, &mut batch, &latch);
                         }
                         let _ = exporter.shutdown_with_timeout(EXPORT_TIMEOUT);
                         break;
@@ -560,32 +602,31 @@ fn spawn_worker<E, F>(
                 };
                 match message {
                     Some(Message::Span(span)) => {
-                        if failed || latch.is_failed() {
-                            failed = true;
+                        if latch.is_paused() {
                             continue;
                         }
                         batch.push(*span);
                         if batch.len() >= MAX_BATCH {
-                            failed = !export_batch(&runtime, &mut exporter, &mut batch, &latch);
+                            export_batch(&runtime, &mut exporter, &mut batch, &latch);
                         }
                     }
                     Some(Message::Flush(ack)) => {
-                        if !failed && !batch.is_empty() {
-                            failed = !export_batch(&runtime, &mut exporter, &mut batch, &latch);
+                        if !batch.is_empty() {
+                            export_batch(&runtime, &mut exporter, &mut batch, &latch);
                         }
                         ack.send();
                     }
                     Some(Message::Shutdown(ack)) => {
-                        if !failed && !batch.is_empty() {
-                            let _ = export_batch(&runtime, &mut exporter, &mut batch, &latch);
+                        if !batch.is_empty() {
+                            export_batch(&runtime, &mut exporter, &mut batch, &latch);
                         }
                         let _ = exporter.shutdown_with_timeout(EXPORT_TIMEOUT);
                         let _ = ack.send(());
                         break;
                     }
                     None => {
-                        if !failed && !batch.is_empty() {
-                            failed = !export_batch(&runtime, &mut exporter, &mut batch, &latch);
+                        if !batch.is_empty() {
+                            export_batch(&runtime, &mut exporter, &mut batch, &latch);
                         }
                     }
                 }
@@ -593,15 +634,14 @@ fn spawn_worker<E, F>(
         });
 }
 
-/// Returns true on success. On failure it latches the process warning and
-/// drops the failed batch; later spans are dropped without retrying.
+/// On failure it raises the process warning, drops the batch, and pauses export;
+/// spans finished during the pause are dropped.
 fn export_batch<E>(
     runtime: &tokio::runtime::Runtime,
     exporter: &mut E,
     batch: &mut Vec<SpanData>,
     latch: &Latch,
-) -> bool
-where
+) where
     E: SdkSpanExporter + Send + 'static,
 {
     let spans = std::mem::take(batch);
@@ -613,9 +653,8 @@ where
     });
     if result.is_err() {
         latch.fail();
-        false
     } else {
-        true
+        latch.recover();
     }
 }
 
@@ -634,7 +673,7 @@ impl SpanProcessor for TelemetryProcessor {
     fn on_start(&self, _span: &mut opentelemetry_sdk::trace::Span, _cx: &Context) {}
 
     fn on_end(&self, span: SpanData) {
-        if self.latch.is_failed() {
+        if self.latch.is_paused() {
             return;
         }
         match self.sender.try_send(Message::Span(Box::new(span))) {

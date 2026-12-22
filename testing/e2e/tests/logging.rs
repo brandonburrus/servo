@@ -130,6 +130,6 @@ fn an_unwritable_log_path_warns_once_and_the_run_still_finishes() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("the answer still arrives"), "{stdout}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let warning = "local log file could not be written; file logging is off for this process";
+    let warning = "local log file could not be written; lines are lost until a retry succeeds";
     assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
 }
