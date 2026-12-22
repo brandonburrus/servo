@@ -210,6 +210,8 @@ fn rows(buffer: &Buffer) -> (Vec<String>, u64) {
 impl Surface {
     fn new(verbosity: TranscriptVerbosity, width: u16, height: u16, differential: bool) -> Self {
         let mut app = App::new("a/model".to_owned(), History::at(None));
+        // Otherwise the frames name whichever directory the tests were run in.
+        app.opened("/work/project");
         app.palette = Palette::new(Theme::dark(), true, false);
         app.transcript = verbosity;
         app.replay(
