@@ -78,11 +78,12 @@ always wins, and unknown still means sent.
    default) wherever Servo shows it, and an error that refuses a level names the source
    and the key that overrides it.
 
-## Open questions for the owner
+7. **An effort level that no source lists for the model is sent, with a warning.** Today
+   it is refused. "Unknown means sent" now covers effort levels too, so an unlisted model
+   works without configuration and the endpoint decides.
 
-- **An effort level when nothing lists any.** Today it is refused. "Unknown means sent"
-  would send it and let the endpoint refuse. Recommended: send it, with a warning, so an
-  unlisted model works without configuration.
+## Open question for the owner
+
 - **Names.** The factory method, the opt-out key for background listing, and the probe
   command are contracts and need review before they are built. The `provider test`
   command (`S360`) is the natural home for the probe.
@@ -117,7 +118,7 @@ always wins, and unknown still means sent.
   turns effort off.
 - **Unchanged**: listing never grants anything. It does not add a provider, choose a
   model, or set a price.
-- **Order**: rule 1 stands alone and can ship first. Rules 2 to 4 land with provider
+- **Order**: rules 1 and 7 stand alone and can ship first. Rules 2 to 4 land with provider
   management (`F103`), and rule 5 after them.
 
 ## Revisit When
