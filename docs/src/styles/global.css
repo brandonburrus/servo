@@ -2038,6 +2038,15 @@ body.has-no-chrome {
   color: var(--accent);
 }
 
+.prose h2:hover :is(code, .code-token),
+.prose h3:hover :is(code, .code-token),
+.standalone h2:hover :is(code, .code-token),
+.standalone h3:hover :is(code, .code-token),
+.prose :is(h2, h3):has(.heading-anchor:focus-visible) :is(code, .code-token),
+.standalone :is(h2, h3):has(.heading-anchor:focus-visible) :is(code, .code-token) {
+  color: var(--accent);
+}
+
 .prose h2:hover .heading-anchor::after,
 .prose h3:hover .heading-anchor::after,
 .standalone h2:hover .heading-anchor::after,
