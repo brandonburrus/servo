@@ -11,7 +11,6 @@ interface Props {
 
 const { groups, activeSlug, idPrefix = 'sidebar' } = Astro.props;
 const isActiveTrail = (item: NavGroup['items'][number]) => item.slug === activeSlug || (item.children ?? []).some((child) => child.slug === activeSlug);
-const startsExpanded = (item: NavGroup['items'][number]) => item.slug !== 'reference/plugin-sdk';
 const panelId = (slug: string) => `${idPrefix}-${slug.replaceAll('/', '-')}`;
 const isMonoTitle = (title: string) =>
   title.startsWith('servo ') || title.startsWith('/') || /\.[a-z0-9]+$/i.test(title);
@@ -23,7 +22,7 @@ const isMonoTitle = (title: string) =>
     <ul>
       {group.items.map((item) => {
         const children = item.children ?? [];
-        const expanded = isActiveTrail(item) || startsExpanded(item);
+        const expanded = isActiveTrail(item);
         return (
           <li
             class:list={['sidebar-item', { 'has-children': children.length > 0, 'is-active-trail': isActiveTrail(item) }]}
