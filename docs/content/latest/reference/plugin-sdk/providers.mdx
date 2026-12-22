@@ -80,7 +80,10 @@ assistant reasoning whose `reasoning_field` is unset, under `reasoning_content`;
 others send every thought in the shape they name. Its default is the original behavior and it is recorded
 on `model.request` when it is not, so an encoder reads the request and never your
 config. The request knobs of a model's `request` object other than `strict_tools`
-arrive in `ModelRequest.params` under their wire names. An assistant message can carry
+arrive in `ModelRequest.params` under their wire names. A request on the summarizer
+role (the compaction child's, and the session title's) carries
+`"response_format": null` there: send no format for it, including one your endpoint
+configuration would add. An assistant message can carry
 `reasoning_details`, the endpoint's structured reasoning kept verbatim, and a user or
 assistant message can carry a `name`.
 
