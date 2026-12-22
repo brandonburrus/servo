@@ -44,22 +44,9 @@ The cache sentence is left out for a model whose
 - The tokens freed are an estimate (four bytes a token). The next reply's
   `input_tokens` is the real figure.
 - With nothing older to replace, it says `nothing to compact` and asks no model.
-- `Esc` or `Ctrl+C` cancels it while the summarizer is working; nothing is
-  changed and the summarizer is stopped.
-- If the summarizer fails, answers with nothing, is interrupted, or is cut off,
-  nothing is changed and the command says so, so no turn is discarded to make
-  room.
-- `context usage` lists the edits it commits.
-
-The summarizer is a child session offered no tool, with a system prompt asking
-for a faithful plain-text summary. Its model is `model.summarizer` from your
-config, or the default model when you have not set one, on its own provider's
-endpoint and key.
-
-A second compaction folds the earlier summary into the new one: the summarizer
-reads it with what came after, and the new summary replaces it, so there is one
-summary of everything before the last turn. A reply that was cut off at the
-output limit, or interrupted, is refused like a failure.
+If the summarizer fails, answers with nothing, refuses, has its answer ended
+by the endpoint's content filter, is interrupted, or is cut off, nothing is
+changed and the command says so, so no turn is discarded to make room.
 
 ## Automatic compaction
 

@@ -6,12 +6,76 @@
 //! `spec/tech/protocols.md`; anything the log does not answer is absent on
 //! purpose rather than guessed.
 
+use std::collections::BTreeMap;
+
 use servo_agent_sdk::{
-    ApprovalRecord, ContextEdit, Event, EventPayload, Message, QuestionRecord, ReapedRecord,
-    SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
+    ApprovalRecord, CallId, ContextEdit, Event, EventPayload, Message, MsgId, QuestionRecord,
+    ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };
 
 use crate::shell::result_header;
+
+/// One message an edit can name, with what it adds to the transcript.
+pub(crate) struct Sized {
+    pub(crate) id: MsgId,
+    /// `user` or `assistant`.
+    pub(crate) role: &'static str,
+    /// The text the message adds, in bytes, with the results of its tool calls.
+    pub(crate) bytes: usize,
+}
+
+/// The messages an edit can name, in transcript order, and what each adds.
+///
+/// `messages` pairs each message with the id the log addresses it by. A tool result
+/// has none, and neither has a message the log does not hold, so neither gets an
+/// entry. A tool result is counted into the assistant message that made its call,
+/// which is also what an edit of that message removes.
+///
+/// This is the one rule for what a message costs: `context` reports it to the model
+/// and `/inspect` shows it to a person, and two copies of it would drift.
+pub(crate) fn sized<'a>(
+    messages: impl IntoIterator<Item = (Option<&'a MsgId>, &'a Message)>,
+) -> Vec<Sized> {
+    let mut sizes: Vec<Sized> = Vec::new();
+    let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
+    for (id, message) in messages {
+        if let Message::Tool {
+            tool_call_id,
+            content,
+        } = message
+        {
+            if let Some(owner) = owners.get(tool_call_id) {
+                sizes[*owner].bytes += content.len();
+            }
+            continue;
+        }
+        let Some(id) = id else {
+            continue;
+        };
+        let (role, bytes) = match message {
+            Message::User { .. } => ("user", message.text().len()),
+            Message::Developer { .. } => ("developer", message.text().len()),
+            Message::Assistant {
+                content,
+                tool_calls,
+                ..
+            } => {
+                for call in tool_calls {
+                    owners.insert(&call.call_id, sizes.len());
+                }
+                let arguments: usize = tool_calls.iter().map(|call| call.arguments_raw.len()).sum();
+                ("assistant", content.len() + arguments)
+            }
+            Message::Tool { .. } => continue,
+        };
+        sizes.push(Sized {
+            id: id.clone(),
+            role,
+            bytes,
+        });
+    }
+    sizes
+}
 
 /// The text a tool result carries. A call that produced no result at all — it
 /// was interrupted, its arguments would not parse, or it never ran — has no
@@ -231,7 +295,10 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             } => {
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
-                snapshot.messages.push(Message::User { content });
+                snapshot.messages.push(Message::User {
+                    content,
+                    name: None,
+                });
             }
             EventPayload::DeveloperMessage {
                 msg_id, content, ..
@@ -243,6 +310,8 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             EventPayload::ModelResponse {
                 msg_id,
                 reasoning,
+                reasoning_details,
+                reasoning_field,
                 text,
                 tool_calls,
                 interrupted,
@@ -262,6 +331,9 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     content: text,
                     tool_calls,
                     reasoning,
+                    reasoning_details,
+                    name: None,
+                    reasoning_field,
                 });
             }
             // A person's command has no call to answer, so it is a message of its
@@ -477,8 +549,8 @@ mod tests {
     }
 
     use servo_agent_sdk::{
-        BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReqId,
-        SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
+        BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReasoningField,
+        ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
     };
 
     use super::*;
@@ -608,6 +680,9 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         }
     }
 
@@ -712,6 +787,9 @@ mod tests {
                 content: "checking".to_owned(),
                 tool_calls: vec![call("call_1")],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
+                reasoning_field: None,
             }
         );
         assert_eq!(
@@ -773,6 +851,9 @@ mod tests {
                 content: String::new(),
                 tool_calls: vec![call("call_1")],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
+                reasoning_field: None,
             }
         );
         assert_eq!(
@@ -1319,5 +1400,74 @@ mod tests {
         let session = fold(events).session.unwrap();
         assert_eq!(session.provider, "second");
         assert_eq!(session.model, "two");
+    }
+
+    /// A reply's structured thought comes back on the message a resumed session
+    /// rebuilds, so the next request can echo the entries unchanged.
+    #[test]
+    fn reasoning_details_fold_onto_the_assistant_message() {
+        let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0})];
+        let mut reply = response("req_1", "msg_2", "done", Vec::new(), false);
+        let EventPayload::ModelResponse {
+            reasoning_details, ..
+        } = &mut reply
+        else {
+            unreachable!("response() builds a model.response");
+        };
+        *reasoning_details = Some(details.clone());
+        let snapshot = fold([
+            committed(1, created()),
+            committed(2, user("msg_1", "hi")),
+            committed(3, reply),
+        ]);
+        assert_eq!(snapshot.messages[1].reasoning_details(), Some(&details[..]));
+    }
+
+    /// The mark that keeps a `reasoning` thought from being sent back has to
+    /// survive a resume, and a log written before it existed has none.
+    #[test]
+    fn the_field_a_thought_arrived_in_folds_onto_the_assistant_message() {
+        let marked_as = |field: Option<ReasoningField>| {
+            let mut reply = response("req_1", "msg_2", "done", Vec::new(), false);
+            let EventPayload::ModelResponse {
+                reasoning,
+                reasoning_field,
+                ..
+            } = &mut reply
+            else {
+                unreachable!("response() builds a model.response");
+            };
+            *reasoning = Some("a thought".to_owned());
+            *reasoning_field = field;
+            let snapshot = fold([
+                committed(1, created()),
+                committed(2, user("msg_1", "hi")),
+                committed(3, reply),
+            ]);
+            let Message::Assistant {
+                reasoning_field, ..
+            } = &snapshot.messages[1]
+            else {
+                panic!("a reply folds to an assistant message");
+            };
+            *reasoning_field
+        };
+
+        assert_eq!(
+            marked_as(Some(ReasoningField::Reasoning)),
+            Some(ReasoningField::Reasoning)
+        );
+        assert_eq!(marked_as(None), None);
+    }
+
+    #[test]
+    fn a_reply_without_reasoning_details_folds_to_a_message_without_them() {
+        let snapshot = fold([
+            committed(1, created()),
+            committed(2, user("msg_1", "hi")),
+            committed(3, response("req_1", "msg_2", "done", Vec::new(), false)),
+        ]);
+        assert_eq!(snapshot.messages[1].reasoning_details(), None);
+        assert_eq!(snapshot.messages[1], Message::assistant("done"));
     }
 }

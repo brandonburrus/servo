@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&reading(&blocks, &status, &open), 80, 24)"
+---
+~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+╭ Session · 3 messages · msg_2  ↑↓ scroll · PgUp/PgDn page · Esc back ─────────╮
+│ seq 6 model.response                                                         │
+│ {"seq":6,"type":"model.response","text":"Running the tests"}                 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+claude-sonnet-5                             j+k Scroll  PgUp/PgDn Page  Esc Back

@@ -323,9 +323,11 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         params,
         reasoning_effort,
         cache_markers,
+        dialect,
         system_prompt_sha256,
         body_sha256,
         body_len,
+        ..
     } = &event.payload
     else {
         return Err(ReplayError::NotARequest {
@@ -386,6 +388,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         reasoning_effort: reasoning_effort.clone(),
         cache_markers: *cache_markers,
         media,
+        dialect: *dialect,
     };
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
@@ -476,11 +479,13 @@ fn attachments_of(
 ) -> Result<servo_agent_sdk::Media, ReplayError> {
     let mut media = servo_agent_sdk::Media::default();
     for message in messages {
-        let Message::User { content } = message else {
+        let Message::User { content, .. } = message else {
             continue;
         };
         for part in content {
-            let (ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. }) = part
+            let (ContentPart::Image { blob, .. }
+            | ContentPart::Document { blob, .. }
+            | ContentPart::Audio { blob, .. }) = part
             else {
                 continue;
             };
@@ -596,6 +601,7 @@ mod tests {
         params: Map<String, Value>,
         reasoning_effort: Option<servo_agent_sdk::ReasoningEffort>,
         cache_markers: bool,
+        dialect: servo_agent_sdk::Dialect,
         sha: Option<Sha256Hex>,
         len: Option<u64>,
         api: String,
@@ -618,6 +624,7 @@ mod tests {
                 params: Map::new(),
                 reasoning_effort: None,
                 cache_markers: false,
+                dialect: servo_agent_sdk::Dialect::default(),
                 sha: None,
                 len: None,
                 api: crate::DEFAULT_API.to_owned(),
@@ -716,6 +723,9 @@ mod tests {
                 latency_ms: 1,
                 raw_blob: BlobRef::new("sha256:raw"),
                 interrupted: false,
+                reasoning_details: None,
+                served: None,
+                reasoning_field: None,
             });
         }
 
@@ -760,7 +770,7 @@ mod tests {
             // The bytes a session would have held for the attachments it cites.
             let mut media = servo_agent_sdk::Media::default();
             for message in &recipe.messages {
-                let Message::User { content } = message else {
+                let Message::User { content, .. } = message else {
                     continue;
                 };
                 for part in content {
@@ -779,6 +789,7 @@ mod tests {
                 params: recipe.params.clone(),
                 reasoning_effort: recipe.reasoning_effort.clone(),
                 cache_markers: recipe.cache_markers,
+                dialect: recipe.dialect,
                 media,
             };
             let wire = encoder().encode(&request).expect("the request encodes");
@@ -820,6 +831,7 @@ mod tests {
                 body_sha256: recipe.sha.unwrap_or_else(|| sha256_hex(body)),
                 body_len: recipe.len.unwrap_or(body.len() as u64),
                 cache_markers: recipe.cache_markers,
+                dialect: recipe.dialect,
             });
         }
 
@@ -903,6 +915,7 @@ mod tests {
                 reasoning_effort: None,
                 cache_markers: false,
                 media: servo_agent_sdk::Media::default(),
+                dialect: Default::default(),
             })
             .expect("encodes");
         assert_eq!(replayed.body, expected.body);
@@ -930,6 +943,185 @@ mod tests {
         assert_eq!(replayed.encoder_version, 4);
         let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
         assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    /// The dialect is recorded with the request and read back into the one the
+    /// replay rebuilds, so a request written in a non-default dialect still
+    /// verifies, and the bytes it verifies are the ones the dialect makes.
+    #[test]
+    fn a_request_recorded_with_a_dialect_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let seq = seeded.record(Recipe {
+            dialect: servo_agent_sdk::Dialect {
+                system_role: servo_agent_sdk::SystemRole::Developer,
+                ..Default::default()
+            },
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        });
+
+        let recorded = seeded.store.committed(&seeded.id).expect("the log reads");
+        let dialect = recorded
+            .iter()
+            .find_map(|event| match &event.payload {
+                EventPayload::ModelRequest { dialect, .. } => Some(*dialect),
+                _ => None,
+            })
+            .expect("a request was recorded");
+        assert_eq!(dialect.system_role, servo_agent_sdk::SystemRole::Developer);
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert_eq!(body["messages"][0]["role"], "developer");
+    }
+
+    /// The echo shape is part of the dialect too: a reply's stored
+    /// `reasoning_details` go back verbatim under `reasoning_details` and the text
+    /// does not, and the replay rebuilds that from the record alone.
+    #[test]
+    fn a_request_recorded_with_a_details_echo_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let first = seeded.record(Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]));
+        let details = vec![
+            serde_json::json!({"type": "reasoning.text", "index": 0, "text": "counting", "signature": "sig"}),
+        ];
+        seeded.emitter.commit(EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_2"),
+            text: "three".to_owned(),
+            reasoning: Some("counting".to_owned()),
+            thought_ms: None,
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+            reasoning_details: Some(details.clone()),
+            served: None,
+            reasoning_field: None,
+        });
+        seeded.say("msg_3", "and then?");
+        let transcript = vec![
+            user("list the tree"),
+            Message::Assistant {
+                content: "three".to_owned(),
+                tool_calls: Vec::new(),
+                reasoning: Some("counting".to_owned()),
+                name: None,
+                reasoning_details: Some(details.clone()),
+                reasoning_field: None,
+            },
+            user("and then?"),
+        ];
+        let second = seeded.record(Recipe {
+            dialect: servo_agent_sdk::Dialect {
+                system_role: servo_agent_sdk::SystemRole::Developer,
+                reasoning_echo: servo_agent_sdk::ReasoningEcho::ReasoningDetails,
+                strict_tools: true,
+            },
+            ..Recipe::new(PROMPT, transcript, &["msg_1", "msg_2", "msg_3"])
+        });
+
+        let replayed = seeded.replay(second).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert_eq!(body["messages"][0]["role"], "developer");
+        assert_eq!(
+            body["messages"][2]["reasoning_details"],
+            Value::Array(details)
+        );
+        assert!(body["messages"][2].get("reasoning_content").is_none());
+        assert_eq!(body["tools"][0]["function"]["strict"], true);
+        // The first request, recorded in the default dialect, still replays as it was.
+        let first = seeded.replay(first).expect("the first record replays");
+        assert!(first.verified());
+        assert!(first.body_text().contains("\"role\":\"system\""));
+    }
+
+    /// A replay rebuilds the transcript from the log, so it has to bring back the
+    /// mark that kept a `reasoning` thought out of the request it re-encodes.
+    #[test]
+    fn a_request_that_held_back_a_reasoning_thought_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        seeded.emitter.commit(EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_2"),
+            text: "three".to_owned(),
+            reasoning: Some("counting".to_owned()),
+            reasoning_field: Some(servo_agent_sdk::ReasoningField::Reasoning),
+            reasoning_details: None,
+            served: None,
+            thought_ms: None,
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+        });
+        seeded.say("msg_3", "and then?");
+        let transcript = vec![
+            user("list the tree"),
+            Message::Assistant {
+                content: "three".to_owned(),
+                tool_calls: Vec::new(),
+                reasoning: Some("counting".to_owned()),
+                reasoning_field: Some(servo_agent_sdk::ReasoningField::Reasoning),
+                reasoning_details: None,
+                name: None,
+            },
+            user("and then?"),
+        ];
+        let seq = seeded.record(Recipe::new(
+            PROMPT,
+            transcript,
+            &["msg_1", "msg_2", "msg_3"],
+        ));
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+
+        assert!(replayed.verified());
+        assert!(
+            !replayed.body_text().contains("counting"),
+            "{}",
+            replayed.body_text()
+        );
+    }
+
+    /// The knobs a model's profile sends ride `params`, which the record keeps, so
+    /// a request with a seed and a non-default dialect verifies without the config
+    /// or the catalog that produced them.
+    #[test]
+    fn a_request_recorded_with_request_knobs_and_a_dialect_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let knobs = serde_json::json!({"seed": 7, "tool_choice": "required"});
+        let seq = seeded.record(Recipe {
+            params: knobs.as_object().cloned().expect("an object"),
+            dialect: servo_agent_sdk::Dialect {
+                system_role: servo_agent_sdk::SystemRole::Developer,
+                reasoning_echo: servo_agent_sdk::ReasoningEcho::ReasoningDetails,
+                strict_tools: true,
+            },
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        });
+
+        let recorded = seeded.store.committed(&seeded.id).expect("the log reads");
+        let (params, dialect) = recorded
+            .iter()
+            .find_map(|event| match &event.payload {
+                EventPayload::ModelRequest {
+                    params, dialect, ..
+                } => Some((params.clone(), *dialect)),
+                _ => None,
+            })
+            .expect("a request was recorded");
+        assert_eq!(Value::Object(params), knobs);
+        assert!(dialect.strict_tools && !dialect.is_default());
+        assert!(seeded.replay(seq).expect("the record replays").verified());
     }
 
     #[test]
@@ -967,6 +1159,7 @@ mod tests {
                 reasoning_effort: None,
                 cache_markers: true,
                 media: servo_agent_sdk::Media::default(),
+                dialect: Default::default(),
             })
             .expect("encodes");
         let seq = seeded.record(Recipe {
@@ -1017,6 +1210,9 @@ mod tests {
                 content: "checking".to_owned(),
                 tool_calls: Vec::new(),
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
+                reasoning_field: None,
             },
             // The folded result is the header plus the output, not the raw
             // output: a replay that skipped the header would send a different
@@ -1544,6 +1740,40 @@ mod tests {
     /// The encoder can still refuse what the record describes — a document that is
     /// not a PDF, in a transcript this build cannot send — and that refusal names
     /// the seq rather than passing the error off as a mismatch.
+    /// The refusals protect a request about to be sent. A record is history: an
+    /// older build sent `n: 2`, and what it sent can still be re-encoded.
+    #[test]
+    fn a_record_of_a_request_this_build_would_refuse_to_send_still_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let messages = vec![user("list the tree")];
+        let without = encoder()
+            .encode(&ModelRequest {
+                system_prompt: PROMPT.to_owned(),
+                messages: messages.clone(),
+                tools: ToolDefinition::bash(),
+                params: Map::new(),
+                reasoning_effort: None,
+                cache_markers: false,
+                media: servo_agent_sdk::Media::default(),
+                dialect: Default::default(),
+            })
+            .expect("encodes");
+        let mut sent: Value = serde_json::from_slice(&without.body).expect("json");
+        sent["n"] = serde_json::json!(2);
+        let sent = serde_json::to_vec(&sent).expect("serializes");
+        let recipe = Recipe {
+            params: Map::from_iter([("n".to_owned(), serde_json::json!(2))]),
+            ..Recipe::new(PROMPT, messages, &["msg_1"])
+        };
+        let seq = seeded.emitter.next_seq();
+        seeded.record_at(seq, recipe, None, None, &sent);
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        assert_eq!(replayed.body, sent);
+    }
+
     #[test]
     fn a_request_this_build_cannot_encode_is_refused_as_such() {
         let seeded = Seeded::new();
@@ -1582,7 +1812,10 @@ mod tests {
         seeded.say_parts("msg_1", content.clone());
         let seq = seeded.record(Recipe::new(
             PROMPT,
-            vec![Message::User { content }],
+            vec![Message::User {
+                content,
+                name: None,
+            }],
             &["msg_1"],
         ));
 
@@ -1604,7 +1837,10 @@ mod tests {
         seeded.say_parts("msg_1", content.clone());
         let seq = seeded.record(Recipe::new(
             PROMPT,
-            vec![Message::User { content }],
+            vec![Message::User {
+                content,
+                name: None,
+            }],
             &["msg_1"],
         ));
         let ContentPart::Image { blob, .. } = &part else {
@@ -1634,7 +1870,10 @@ mod tests {
         seeded.say_parts("msg_1", content.clone());
         let seq = seeded.record(Recipe::new(
             PROMPT,
-            vec![Message::User { content }],
+            vec![Message::User {
+                content,
+                name: None,
+            }],
             &["msg_1"],
         ));
         let ContentPart::Image { blob, .. } = &part else {
@@ -1663,7 +1902,14 @@ mod tests {
         let seeded = Seeded::new();
         let content = with_text(vec![stored_image(&seeded, PNG)], "look");
         seeded.say_parts("msg_1", content.clone());
-        let mut recipe = Recipe::new(PROMPT, vec![Message::User { content }], &["msg_1"]);
+        let mut recipe = Recipe::new(
+            PROMPT,
+            vec![Message::User {
+                content,
+                name: None,
+            }],
+            &["msg_1"],
+        );
         recipe.messages_blob = true;
         let seq = seeded.record(recipe);
 
@@ -1696,6 +1942,7 @@ mod tests {
                     }],
                     "look",
                 ),
+                name: None,
             }],
             &["msg_1"],
         );

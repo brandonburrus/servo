@@ -292,6 +292,17 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
         }
     };
     let providers = extracted.providers.clone();
+    // The one refusal a load makes that extraction does not: a request knob the
+    // cached catalog says its model cannot take.
+    let cache = super::catalog_cache(&sources.env);
+    if let Err(error) = extract::check_request_against_catalog(
+        &providers,
+        &super::read_catalog(cache.as_deref()),
+        cache.as_deref(),
+        &origins,
+    ) {
+        diagnosis.errors.push(error);
+    }
     let overridden = overridden_keys(&origins);
     let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
         sources
@@ -578,6 +589,54 @@ mod tests {
                 .iter()
                 .all(|error| !error.problem().contains("super-secret-value"))
         );
+    }
+
+    /// A config that extracts cleanly but would be refused at load, because the
+    /// cached catalog says the model cannot take a knob, is an error to doctor too.
+    #[test]
+    fn a_request_knob_the_cached_catalog_refuses_is_reported_as_a_load_would() {
+        let dir = tempfile::tempdir().expect("temp");
+        let user = dir.path().join("user.json");
+        fs::write(
+            &user,
+            r#"{"providers": {"openai": {"models": {"gpt": {"request": {"tool_choice": "auto"}}}}}}"#,
+        )
+        .expect("write");
+        let home = dir.path().join(".servo");
+        let mut sources = sources(dir.path());
+        sources.user_config = Some(user);
+
+        for (tool_call, refused) in [(false, true), (true, false)] {
+            let catalog =
+                json!({"openai": {"models": {"gpt": {"tool_call": tool_call}}}}).to_string();
+            super::super::ModelCatalog::from_catalog(&catalog, 1)
+                .expect("a catalog")
+                .save(&super::super::ModelCatalog::cache_path(&home))
+                .expect("cache");
+
+            let diagnosis = diagnose(&sources);
+
+            assert_eq!(
+                diagnosis
+                    .errors
+                    .iter()
+                    .any(|error| error.problem().contains("without tool calling")),
+                refused,
+                "{:?}",
+                diagnosis.errors
+            );
+            assert_eq!(
+                diagnosis.errors.iter().any(|error| error.hint().contains(
+                    &super::super::ModelCatalog::cache_path(&home)
+                        .display()
+                        .to_string()
+                )),
+                refused,
+                "{:?}",
+                diagnosis.errors
+            );
+            assert!(diagnosis.settings.is_some(), "the rest is still diagnosed");
+        }
     }
 
     #[test]

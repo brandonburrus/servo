@@ -24,6 +24,7 @@ mod files;
 mod keys;
 mod model;
 mod models_dev;
+mod request;
 mod schema;
 mod theme;
 mod write;
@@ -39,8 +40,9 @@ use std::sync::OnceLock;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceCatalog, PriceTable,
-    Pricing, ReasoningEffort, SubmitWhileRunning, TranscriptVerbosity, redacted_url,
+    CacheRates, CommandLevel, Dialect, HostPort, NetworkMode, NetworkPolicy, PriceCatalog,
+    PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole,
+    TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -57,9 +59,10 @@ pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
 pub use model::ResolvedModel;
 pub use models_dev::{
-    DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
+    DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog, ModelFacts,
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
+pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use schema::{KeyOwner, locate as locate_key};
 pub use theme::{list_themes, load_theme};
 
@@ -107,13 +110,20 @@ pub const REASONING_CAPABILITIES_HINT: &str = "declare the accepted levels in pr
 
 /// Where to declare the kinds of input a model accepts.
 pub const PARTS_CAPABILITIES_HINT: &str = "declare the accepted kinds in providers.<name>.capabilities.parts, or per model in \
-     providers.<name>.models.<id>.capabilities.parts (any of: text, image, pdf)";
+     providers.<name>.models.<id>.capabilities.parts (any of: text, image, pdf, audio)";
 
 /// Reasoning capability declared for a provider or model.
+///
+/// Each part resolves on its own, model over provider, so a model that declares
+/// only an `echo` keeps the provider's levels and the other way around.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningCapabilities {
-    /// The effort levels this provider or model accepts, in declared order.
-    pub efforts: Vec<ReasoningEffort>,
+    /// The effort levels this provider or model accepts, in declared order. Absent
+    /// is undeclared, which is not an empty list: only a declaration can say a
+    /// model accepts no level.
+    pub efforts: Option<Vec<ReasoningEffort>>,
+    /// The shape a stored reasoning is sent back in, when declared.
+    pub echo: Option<ReasoningEcho>,
 }
 
 /// A kind of content a person can put in a message.
@@ -125,11 +135,12 @@ pub enum Part {
     Text,
     Image,
     Pdf,
+    Audio,
 }
 
 impl Part {
     /// The tokens a config may use, in the order an error lists them.
-    pub const TOKENS: [&'static str; 3] = ["text", "image", "pdf"];
+    pub const TOKENS: [&'static str; 4] = ["text", "image", "pdf", "audio"];
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -137,6 +148,7 @@ impl Part {
             Self::Text => "text",
             Self::Image => "image",
             Self::Pdf => "pdf",
+            Self::Audio => "audio",
         }
     }
 
@@ -146,6 +158,7 @@ impl Part {
             "text" => Some(Self::Text),
             "image" => Some(Self::Image),
             "pdf" => Some(Self::Pdf),
+            "audio" => Some(Self::Audio),
             _ => None,
         }
     }
@@ -158,6 +171,11 @@ pub struct ProviderCapabilities {
     pub reasoning: Option<ReasoningCapabilities>,
     /// The kinds of input every model on this endpoint accepts, if declared.
     pub parts: Option<BTreeSet<Part>>,
+    /// The role the first message of a request carries, if declared.
+    pub system_role: Option<SystemRole>,
+    /// The request knobs every model on this endpoint accepts, if declared. An
+    /// empty set declares that none is, which is not the same as undeclared.
+    pub request_params: Option<BTreeSet<RequestParam>>,
 }
 
 /// Model capability declarations read by this build.
@@ -168,6 +186,10 @@ pub struct ModelCapabilities {
     /// The kinds of input this model accepts, overriding the provider's when
     /// present.
     pub parts: Option<BTreeSet<Part>>,
+    /// The role the first message carries, overriding the provider's when present.
+    pub system_role: Option<SystemRole>,
+    /// The request knobs this model accepts, replacing the provider's when present.
+    pub request_params: Option<BTreeSet<RequestParam>>,
 }
 
 /// How an endpoint's prompt cache is fed, declared by the person who configures
@@ -222,14 +244,20 @@ pub struct ModelProfile {
     pub cache_rates: CacheRates,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
+    /// The request knobs sent with every request to this model. There is no
+    /// provider-level form: a seed or a response format is a property of one
+    /// model's use, not of an endpoint.
+    pub request: RequestKnobs,
 }
 
-/// What the config says about one resolved model: its reasoning levels, its
-/// context window, how its prompt cache is fed, and the kinds of input it accepts.
+/// What the config and the models.dev cache say about one resolved model: its
+/// reasoning levels, its context window, how its prompt cache is fed, the kinds of
+/// input it accepts, the wire dialect it speaks, and the request knobs it is sent.
 ///
 /// All of it is read once per resolution and travels together everywhere a model
 /// is resolved (start, switch, reload, child), which is why the window, the cache
-/// mode, and the parts ride here rather than in a second profile type.
+/// mode, the parts, and the dialect ride here rather than in a second profile
+/// type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
     /// Levels the model accepts, in declared order.
@@ -246,6 +274,18 @@ pub struct ReasoningProfile {
     /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
     /// what nobody said it refuses.
     pub parts: Option<BTreeSet<Part>>,
+    /// Whether `parts` came from the models.dev catalog rather than a declaration.
+    /// The catalog only ever rules audio out, so a refusal that rests on it says
+    /// so and names the declaration that overrides it.
+    pub parts_from_catalog: bool,
+    /// The wire dialect the encoder speaks to this model: each choice is the
+    /// config's declaration, else the catalog's fact, else the original behavior
+    /// (ADR-0041). It is copied onto every request, so it is recorded and a replay
+    /// does not ask the catalog again.
+    pub dialect: Dialect,
+    /// The model's request knobs under their wire names, ready to merge into a
+    /// request's `params`. `strict_tools` is not here: it is in the dialect.
+    pub request: Map<String, Value>,
 }
 
 impl ReasoningProfile {
@@ -260,13 +300,45 @@ impl ReasoningProfile {
                 .is_none_or(|declared| declared.contains(&part))
     }
 
-    /// Why a kind of input the model is declared not to take is refused.
+    /// Why a kind of input the model does not take is refused, as a sentence that
+    /// leaves the way out to [`part_refusal_hint`](Self::part_refusal_hint).
+    #[must_use]
+    pub fn part_refusal_problem(&self, provider: &str, model: &str, part: Part) -> String {
+        if self.parts_from_catalog {
+            format!(
+                "provider `{provider}` model `{model}` is listed without {} input in the \
+                 models.dev catalog",
+                part.as_str()
+            )
+        } else {
+            format!(
+                "provider `{provider}` model `{model}` is declared not to accept {} input",
+                part.as_str()
+            )
+        }
+    }
+
+    /// Where to declare the kinds a model accepts; for a refusal that rests on the
+    /// catalog it adds that a declaration overrides the catalog.
+    #[must_use]
+    pub fn part_refusal_hint(&self) -> String {
+        if self.parts_from_catalog {
+            format!(
+                "{PARTS_CAPABILITIES_HINT}; a declaration overrides the catalog, so naming \
+                 audio sends it"
+            )
+        } else {
+            PARTS_CAPABILITIES_HINT.to_owned()
+        }
+    }
+
+    /// Why a kind of input the model does not take is refused.
     #[must_use]
     pub fn part_refusal(&self, provider: &str, model: &str, part: Part) -> String {
         format!(
-            "provider `{provider}` model `{model}` is declared not to accept {} input; \
-             {PARTS_CAPABILITIES_HINT}",
-            part.as_str()
+            "{}; {}",
+            self.part_refusal_problem(provider, model, part),
+            self.part_refusal_hint()
         )
     }
 
@@ -753,9 +825,10 @@ pub struct Config {
     pub session: SessionConfig,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
-    /// The context windows and prices the models.dev cache knows, read from the
-    /// servo home. They only fill in what the config leaves unset: a model whose
-    /// `context_window` it does not state, and one it states no `pricing` for.
+    /// The context windows, prices, and per-model facts the models.dev cache
+    /// knows, read from the servo home. They only fill in what the config leaves
+    /// unset: a model whose `context_window` it does not state, one it states no
+    /// `pricing` for, and a capability it does not declare.
     pub catalog: ModelCatalog,
     /// User-only answers for sessions with nobody to ask.
     pub permissions: PermissionsConfig,
@@ -800,6 +873,42 @@ impl Config {
                     .get(&model.id)
                     .is_some_and(|profile| profile.pricing.is_some())
         })
+    }
+
+    /// Whether the config itself states everything the models.dev catalog has a
+    /// fact about that `model` would otherwise take from it: the reasoning echo,
+    /// the input parts, and, for each configured request knob a fact could refuse,
+    /// a `request_params` list that names it. A model with all of them stated
+    /// never needs the cache's facts.
+    #[must_use]
+    pub fn configured_capabilities(&self, model: &ResolvedModel) -> bool {
+        let Some(provider) = self.providers.get(&model.provider) else {
+            return false;
+        };
+        let profile = provider.models.get(&model.id);
+        let declared = profile.and_then(|profile| profile.capabilities.as_ref());
+        let echo = declared
+            .and_then(|capabilities| capabilities.reasoning.as_ref())
+            .and_then(|reasoning| reasoning.echo)
+            .or_else(|| {
+                provider
+                    .capabilities
+                    .reasoning
+                    .as_ref()
+                    .and_then(|reasoning| reasoning.echo)
+            });
+        let parts = declared.is_some_and(|capabilities| capabilities.parts.is_some())
+            || provider.capabilities.parts.is_some();
+        let request_params = declared
+            .and_then(|capabilities| capabilities.request_params.as_ref())
+            .or(provider.capabilities.request_params.as_ref());
+        let knobs = profile.is_none_or(|profile| {
+            profile.request.configured().into_iter().all(|knob| {
+                let has_fact = knob.needs_tool_calling() || knob == RequestParam::ResponseFormat;
+                !has_fact || request_params.is_some_and(|declared| declared.contains(&knob))
+            })
+        });
+        echo.is_some() && parts && knobs
     }
 
     /// What every model costs: the prices and cache rates the config states, and
@@ -883,22 +992,50 @@ impl Config {
         extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
     }
 
+    /// The kinds of input the catalog leaves `model` with, when it rules one out.
+    ///
+    /// Only audio has a catalog fact, and only a listing that names other inputs
+    /// without it rules anything out, so the answer is every other kind. A model
+    /// the catalog does not speak to, or lists with audio, is `None`: unknown means
+    /// sent (ADR-0041).
+    fn cataloged_parts(&self, model: &ResolvedModel) -> Option<BTreeSet<Part>> {
+        (self.catalog.facts(&model.provider, &model.id).audio_input == Some(false))
+            .then(|| BTreeSet::from([Part::Text, Part::Image, Part::Pdf]))
+    }
+
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
         let cataloged = || self.catalog.context_window(&model.provider, &model.id);
         let Some(provider) = self.providers.get(&model.provider) else {
+            // An endpoint the environment supplies has no block to declare in, so
+            // the catalog is all there is for the echo shape and the audio kind.
+            let parts = self.cataloged_parts(model);
             return ReasoningProfile {
                 context_window: cataloged(),
+                parts_from_catalog: parts.is_some(),
+                parts,
+                dialect: Dialect {
+                    reasoning_echo: self
+                        .catalog
+                        .facts(&model.provider, &model.id)
+                        .reasoning_field
+                        .unwrap_or_default(),
+                    ..Dialect::default()
+                },
                 ..ReasoningProfile::default()
             };
         };
         let profile = provider.models.get(&model.id);
-        let supported = profile
-            .and_then(|profile| profile.capabilities.as_ref())
-            .and_then(|capabilities| capabilities.reasoning.as_ref())
-            .or(provider.capabilities.reasoning.as_ref())
-            .map(|reasoning| reasoning.efforts.clone())
+        let model_capabilities = profile.and_then(|profile| profile.capabilities.as_ref());
+        let model_reasoning =
+            model_capabilities.and_then(|capabilities| capabilities.reasoning.as_ref());
+        let provider_reasoning = provider.capabilities.reasoning.as_ref();
+        // Each reasoning capability resolves on its own, so a model that declares
+        // only an echo keeps its provider's levels.
+        let supported = model_reasoning
+            .and_then(|reasoning| reasoning.efforts.clone())
+            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()))
             .unwrap_or_default();
         let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
         // The config states the window; the cache only fills a gap it leaves.
@@ -909,16 +1046,43 @@ impl Config {
             .and_then(|profile| profile.caching)
             .or(provider.caching)
             .unwrap_or_default();
-        let parts = profile
-            .and_then(|profile| profile.capabilities.as_ref())
+        // A declaration wins; the catalog only fills a list nobody declared.
+        let declared_parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
             .or_else(|| provider.capabilities.parts.clone());
+        let undeclared_parts = declared_parts.is_none();
+        let parts = declared_parts.or_else(|| self.cataloged_parts(model));
+        let parts_from_catalog = undeclared_parts && parts.is_some();
+        let system_role = model_capabilities
+            .and_then(|capabilities| capabilities.system_role)
+            .or(provider.capabilities.system_role)
+            .unwrap_or_default();
+        // A declaration wins; the catalog only fills an echo nobody declared, and
+        // only with a shape it names. It never speaks for the system role or for
+        // strict tool schemas, which it publishes nothing about.
+        let reasoning_echo = model_reasoning
+            .and_then(|reasoning| reasoning.echo)
+            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.echo))
+            .or_else(|| {
+                self.catalog
+                    .facts(&model.provider, &model.id)
+                    .reasoning_field
+            })
+            .unwrap_or_default();
+        let knobs = profile.map(|profile| &profile.request);
         ReasoningProfile {
             supported,
             default,
             context_window,
             caching,
             parts,
+            parts_from_catalog,
+            dialect: Dialect {
+                system_role,
+                reasoning_echo,
+                strict_tools: knobs.is_some_and(|knobs| knobs.strict_tools == Some(true)),
+            },
+            request: knobs.map(RequestKnobs::params).unwrap_or_default(),
         }
     }
 
@@ -1659,6 +1823,17 @@ pub fn load_with_report(
         }
     }
 
+    // The cache is read before the config is built because a configured knob is
+    // checked against what the catalog says about its model (ADR-0041).
+    let cache = catalog_cache(&sources.env);
+    let catalog = read_catalog(cache.as_deref());
+    extract::check_request_against_catalog(
+        &settings.providers,
+        &catalog,
+        cache.as_deref(),
+        origins,
+    )?;
+
     Ok((
         Config {
             model: default,
@@ -1674,7 +1849,7 @@ pub fn load_with_report(
             logging: settings.logging,
             session: settings.session,
             trust: settings.trust,
-            catalog: read_catalog(&sources.env),
+            catalog,
             permissions: settings.permissions,
             overridden,
             key_env_named: sources
@@ -1970,12 +2145,15 @@ fn price_table(providers: &BTreeMap<String, ProviderConfig>, catalog: PriceCatal
     table
 }
 
-/// The models.dev cache under the servo home `env` names; none, or one that cannot
-/// be read, is an empty catalog.
-fn read_catalog(env: &BTreeMap<String, String>) -> ModelCatalog {
-    files::servo_home(env)
-        .map(|home| ModelCatalog::load(&ModelCatalog::cache_path(&home)))
-        .unwrap_or_default()
+/// Where the models.dev cache sits under the servo home `env` names.
+fn catalog_cache(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    files::servo_home(env).map(|home| ModelCatalog::cache_path(&home))
+}
+
+/// The models.dev cache at `path`; none, or one that cannot be read, is an empty
+/// catalog.
+fn read_catalog(path: Option<&Path>) -> ModelCatalog {
+    path.map(ModelCatalog::load).unwrap_or_default()
 }
 
 /// The non-model settings of a merged config, validated.
@@ -2034,7 +2212,8 @@ fn prompt_setup(
     let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
-    let pricing = price_table(&settings.providers, read_catalog(env).price_catalog());
+    let catalog = read_catalog(catalog_cache(env).as_deref());
+    let pricing = price_table(&settings.providers, catalog.price_catalog());
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,
@@ -2487,6 +2666,9 @@ fn rule_text(rule: &HostPort) -> String {
         None => host,
     }
 }
+
+#[cfg(test)]
+mod capability_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3935,6 +4117,53 @@ mod tests {
                 .contains("providers.openai.models.gpt-5.capabilities.parts"),
             "{}",
             model.problem()
+        );
+    }
+
+    #[test]
+    fn audio_is_a_kind_of_input_a_config_can_declare() {
+        assert_eq!(Part::parse("audio"), Some(Part::Audio));
+        assert_eq!(Part::Audio.as_str(), "audio");
+        assert!(Part::TOKENS.contains(&"audio"));
+        assert_eq!(
+            Part::parse("Audio"),
+            None,
+            "a token is spelled in lower case"
+        );
+
+        let config = parts_config(
+            json!({"capabilities": {"parts": ["text", "audio"]}}),
+            json!({}),
+        )
+        .expect("audio is accepted in a parts list");
+        let profile = config.reasoning_profile(&config.model);
+        assert!(profile.accepts(Part::Audio));
+        assert!(!profile.accepts(Part::Image));
+    }
+
+    /// Declaring other kinds still refuses audio, and the error lists it among
+    /// the kinds a person may name.
+    #[test]
+    fn a_model_declared_without_audio_refuses_it_and_the_hint_names_the_kind() {
+        let config = parts_config(
+            json!({"capabilities": {"parts": ["text", "image", "pdf"]}}),
+            json!({}),
+        )
+        .expect("loads");
+        let profile = config.reasoning_profile(&config.model);
+        assert!(!profile.accepts(Part::Audio));
+        assert!(
+            profile
+                .part_refusal("openai", "gpt-5", Part::Audio)
+                .contains("audio"),
+        );
+        assert!(PARTS_CAPABILITIES_HINT.contains("text, image, pdf, audio"));
+        let undeclared = parts_config(json!({}), json!({})).expect("loads");
+        assert!(
+            undeclared
+                .reasoning_profile(&undeclared.model)
+                .accepts(Part::Audio),
+            "an undeclared model is never assumed to refuse a kind"
         );
     }
 

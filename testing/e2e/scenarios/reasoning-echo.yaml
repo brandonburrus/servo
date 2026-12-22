@@ -1,0 +1,52 @@
+# With no echo declared, a thought goes back only where it came from. One that
+# arrived as `reasoning` is shown and recorded but never sent: an endpoint that
+# was never sent the field may reject it. One that arrived as `reasoning_content`
+# is sent back under that name. Each run is its own process, so what the second
+# one knows about the first reply it read from the log. A declared echo names
+# the field for every thought, the recorded one included, and `session inspect
+# request` re-encodes a recorded request to the same bytes.
+reply:
+  - reasoning: "weighed the first"
+    text: "first answer"
+  - assert:
+      body_not: '"reasoning(_content)?":'
+    reasoning_content: "weighed the second"
+    text: "second answer"
+  - assert:
+      body: '"reasoning_content":"weighed the second"'
+      body_not: 'weighed the first|"reasoning":'
+    text: "third answer"
+  - assert:
+      body: '"reasoning_content":"weighed the first"'
+    text: "fourth answer"
+actions:
+  - run: ["run", "--json", "first"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "disabled": true } }
+  - run: ["run", "-r", "--json", "second"]
+  - run: ["run", "-r", "--json", "third"]
+  - run: ["session", "inspect", "request", "{session}", "16"]
+  - run: ["run", "-r", "--json", "fourth"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "disabled": true }, "providers": { "mock": { "capabilities": { "reasoning": { "echo": "reasoning_content" } } } } }
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"reasoning":"weighed the first"'
+        - '"reasoning_field":"reasoning"'
+    - exit: 0
+      stdout_contains: ["second answer"]
+      stdout_absent: ['"reasoning_field"']
+    - exit: 0
+      stdout_contains: ["third answer"]
+    - exit: 0
+      stdout_contains:
+        - "the replayed bytes match the record"
+        - "weighed the second"
+      stdout_absent: ["weighed the first"]
+    - exit: 0
+      stdout_contains: ["fourth answer"]

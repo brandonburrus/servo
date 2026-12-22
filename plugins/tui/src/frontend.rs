@@ -591,33 +591,66 @@ impl Interactive {
                                 // next typed prompt would ask again and could move the
                                 // session out from under the turn just sent.
                                 let submitted = shared.take_submitted();
-                                if !submitted.is_empty() {
-                                    let placed = match settle_placement(
-                                        &shared,
-                                        session,
-                                        &*manager,
-                                    )
-                                    .await?
-                                    {
-                                        Settled::Moved(next) => {
-                                            stream = next;
-                                            monitor = Monitor::default();
-                                            true
-                                        }
-                                        Settled::Held(problem) => {
-                                            shared.app().failed(problem, None);
-                                            false
-                                        }
-                                        Settled::Kept | Settled::AlreadyPlaced => true,
-                                    };
-                                    if placed {
-                                        for turn in submitted {
-                                            shared.app().clear_startup_warnings();
-                                            shared.app().sent_by_command(line.clone());
-                                            session.send(&turn).await?;
-                                            monitor.watch(Arc::clone(session));
-                                        }
+                                if let Some(next) = send_command_turns(
+                                    &shared,
+                                    session,
+                                    &*manager,
+                                    &mut monitor,
+                                    submitted,
+                                    &line,
+                                )
+                                .await?
+                                {
+                                    stream = next;
+                                }
+                                dirty = true;
+                            }
+                            Action::InlineSkills {
+                                line,
+                                skills,
+                                steer,
+                            } => {
+                                // The line is what was typed, with any files it named
+                                // shown beside it, and what the session receives is the
+                                // loaded skills with the line as their arguments.
+                                let wired = shared.app().wire(&line);
+                                let suffix = wired
+                                    .strip_prefix(&line)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let files = crate::mention::split(&wired)
+                                    .map(|(_, files)| files)
+                                    .unwrap_or_default();
+                                shared.app().slashed_with(&line, files.clone());
+                                let loaded =
+                                    inline_skills_loaded(&shared, session, &skills).await;
+                                let sent = match loaded {
+                                    Some(turns) if !turns.is_empty() => {
+                                        let turn = format!(
+                                            "{}{suffix}",
+                                            crate::app::inline_skill_turn(&turns, &line)
+                                        );
+                                        send_inline_skill_turn(
+                                            &shared,
+                                            session,
+                                            &*manager,
+                                            &mut monitor,
+                                            InlineSkillTurn {
+                                                turn,
+                                                line: &line,
+                                                files,
+                                                steer,
+                                            },
+                                        )
+                                        .await?
                                     }
+                                    _ => {
+                                        shared.app().discard_mention_notes(&line);
+                                        None
+                                    }
+                                };
+                                if let Some(next) = sent {
+                                    stream = next;
                                 }
                                 dirty = true;
                             }
@@ -1001,6 +1034,161 @@ async fn deliver(
     let wire = shared.app().wire(&line);
     session.send(&wire).await?;
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
+}
+
+/// Load each skill named mid-prompt and give back the turns its command sent.
+///
+/// One that cannot be loaded sends nothing: what an earlier skill loaded is
+/// dropped with it, rather than sending half a prompt under a line that failed.
+async fn inline_skills_loaded(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    skills: &[String],
+) -> Option<Vec<String>> {
+    let mut turns = Vec::new();
+    for name in skills {
+        let Some(command) = shared.find(name) else {
+            shared.app().failed(
+                format!("there is no `/{name}`"),
+                Some("/help lists what this build has".to_owned()),
+            );
+            let _ = shared.draw();
+            return None;
+        };
+        if let Some(said) = caught(name, command.run("", shared, Arc::clone(session))).await {
+            shared.app().failed(said, None);
+            shared.take_submitted();
+            let _ = shared.draw();
+            return None;
+        }
+        let submitted = shared.take_submitted();
+        if submitted.is_empty() {
+            shared
+                .app()
+                .failed(format!("`/{name}` loaded but sent nothing to answer"), None);
+            let _ = shared.draw();
+            return None;
+        }
+        turns.extend(submitted);
+    }
+    if turns.is_empty() {
+        shared
+            .app()
+            .failed("the skills loaded sent nothing to answer", None);
+        let _ = shared.draw();
+        return None;
+    }
+    Some(turns)
+}
+
+/// Place the session and send the turns a command submitted, the way a typed
+/// line is placed and sent. Returns the stream when placement moved the session.
+async fn send_command_turns(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+    monitor: &mut Monitor,
+    submitted: Vec<String>,
+    line: &str,
+) -> Result<Option<EventStream>> {
+    if submitted.is_empty() {
+        return Ok(None);
+    }
+    let moved = match settle_placement(shared, session, manager).await {
+        Ok(Settled::Moved(next)) => {
+            *monitor = Monitor::default();
+            Some(next)
+        }
+        Ok(Settled::Held(problem)) => {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(problem, None);
+            return Ok(None);
+        }
+        Ok(Settled::Kept | Settled::AlreadyPlaced) => None,
+        Err(error) => {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+    };
+    for turn in submitted {
+        shared.app().clear_startup_warnings();
+        shared.app().sent_by_command(line.to_owned());
+        if let Err(error) = session.send(&turn).await {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+        monitor.watch(Arc::clone(session));
+    }
+    Ok(moved)
+}
+
+/// The turn an inline skill loaded, with what the typed line showed for it.
+struct InlineSkillTurn<'a> {
+    turn: String,
+    line: &'a str,
+    files: Vec<crate::mention::Mentioned>,
+    steer: bool,
+}
+
+/// Send the turn an inline skill loaded in place of the typed line, settling
+/// placement and keeping the line, its files, and what was said about its
+/// mentions with the app that ends up showing it.
+async fn send_inline_skill_turn(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+    monitor: &mut Monitor,
+    inline: InlineSkillTurn<'_>,
+) -> Result<Option<EventStream>> {
+    let InlineSkillTurn {
+        turn,
+        line,
+        files,
+        steer,
+    } = inline;
+    let notes = shared.app().take_mention_notes(line);
+    let moved = match settle_placement(shared, session, manager).await {
+        Ok(Settled::Moved(next)) => {
+            *monitor = Monitor::default();
+            // A move shows a fresh app, which never saw the line: show it and
+            // what it named there, as the app it came from did.
+            shared.app().slashed_with(line, files);
+            shared.app().restore_mention_notes(line, notes);
+            Some(next)
+        }
+        Ok(Settled::Kept | Settled::AlreadyPlaced) => {
+            shared.app().restore_mention_notes(line, notes);
+            None
+        }
+        Ok(Settled::Held(problem)) => {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(problem, None);
+            return Ok(None);
+        }
+        Err(error) => {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+    };
+    if steer {
+        let delivery = match session.steer(&turn).await {
+            Ok(delivery) => delivery,
+            Err(error) => {
+                shared.app().discard_mention_notes(line);
+                return Err(error);
+            }
+        };
+        shared.app().delivered(line.to_owned(), &delivery);
+    } else {
+        shared.app().clear_startup_warnings();
+        shared.app().sent_by_command(line.to_owned());
+        if let Err(error) = session.send(&turn).await {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+    }
+    monitor.watch(Arc::clone(session));
+    Ok(moved)
 }
 
 /// Run the command a `/name` line names, and give back the session it asked to be
@@ -1539,6 +1727,253 @@ pub(crate) fn here() -> Result<PathBuf> {
 mod tests {
     use super::*;
 
+    /// The row and files of an inline-skill line, in order, with the files it named.
+    fn inline_rows(shared: &Shared, line: &str) -> Vec<Vec<String>> {
+        shared
+            .app()
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { text, files, .. } if text == line => Some(
+                    files
+                        .iter()
+                        .map(|file| format!("{}:{}", file.path, file.lines))
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A move keeps the line an inline skill loaded from with its files and
+    /// mention notes on the replacement app, and sends the turn to the replacement.
+    #[tokio::test]
+    async fn an_inline_skill_turn_moved_to_a_new_session_keeps_its_row_files_and_notes() {
+        let original = Taking::named("original");
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(
+            Arc::clone(&replacement),
+            "working in a new worktree",
+            &[],
+        )]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+        let line = "use /okf on @notes.txt";
+        let files = vec![crate::mention::Mentioned {
+            path: "notes.txt".to_owned(),
+            lines: 3,
+        }];
+        shared.app().slashed_with(line, files.clone());
+        shared
+            .app()
+            .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        let mut monitor = Monitor::default();
+
+        let next = send_inline_skill_turn(
+            &shared,
+            &mut session,
+            &*manager,
+            &mut monitor,
+            InlineSkillTurn {
+                turn: "<skill name=\"okf\">\nfollow the format\n</skill>".to_owned(),
+                line,
+                files,
+                steer: false,
+            },
+        )
+        .await
+        .expect("the inline skill turn is sent");
+
+        assert!(next.is_some(), "the replacement's stream is returned");
+        assert_eq!(session.id(), replacement.id(), "the replacement is shown");
+        assert_eq!(
+            replacement.sent(),
+            ["<skill name=\"okf\">\nfollow the format\n</skill>"]
+        );
+        assert!(original.sent().is_empty(), "the original was sent nothing");
+        assert_eq!(
+            inline_rows(&shared, line),
+            [vec!["notes.txt:3".to_owned()]],
+            "the line is shown once on the replacement with its file"
+        );
+        assert_eq!(
+            shared.app().take_mention_notes(line),
+            ["read as text"],
+            "what was said about the line's mentions follows it"
+        );
+    }
+
+    /// A kept or already placed inline-skill turn sends and keeps its notes
+    /// without showing its row a second time.
+    #[tokio::test]
+    async fn a_kept_inline_skill_turn_keeps_its_row_once_and_its_notes() {
+        for already_placed in [false, true] {
+            let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
+            let shared = surface(&manager, None);
+            shared.app().placed = already_placed;
+            let original = Taking::named("original");
+            let mut session: Arc<dyn SessionHandle> = original.clone();
+            let line = "use /okf on @notes.txt";
+            let files = vec![crate::mention::Mentioned {
+                path: "notes.txt".to_owned(),
+                lines: 3,
+            }];
+            shared.app().slashed_with(line, files.clone());
+            shared
+                .app()
+                .restore_mention_notes(line, vec!["read as text".to_owned()]);
+            let mut monitor = Monitor::default();
+
+            send_inline_skill_turn(
+                &shared,
+                &mut session,
+                &*manager,
+                &mut monitor,
+                InlineSkillTurn {
+                    turn: "turn".to_owned(),
+                    line,
+                    files,
+                    steer: false,
+                },
+            )
+            .await
+            .expect("the inline skill turn is sent");
+
+            assert_eq!(
+                original.sent(),
+                ["turn"],
+                "already placed: {already_placed}"
+            );
+            assert_eq!(
+                inline_rows(&shared, line),
+                [vec!["notes.txt:3".to_owned()]],
+                "already placed: {already_placed}"
+            );
+            assert_eq!(
+                shared.app().take_mention_notes(line),
+                ["read as text"],
+                "already placed: {already_placed}"
+            );
+        }
+    }
+
+    /// A placement that could not be settled discards the mention notes and
+    /// sends nothing.
+    #[tokio::test]
+    async fn a_held_inline_skill_turn_discards_its_notes_and_sends_nothing() {
+        let manager = Where::placing(vec![Err(Error::Other("git failed".to_owned()))]);
+        let shared = surface(&manager, None);
+        let original = Taking::named("original");
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+        let line = "use /okf on @notes.txt";
+        shared.app().slashed_with(line, Vec::new());
+        shared
+            .app()
+            .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        let mut monitor = Monitor::default();
+
+        let next = send_inline_skill_turn(
+            &shared,
+            &mut session,
+            &*manager,
+            &mut monitor,
+            InlineSkillTurn {
+                turn: "turn".to_owned(),
+                line,
+                files: Vec::new(),
+                steer: false,
+            },
+        )
+        .await
+        .expect("a held placement is reported on the surface");
+
+        assert!(next.is_none());
+        assert!(original.sent().is_empty(), "nothing was sent");
+        assert!(
+            shared.app().take_mention_notes(line).is_empty(),
+            "what was said about a line that never became a turn is dropped"
+        );
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. } if problem == "git failed"
+            )),
+            "the placement failure is shown"
+        );
+    }
+
+    /// A steered inline-skill turn goes through steer, and a session that queues
+    /// it as a turn of its own puts the line in the queue.
+    #[tokio::test]
+    async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered() {
+        let turn = TurnId::new("t1");
+        let session = Taking::delivering("original", Delivery::Steered(turn.clone()));
+        let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
+        let shared = surface(&manager, None);
+        let mut handle: Arc<dyn SessionHandle> = session.clone();
+        let line = "use /okf on @notes.txt";
+        shared.app().slashed_with(line, Vec::new());
+        shared
+            .app()
+            .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        let mut monitor = Monitor::default();
+
+        send_inline_skill_turn(
+            &shared,
+            &mut handle,
+            &*manager,
+            &mut monitor,
+            InlineSkillTurn {
+                turn: "turn".to_owned(),
+                line,
+                files: Vec::new(),
+                steer: true,
+            },
+        )
+        .await
+        .expect("the inline skill turn is steered");
+
+        assert_eq!(session.steered(), ["turn"]);
+        assert!(session.sent().is_empty(), "steer does not send a turn");
+        assert_eq!(shared.app().steering.len(), 1);
+        assert_eq!(shared.app().steering[0].text, line);
+        assert_eq!(shared.app().steering[0].turn, turn);
+        assert_eq!(shared.app().take_mention_notes(line), ["read as text"]);
+
+        let queued = Taking::delivering("queued", Delivery::Queued(TurnId::new("t2")));
+        let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
+        let shared = surface(&manager, None);
+        let mut handle: Arc<dyn SessionHandle> = queued.clone();
+        shared.app().slashed_with(line, Vec::new());
+        shared
+            .app()
+            .restore_mention_notes(line, vec!["read as text".to_owned()]);
+
+        send_inline_skill_turn(
+            &shared,
+            &mut handle,
+            &*manager,
+            &mut monitor,
+            InlineSkillTurn {
+                turn: "turn".to_owned(),
+                line,
+                files: Vec::new(),
+                steer: true,
+            },
+        )
+        .await
+        .expect("a queued inline skill turn is accepted");
+
+        assert_eq!(queued.steered(), ["turn"]);
+        assert!(
+            queued.sent().is_empty(),
+            "the queued turn is shown, not sent"
+        );
+        assert_eq!(shared.app().queued, [line], "the line waits in the dock");
+        assert!(shared.app().steering.is_empty());
+        assert_eq!(shared.app().take_mention_notes(line), ["read as text"]);
+    }
+
     /// A command that panics is a line in the transcript, not an unwind through
     /// the loop that closes the session: the surface is still there to say so.
     #[tokio::test]
@@ -1637,7 +2072,8 @@ mod tests {
         assert_eq!(stops.asked(), Ask::Interrupt);
     }
     use servo_agent_sdk::{
-        ChildSpec, FrontendServices, ListFilter, Listing, ModelInfo, Placed, ResumeTarget, Spawned,
+        ChildSpec, Delivery, FrontendServices, ListFilter, Listing, ModelInfo, Placed,
+        ResumeTarget, Spawned,
     };
     use servo_agent_sdk::{
         SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason, TurnRecord,
@@ -2796,6 +3232,8 @@ mod tests {
         id: &'static str,
         dir: Option<PathBuf>,
         sent: std::sync::Mutex<Vec<String>>,
+        steered: std::sync::Mutex<Vec<String>>,
+        delivery: std::sync::Mutex<Option<Delivery>>,
     }
 
     impl Taking {
@@ -2808,11 +3246,27 @@ mod tests {
                 id,
                 dir,
                 sent: std::sync::Mutex::new(Vec::new()),
+                steered: std::sync::Mutex::new(Vec::new()),
+                delivery: std::sync::Mutex::new(None),
             })
+        }
+
+        /// A session that says a steered input was delivered as `delivery`.
+        fn delivering(id: &'static str, delivery: Delivery) -> Arc<Self> {
+            let session = Self::named(id);
+            *session.delivery.lock().expect("the record is not poisoned") = Some(delivery);
+            session
         }
 
         fn sent(&self) -> Vec<String> {
             self.sent
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn steered(&self) -> Vec<String> {
+            self.steered
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -2847,6 +3301,19 @@ mod tests {
                 .expect("the record is not poisoned")
                 .push(input.to_owned());
             Ok(TurnId::new("turn"))
+        }
+
+        async fn steer(&self, input: &str) -> Result<Delivery> {
+            self.steered
+                .lock()
+                .expect("the record is not poisoned")
+                .push(input.to_owned());
+            Ok(self
+                .delivery
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+                .unwrap_or_else(|| Delivery::Queued(TurnId::new("turn"))))
         }
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
@@ -3109,6 +3576,168 @@ mod tests {
         ) -> Result<()> {
             Ok(())
         }
+    }
+
+    /// A skill command that submits its loaded instructions, as `/okf` does.
+    struct Loads(&'static str, &'static str);
+
+    #[async_trait]
+    impl SlashCommand for Loads {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "loads a skill"
+        }
+
+        fn kind(&self) -> Option<&str> {
+            Some("Skill")
+        }
+
+        fn yields(&self) -> bool {
+            true
+        }
+
+        async fn run(
+            &self,
+            args: &str,
+            services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            assert!(
+                args.is_empty(),
+                "an inline skill is loaded without arguments"
+            );
+            services.submit(format!("<skill name=\"{}\">\n{}\n</skill>", self.0, self.1))
+        }
+    }
+
+    /// A skill command that cannot load its file.
+    struct Unloadable(&'static str);
+
+    #[async_trait]
+    impl SlashCommand for Unloadable {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "fails to load"
+        }
+
+        fn kind(&self) -> Option<&str> {
+            Some("Skill")
+        }
+
+        fn yields(&self) -> bool {
+            true
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Err(Error::Other("the skill file is missing".to_owned()))
+        }
+    }
+
+    /// Every inline skill is loaded in the order it was typed, each keeping the
+    /// instructions its command submitted for the turn built around them.
+    #[tokio::test]
+    async fn inline_skills_load_every_skill_in_order() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![
+            Arc::new(Loads("okf", "follow the format")),
+            Arc::new(Loads("review", "check it twice")),
+        ]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns =
+            inline_skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()])
+                .await
+                .expect("both skills load");
+
+        assert_eq!(
+            turns,
+            [
+                "<skill name=\"okf\">\nfollow the format\n</skill>",
+                "<skill name=\"review\">\ncheck it twice\n</skill>",
+            ]
+        );
+        assert!(shared.take_submitted().is_empty(), "the turns were taken");
+    }
+
+    /// A skill that fails to load sends nothing, and what an earlier skill had
+    /// submitted is dropped rather than sent as half a prompt.
+    #[tokio::test]
+    async fn an_inline_skill_failure_drops_what_earlier_skills_submitted() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![
+            Arc::new(Loads("okf", "follow the format")),
+            Arc::new(Unloadable("review")),
+        ]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns =
+            inline_skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()]).await;
+
+        assert!(turns.is_none(), "the prompt sends nothing");
+        assert!(
+            shared.take_submitted().is_empty(),
+            "the first skill's turn is dropped too"
+        );
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. }
+                    if problem == "the skill file is missing"
+            )),
+            "the failing skill says why"
+        );
+    }
+
+    /// Naming a skill this build does not have is refused where the line was
+    /// typed, with no turn sent.
+    #[tokio::test]
+    async fn an_inline_unknown_skill_sends_nothing() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns = inline_skills_loaded(&shared, &session, &["missing".to_owned()]).await;
+
+        assert!(turns.is_none());
+        assert!(shared.take_submitted().is_empty());
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. } if problem == "there is no `/missing`"
+            )),
+            "the missing skill is named"
+        );
+    }
+
+    /// A skill command that submits nothing cannot answer the prompt, so it is
+    /// reported rather than sending an empty turn.
+    #[tokio::test]
+    async fn an_inline_skill_that_submits_nothing_is_refused() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![Arc::new(Quiet("empty"))]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns = inline_skills_loaded(&shared, &session, &["empty".to_owned()]).await;
+
+        assert!(turns.is_none());
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. }
+                    if problem == "`/empty` loaded but sent nothing to answer"
+            )),
+            "the empty skill is named"
+        );
     }
 
     /// The surface names itself for the build that registered it, and the commands

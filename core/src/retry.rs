@@ -57,8 +57,9 @@ impl RetryPolicy {
     /// The wait after attempt number `attempt` (1-based) failed.
     ///
     /// Full jitter, so concurrent sessions do not retry in lockstep. An endpoint
-    /// that names a `Retry-After` waits at least that long, unless that exceeds
-    /// the ceiling — waiting ten minutes is worse than failing the turn.
+    /// that names a `Retry-After` waits at least that long, but never past the
+    /// ceiling: a larger hint is cut down to it and the request is still retried,
+    /// because an hour-long hint is worth one maximum wait and no more.
     #[must_use]
     pub fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         self.delay_with(attempt, retry_after, random_below)
@@ -101,6 +102,8 @@ pub fn error_kind(error: &Error) -> ErrorKind {
     ErrorKind::new(match error {
         Error::Connect(_) => ErrorKind::CONNECT,
         Error::Timeout(_) => ErrorKind::TIMEOUT,
+        Error::Status { .. } if error.is_quota() => ErrorKind::QUOTA,
+        Error::Status { .. } if error.is_context_length() => ErrorKind::CONTEXT_LENGTH,
         Error::Status { .. } => ErrorKind::HTTP_STATUS,
         Error::Stream(_) => ErrorKind::STREAM,
         Error::Decode(_) => ErrorKind::DECODE,
@@ -243,6 +246,25 @@ mod tests {
         );
     }
 
+    /// The endpoint's hint reaches here as a `Duration` built from whatever
+    /// the provider parsed, so the largest one it can send is the case that
+    /// shows the ceiling is a clamp and not a refusal.
+    #[test]
+    fn a_hint_of_any_size_waits_one_ceiling_and_is_not_a_refusal() {
+        let policy = RetryPolicy::default();
+        let hinted = Error::Status {
+            status: 429,
+            message: String::new(),
+            retry_after_ms: Some(u64::MAX),
+            api_error: None,
+        };
+        assert!(hinted.is_retryable());
+        assert_eq!(
+            policy.delay_with(1, hinted.retry_after(), |_| 0),
+            Duration::from_secs(60)
+        );
+    }
+
     #[test]
     fn a_wait_is_never_wider_than_the_ceiling() {
         let policy = RetryPolicy {
@@ -311,6 +333,7 @@ mod tests {
             status,
             message: "no".to_owned(),
             retry_after_ms: None,
+            api_error: None,
         }
     }
 
@@ -440,5 +463,48 @@ mod tests {
         };
         assert_eq!(notice.retry_in_ms(), 1_500);
         assert_eq!(notice.kind().as_str(), "http_status");
+    }
+
+    fn status_with(status: u16, code: Option<&str>) -> Error {
+        Error::Status {
+            status,
+            message: String::new(),
+            retry_after_ms: None,
+            api_error: code.map(|code| {
+                let mut api_error = servo_agent_sdk::ApiError::default();
+                api_error.code = Some(code.to_owned());
+                Box::new(api_error)
+            }),
+        }
+    }
+
+    #[test]
+    fn a_429_for_an_exhausted_quota_is_logged_as_quota() {
+        assert_eq!(
+            error_kind(&status_with(429, Some("insufficient_quota"))).as_str(),
+            ErrorKind::QUOTA
+        );
+    }
+
+    #[test]
+    fn a_context_length_rejection_is_logged_as_context_length() {
+        assert_eq!(
+            error_kind(&status_with(400, Some("context_length_exceeded"))).as_str(),
+            ErrorKind::CONTEXT_LENGTH
+        );
+    }
+
+    /// Every other status failure keeps the kind it always had, whatever its
+    /// body said, so a log's reader sees no new class it did not ask for.
+    #[test]
+    fn other_status_failures_keep_the_http_status_kind() {
+        for error in [
+            status_with(429, None),
+            status_with(429, Some("rate_limit_exceeded")),
+            status_with(400, Some("invalid_value")),
+            status_with(503, Some("insufficient_quota")),
+        ] {
+            assert_eq!(error_kind(&error).as_str(), ErrorKind::HTTP_STATUS);
+        }
     }
 }

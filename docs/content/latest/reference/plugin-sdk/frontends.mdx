@@ -29,6 +29,7 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
+    fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() }
     fn cancellable(&self) -> bool { false }
     fn echoed(&self) -> bool { true }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
@@ -80,6 +81,7 @@ workspace the surface opens (`Theme::dark()` by default).
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
@@ -92,6 +94,12 @@ A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
 frontend may mark it with the word where commands are completed, and list that
 kind's commands in a table of their own. Return a singular, capitalised noun.
 The default is `None`, an ordinary command.
+
+`subcommands` lists the command's nested forms as `CommandDoc` entries, built the
+same way with `CommandDoc::new` and `with_*`, including `with_usage`,
+`with_aliases`, `with_details`, and `with_subcommands`. `/help <command>` lists
+them, and `/help <command> <subcommand>` resolves a path through them by name or
+alias. The default is empty.
 
 A command that returns `true` from `yields` gives way when another plugin's
 command holds one of its names: it is dropped with a startup warning instead of
@@ -352,6 +360,16 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot run a shell command for a person".to_owned(),
         ))
     }
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        Err(Error::Other(
+            "this session handle cannot report its system prompt".to_owned(),
+        ))
+    }
+    async fn inspect(&self) -> Result<Inspection> {
+        Err(Error::Other(
+            "this session handle cannot be inspected".to_owned(),
+        ))
+    }
 }
 ```
 
@@ -489,6 +507,26 @@ A sandbox refusal raises the same `approval.requested`, with the command's
 `resolve_approval`.
 
 
+`system_prompt` returns the prompt the next request carries as a `PromptReport`: the
+exact `text`, the size of each contribution and of each tool definition as `PromptSize`
+values (`id`, `bytes`, estimated `tokens`), the total and the base in tokens, the base's
+budget, the `system_prompt_warn_limit`, and the `warning` startup would give when the
+prompt is over it. The session publishes it when it starts and again after a reload, so
+it answers while a turn runs and never reflects a hook that rewrote one request's prompt.
+
+`inspect` returns an `Inspection` of every committed message, including a developer
+message and a person's finished shell command: its `id`, `role`, size in `bytes` and
+estimated `tokens`, the `seq` and `kind` of the record it was written from, the
+`commands` it ran, and the `records` about it (`StoredRecord` with `seq`, `kind`, and
+the log's own line in `json`: an `Option<Arc<str>>` shared by every record read from
+the same line, and `None` for a record the log has no line for). When something is wrong
+with the log on disk, `unread` says what: if it could not be read every `json` is
+`None`, and if only some of its lines are not records the others are still given. It is
+built from the committed events, so it answers while a turn runs. `PromptReport`,
+`PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and
+`PageRow` are `#[non_exhaustive]`, and `PageDetail` is built only with its constructors:
+build them so a field added later does not break a frontend or a plugin.
+
 `ApprovalReport` carries `asks`, whether a person is asked about a refused
 command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. A
 frontend that draws the request answers it from the `approval.requested` event
@@ -541,17 +579,18 @@ model's configured default applies.
 
 `ChildSpec::new(task)` carries optional `system_prompt`, `model`, `commands`
 (`CommandFilter::Only` or `All`), `no_tools`, `cwd`, and `max_depth`, and a
-`model_role` (`ModelRole::Default` or `Summarizer`, set with `with_model_role`
-): with no `model` named the child runs on that role's model from its own
-config, and `model.summarizer` falls back to the default. `DEFAULT_MAX_DEPTH` is
-`2`.
+`model_role` (`ModelRole::Default` or `Summarizer`, set with `with_model_role`):
+with no `model` named the child runs on that role's model from its own config,
+and `model.summarizer` falls back to the default. `DEFAULT_MAX_DEPTH` is `2`.
 
 `Spawned` returns the child's handle and its reply, and `end`:
 `ReplyEnd::Complete`, `Truncated` (the reply stopped at the output token limit),
-or `Interrupted`. The text is returned either way and the caller decides what a
-cut-off reply is worth. `ChildSpec::without_tools()` offers the child no tool at
-all and refuses a call it makes anyway, for a child that reads text it must not
-act on.
+`Refused` (the model declined, or the endpoint's content filter ended the
+reply), or `Interrupted`. The text is returned either way and the caller decides
+what it is worth: pass it on to a person or a parent agent whatever the ending,
+and treat only `Complete` as an answer to the task.
+`ChildSpec::without_tools()` offers the child no tool at all and refuses a call
+it makes anyway, for a child that reads text it must not act on.
 
 A model role on another provider keeps that provider's own endpoint and key. If
 the future `spawn` returned is dropped before the first turn answers, the turn

@@ -63,8 +63,10 @@ Automatic compaction needs two numbers and skips the turn if either is missing:
   in your config, or use a model the [models.dev](https://models.dev) catalog
   lists.
 
-If the summarizer fails or runs out of time, the turn still runs on the context
-it had and the session reports what happened. Automatic compaction does not run
+If the summarizer fails, answers with nothing, refuses, is stopped by the
+endpoint's content filter, is interrupted, hits its output limit, or runs out of
+time, nothing changes and Servo tells you why. During automatic compaction the
+turn still runs on the context it had. Automatic compaction does not run
 in a helper session, and headless `servo run` is a single turn, so in practice
 it is for the interactive terminal.
 
@@ -86,8 +88,7 @@ The `summarizer` model role writes the summary, or the default model when you
 have not set one. Point `summarizer` at a cheaper model if you compact often.
 
 The summarizer runs without tools, so a command that appears in the
-conversation text cannot be run through it. If it fails, returns nothing, is
-interrupted, or hits its output limit, nothing changes and Servo tells you why.
+conversation text cannot be run through it.
 
 ## Read the context meter
 

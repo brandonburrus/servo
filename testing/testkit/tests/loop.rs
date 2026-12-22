@@ -893,6 +893,8 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
     let reply = vec![
         ModelDelta::Reasoning {
             text: "think first".to_owned(),
+            details: None,
+            field: None,
         },
         ModelDelta::Text {
             text: "answer".to_owned(),
@@ -904,6 +906,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
                 output_tokens: 5,
                 cached_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             },
         },
     ];

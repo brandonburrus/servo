@@ -402,6 +402,9 @@ mod tests {
             latency_ms: 1,
             raw_blob: servo_agent_sdk::BlobRef::new("sha256:raw"),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         }
     }
 

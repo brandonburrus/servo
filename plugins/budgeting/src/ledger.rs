@@ -349,6 +349,7 @@ mod tests {
             output_tokens,
             cached_tokens: None,
             cache_write_tokens: None,
+            reasoning_tokens: None,
         })
     }
 

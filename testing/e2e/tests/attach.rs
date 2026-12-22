@@ -39,7 +39,7 @@ fn reply(text: &str) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -249,7 +249,10 @@ fn a_file_that_cannot_be_sent_ends_the_run_with_a_remedy_and_no_session() {
 
     for (file, said) in [
         ("nope.png", "could not be read"),
-        ("notes.txt", "is not a PNG, JPEG, GIF, WebP, or PDF file"),
+        (
+            "notes.txt",
+            "is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file",
+        ),
         ("blank.png", "is empty"),
         (".", "is not a file"),
     ] {

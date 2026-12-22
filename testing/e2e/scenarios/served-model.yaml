@@ -1,0 +1,76 @@
+# What a gateway says about who answered. A model that is neither the one
+# requested nor a dated build of it (`scenario-2025-06-01`) warns `served_model`,
+# so a silent reroute is visible. A changed `system_fingerprint` between two
+# replies of one session warns `prompt_cache`, because the backend that held the
+# cached prefix is no longer the one answering: unless caching is off, when
+# there is no prefix to lose. A fingerprint that stays the same says nothing.
+# Checkpoints are off: the scratch directory is not a git checkout, and that
+# plugin's warning would hide whether a run warned about who answered.
+reply:
+  # Run 1: an unrelated model answered.
+  - text: "rerouted"
+    served: { model: "some-other-model" }
+  # Run 2: a dated extension of the model asked for.
+  - text: "dated build"
+    served: { model: "scenario-2025-06-01" }
+  # Run 3: one session, two replies, the fingerprint changes between them.
+  - tool_calls:
+      - name: bash
+        arguments: { command: "true", description: "Do nothing" }
+    served: { model: "scenario", system_fingerprint: "fp_aaa" }
+  - text: "backend changed"
+    served: { model: "scenario", system_fingerprint: "fp_bbb" }
+  # Run 4: the same, with the fingerprint steady.
+  - tool_calls:
+      - name: bash
+        arguments: { command: "true", description: "Do nothing" }
+    served: { model: "scenario", system_fingerprint: "fp_aaa" }
+  - text: "backend steady"
+    served: { model: "scenario", system_fingerprint: "fp_aaa" }
+  # Run 5: the fingerprint changes, and caching is off.
+  - tool_calls:
+      - name: bash
+        arguments: { command: "true", description: "Do nothing" }
+    served: { model: "scenario", system_fingerprint: "fp_aaa" }
+  - text: "no cache to lose"
+    served: { model: "scenario", system_fingerprint: "fp_bbb" }
+actions:
+  - run: ["run", "--json", "reroute me"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "disabled": true } }
+  - run: ["run", "--json", "dated"]
+  - run: ["run", "--json", "change backend"]
+  - run: ["run", "--json", "keep backend"]
+  - run: ["run", "--json", "no cache"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "disabled": true }, "providers": { "mock": { "caching": { "mode": "none" } } } }
+expect:
+  requests: 8
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "rerouted"
+        - '"type":"warning","code":"served_model"'
+        - "some-other-model"
+      stdout_absent:
+        - '"code":"prompt_cache"'
+    - exit: 0
+      stdout_contains: ["dated build"]
+      stdout_absent:
+        - '"type":"warning"'
+    - exit: 0
+      stdout_contains:
+        - "backend changed"
+        - '"type":"warning","code":"prompt_cache"'
+      stdout_absent:
+        - '"code":"served_model"'
+    - exit: 0
+      stdout_contains: ["backend steady"]
+      stdout_absent:
+        - '"type":"warning"'
+    - exit: 0
+      stdout_contains: ["no cache to lose"]
+      stdout_absent:
+        - '"type":"warning"'

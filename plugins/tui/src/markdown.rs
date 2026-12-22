@@ -38,6 +38,9 @@ pub(crate) struct Chrome {
     pub accent: Style,
     pub heading: Style,
     pub steer: Style,
+    pub prose: Style,
+    pub key: Style,
+    pub shell: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
@@ -53,6 +56,9 @@ impl Chrome {
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             steer: palette.style(Role::Steer),
+            prose: palette.style(Role::Prose),
+            key: palette.style(Role::Key),
+            shell: palette.style(Role::Shell),
             code: Code::ALL.map(|group| palette.code_style(group)),
         }
     }
@@ -69,6 +75,9 @@ impl Chrome {
             accent: Style::new(),
             heading: Style::new(),
             steer: Style::new(),
+            prose: Style::new(),
+            key: Style::new(),
+            shell: Style::new(),
             code: [Style::new(); 14],
         }
     }
@@ -95,7 +104,18 @@ struct Logical {
 /// table's columns and inline code each take one of the roles in [`Chrome`], and
 /// nothing here picks a colour of its own.
 pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
-    render_styled(text, width, chrome, Style::new())
+    render_styled(text, width, chrome, Style::new(), 0)
+}
+
+/// A reply as lines that fit in `width` cells, with `margin` cells kept clear
+/// on the right of every table so its frame does not run into the edge.
+pub(crate) fn render_with_margin(
+    text: &str,
+    width: usize,
+    chrome: Chrome,
+    margin: usize,
+) -> Vec<Line<'static>> {
+    render_styled(text, width, chrome, Style::new(), margin)
 }
 
 /// A reply laid out under a base style that every span inherits.
@@ -107,6 +127,7 @@ pub(crate) fn render_styled(
     width: usize,
     chrome: Chrome,
     base: Style,
+    right_margin: usize,
 ) -> Vec<Line<'static>> {
     let width = width.max(1);
     let mut cur = Cursor::new(text);
@@ -118,6 +139,7 @@ pub(crate) fn render_styled(
         RenderContext {
             indent: 0,
             italic_prose: false,
+            right_margin,
         },
     );
     logicals
@@ -735,6 +757,7 @@ fn render_blocks(
 struct RenderContext {
     indent: usize,
     italic_prose: bool,
+    right_margin: usize,
 }
 
 struct ParagraphOptions<'a> {
@@ -917,13 +940,19 @@ fn inline_spans(
                 append_styled(&mut out, text, style);
             }
             Token::Code { code, em } => {
-                let code_style = decorate(base_style.patch(chrome.accent), *em, underline, false);
-                if let Some((name, args)) = usage(code) {
-                    append_styled(&mut out, name, code_style);
-                    let args_style = decorate(base_style.patch(chrome.dim), *em, underline, false);
-                    append_styled(&mut out, &format!(" [{args}]"), args_style);
+                if let Some(spans) = shortcut_spans(code, base_style, chrome, *em, underline) {
+                    out.extend(spans);
                 } else {
-                    append_styled(&mut out, code, code_style);
+                    let code_style =
+                        decorate(base_style.patch(chrome.accent), *em, underline, false);
+                    if let Some((name, args)) = usage(code) {
+                        append_styled(&mut out, name, code_style);
+                        let args_style =
+                            decorate(base_style.patch(chrome.dim), *em, underline, false);
+                        append_styled(&mut out, &format!(" [{args}]"), args_style);
+                    } else {
+                        append_styled(&mut out, code, code_style);
+                    }
                 }
             }
             Token::Html { html, em } => {
@@ -1265,6 +1294,7 @@ fn render_quote(
         RenderContext {
             indent: 0,
             italic_prose: true,
+            right_margin: ctx.right_margin,
         },
     );
     let mut out = Vec::new();
@@ -1359,6 +1389,7 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         RenderContext {
                             indent: content_indent,
                             italic_prose: ctx.italic_prose,
+                            right_margin: ctx.right_margin,
                         },
                     ));
                     item_parts.push(rendered);
@@ -1376,6 +1407,7 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         RenderContext {
                             indent: content_indent,
                             italic_prose: ctx.italic_prose,
+                            right_margin: ctx.right_margin,
                         },
                     ));
                     item_parts.push(rendered);
@@ -1493,7 +1525,9 @@ fn render_table(
             cells.push(Vec::new());
         }
     }
-    let available = width.saturating_sub(indent);
+    let available = width
+        .saturating_sub(indent)
+        .saturating_sub(ctx.right_margin);
     let min_grid = columns.saturating_mul(4).saturating_add(1);
     if available < min_grid {
         let gaps = columns.saturating_sub(1);
@@ -1600,6 +1634,10 @@ fn fit_table_widths(
             break;
         };
         widths[index] -= 1;
+    }
+    let used = widths.iter().sum::<usize>().saturating_add(overhead);
+    if let Some(last) = widths.last_mut() {
+        *last += available.saturating_sub(used);
     }
     widths
 }
@@ -1709,6 +1747,105 @@ fn wrap_spans_to_cell(spans: &[Span<'static>], col_width: usize) -> Vec<Vec<Span
     rows.into_iter()
         .map(|row| trim_spans_start(&trim_spans_end(&row.spans)))
         .collect()
+}
+
+/// Shortcut keys in inline code carry their own semantic roles: special prompt
+/// prefixes, and the caps of a key chord (with `+` and `/` left in prose).
+fn shortcut_spans(
+    code: &str,
+    base: Style,
+    chrome: Chrome,
+    em: Modifier,
+    underline: bool,
+) -> Option<Vec<Span<'static>>> {
+    let role = match code {
+        "@" => "steer",
+        "!" => "shell",
+        _ => "",
+    };
+    if !role.is_empty() {
+        let style = if role == "steer" {
+            base.patch(chrome.steer)
+        } else {
+            base.patch(chrome.shell)
+        };
+        return Some(vec![Span::styled(
+            code.to_owned(),
+            decorate(style, em, underline, false),
+        )]);
+    }
+    if !is_key_chord(code) {
+        return None;
+    }
+    let mut spans = Vec::new();
+    let mut word = String::new();
+    let key_style = decorate(base.patch(chrome.key), em, underline, false);
+    let prose_style = decorate(base.patch(chrome.prose), em, underline, false);
+    for ch in code.chars() {
+        if ch == '+' || ch == '/' {
+            append_styled(&mut spans, &word, key_style);
+            word.clear();
+            append_styled(&mut spans, &ch.to_string(), prose_style);
+        } else {
+            word.push(ch);
+        }
+    }
+    append_styled(&mut spans, &word, key_style);
+    Some(spans)
+}
+
+fn is_key_chord(code: &str) -> bool {
+    if !code.contains('+') && !code.contains('/') {
+        return is_key_name(code);
+    }
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut has_plus = false;
+    for ch in code.chars() {
+        if ch == '+' || ch == '/' {
+            if word.trim().is_empty() {
+                return false;
+            }
+            words.push(word.trim().to_owned());
+            word.clear();
+            has_plus |= ch == '+';
+        } else {
+            word.push(ch);
+        }
+    }
+    if word.trim().is_empty() {
+        return false;
+    }
+    words.push(word.trim().to_owned());
+    let modifier = |word: &str| matches!(word, "Ctrl" | "Alt" | "Shift" | "Cmd" | "Option");
+    let key = |word: &str| is_key_name(word) || word.chars().count() == 1;
+    (has_plus
+        && words.iter().any(|word| modifier(word))
+        && words.iter().all(|word| modifier(word) || key(word)))
+        || (!has_plus && words.iter().all(|word| is_key_name(word)))
+}
+
+fn is_key_name(word: &str) -> bool {
+    matches!(
+        word,
+        "Enter"
+            | "Esc"
+            | "Tab"
+            | "Space"
+            | "Backspace"
+            | "Delete"
+            | "Insert"
+            | "Up"
+            | "Down"
+            | "Left"
+            | "Right"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+    ) || word
+        .strip_prefix('F')
+        .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)))
 }
 
 /// `/help` spells a command with its arguments — a space and a bracketed
@@ -2402,7 +2539,7 @@ mod tests {
     /// every row, which is the whole of what a table says that prose does not.
     #[test]
     fn a_table_keeps_its_rows_and_its_cells_apart() {
-        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 80));
+        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 11));
         assert_eq!(
             lines,
             [
@@ -2413,6 +2550,46 @@ mod tests {
                 "╰───┴─────╯",
             ]
         );
+    }
+
+    /// A table spans the width it is given, its last column taking what the
+    /// cells do not need, and a right margin keeps its frame off the edge while
+    /// leaving prose's room alone.
+    #[test]
+    fn a_table_fills_the_width_it_is_given_and_honours_a_right_margin() {
+        let rows = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 20));
+        assert_eq!(
+            rows,
+            [
+                "╭───┬──────────────╮",
+                "│ a │ b            │",
+                "├───┼──────────────┤",
+                "│ 1 │ two          │",
+                "╰───┴──────────────╯",
+            ],
+            "{rows:?}"
+        );
+        assert!(rows.iter().all(|row| display_width(row) == 20));
+        let rows = text(&render_with_margin(
+            "| a | b |\n| - | - |\n| 1 | two |\n",
+            20,
+            chrome(),
+            3,
+        ));
+        assert_eq!(
+            rows,
+            [
+                "╭───┬───────────╮",
+                "│ a │ b         │",
+                "├───┼───────────┤",
+                "│ 1 │ two       │",
+                "╰───┴───────────╯",
+            ],
+            "{rows:?}"
+        );
+        assert!(rows.iter().all(|row| display_width(row) == 17));
+        let prose = text(&render_with_margin(&"x".repeat(20), 20, chrome(), 3));
+        assert_eq!(display_width(&prose[0]), 20);
     }
 
     /// A tight nested list breaks where each item starts and indents the first
@@ -2653,7 +2830,7 @@ mod tests {
     /// table that is all body.
     #[test]
     fn a_table_with_an_empty_header_draws_no_header_row() {
-        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 80);
+        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 20);
         let said = text(&lines);
         assert_eq!(
             said,
@@ -2670,7 +2847,7 @@ mod tests {
     /// are not.
     #[test]
     fn a_table_aligns_its_columns_and_bolds_the_header() {
-        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 80);
+        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 15);
         assert_eq!(
             text(&lines),
             [
@@ -2749,7 +2926,7 @@ mod tests {
     fn a_table_honours_left_center_and_right_alignment() {
         let lines = render(
             "| left | center | right |\n| :--- | :---: | ---: |\n| a | b | c |\n",
-            80,
+            25,
         );
         assert_eq!(
             text(&lines),
@@ -2771,7 +2948,7 @@ mod tests {
     fn a_table_lines_up_a_column_after_a_cell_that_changed_width() {
         let lines = render(
             "| a | b | c |\n| - | - | - |\n| aaaa | b | c |\n| a | bbbb | c |\n",
-            80,
+            19,
         );
         assert_eq!(
             text(&lines),
@@ -2999,5 +3176,33 @@ mod tests {
                 "no row is drawn past its width: {row:?}"
             );
         }
+    }
+
+    /// Inline code in the shortcut list reads as what each gesture is: `@` is a
+    /// mention, `!` a shell command, `/` the accent, and a key chord is green with
+    /// its `+` and `/` left in the prose ink.
+    #[test]
+    fn shortcut_keys_are_coloured_by_what_they_do() {
+        let lines = render(
+            "`@` mentions, `!` shell, `/` commands, `Ctrl+E` edit, `Up / Down` move",
+            120,
+        );
+        let style_of = |text: &str| {
+            lines
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .find(|span| span.content == text)
+                .unwrap_or_else(|| panic!("no span {text:?}: {lines:#?}"))
+                .style
+        };
+        let chrome = chrome();
+        assert_eq!(style_of("@").fg, chrome.steer.fg);
+        assert_eq!(style_of("!").fg, chrome.shell.fg);
+        assert_eq!(style_of("/").fg, chrome.accent.fg);
+        assert_eq!(style_of("Ctrl").fg, chrome.key.fg);
+        assert_eq!(style_of("E").fg, chrome.key.fg);
+        assert_eq!(style_of("+").fg, chrome.prose.fg);
+        assert_eq!(style_of("Up").fg, chrome.key.fg);
+        assert_eq!(style_of("Down").fg, chrome.key.fg);
     }
 }

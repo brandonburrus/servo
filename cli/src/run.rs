@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::TuiConfig;
-use servo_agent_core::{
-    Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
-};
+use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, wake_prompt};
 use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX};
 use servo_agent_sdk::Reaped;
@@ -702,11 +700,8 @@ fn check_declared_parts(
         let part = attachment.kind().map_err(refused)?.part();
         if !profile.accepts(part) {
             return Err(Fail::new(
-                format!(
-                    "provider `{provider}` model `{model}` is declared not to accept {} input",
-                    part.as_str()
-                ),
-                PARTS_CAPABILITIES_HINT,
+                profile.part_refusal_problem(provider, model, part),
+                profile.part_refusal_hint(),
             ));
         }
     }
@@ -993,6 +988,7 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
     const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+    const WAV: &[u8] = b"RIFF\x04\0\0\0WAVEfmt ";
 
     /// A file in a directory of its own, named as a person would name it.
     fn file_in(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -1037,7 +1033,10 @@ mod tests {
             (missing.clone(), "could not be read"),
             (dir.path().to_path_buf(), "is not a file"),
             (empty, "is empty"),
-            (words, "is not a PNG, JPEG, GIF, WebP, or PDF file"),
+            (
+                words,
+                "is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file",
+            ),
         ] {
             let fail = read_attachment(&path).expect_err("refused");
             assert!(fail.to_string().contains(said), "{path:?}: {fail}");
@@ -1061,6 +1060,37 @@ mod tests {
         let fail = read_attachment(&path).expect_err("one byte over");
 
         assert!(fail.to_string().contains("32 MiB limit"), "{fail}");
+    }
+
+    #[test]
+    fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let wav = read_attachment(&file_in(&dir, "memo.wav", WAV)).expect("taken");
+        let image = read_attachment(&file_in(&dir, "shot.png", PNG)).expect("taken");
+        let narrowed = servo_agent_core::ReasoningProfile {
+            parts: Some(
+                [
+                    servo_agent_core::Part::Text,
+                    servo_agent_core::Part::Image,
+                    servo_agent_core::Part::Pdf,
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            parts_from_catalog: true,
+            ..Default::default()
+        };
+
+        check_declared_parts(&narrowed, "openai", "gpt-5", &[image]).expect("an image is kept");
+        let fail = check_declared_parts(&narrowed, "openai", "gpt-5", &[wav])
+            .expect_err("the catalog lists no audio");
+
+        let said = fail.message();
+        assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
+        assert!(said.contains("without audio input"), "{said}");
+        assert!(said.contains("models.dev catalog"), "{said}");
+        assert!(said.contains("capabilities.parts"), "{said}");
+        assert!(said.contains("overrides the catalog"), "{said}");
     }
 
     #[test]

@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, FrontendServices, HookOutcome, HookPayload, HookPoint, ListFilter, PickItem,
-    Result, SessionHandle, SessionManager, SlashCommand,
+    CommandDoc, CreateOpts, Error, FrontendServices, HookOutcome, HookPayload, HookPoint,
+    ListFilter, PickItem, Result, SessionHandle, SessionManager, SlashCommand,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -54,6 +54,34 @@ impl SlashCommand for WorktreeCommand {
          `delete`) removes a worktree Servo created, never forcing it: a worktree with \
          changes or one a session holds is refused, and its branch is deleted only when \
          git agrees it is merged."
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new(
+                "new",
+                "Create a worktree and switch to a fresh session in it",
+            )
+            .with_usage("[name]")
+            .with_details(
+                "Creates a worktree on branch `servo/<name>` from this session's HEAD and \
+                 switches to a fresh session in it.",
+            ),
+            CommandDoc::new("ls", "List the repository's worktrees")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details(
+                    "Shows every worktree of the repository with the session holding it and its \
+                     dirty and unmerged counts.",
+                ),
+            CommandDoc::new("rm", "Remove a worktree Servo created")
+                .with_usage("[name]")
+                .with_aliases(vec!["remove".to_owned(), "delete".to_owned()])
+                .with_details(
+                    "Removes a worktree Servo created, never forcing it: a worktree with changes \
+                     or one a session holds is refused, and its branch is deleted only when git \
+                     agrees it is merged.",
+                ),
+        ]
     }
 
     async fn run(
@@ -1706,6 +1734,20 @@ mod tests {
         assert_eq!(
             directory(&session).await.unwrap(),
             std::env::current_dir().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_command_documents_each_form_as_a_subcommand() {
+        let forms: Vec<String> = WorktreeCommand { root: None }
+            .subcommands()
+            .iter()
+            .map(|doc| doc.spelled())
+            .collect();
+        assert_eq!(
+            forms,
+            ["/new [name]", "/ls", "/rm [name]"],
+            "the forms it takes are documented"
         );
     }
 

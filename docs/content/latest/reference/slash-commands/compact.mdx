@@ -71,15 +71,11 @@ there, and later requests are cached again.
 
 ## When it does nothing
 
-- Nothing older to replace. It prints `nothing to compact` and asks no model.
-  This happens in the first turn of a session and right after a compaction.
-- The summarizer fails, answers with nothing, is interrupted, or is cut off at
-  its output limit. It prints `compaction failed and changed nothing` with the
-  reason. No message is discarded to make room, so you can retry or switch
+- The summarizer fails, answers with nothing, refuses, has its answer ended by
+  the endpoint's content filter, is interrupted, or is cut off at its output
+  limit. It prints `compaction failed and changed nothing` with the reason. No
+  message is discarded to make room, so you can retry or switch
   `model.summarizer`.
-- A very long history. Each message is cut to 4000 characters when the
-  summarizer reads it, but an older history that is still too long for the
-  summarizer's own window makes the summarizer fail, which is the previous case.
 
 ## Inspecting the result
 

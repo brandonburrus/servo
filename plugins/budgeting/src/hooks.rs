@@ -472,6 +472,7 @@ mod tests {
                     output_tokens,
                     cached_tokens,
                     cache_write_tokens: None,
+                    reasoning_tokens: None,
                 },
             };
             self.reply
@@ -508,6 +509,7 @@ mod tests {
             reasoning_effort: None,
             cache_markers: false,
             media: servo_agent_sdk::Media::default(),
+            dialect: Default::default(),
         }
     }
 

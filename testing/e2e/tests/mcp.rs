@@ -544,7 +544,7 @@ fn bash(command: &str, description: &str) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -558,7 +558,7 @@ fn say(text: &str, assert: Assert) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }
 }
 

@@ -218,6 +218,13 @@ pub(crate) async fn compact(
         .map_err(|error| format!("the summarizer failed: {error}"))?;
     match spawned.end {
         ReplyEnd::Complete => {}
+        ReplyEnd::Refused => {
+            return Err(
+                "the summarizer refused, or the endpoint's content filter ended its answer, \
+                 so it is not a summary"
+                    .to_owned(),
+            );
+        }
         ReplyEnd::Truncated => {
             return Err(
                 "the summarizer's answer was cut off at its output limit, so it is not a summary"
@@ -353,6 +360,7 @@ pub(crate) mod fake {
             limit: Some(8000),
             edits: Vec::new(),
             prompt_cache: false,
+            rejected_for_length: false,
         }
     }
 
@@ -765,6 +773,26 @@ mod tests {
 
             assert!(error.contains(said), "{end:?}: {error}");
             assert!(session.edits.lock().unwrap().is_empty(), "{end:?}");
+        }
+    }
+
+    /// A refusal is ordinary reply text, so without its own ending it would be
+    /// committed as the summary and the model would never see the history again.
+    #[tokio::test]
+    async fn a_summarizer_that_refused_or_was_filtered_replaces_nothing() {
+        for said in ["I can't help with that", ""] {
+            let session = Fake::new(
+                conversation(),
+                Summarizer::EndsEarly(said.to_owned(), servo_agent_sdk::ReplyEnd::Refused),
+            );
+
+            let error = compact(&*session, Trigger::Manual).await.unwrap_err();
+
+            assert!(
+                error.contains("refus") && error.contains("content filter"),
+                "{said:?}: {error}"
+            );
+            assert!(session.edits.lock().unwrap().is_empty(), "{said:?}");
         }
     }
 

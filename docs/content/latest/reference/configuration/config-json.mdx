@@ -118,11 +118,15 @@ and `decision` roles stay where they are.
       "headers": { "x-opencode-session": "servo-local" },
       "capabilities": {
         "reasoning": { "efforts": ["low", "medium", "high"] },
-        "parts": ["text", "image", "pdf"]
+        "parts": ["text", "image", "pdf", "audio"],
+        "system_role": "developer"
       },
       "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
       "models": {
-        "gpt-5": { "default_reasoning_effort": "medium" },
+        "gpt-5": {
+          "default_reasoning_effort": "medium",
+          "request": { "max_completion_tokens": 4096, "seed": 7 }
+        },
         "gpt-5-mini": {
           "capabilities": { "reasoning": { "efforts": [] }, "parts": ["text"] },
           "pricing": { "input_per_mtok": 0.25, "output_per_mtok": 2.0 }
@@ -141,10 +145,10 @@ and `decision` roles stay where they are.
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
-| `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept, and `capabilities.parts`, the kinds of input they take (see below). |
+| `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
 | `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities.reasoning.efforts`, and `capabilities.parts` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities`, and `request` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -174,8 +178,8 @@ can register more `api` factories.
 - Levels are authoritative and never sniffed. There is no top-level `reasoning`
   root.
 - Provider `capabilities`, provider `caching`, provider `models`, and model
-  `capabilities`/`default_reasoning_effort`/`context_window`/`caching` are
-  user-only and rejected in project files.
+  `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`
+  are user-only and rejected in project files.
 
 ### Prompt caching
 
@@ -221,25 +225,114 @@ cache reads and writes; they are described under [Pricing](#pricing).
 ### Attachments
 
 `capabilities.parts` (provider and model) declares which kinds of input the
-model takes, as an array of `"text"`, `"image"`, and `"pdf"`. Anything else is
-refused at load, with the accepted names in the message.
+model takes, as an array of `"text"`, `"image"`, `"pdf"`, and `"audio"`.
+Anything else is refused at load, with the accepted names in the message.
 
 - A model's `capabilities.parts` replaces the provider's, even when the list is
   empty. An empty list says the model takes text only. `"text"` is always
   accepted, whether or not it is listed.
-- With nothing declared, Servo sends every kind it is given and does not guess.
-  If the endpoint then answers `400`, `415`, or `422` to a request that carried
-  a file, Servo adds one `attachments` warning to the session that names these
-  keys.
+- With nothing declared, Servo sends every kind it is given and does not guess,
+  with one exception: when the [models.dev](https://models.dev) catalog cache
+  lists the model with other inputs but not audio, Servo refuses audio for it
+  (and still sends text, images, and PDFs). A model the catalog lists with audio,
+  or does not describe, is sent audio. A declaration always overrides the
+  catalog, so listing `"audio"` in `capabilities.parts` sends recordings to a
+  model the catalog lists without it. If the endpoint then answers `400`, `415`,
+  or `422` to a request that carried a file, Servo adds one `attachments` warning
+  to the session that names these keys.
 - With a kind left out, `servo run --attach` refuses that kind before the
   session starts. A file of that kind already in a session's history, such as
   after a `/model` switch to a model that does not take it, is replaced in each
   request by a note
-  (`[image shot.png omitted: model <id> does not accept images]`) and the
+  (`[image shot.png omitted: model <id> does not accept images]`, or
+  `[audio memo.wav omitted: model <id> does not accept audio files]`) and the
   session says so once per turn. The file stays in the log, and a switch back to
   a model that takes it sends the file again.
 - Declarations are authoritative and never sniffed from the endpoint. They are
   user-only and rejected in project files.
+
+### Dialect and request knobs
+
+Chat Completions endpoints each implement a different subset of the API, and Servo
+sends the same bytes it always did until you say otherwise. For every setting below
+the order is the same: what you declare in `capabilities` wins, then what the
+[models.dev](https://models.dev) catalog cache lists for that model where it
+publishes a fact, then the default. Servo never probes an endpoint to find out what
+it supports, so a setting nothing speaks to is sent, and the endpoint's own error
+reaches you unchanged. A model's declaration replaces its provider's. All of these
+keys are user-only.
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `capabilities.system_role` | `"system"`, `"developer"` | `"system"` | The role of the first message, which carries the system prompt. Newer OpenAI models want `"developer"`. |
+| `capabilities.reasoning.echo` | `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, `"none"` | the catalog's field, else see Meaning | How the reasoning a model produced is sent back with later requests. A declared value sends every thought in that shape, whichever field it arrived in. `"reasoning_details"` sends the endpoint's structured entries exactly as they arrived, and sends nothing for a reply that had none rather than building them from text. `"none"` sends no reasoning. Left undeclared, the catalog's field for the model decides. With neither, only reasoning that arrived as `reasoning_content` is sent back, under that name, and reasoning that arrived as `reasoning` is not. A boolean is refused with the four accepted strings. |
+| `capabilities.request_params` | any of `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed` | undeclared | The `request` knobs the model accepts. Undeclared refuses none on this ground; an empty list accepts none. |
+
+A reply's reasoning is read from `reasoning_content`, else `reasoning`, and
+`reasoning_details` is kept verbatim whichever field carries the text.
+
+`models.<id>.request` sets the knobs Servo sends with every request to that model.
+An absent key sends nothing, and a knob here wins over the same key in `extra_body`.
+
+| Key | Values | Wire field |
+|---|---|---|
+| `tool_choice` | `"auto"`, `"none"`, `"required"` | `tool_choice` |
+| `parallel_tool_calls` | `true`, `false` | `parallel_tool_calls` |
+| `response_format` | `"text"`, `"json_object"`, or `{ "json_schema": { "name", "schema", "strict"? } }` | `response_format` |
+| `strict_tools` | `true`, `false` | `strict: true` on each tool, whose schema is rewritten so `additionalProperties` is `false`, every property is required, and an optional one also accepts `null` |
+| `max_completion_tokens` | a whole number above zero | `max_completion_tokens` |
+| `seed` | a whole number | `seed` |
+
+```jsonc
+{
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-5": {
+          "capabilities": { "request_params": ["tool_choice", "seed"] },
+          "request": { "tool_choice": "auto", "seed": 7 }
+        }
+      }
+    }
+  }
+}
+```
+
+A request that offers no tool, such as one from a child session started without
+tools, leaves out `tool_choice` and `parallel_tool_calls`, which an endpoint
+refuses without tools. So does a request a plugin's `model.request` hook removed
+every tool from, except for a value the hook set itself. A [side question](/reference/built-in-plugins/btw/) leaves
+out `tool_choice: "required"`, because it refuses every call. In an ordinary
+session `"required"` goes only on the first model request of a turn, so the model
+starts the turn with a tool call; the later requests of that turn carry no
+`tool_choice`, and the turn ends when the model answers. A retry of the first
+request keeps it. `"auto"` and `"none"` go on every request. The summarizer child that
+[compaction](/reference/built-in-plugins/compaction/) starts, and the request for a
+session title, are sent no `response_format`, not even one set in `extra_body`, so
+the summary and the title stay plain text.
+
+A knob is refused when the config loads, naming the key, if the model's
+`request_params` is declared without it, or if the catalog lists the model without
+tool calling (for `tool_choice`, `parallel_tool_calls`, and `strict_tools`) or
+without structured output (for a `response_format` of `"json_object"` or
+`json_schema`; `"text"` needs none). Naming a knob in
+`request_params` says the model takes it despite the catalog. The refusal also names
+the cached catalog, `<servo home>/cache/models-dev.json`: the catalog is refreshed
+only after a config loads, so if it states a wrong fact, declare `request_params` or
+delete that file. A value that is not
+one of the forms above is refused with its path. Naming both `max_tokens` and
+`max_completion_tokens` in a request is refused, since the endpoint rejects it.
+
+Servo reads one text answer, so a request that would be paid for and thrown away is
+refused with an `Invalid` error and a hint instead of being sent: `n` above 1,
+`logprobs` set to `true`, `top_logprobs`, `modalities`, `audio`, and
+`web_search_options`. `extra_body` is checked when the session starts and at a
+model switch, before any key is read, and the merged request body is checked
+again, so a configured value cannot slip past it.
+
+The resolved role, echo shape, and strict tool schemas are recorded on `model.request` whenever any is off its default, so
+`servo session inspect request` encodes the same bytes without reading your config
+or the catalog.
 
 ### Context window
 
@@ -259,30 +352,33 @@ always wins.
 ### The models.dev catalog
 
 The [models.dev](https://models.dev) catalog is where Servo reads a model's
-context window when `context_window` is unset and its price when no `pricing`
-states one. A background task refreshes a cache of it at most once a day into
-`<servo home>/cache/models-dev.json`, and it runs while the default model's
-window is unset or its price is not stated, including once a window or price the
-cache already supplies goes stale.
+context window when `context_window` is unset, its price when no `pricing`
+states one, and the facts behind a [dialect key](#dialect-and-request-knobs) or
+`capabilities.parts` that you leave undeclared. A background task refreshes a
+cache of it at most once a day into `<servo home>/cache/models-dev.json`.
 
-A catalog that cannot be reached is also tried once a day and not by every
-session. The task never delays or fails a turn, and what it fetches is read by
-the next session. A response is read as it arrives and refused past 16 MiB.
+It runs unless your config states everything the catalog would supply for the
+default model: `context_window`, `pricing`, `capabilities.reasoning.echo`,
+`capabilities.parts`, and, for a `request` knob a catalog fact could refuse, a
+`request_params` that names it. A value the cache already supplies is refreshed
+once it goes stale. A catalog that cannot be reached is also tried once a day
+and not by every session. The task never delays or fails a turn, and what it
+fetches is read by the next session. A response is read as it arrives and
+refused past 16 MiB.
 
-A cache written before prices were cached holds none, so it counts as stale and
-the next refresh, within the same once-a-day bound, replaces it. Offline, the
-last cache is used, and a model the cache does not list has an unknown window
-and no known price. Set `SERVO_MODELS_DEV_URL` to another catalog URL, or empty
-to turn the fetch off.
+A cache written before prices or capability facts were cached lacks them, so it
+counts as stale and the next refresh, within the same once-a-day bound, replaces
+it. Offline, the last cache is used, and a model the cache does not list has an
+unknown window and no known price. Set `SERVO_MODELS_DEV_URL` to another catalog
+URL, or empty to turn the fetch off.
 
 The catalog is keyed by its own provider names, such as `openai` or `anthropic`.
 A provider you named differently still matches a model when every catalog
-provider that lists the model id agrees on its window, or on its whole price.
-
-A model a catalog provider lists but gives no price Servo can use (no `cost`, or
-a rate or tier Servo cannot read) stays unpriced for that provider, and no other
-name takes another provider's price for the same model id, since that price
-could be lower than the real one.
+provider that lists the model id agrees on its window, on its whole price, or on
+a capability fact, one fact at a time. A model a catalog provider lists but
+gives no price Servo can use (no `cost`, or a rate or tier Servo cannot read)
+stays unpriced for that provider, and no other name takes another provider's
+price for the same model id, since that price could be lower than the real one.
 
 ### Pricing
 
@@ -565,12 +661,12 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 | `auto_title` | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. |
 
 The title request runs beside the first turn and never holds it up. A summarizer
-that is unreachable, slow, or answers with nothing leaves the first line of the
-message as the title, without a warning. A resumed or forked session is not
-titled again, and a name you give with
-[`/rename`](/reference/slash-commands/rename/) is never replaced by a generated
-one. A summarizer on a different provider than the default model is reached at
-that provider's own endpoint and key.
+that is unreachable, slow, answers with nothing, or refuses or has its answer
+ended by the content filter leaves the first line of the message as the title,
+without a warning. A resumed or forked session is not titled again, and a name
+you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
+a generated one. A summarizer on a different provider than the default model is
+reached at that provider's own endpoint and key.
 
 ## `trust`
 

@@ -5,6 +5,25 @@ use std::fmt;
 /// A `Result` whose error is the harness-wide [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// What an endpoint's error body says went wrong, as far as it says.
+///
+/// Every field is optional because endpoints disagree on which they send. The
+/// strings are kept as the endpoint wrote them, so a rule that keys on one
+/// (`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own
+/// spelling rather than a servo-defined enum that would go stale.
+///
+/// Non-exhaustive so a later field does not break a plugin that builds one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ApiError {
+    /// The error's `type`.
+    pub kind: Option<String>,
+    /// The error's `code`.
+    pub code: Option<String>,
+    /// The request parameter the error blames, when it names one.
+    pub param: Option<String>,
+}
+
 /// Everything a provider, executor, or session handle can fail with.
 ///
 /// The variants are coarse on purpose: the retry wrapper only needs to know
@@ -24,11 +43,19 @@ pub enum Error {
         message: String,
         /// The `Retry-After` the endpoint sent, in milliseconds.
         ///
-        /// A provider fills this in only when the response carries one in the
-        /// seconds form; the retry wrapper treats it as the earliest time worth
-        /// trying again, which is how a rate-limited endpoint paces its own
-        /// retries.
+        /// A provider fills this in when the response carries one, whether the
+        /// endpoint wrote it in milliseconds, in seconds, or as an HTTP date; the
+        /// retry wrapper treats it as the earliest time worth trying again, which
+        /// is how a rate-limited endpoint paces its own retries.
         retry_after_ms: Option<u64>,
+        /// What the body's `error` object said, when it had one.
+        ///
+        /// It lets a rule tell a permanent failure from a transient one that
+        /// shares a status: a 429 for an exhausted quota is not a rate limit.
+        /// Boxed because three strings inline would grow every `Error`, and so
+        /// every `Result` in the workspace, past what clippy's
+        /// `result_large_err` accepts.
+        api_error: Option<Box<ApiError>>,
     },
     /// The response stream broke, or ended before it was complete.
     Stream(String),
@@ -85,18 +112,48 @@ impl Error {
         }
     }
 
+    /// Whether the endpoint refused for want of quota or credit.
+    ///
+    /// Only a 429 can say so: the code lives in the same error body as a plain
+    /// rate limit, and the status is what makes the difference between the two
+    /// worth reading.
+    pub fn is_quota(&self) -> bool {
+        const QUOTA: &str = "insufficient_quota";
+        self.status() == Some(429)
+            && self.api_error().is_some_and(|api_error| {
+                api_error.code.as_deref() == Some(QUOTA) || api_error.kind.as_deref() == Some(QUOTA)
+            })
+    }
+
+    /// Whether the endpoint refused the request for being longer than the
+    /// model's context window.
+    pub fn is_context_length(&self) -> bool {
+        self.api_error()
+            .is_some_and(|api_error| api_error.code.as_deref() == Some("context_length_exceeded"))
+    }
+
+    fn api_error(&self) -> Option<&ApiError> {
+        match self {
+            Self::Status { api_error, .. } => api_error.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Whether retrying the same request could succeed.
     ///
     /// This is the whole contract the retry wrapper uses, so it lives on the
     /// error rather than in the wrapper: a provider knows which of its failures
     /// are permanent. 429 and the 5xx family are transient server-side
     /// conditions; 408 and 409 are the client-side timeouts and conflicts that
-    /// the OpenAI-compatible endpoints return for the same reason.
+    /// the OpenAI-compatible endpoints return for the same reason. A 429 that
+    /// says the quota is exhausted is the exception: it only stops when someone
+    /// adds credit.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Connect(_) | Self::Timeout(_) | Self::Stream(_) => true,
             Self::Status { status, .. } => {
-                matches!(status, 408 | 409 | 429) || (500..=599).contains(status)
+                (matches!(status, 408 | 409 | 429) || (500..=599).contains(status))
+                    && !self.is_quota()
             }
             Self::Decode(_)
             | Self::Process(_)
@@ -148,6 +205,7 @@ mod tests {
             status,
             message: String::new(),
             retry_after_ms: None,
+            api_error: None,
         };
         for retryable in [408, 409, 429, 500, 502, 503, 529, 599] {
             assert!(status(retryable).is_retryable(), "{retryable} should retry");
@@ -166,6 +224,7 @@ mod tests {
             status: 429,
             message: String::new(),
             retry_after_ms: Some(2_500),
+            api_error: None,
         };
         assert_eq!(
             error.retry_after(),
@@ -192,7 +251,8 @@ mod tests {
             Error::Status {
                 status: 429,
                 message: "slow down".into(),
-                retry_after_ms: None
+                retry_after_ms: None,
+                api_error: None
             }
             .to_string(),
             "HTTP 429: slow down"
@@ -202,5 +262,108 @@ mod tests {
             "Connect: refused"
         );
         assert_eq!(Error::Other("plain".into()).to_string(), "plain");
+    }
+
+    fn rate_limited(api_error: Option<Box<ApiError>>) -> Error {
+        Error::Status {
+            status: 429,
+            message: String::new(),
+            retry_after_ms: None,
+            api_error,
+        }
+    }
+
+    fn api_error(kind: Option<&str>, code: Option<&str>) -> Option<Box<ApiError>> {
+        Some(Box::new(ApiError {
+            kind: kind.map(str::to_owned),
+            code: code.map(str::to_owned),
+            ..ApiError::default()
+        }))
+    }
+
+    /// An exhausted quota stays exhausted, so trying again only spends the
+    /// retries and delays the message that says what to do.
+    #[test]
+    fn a_429_for_an_exhausted_quota_is_not_retried() {
+        let by_code = rate_limited(api_error(None, Some("insufficient_quota")));
+        let by_kind = rate_limited(api_error(Some("insufficient_quota"), None));
+        assert!(!by_code.is_retryable());
+        assert!(!by_kind.is_retryable());
+        assert!(by_code.is_quota());
+        assert!(by_kind.is_quota());
+    }
+
+    #[test]
+    fn any_other_429_is_still_retried() {
+        assert!(rate_limited(None).is_retryable());
+        assert!(rate_limited(Some(Box::default())).is_retryable());
+        assert!(
+            rate_limited(api_error(Some("requests"), Some("rate_limit_exceeded"))).is_retryable()
+        );
+        assert!(!rate_limited(None).is_quota());
+    }
+
+    /// The quota code on another status says nothing about pacing: only a 429
+    /// is a rate limit that could have been transient.
+    #[test]
+    fn a_quota_code_on_a_server_error_does_not_change_the_status_rule() {
+        let status = |status| Error::Status {
+            status,
+            message: String::new(),
+            retry_after_ms: None,
+            api_error: api_error(None, Some("insufficient_quota")),
+        };
+        assert!(status(503).is_retryable());
+        assert!(!status(403).is_retryable());
+        assert!(!status(503).is_quota());
+    }
+
+    #[test]
+    fn a_context_length_rejection_is_named_by_its_code() {
+        let over = Error::Status {
+            status: 400,
+            message: "too long".into(),
+            retry_after_ms: None,
+            api_error: api_error(
+                Some("invalid_request_error"),
+                Some("context_length_exceeded"),
+            ),
+        };
+        assert!(over.is_context_length());
+        assert!(!over.is_retryable());
+
+        let other = Error::Status {
+            status: 400,
+            message: "bad".into(),
+            retry_after_ms: None,
+            api_error: api_error(Some("invalid_request_error"), Some("invalid_value")),
+        };
+        assert!(!other.is_context_length());
+        assert!(!rate_limited(None).is_context_length());
+        assert!(!Error::Connect("refused".into()).is_context_length());
+    }
+
+    #[test]
+    fn the_api_error_does_not_change_how_a_status_prints() {
+        let error = Error::Status {
+            status: 429,
+            message: "slow down".into(),
+            retry_after_ms: None,
+            api_error: api_error(Some("x"), Some("insufficient_quota")),
+        };
+        assert_eq!(error.to_string(), "HTTP 429: slow down");
+    }
+
+    /// Every fallible function in the workspace returns this by value, and the
+    /// lint that guards that (`result_large_err`) fires at 128 bytes once an
+    /// error holds another error, as the shell's does. The api error is boxed to
+    /// stay clear of it.
+    #[test]
+    fn an_error_stays_small_enough_to_hold_inside_another() {
+        assert!(
+            std::mem::size_of::<Error>() <= 64,
+            "{} bytes",
+            std::mem::size_of::<Error>()
+        );
     }
 }

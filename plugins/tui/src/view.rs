@@ -35,7 +35,8 @@ use crate::app::{
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
-use crate::menu::Menu;
+use crate::menu::{Candidate, Menu};
+use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
 use servo_agent_sdk::CommandLevel;
@@ -73,9 +74,9 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
-    /// The placeholders in the prompt, which stand for a paste too large to show
-    /// and are drawn dim so they read as a stand-in rather than as typed text.
-    pub(crate) held: Vec<Range<usize>>,
+    /// Stretches of the prompt drawn in a role of their own: pasted text, typed
+    /// mentions, and a typed slash command, in that order of precedence.
+    pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
@@ -141,6 +142,9 @@ pub(crate) struct View<'a> {
     pub(crate) picker: Option<&'a Picker>,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<&'a Aside>,
+    /// The page a command is showing over everything between the title and the
+    /// status row, while it waits.
+    pub(crate) page: Option<&'a Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
@@ -182,14 +186,58 @@ pub(crate) struct View<'a> {
     pub(crate) turn_start: usize,
 }
 
+/// What in the field is drawn apart from plain typed text: a paste, a typed
+/// leading slash command, a mid-prompt skill or mention, and a typed shell `!`.
+/// A paste takes precedence over the other marks.
+fn prompt_marks(
+    draft: &crate::input::Draft,
+    candidates: &[Candidate],
+) -> Vec<(Range<usize>, Role)> {
+    let mut marks: Vec<(Range<usize>, Role)> = draft
+        .pasted
+        .iter()
+        .cloned()
+        .map(|range| (range, Role::Paste))
+        .collect();
+    if draft.typed_at(0) && draft.text.starts_with('/') {
+        let end = draft
+            .text
+            .find(char::is_whitespace)
+            .unwrap_or(draft.text.len());
+        marks.push((0..end, Role::Accent));
+    } else if draft.typed_at(0) && draft.text.starts_with('!') {
+        marks.push((0..1, Role::Shell));
+    } else if !draft.text.starts_with(['/', '!']) {
+        marks.extend(
+            crate::mention::ranges(draft)
+                .into_iter()
+                .map(|range| (range, Role::Steer)),
+        );
+        marks.extend(skill_marks(draft, candidates));
+    }
+    marks
+}
+
+/// The typed mid-prompt `/name` words that name a skill of `candidates`, exact
+/// or by alias, for drawing in the accent role. A word only matches when the `/`
+/// begins a word, as the completion list reads it.
+fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
+    crate::menu::inline_skills(draft, candidates)
+        .into_iter()
+        .map(|(range, _)| (range, Role::Accent))
+        .collect()
+}
+
 impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
+        let draft = app.input.as_draft();
+        let prompt = app.input.text();
         Self {
             blocks: &app.blocks,
-            prompt: app.input.text(),
+            prompt,
             cursor: app.input.cursor(),
-            held: app.input.held(),
-            shell: app.input.typed_at(0) && app.input.text().starts_with('!'),
+            marks: prompt_marks(&draft, &app.candidates),
+            shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
             cwd: &app.cwd,
@@ -216,6 +264,7 @@ impl<'a> From<&'a App> for View<'a> {
             menu: app.list(),
             picker: app.picker.as_ref(),
             aside: app.aside.as_ref(),
+            page: app.page.as_ref(),
             startup: app
                 .startup
                 .as_ref()
@@ -414,6 +463,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none()
                 && view.keybinds.is_none()
                 && view.aside.is_none()
+                && view.page.is_none()
                 && !view.force_stop,
         );
     }
@@ -443,6 +493,18 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if view.force_stop {
         settled.force_stop_shown = draw_force_stop(frame, layout[1], view);
+    }
+    // A page is the whole band between the title and the status row: it is what is
+    // being read, not a box over the conversation, so the field, the dock and the
+    // activity row are underneath it and come back as they were.
+    if let Some(open) = view.page {
+        let band = Rect {
+            x: area.x,
+            y: layout[1].y,
+            width: area.width,
+            height: layout[7].y.saturating_sub(layout[1].y),
+        };
+        crate::pager::draw(frame, band, open, view.palette);
     }
     settled
 }
@@ -762,7 +824,8 @@ struct Hint {
 /// with `Tab` — or, when it has nothing to offer and the arrows walk history
 /// instead, closed with `Esc` alone — a picker holds the whole surface and is
 /// moved through with `j`/`k` and closed with `Esc`, a floated answer is closed with
-/// `Esc` and has its scroll keys on its own top edge, a startup question takes
+/// `Esc` and has its scroll keys on its own top edge, a page does the same and says
+/// whether `Esc` closes it or only leaves the row it opened, a startup question takes
 /// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
 /// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
@@ -901,6 +964,40 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    if let Some(page) = view.page {
+        let esc = Hint {
+            keys: vec!["Esc".to_owned()],
+            verb: if page.mode() == Mode::Detail {
+                "Back"
+            } else {
+                "Close"
+            },
+        };
+        return match page.mode() {
+            Mode::List => vec![
+                Hint {
+                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    verb: "Move",
+                },
+                Hint {
+                    keys: vec!["Enter".to_owned()],
+                    verb: "Open",
+                },
+                esc,
+            ],
+            Mode::Read | Mode::Detail => vec![
+                Hint {
+                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    verb: "Scroll",
+                },
+                Hint {
+                    keys: vec!["PgUp/PgDn".to_owned()],
+                    verb: "Page",
+                },
+                esc,
+            ],
+        };
     }
     // The box's own top edge teaches the scroll keys once there is something to
     // scroll, so the row has only the one thing that is true of every box to say.
@@ -2575,7 +2672,9 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
-    let border = view.palette.style(Role::Dim);
+    let border = view
+        .palette
+        .style(if view.shell { Role::Shell } else { Role::Dim });
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
@@ -2603,20 +2702,25 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
             .get(first + index)
             .map(String::as_str)
             .unwrap_or_default();
-        let text = clamp(row_text, room);
+        let (text, cut) = prompt_clamp(row_text, room);
         // Only the row the control is on gives up its cells to it: every other row
         // runs to the right edge, and a row that stopped short of it put the field's
         // border two cells inside itself.
         let taken = if last { tailed } else { 0 };
-        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + taken + 1);
+        let drawn_cells = cells(text) + usize::from(cut);
+        let pad = width.saturating_sub(FIELD_INSET + drawn_cells + taken + 1);
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
-        // A row cut to fit is no longer a stretch of the prompt, so only an intact
-        // one can say which of its characters stand for a paste.
         match offsets.get(first + index) {
-            Some(&at) if text == row_text => {
-                spans.extend(marked(&text, at, &view.held, view.palette.style(Role::Dim)));
+            Some(&at) => {
+                spans.extend(marked_ranges(text, at, &view.marks, view.palette));
+                if cut {
+                    match mark_style(at + text.len(), &view.marks, view.palette) {
+                        Some(style) => spans.push(Span::styled("…", style)),
+                        None => spans.push(Span::raw("…")),
+                    }
+                }
             }
-            _ => spans.push(Span::raw(text)),
+            None => spans.push(Span::raw(text.to_owned())),
         }
         spans.push(Span::raw(" ".repeat(pad)));
         if last {
@@ -2667,6 +2771,12 @@ fn send(view: &View<'_>) -> Arrow {
             word: None,
         };
     }
+    if view.shell {
+        return Arrow {
+            style: view.palette.style(Role::Shell),
+            word: None,
+        };
+    }
     if !view.status.busy() {
         return Arrow {
             style: view.palette.style(Role::Steer),
@@ -2696,13 +2806,34 @@ fn field_edge(left: char, right: char, width: usize, style: Style) -> Line<'stat
     ))
 }
 
-/// What the last reply cost, in the two numbers that move.
+/// What the last reply cost, in the two numbers that move, and how much of the
+/// output went on thinking when the endpoint said.
 fn tokens(usage: Usage) -> String {
-    format!(
+    let spent = format!(
         "{} in · {} out",
         count(usage.input_tokens),
         count(usage.output_tokens)
-    )
+    );
+    match usage.reasoning_tokens {
+        Some(reasoning) if reasoning > 0 => format!("{spent} · {} reasoning", count(reasoning)),
+        _ => spent,
+    }
+}
+
+/// The settled thought line: how long the model thought, and what that cost in
+/// tokens when the endpoint reported it. A count of zero is no count, so the line
+/// reads the same as one that was never reported. While the timers are hidden the
+/// duration goes and the token count, which is not a clock, stays.
+fn thought_line(wait: Duration, reasoning_tokens: Option<u64>, hide_timers: bool) -> String {
+    let head = match hide_timers {
+        true => "Thought".to_owned(),
+        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+    };
+    match reasoning_tokens {
+        Some(1) => format!("{head}, 1 token"),
+        Some(tokens) if tokens > 1 => format!("{head}, {} tokens", count(tokens)),
+        _ => head,
+    }
 }
 
 /// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
@@ -2793,6 +2924,7 @@ fn attached(attachment: &Attachment, width: usize, ink: Ink) -> Line<'static> {
     let kind = match attachment.kind {
         AttachmentKind::Image => "Image",
         AttachmentKind::Pdf => "PDF",
+        AttachmentKind::Audio => "Audio",
         AttachmentKind::Document => "Document",
     };
     let name = attachment.name.as_deref().map(plain).unwrap_or_default();
@@ -3044,7 +3176,8 @@ fn thought_rows(
 
 /// Lay out a thought source in its column, without trailing blank rows.
 fn thought_layout(source: &str, room: usize, ink: Ink, style: Style) -> Vec<Line<'static>> {
-    let mut rows = crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style);
+    let mut rows =
+        crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style, MARK);
     while rows
         .last()
         .is_some_and(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
@@ -3321,6 +3454,7 @@ fn block_lines_stream(
             running,
             thought,
             thinking: active,
+            reasoning_tokens,
         } => {
             // The turn is one object down one column: the mark sits in the cell the
             // user's `◆` sits in, on the turn's first row, and the reply's body
@@ -3363,10 +3497,7 @@ fn block_lines_stream(
                 )),
                 false if suppress_thought && !expanded => None,
                 false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
-                    let label = match hide_timers {
-                        true => "Thought".to_owned(),
-                        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
-                    };
+                    let label = thought_line(wait, *reasoning_tokens, hide_timers);
                     heading(&label, None, width, ink)
                 }),
             };
@@ -3425,8 +3556,13 @@ fn block_lines_stream(
             // as. It is the accent `$` and the branch glyph take, so the three are
             // the surface's own chrome and cannot drift apart.
             let style = ink.accent;
-            let mut body =
-                markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome).into_iter();
+            let mut body = markdown::render_with_margin(
+                text,
+                width.saturating_sub(MARK).max(1),
+                ink.chrome,
+                MARK,
+            )
+            .into_iter();
             match body.next() {
                 Some(line) => out.push(marked_row(mark, style, line)),
                 // Words that rendered to nothing still came from the model, so the
@@ -3447,7 +3583,12 @@ fn block_lines_stream(
             // instead of running back to the edge and reading as a block of its own.
             // It carries no mark of its own: it is not a turn, and the one thing the
             // row would say is that nothing said it.
-            for line in markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome) {
+            for line in markdown::render_with_margin(
+                text,
+                width.saturating_sub(MARK).max(1),
+                ink.chrome,
+                MARK,
+            ) {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
                 spans.extend(line.spans);
                 out.push(Line::from(spans).style(line.style));
@@ -3964,6 +4105,45 @@ fn prompt_offsets(prompt: &str, width: usize) -> Vec<usize> {
     offsets
 }
 
+/// The style a mark gives the byte at `at`, if one covers it.
+fn mark_style(at: usize, marks: &[(Range<usize>, Role)], palette: &Palette) -> Option<Style> {
+    marks
+        .iter()
+        .find(|(range, _)| range.contains(&at))
+        .map(|(_, role)| palette.style(*role))
+}
+
+/// `text`, a stretch of the prompt starting at byte `at`, as spans with each mark
+/// drawn in the role it carries. Where marks overlap, the first one listed wins.
+fn marked_ranges(
+    text: &str,
+    at: usize,
+    marks: &[(Range<usize>, Role)],
+    palette: &Palette,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut run = String::new();
+    let mut run_style: Option<Style> = None;
+    for (index, ch) in text.char_indices() {
+        let style = mark_style(at + index, marks, palette);
+        if !run.is_empty() && style != run_style {
+            spans.push(match run_style {
+                Some(style) => Span::styled(std::mem::take(&mut run), style),
+                None => Span::raw(std::mem::take(&mut run)),
+            });
+        }
+        run_style = style;
+        run.push(ch);
+    }
+    if !run.is_empty() {
+        spans.push(match run_style {
+            Some(style) => Span::styled(run, style),
+            None => Span::raw(run),
+        });
+    }
+    spans
+}
+
 /// `text`, a stretch of the prompt starting at byte `at`, as spans with the
 /// placeholders in `held` drawn in `held_style`.
 fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Vec<Span<'static>> {
@@ -4150,6 +4330,20 @@ fn one_line(text: &str, width: usize) -> String {
     clamp(flat.trim(), width)
 }
 
+/// The longest prefix of `line` that fits in `width` cells, and whether it had to
+/// stop short of the whole line.
+fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
+    let mut used = 0usize;
+    for (at, ch) in line.char_indices() {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width {
+            return (&line[..at], true);
+        }
+        used += wide;
+    }
+    (line, false)
+}
+
 fn clamp(line: &str, width: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
@@ -4207,11 +4401,12 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::style::Color;
-    use servo_agent_sdk::PickItem;
     use servo_agent_sdk::PromptAdornmentSpan;
+    use servo_agent_sdk::{Page, PageRow, PickItem};
 
     use super::*;
     use crate::keymap::ALT;
+    use crate::menu::Kind;
 
     /// One palette for every test, fixed rather than detected: a snapshot is the
     /// rows a terminal is given, and which colours they are given in depends on
@@ -4353,7 +4548,7 @@ mod tests {
             blocks,
             prompt: "run the tests",
             cursor: "run the tests".len(),
-            held: Vec::new(),
+            marks: Vec::new(),
             shell: false,
             model: "claude-sonnet-5",
             effort: None,
@@ -4364,6 +4559,7 @@ mod tests {
                 output_tokens: 340,
                 cached_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             }),
             status,
             plugin_status: None,
@@ -4393,6 +4589,7 @@ mod tests {
             menu: None,
             picker: None,
             aside: None,
+            page: None,
             startup: None,
             question: None,
             hide_timers: false,
@@ -4744,6 +4941,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(ms)),
             thinking: true,
+            reasoning_tokens: None,
         };
         let mut rendered = Rendered::default();
         let first: Vec<String> = rendered
@@ -4875,6 +5073,7 @@ mod tests {
             running: true,
             thought: None,
             thinking: true,
+            reasoning_tokens: None,
         });
         screen = view(&blocks, &thinking);
         screen.transcript = TranscriptVerbosity::Condensed;
@@ -4936,6 +5135,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(900)),
             thinking: true,
+            reasoning_tokens: None,
         });
         let mut live = view(&blocks, &Status::Thinking);
         let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -5074,6 +5274,7 @@ mod tests {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         });
         let mut live = view(&blocks, &Status::Thinking);
         let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -5211,6 +5412,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
@@ -5229,6 +5431,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let queued = ["fix both, then run them again".to_owned()];
@@ -5739,6 +5942,7 @@ mod tests {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         });
         let mut view = view(&blocks, &Status::Thinking);
         for height in 8..14 {
@@ -5865,6 +6069,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             turn("and check the retry budget"),
         ];
@@ -5902,6 +6107,7 @@ mod tests {
             running: false,
             thought,
             thinking: false,
+            reasoning_tokens: None,
         };
         let cases: Vec<(&str, Vec<Block>, usize)> = vec![
             (
@@ -5987,6 +6193,7 @@ mod tests {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         };
         let call = |name: &str| {
             let mut tool = finished("");
@@ -6173,6 +6380,19 @@ mod tests {
         );
     }
 
+    /// A recording is named by its kind and its file name, like the other files.
+    #[test]
+    fn a_turn_names_an_audio_file_like_any_other() {
+        let block = carrying(
+            "transcribe",
+            vec![file(AttachmentKind::Audio, Some("memo.wav"))],
+        );
+        assert_eq!(
+            rows_of(&block, 80),
+            [" ◆ transcribe", "   Audio · memo.wav"]
+        );
+    }
+
     /// A name comes out of a log and can hold anything. What reaches the terminal
     /// is what `plain` leaves of it: no escape, no control character, no line
     /// break. A name with nothing printable in it is a file with no name.
@@ -6318,6 +6538,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
@@ -6409,6 +6630,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let status = Status::Idle;
@@ -6585,6 +6807,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             turn("and a semaphore"),
         ]
@@ -7059,6 +7282,165 @@ mod tests {
         );
     }
 
+    /// A view with a command's page open over it.
+    fn reading<'a>(blocks: &'a [Block], status: &'a Status, open: &'a Pager) -> View<'a> {
+        View {
+            page: Some(open),
+            ..queued_view(blocks, status, &[])
+        }
+    }
+
+    /// What `/inspect` hands the page: a row per message, and the stored records of
+    /// each behind it.
+    fn inspected() -> Pager {
+        let rows = vec![
+            PageRow::new(["msg_1", "user", "~12", "user.message", "-"])
+                .with_detail("seq 2 user.message\n{\"seq\":2,\"type\":\"user.message\"}"),
+            PageRow::new(["msg_2", "assistant", "~1.2k", "model.response", "3 · cargo test"])
+                .with_detail(
+                    "seq 6 model.response\n{\"seq\":6,\"type\":\"model.response\",\"text\":\"Running the tests\"}",
+                ),
+            PageRow::new(["msg_3", "user", "~8", "user.message", "-"]),
+        ];
+        Pager::new(
+            Page::table(
+                "Session · 3 messages",
+                ["Message", "Role", "Tokens", "Record", "Commands"],
+                rows,
+            ),
+            24,
+        )
+    }
+
+    /// A page is the whole band between the title and the status row: the table is
+    /// in the picker's frame with its headings above the rows, the chosen row marked
+    /// the way the picker marks one, and the conversation's own rows are under it.
+    #[test]
+    fn a_table_page_fills_the_band_between_the_title_and_the_status_row() {
+        let open = inspected();
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        let view = reading(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    }
+
+    /// An opened row shows what is behind it, and the heading says which row.
+    #[test]
+    fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
+        let mut open = inspected();
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        drawn_at(&reading(&blocks, &status, &open), 80, 24);
+        open.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Down,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        open.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
+    }
+
+    /// At sixty columns the commands column gives way first, because the rest of the
+    /// row is what a message is recognised by.
+    #[test]
+    fn a_table_page_reads_at_sixty_columns() {
+        let open = inspected();
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        let view = reading(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 60, 24));
+    }
+
+    /// Text is wrapped to the page and not cut, and a prompt longer than the page
+    /// says which of its lines are in view.
+    #[test]
+    fn a_text_page_wraps_to_the_width_and_says_where_it_is() {
+        let text = (1..=30)
+            .map(|at| format!("Line {at} of a prompt that is long enough to wrap around the edge of a narrow page."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let open = Pager::new(Page::text("System prompt", text), 16);
+        let blocks = vec![turn("/system-prompt")];
+        let status = Status::Idle;
+        let view = reading(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 60, 16));
+    }
+
+    /// The page covers the field and the conversation, and leaves the title row and
+    /// the status row, which say where the surface is and what the keys do.
+    #[test]
+    fn a_page_leaves_the_title_and_the_status_row_and_covers_the_rest() {
+        let open = inspected();
+        let blocks = vec![turn("/inspect"), turn("a line of the conversation")];
+        let status = Status::Idle;
+        let covered = drawn_at(&reading(&blocks, &status, &open), 80, 24);
+        let plain = drawn_at(&view(&blocks, &status), 80, 24);
+        assert!(plain.contains("a line of the conversation"));
+        assert!(plain.contains("run the tests"), "the field holds a line");
+        assert!(!covered.contains("a line of the conversation"), "{covered}");
+        assert!(!covered.contains("run the tests"), "{covered}");
+        let rows = |drawn: &str| drawn.lines().map(str::to_owned).collect::<Vec<_>>();
+        let (covered, plain) = (rows(&covered), rows(&plain));
+        assert_eq!(covered[0], plain[0], "the title row is the surface's own");
+        assert!(covered[1].starts_with('╭'), "{}", covered[1]);
+        assert!(covered[22].starts_with('╰'), "{}", covered[22]);
+        assert!(covered[23].contains("Esc Close"), "{}", covered[23]);
+    }
+
+    /// The row teaches the keys of what has the keyboard: a table's rows are moved
+    /// through and opened, text is scrolled, and an opened detail is left with `Esc`
+    /// as a way back rather than a way out.
+    #[test]
+    fn a_page_teaches_the_keys_it_answers_to() {
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        let status_row = |open: &Pager| {
+            let drawn = drawn_at(&reading(&blocks, &status, open), 100, 14);
+            drawn.lines().last().unwrap_or_default().to_owned()
+        };
+        let mut open = inspected();
+        let row = status_row(&open);
+        for key in ["j+k Move", "Enter Open", "Esc Close"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+        assert!(
+            !row.contains("Newline"),
+            "the field's keys step back: {row}"
+        );
+
+        open.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let row = status_row(&open);
+        for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+
+        let text = Pager::new(Page::text("System prompt", "one"), 24);
+        let row = status_row(&text);
+        for key in ["j+k Scroll", "Esc Close"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+    }
+
+    /// The view is the app's own page, so a frame cannot show a page the app has
+    /// already closed.
+    #[test]
+    fn the_view_of_an_app_holds_the_page_the_app_has_open() {
+        let mut app = crate::app::App::new(
+            "claude-sonnet-5".to_owned(),
+            crate::history::History::at(None),
+        );
+        assert!(View::from(&app).page.is_none());
+        app.page = Some(inspected());
+        assert!(View::from(&app).page.is_some());
+        app.page = None;
+        assert!(View::from(&app).page.is_none());
+    }
+
     /// A turn is one object down one column: the user's `◆`, the reply's wedge
     /// while it is being written, and the dot it settles into are all the cell
     /// after the turn's own leading cell.
@@ -7072,6 +7454,7 @@ mod tests {
                 running: true,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let status = Status::Working;
@@ -7093,6 +7476,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         // Cut from the same block as the turn's `◆` and at the same size, so the
@@ -7315,6 +7699,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("ok\n")),
         ];
@@ -7346,6 +7731,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Reply {
                 reasoning: String::new(),
@@ -7353,6 +7739,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let frame = probe_at(&view(&mixed, &status), 80, 16);
@@ -7375,6 +7762,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let drawn = drawn_at(&view(&waited, &status), 80, 16);
         assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
@@ -7394,6 +7782,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
@@ -7432,6 +7821,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let blocks = [blocks];
         let mut rendered = Rendered::default();
@@ -7467,6 +7857,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let working = Status::Working;
         let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -7498,6 +7889,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         };
         let folded = |expanded| {
             let mut lines = Vec::new();
@@ -7536,6 +7928,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: true,
+            reasoning_tokens: None,
         };
         let mut lines = Vec::new();
         block_lines(&mut lines, &block, 60, ink(), level(), THOUGHT_ROWS, false);
@@ -7572,6 +7965,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(900)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let working = Status::Working;
         let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -7643,6 +8037,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(4_000)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 24);
@@ -7665,6 +8060,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(4_000)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 40);
@@ -7703,6 +8099,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(4_000)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let drawn = drawn_at(&view(&blocks, &Status::Thinking), 80, 30);
         let rows: Vec<&str> = drawn.lines().filter(|row| row.contains("value_")).collect();
@@ -7771,6 +8168,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_000)),
             thinking: true,
+            reasoning_tokens: None,
         };
         let mut stream = ThoughtStream::default();
         let mut rows = Vec::new();
@@ -8469,6 +8867,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("ok\n")),
             Block::Note {
@@ -8536,6 +8935,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(50)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let none = vec![Block::Reply {
             reasoning: String::new(),
@@ -8543,6 +8943,7 @@ mod tests {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         }];
         let waited = vec![Block::Reply {
             reasoning: String::new(),
@@ -8550,6 +8951,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let status = Status::Idle;
         let view_waited = view(&waited, &status);
@@ -8578,6 +8980,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let frame = probe_at(&view(&blocks, &Status::Idle), 80, 12);
         let waited = (0..12)
@@ -8813,16 +9216,16 @@ mod tests {
         start..end
     }
 
-    /// A placeholder stands in for text that is not in the field, and reads as a
-    /// stand-in: dim, where the words around it are the prose's own ink.
+    /// A paste stands out from what was typed around it: the placeholder too large
+    /// to show is purple, as is any text that arrived as a paste.
     #[test]
-    fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
+    fn a_paste_is_drawn_purple_among_the_words_typed_around_it() {
         let blocks = vec![turn("run the tests")];
         let status = Status::Idle;
         let mut view = view(&blocks, &status);
         view.prompt = "read [Pasted 42 lines] now";
         view.cursor = view.prompt.len();
-        view.held = vec![within(5, 22)];
+        view.marks = vec![(within(5, 22), Role::Paste)];
         let frame = probe_at(&view, 64, 12);
         let row = frame.row(8);
         let at = |word: &str| {
@@ -8831,10 +9234,10 @@ mod tests {
         };
         let label = row.find("[Pasted").expect("the label is drawn");
         let label = row[..label].chars().count();
-        assert_eq!(frame.hue(label, 8), hue(Role::Dim));
+        assert_eq!(frame.hue(label, 8), hue(Role::Paste));
         assert_eq!(
             frame.hue(label + 16, 8),
-            hue(Role::Dim),
+            hue(Role::Paste),
             "its last character"
         );
         let typed = at("r").expect("the words before it are drawn");
@@ -8848,6 +9251,164 @@ mod tests {
             hue(Role::Prose),
             "and so do the words after"
         );
+    }
+
+    /// Only the syntax the surface acts on is marked, and a paste is opaque text:
+    /// a slash or an `@` that arrived in one means nothing.
+    #[test]
+    fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
+        let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
+            text: text.to_owned(),
+            pasted,
+        };
+        assert_eq!(
+            prompt_marks(&draft("/help jobs", Vec::new()), &[]),
+            vec![(within(0, 5), Role::Accent)]
+        );
+        assert_eq!(
+            prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[]),
+            vec![(within(5, 17), Role::Steer)]
+        );
+        assert_eq!(
+            prompt_marks(&draft("!rg @src", Vec::new()), &[]),
+            vec![(within(0, 1), Role::Shell)],
+            "only the typed `!` is syntax; the `@` after it is a shell argument"
+        );
+        assert_eq!(
+            prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)]), &[]),
+            vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
+        );
+        assert_eq!(
+            prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[]),
+            vec![(within(3, 9), Role::Paste)]
+        );
+    }
+
+    /// A mid-prompt slash word takes the accent role only when it names a skill,
+    /// and only while it was typed: a path or a paste is ordinary text.
+    #[test]
+    fn prompt_marks_colour_a_mid_prompt_skill() {
+        let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
+            text: text.to_owned(),
+            pasted,
+        };
+        let candidates = vec![
+            Candidate {
+                name: "okf".to_owned(),
+                kind: Kind::Skill,
+                ..Candidate::default()
+            },
+            Candidate {
+                name: "review".to_owned(),
+                aliases: vec!["rev".to_owned()],
+                kind: Kind::Skill,
+                ..Candidate::default()
+            },
+            Candidate {
+                name: "help".to_owned(),
+                kind: Kind::Command,
+                ..Candidate::default()
+            },
+        ];
+        assert_eq!(
+            prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates),
+            vec![(within(9, 13), Role::Accent)]
+        );
+        assert_eq!(
+            prompt_marks(&draft("use /rev and /okf now", Vec::new()), &candidates),
+            vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
+            "a skill answers by alias too"
+        );
+        assert_eq!(
+            prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates),
+            Vec::new(),
+            "a path and an unfinished skill are plain text"
+        );
+        assert_eq!(
+            prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates),
+            vec![(within(5, 10), Role::Paste)],
+            "a pasted skill is text"
+        );
+    }
+
+    #[test]
+    fn the_typed_slash_command_and_mentions_are_drawn_in_their_roles() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "read @src/main.rs now";
+        view.cursor = view.prompt.len();
+        view.marks = vec![(within(5, 17), Role::Steer)];
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(8);
+        let col = |needle: &str| row[..row.find(needle).unwrap()].chars().count();
+        let mention = col("@src/main.rs");
+        assert_eq!(frame.hue(col("read"), 8), hue(Role::Prose));
+        assert_eq!(frame.hue(mention, 8), hue(Role::Steer), "the `@`");
+        assert_eq!(
+            frame.hue(mention + "@src/main.rs".len() - 1, 8),
+            hue(Role::Steer),
+            "the whole mention"
+        );
+        assert_eq!(frame.hue(col("now"), 8), hue(Role::Prose));
+
+        view.prompt = "/help jobs";
+        view.cursor = view.prompt.len();
+        view.marks = vec![(within(0, 5), Role::Accent)];
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(8);
+        let slash = row[..row.find("/help").unwrap()].chars().count();
+        assert_eq!(frame.hue(slash, 8), hue(Role::Accent), "the command");
+        assert_eq!(frame.hue(slash + "/help".len() - 1, 8), hue(Role::Accent));
+        assert_eq!(
+            frame.hue(slash + "/help jobs".len() - 1, 8),
+            hue(Role::Prose),
+            "the argument is ordinary text"
+        );
+    }
+
+    /// A paste the field cuts off keeps its purple through the ellipsis.
+    #[test]
+    fn a_truncated_paste_is_still_purple() {
+        let marks = vec![(within(0, 18), Role::Paste)];
+        let palette = palette();
+        assert_eq!(
+            mark_style(14, &marks, palette),
+            Some(palette.style(Role::Paste)),
+            "the ellipsis takes the ink of the character it stands in for"
+        );
+        assert_eq!(
+            mark_style(18, &marks, palette),
+            None,
+            "text past the paste keeps the plain ink"
+        );
+    }
+
+    /// Shell mode turns the field's outline and its action orange.
+    #[test]
+    fn shell_mode_colours_the_field_and_the_arrow() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "!ls";
+        view.cursor = view.prompt.len();
+        view.marks = vec![(within(0, 1), Role::Shell)];
+        view.shell = true;
+        let frame = probe_at(&view, 64, 12);
+        let orange = hue(Role::Shell);
+        assert_eq!(frame.hue(0, 7), orange, "the top corner");
+        assert_eq!(frame.hue(0, 8), orange, "the left edge");
+        assert_eq!(frame.hue(63, 8), orange, "the right edge");
+        let arrow = frame.row(8).chars().position(|cell| cell == '→');
+        assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(orange));
+        let bang = frame.row(8).chars().position(|cell| cell == '!');
+        assert_eq!(
+            bang.map(|x| frame.hue(x, 8)),
+            Some(orange),
+            "the `!` itself"
+        );
+        assert!(!frame.row(8).contains("Steer"));
+        assert!(!frame.row(8).contains("Queue"));
     }
 
     /// A placeholder cut across rows by the wrap is dim on every row, because each
@@ -9361,6 +9922,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(ms)),
             thinking: false,
+            reasoning_tokens: None,
         }
     }
 
@@ -9690,6 +10252,7 @@ mod tests {
             running: true,
             thought: Some(Duration::ZERO),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let draw = |blocks: &[Block], status: &Status, cache| {
             let mut screen = view(blocks, status);
@@ -9713,6 +10276,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         };
         blocks.push(Block::Tool(running_tool()));
         let executing = Status::Executing;
@@ -9802,6 +10366,7 @@ mod tests {
                 running: false,
                 thought: Some(Duration::from_millis(576)),
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let working = Status::Working;
@@ -9832,6 +10397,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let draw = |blocks: &[Block], dirty: usize, cache| {
@@ -9872,6 +10438,7 @@ mod tests {
                 running: true,
                 thought: Some(Duration::ZERO),
                 thinking: true,
+                reasoning_tokens: None,
             },
         ];
         let draw = |blocks: &[Block], status: &Status, dirty: usize, cache| {
@@ -9896,6 +10463,7 @@ mod tests {
                 running: false,
                 thought: Some(Duration::from_millis(576)),
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let working = Status::Working;
@@ -9981,6 +10549,7 @@ mod tests {
                 running: false,
                 thought: Some(Duration::from_millis(576)),
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let working = Status::Working;
@@ -10799,6 +11368,7 @@ mod tests {
                 running: true,
                 thought: Some(Duration::from_millis(1_200)),
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(running),
         ];

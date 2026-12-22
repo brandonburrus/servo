@@ -239,7 +239,9 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         EventPayload::UserMessage { content, .. } => content
             .iter()
             .filter_map(|part| match part {
-                ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. } => Some(blob),
+                ContentPart::Image { blob, .. }
+                | ContentPart::Document { blob, .. }
+                | ContentPart::Audio { blob, .. } => Some(blob),
                 _ => None,
             })
             .collect(),
@@ -558,6 +560,21 @@ mod tests {
     }
 
     #[test]
+    fn an_audio_attachment_is_cited_like_the_other_files() {
+        let message = user(vec![
+            ContentPart::Audio {
+                media_type: "audio/wav".to_owned(),
+                blob: blob("aud"),
+                name: "memo.wav".to_owned(),
+            },
+            ContentPart::Text {
+                text: "listen".to_owned(),
+            },
+        ]);
+        assert_eq!(cited_blobs(&message), vec![&blob("aud")]);
+    }
+
+    #[test]
     fn a_user_message_of_text_alone_cites_nothing() {
         let message = user(vec![ContentPart::Text {
             text: "hi".to_owned(),
@@ -628,6 +645,9 @@ mod tests {
             latency_ms: 0,
             raw_blob: blob("reply"),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         }
     }
 

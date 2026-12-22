@@ -549,6 +549,191 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot be forked".to_owned(),
         ))
     }
+    /// The system prompt the session runs with, as the model reads it, and what each
+    /// part of it costs.
+    ///
+    /// It is what the session published when it started and each time a reload
+    /// rebuilt it, so it never waits for a turn that is running and it is the prompt
+    /// the next request carries. A hook that rewrites a request's prompt changes what
+    /// that request sent and not what is reported here: `servo session inspect
+    /// request` shows what was sent. A handle that cannot say answers with an error.
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        Err(crate::Error::Other(
+            "this session handle cannot report its system prompt".to_owned(),
+        ))
+    }
+
+    /// Every message the session has committed, with what it cost and the records it
+    /// was written from, for a surface that shows the session as it is stored.
+    ///
+    /// It reads the committed log and nothing the session keeps in memory, so it
+    /// answers while a turn runs and shows the same session after a resume. The
+    /// records are the log's own lines, verbatim; one the log cannot produce is
+    /// reported as missing rather than left out. A handle that cannot say answers
+    /// with an error.
+    async fn inspect(&self) -> Result<Inspection> {
+        Err(crate::Error::Other(
+            "this session handle cannot be inspected".to_owned(),
+        ))
+    }
+}
+
+/// A session's committed messages, for [`SessionHandle::inspect`].
+///
+/// The struct is `#[non_exhaustive]` so that a field added later does not stop a
+/// frontend from compiling; the session builds one from `Default` and fills it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Inspection {
+    /// One per message the log committed, in the order it did.
+    pub messages: Vec<InspectedMessage>,
+    /// What is wrong with the log on disk, when something is: it could not be read, it
+    /// is gone, the session keeps none, or some of its lines are not records. Every
+    /// record's `json` is `None` when it could not be read at all, and only some are
+    /// when it could be read in part. A surface says it once, where the person will
+    /// see it before they wonder why a record is missing.
+    pub unread: Option<String>,
+}
+
+/// One committed message: who said it, what it cost, what it ran, and what the log
+/// holds about it.
+///
+/// Built with [`InspectedMessage::new`]: the struct is `#[non_exhaustive]` so that a
+/// field added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InspectedMessage {
+    /// The id an edit names it by.
+    pub id: crate::protocol::MsgId,
+    /// `user`, `assistant`, or `developer`. A tool result is counted into the
+    /// assistant message that made the call, as it is for a context edit, and a
+    /// finished `!` shell command folds into a `user` message.
+    pub role: String,
+    /// The text the message adds to the transcript, in bytes, with the results of
+    /// its tool calls: the size `context` reports for it.
+    pub bytes: usize,
+    /// The estimated tokens for those bytes. An estimate, not a tokenizer's count.
+    pub tokens: u64,
+    /// The `seq` of the record the message was written from.
+    pub seq: u64,
+    /// The type of that record, such as `user.message`, `developer.message`,
+    /// `shell.finished`, or `model.response`.
+    pub kind: String,
+    /// The command line of each call the message made that ran, in the order they
+    /// ran. Empty for a message that ran nothing.
+    pub commands: Vec<String>,
+    /// Every record about the message, in log order: its own, the start and the end
+    /// of each call it made, the commands those calls invoked, the approvals they
+    /// asked for, and the context edits that name it.
+    pub records: Vec<StoredRecord>,
+}
+
+impl InspectedMessage {
+    /// A message `id` said by `role`, written from the record `kind` at `seq`, with no
+    /// size, no commands and no records yet.
+    #[must_use]
+    pub fn new(
+        id: crate::protocol::MsgId,
+        role: impl Into<String>,
+        seq: u64,
+        kind: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            role: role.into(),
+            bytes: 0,
+            tokens: 0,
+            seq,
+            kind: kind.into(),
+            commands: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+}
+
+/// One record of the log, as it is stored.
+///
+/// Built with [`StoredRecord::new`]: the struct is `#[non_exhaustive]` so that a field
+/// added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StoredRecord {
+    /// Its place in the log, counted from 1.
+    pub seq: u64,
+    /// Its type: `tool.started`, `model.response`, and the rest of the event schema.
+    pub kind: String,
+    /// The line the log holds for it, verbatim and whole, or `None` when the log on
+    /// disk has no such line to give. Shared between records that come from the same
+    /// line, so a context edit naming many messages does not copy it for each one.
+    pub json: Option<Arc<str>>,
+}
+
+impl StoredRecord {
+    /// The record `kind` at `seq`, with `json` when the log gave it.
+    #[must_use]
+    pub fn new(seq: u64, kind: impl Into<String>, json: Option<Arc<str>>) -> Self {
+        Self {
+            seq,
+            kind: kind.into(),
+            json,
+        }
+    }
+}
+
+/// What one named part of the prompt, or of the tool schema, costs.
+///
+/// Built with [`PromptSize::new`]: the struct is `#[non_exhaustive]` so that a field
+/// added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PromptSize {
+    /// What the part is: a contribution id such as `core.base`, or a tool's name.
+    pub id: String,
+    /// Bytes of rendered text, or of the tool's JSON.
+    pub bytes: usize,
+    /// The estimated tokens for those bytes. An estimate, not a tokenizer's count.
+    pub tokens: u64,
+}
+
+impl PromptSize {
+    /// A part called `id` that takes `bytes`, estimated at `tokens`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, bytes: usize, tokens: u64) -> Self {
+        Self {
+            id: id.into(),
+            bytes,
+            tokens,
+        }
+    }
+}
+
+/// A session's system prompt and what it costs, for [`SessionHandle::system_prompt`].
+///
+/// The struct is `#[non_exhaustive]` so that a field added later does not stop a
+/// frontend from compiling; the session builds one from `Default` and fills it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PromptReport {
+    /// The exact text sent as the system message, after redaction.
+    pub text: String,
+    /// One entry per contribution in the order they render. `core.index` is the
+    /// command index the model reads, and `core.base` is the part every session pays.
+    /// A secret redacted from the prompt does not change what these measured.
+    pub contributions: Vec<PromptSize>,
+    /// One entry per tool definition sent beside the prompt. Empty for a session
+    /// that was started without tools.
+    pub tools: Vec<PromptSize>,
+    /// The estimated size of the whole prompt, tools not included.
+    pub total_tokens: u64,
+    /// The estimated size of the base contribution.
+    pub base_tokens: u64,
+    /// What the base contribution is held to.
+    pub base_budget_tokens: u64,
+    /// The `budgets.system_prompt_warn_limit` the prompt is measured against.
+    pub system_prompt_warn_limit: u64,
+    /// What a person is told when the prompt is over that limit, and `None` when it
+    /// is not.
+    pub warning: Option<String>,
 }
 
 /// What an explicit session reload refreshed.
@@ -708,6 +893,10 @@ pub enum ReplyEnd {
     Complete,
     /// The model hit its output token limit: the reply is cut off mid-thought.
     Truncated,
+    /// The model declined, or the endpoint's content filter ended the reply
+    /// (finish reason `refusal` or `content_filter`): whatever text there is is
+    /// what was said instead of an answer to the task.
+    Refused,
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }

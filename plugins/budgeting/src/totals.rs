@@ -241,6 +241,7 @@ mod tests {
             output_tokens,
             cached_tokens: None,
             cache_write_tokens: None,
+            reasoning_tokens: None,
         }
     }
 
@@ -835,6 +836,7 @@ mod tests {
             reasoning_effort: None,
             cache_markers: false,
             media: servo_agent_sdk::Media::default(),
+            dialect: Default::default(),
         };
         let bytes = 400
             + serde_json::to_string(&request.messages[0]).unwrap().len()
@@ -854,6 +856,7 @@ mod tests {
             reasoning_effort: None,
             cache_markers: false,
             media: servo_agent_sdk::Media::default(),
+            dialect: Default::default(),
         };
         let empty = estimate_input_tokens(&request);
         request.messages.push(Message::user("x".repeat(4_000)));

@@ -28,9 +28,13 @@ can be turned off with `tui.disabled`.
   through the session's executor between turns, without a model turn, and the
   model reads it with your next message.
 - `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
+- Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
+  turns blue, and a line starting with `!` turns the prompt outline and send
+  arrow orange. A large paste placeholder is purple.
 - The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`,
-  `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`,
-  `/keybinds`, `/theme`, `/reload`, `/plugin`, `/config`, and `/quit`.
+  `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`,
+  `/system-prompt`, `/inspect`, `/effort`, `/keybinds`, `/theme`, `/reload`,
+  `/plugin`, `/config`, and `/quit`.
 - The approval question for rerunning a command the sandbox refused, and the
   owner question box for the core `ask-user` command. The box is titled
   `Question` unless the model supplies one with `-t`. It takes either a
@@ -59,6 +63,11 @@ can be turned off with `tui.disabled`.
   status. The `secrets` plugin contributes `Waiting for OS Keychain...` while an
   operation waits for the OS keychain to be unlocked or approved.
 
+- Reasoning token counts: when the endpoint reports the tokens the model spent
+  thinking, a settled thought reads `Thought for 1.5s, 420 tokens` and the
+  title row's token counts add `· 420 reasoning` after the output count. An
+  endpoint that
+  reports none leaves both lines unchanged.
 - Warnings from plugins, config, and the prompt budget, shown when the interface
   opens and until you send your first line to the model. A slash command does
   not clear them, and `/new` and `/resume` do not repeat them; they say only

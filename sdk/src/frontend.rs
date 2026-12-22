@@ -5,6 +5,7 @@
 //! given [`FrontendServices`] to print, ask, and switch sessions through, and it is
 //! written once for every frontend rather than once per surface.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -375,6 +376,178 @@ impl PickItem {
     }
 }
 
+/// Something to read or look through that a slash command asks the frontend to
+/// show until the person closes it.
+///
+/// [`print`](FrontendServices::print) adds to the conversation and
+/// [`pick`](FrontendServices::pick) offers a few rows to choose from. A page is for
+/// what is neither: text too long for the conversation, or a table of more rows than
+/// a choice has room for, looked at and left. Nothing on it is logged and nothing on
+/// it reaches the model.
+///
+/// A frontend builds none of its own; a command builds one with [`Page::text`] or
+/// [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Page {
+    /// What the page is, drawn on its top edge.
+    pub title: String,
+    /// What it holds.
+    pub content: PageContent,
+}
+
+impl Page {
+    /// A page of text, drawn exactly as given.
+    #[must_use]
+    pub fn text(title: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Text(text.into()),
+        }
+    }
+
+    /// A page of rows under `columns`, one line each.
+    #[must_use]
+    pub fn table(
+        title: impl Into<String>,
+        columns: impl IntoIterator<Item = impl Into<String>>,
+        rows: Vec<PageRow>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Table {
+                columns: columns.into_iter().map(Into::into).collect(),
+                rows,
+            },
+        }
+    }
+}
+
+/// What a [`Page`] holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PageContent {
+    /// Text drawn exactly as given: wrapped to the width, never cut, scrolled. It is
+    /// not Markdown, so what a record says is what the person reads.
+    Text(String),
+    /// Rows under column headings. The person moves through the rows and opens one
+    /// that has a detail, which is shown as text and closed back to the table.
+    Table {
+        /// One heading per column.
+        columns: Vec<String>,
+        /// One line each, in the order given.
+        rows: Vec<PageRow>,
+    },
+}
+
+/// What opening a [`PageRow`] shows, as text drawn exactly as given.
+///
+/// A detail is either text already in hand or a provider that produces it when the
+/// person opens the row. A table of many rows should use [`lazy`](Self::lazy) for
+/// details that are expensive to build or would hold every record at once; the
+/// provider runs only when the detail is read, not when the row is built or drawn.
+#[derive(Clone)]
+pub struct PageDetail {
+    source: Arc<DetailSource>,
+}
+
+enum DetailSource {
+    Text(Arc<str>),
+    Lazy(Arc<dyn Fn() -> String + Send + Sync>),
+}
+
+impl PageDetail {
+    /// A detail whose text is already in hand.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            source: Arc::new(DetailSource::Text(Arc::from(text.into()))),
+        }
+    }
+
+    /// A detail produced when it is read, which is when the person opens the row.
+    #[must_use]
+    pub fn lazy(provider: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self {
+            source: Arc::new(DetailSource::Lazy(Arc::new(provider))),
+        }
+    }
+
+    /// The detail's text. A lazy provider runs each time this is called, so a
+    /// frontend showing the same open detail across frames should hold the result.
+    #[must_use]
+    pub fn text(&self) -> Cow<'_, str> {
+        match &*self.source {
+            DetailSource::Text(text) => Cow::Borrowed(text),
+            DetailSource::Lazy(provider) => Cow::Owned(provider()),
+        }
+    }
+}
+
+impl fmt::Debug for PageDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &*self.source {
+            DetailSource::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            DetailSource::Lazy(_) => f.write_str("Lazy"),
+        }
+    }
+}
+
+impl PartialEq for PageDetail {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.source, &other.source) {
+            return true;
+        }
+        match (&*self.source, &*other.source) {
+            (DetailSource::Text(left), DetailSource::Text(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for PageDetail {}
+
+/// One row of a table page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PageRow {
+    /// One cell per column, one line each. A row with fewer cells than the table has
+    /// columns leaves the rest empty; extra cells are not drawn.
+    pub cells: Vec<String>,
+    /// What opening the row shows, as text drawn exactly as given. A row with none
+    /// does nothing when it is opened.
+    pub detail: Option<PageDetail>,
+}
+
+impl PageRow {
+    /// A row of `cells` with nothing to open.
+    #[must_use]
+    pub fn new(cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            cells: cells.into_iter().map(Into::into).collect(),
+            detail: None,
+        }
+    }
+
+    /// The same row with text already in hand to open.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(PageDetail::new(detail));
+        self
+    }
+
+    /// The same row with a detail produced only when the person opens it.
+    #[must_use]
+    pub fn with_detail_lazy(
+        mut self,
+        provider: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.detail = Some(PageDetail::lazy(provider));
+        self
+    }
+}
+
 /// A command a frontend runs when the owner types `/<name>`.
 ///
 /// The name is the whole registration: a command that answers to `/exit` as well as
@@ -437,6 +610,15 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// refuses. Empty when the summary is all there is to say.
     fn details(&self) -> &str {
         ""
+    }
+
+    /// The subcommands the command takes, for `/help <name>` to list and
+    /// `/help <name> <subcommand>` to explain.
+    ///
+    /// Empty when it takes no subcommands. Each entry is a [`CommandDoc`] with
+    /// its own name, usage, summary, details, aliases, and subcommands.
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        Vec::new()
     }
 
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
@@ -575,6 +757,19 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
+    /// Show `page` until the person closes it, and return once they have.
+    ///
+    /// The frontend draws it and moves through it, so which keys scroll, open a row,
+    /// and close belong to the frontend rather than to the command. Nothing on it is
+    /// logged. The default refuses, for a surface with nowhere to show one, and the
+    /// command's own error is then what the person is told.
+    async fn page(&self, page: Page) -> Result<()> {
+        let _ = page;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a page".to_owned(),
+        ))
+    }
+
     /// The manager, for opening, listing, and closing sessions.
     fn manager(&self) -> Arc<dyn SessionManager>;
 
@@ -636,6 +831,8 @@ pub struct CommandDoc {
     pub details: String,
     /// The other spellings it answers to.
     pub aliases: Vec<String>,
+    /// The subcommands it takes, each documented like a command of its own.
+    pub subcommands: Vec<CommandDoc>,
 }
 
 impl CommandDoc {
@@ -650,6 +847,7 @@ impl CommandDoc {
             summary: summary.into(),
             details: String::new(),
             aliases: Vec::new(),
+            subcommands: Vec::new(),
         }
     }
 
@@ -678,6 +876,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
         self.aliases = aliases;
+        self
+    }
+
+    /// The subcommands it takes, as [`SlashCommand::subcommands`] gives them.
+    #[must_use]
+    pub fn with_subcommands(mut self, subcommands: Vec<CommandDoc>) -> Self {
+        self.subcommands = subcommands;
         self
     }
 
@@ -768,11 +973,13 @@ mod tests {
             (bare.kind.as_deref(), bare.aliases.is_empty()),
             (None, true)
         );
+        let sub = CommandDoc::new("list", "Lists the reviews");
         let doc = CommandDoc::new("review", "Reviews")
             .with_usage("[pr]")
             .with_kind(Some("Skill".to_owned()))
             .with_details("In full.")
-            .with_aliases(vec!["rv".to_owned()]);
+            .with_aliases(vec!["rv".to_owned()])
+            .with_subcommands(vec![sub.clone()]);
         assert_eq!(doc.spelled(), "/review [pr]");
         assert_eq!(doc.kind.as_deref(), Some("Skill"));
         assert_eq!(
@@ -780,6 +987,8 @@ mod tests {
             ("In full.", ["rv".to_owned()].as_slice())
         );
         assert_eq!(doc.summary, "Reviews");
+        assert_eq!(doc.subcommands, [sub]);
+        assert!(bare.subcommands.is_empty());
     }
 
     /// A command is an ordinary one unless it names a kind.
@@ -919,5 +1128,79 @@ mod tests {
             matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
             "{error}"
         );
+    }
+
+    /// A surface with nowhere to show a page says so, so a command can print what it
+    /// has instead of showing nothing.
+    #[tokio::test]
+    async fn a_surface_with_no_pages_refuses_to_show_one() {
+        let error = Bare::default()
+            .page(Page::text("Title", "body"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot show a page")),
+            "{error}"
+        );
+    }
+
+    /// A text page holds the text as given, and a table keeps its headings and its
+    /// rows in the order they were handed over.
+    #[test]
+    fn a_page_is_built_from_its_title_and_what_it_holds() {
+        let text = Page::text("System prompt", "line one\nline two");
+        assert_eq!(text.title, "System prompt");
+        assert_eq!(
+            text.content,
+            PageContent::Text("line one\nline two".to_owned())
+        );
+
+        let table = Page::table(
+            "Messages",
+            ["Id", "Role"],
+            vec![PageRow::new(["msg_1", "user"]), PageRow::new(["msg_2"])],
+        );
+        let PageContent::Table { columns, rows } = table.content else {
+            panic!("a table page holds a table");
+        };
+        assert_eq!(columns, ["Id", "Role"]);
+        assert_eq!(rows[0].cells, ["msg_1", "user"]);
+        assert_eq!(
+            rows[1].cells,
+            ["msg_2"],
+            "a short row is kept as it was given"
+        );
+    }
+
+    /// A row has nothing to open until it is given something.
+    #[test]
+    fn a_page_row_opens_only_when_it_has_a_detail() {
+        let bare = PageRow::new(["a"]);
+        assert_eq!(bare.detail, None);
+        let rich = PageRow::new(["a"]).with_detail("the whole record");
+        assert_eq!(
+            rich.detail.as_ref().map(|detail| detail.text()),
+            Some(Cow::Borrowed("the whole record"))
+        );
+        assert_eq!(rich.cells, bare.cells, "a detail leaves the cells alone");
+    }
+
+    /// A lazy detail runs when it is read, and cloning a row shares its provider
+    /// rather than building the detail again.
+    #[test]
+    fn a_lazy_detail_is_built_only_when_read() {
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&reads);
+        let row = PageRow::new(["a"]).with_detail_lazy(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            "built on open".to_owned()
+        });
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let cloned = row.clone();
+        assert_eq!(cloned, row, "a clone shares the same provider");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let detail = row.detail.as_ref().expect("a detail");
+        assert_eq!(detail.text(), "built on open");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

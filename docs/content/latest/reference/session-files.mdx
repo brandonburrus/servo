@@ -130,12 +130,17 @@ intact record from an edited one.
   plugin's provider encoded is refused. Replay also refuses a request written by
   an older encoder version; chat_completions version `4` writes the canonical
   effort overriding `params` and `extra_body` for that key and removes a
-  configured `reasoning_effort` when none is asked for.
+  configured `reasoning_effort` when none is asked for. A request written in a
+  non-default dialect (the `developer` system role, another reasoning echo shape,
+  or strict tool schemas) records it as `dialect`, and the request knobs of a
+  model's `request` object are in `params`, so the replay needs neither your
+  config nor the models.dev cache.
 
 - `model.response` carries `raw_blob`, a content-addressed parsed reply in
   `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
   address, and reports `fidelity: "parsed_reply"` with `raw_wire_bytes: false`
-  unless raw wire bytes were recorded.
+  unless raw wire bytes were recorded. The blob holds `reasoning_details` when
+  the reply had them, and the reply's `usage` with its `reasoning_tokens`.
 
 Blob references are validated as sixty-four lowercase hex digits before being
 joined to `blobs/`, so a hand-edited record cannot name a file outside the

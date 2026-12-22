@@ -43,7 +43,7 @@ Read the diff, then ...
 |---|---|
 | `name` | Required. 1 to 64 characters of lowercase letters, digits, and hyphens, with no leading, trailing, or doubled hyphen, equal to the directory's name. |
 | `description` | Required. 1 to 1024 characters. Say what the skill does and when to use it: this line is all the model sees until it loads the skill. |
-| `argument-hint` | Optional. What to type after the name, such as `[issue-number]`. `/help` shows it after `/<name>`, cut to 30 characters. It is read as text however it is written, and kept to 80 characters. |
+| `argument-hint` | Optional. What to type after the name, such as `[issue-number]`. `/help` shows it after `/<name>`, cut to 30 characters; `/help <name>` shows it in full. It is read as text however it is written, and kept to 80 characters. |
 | `disable-model-invocation` | Optional, `true` or `false`, default `false`. When `true`, only you can run the skill. See [Who can invoke a skill](#who-can-invoke-a-skill). |
 | `user-invocable` | Optional, `true` or `false`, default `true`. When `false`, the skill has no slash command and only the model loads it. |
 
@@ -120,10 +120,16 @@ whole skill; the transcript shows your line and one dim row,
   /review the changes on this branch
 </Prompt>
 
-The skill appears in `/help`, in a table of its own under **Skills**, and in the
-list that opens as you type `/`, where `[Skill]` comes before its description.
-Each description is cut to fit one line. Its `argument-hint` follows the name
-when it has one, and a skill with none shows nothing there.
+The skill appears in `/help`, in the last table of the listing under
+**Skills**, and in the list that opens as you type `/`, where `[Skill]` comes
+before its description. Each description is cut to fit one line. Its
+`argument-hint` follows the name when it has one, and a skill with none shows
+nothing there.
+
+`/help <name>` explains the skill on its own: its scope, path, full argument
+hint, who may invoke it, and its reference files. Reference files are the other
+files in the skill directory, relative to it, with hidden entries and
+`node_modules` skipped.
 
 If another command already has the name, such as a skill called `help`, the
 other command wins, a warning at startup says so, and the model can still load
