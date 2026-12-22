@@ -15,7 +15,10 @@ resume.
 ## Contributions
 
 - The model-facing `job` command: `job start`, `list`, `logs`, `wake`, and
-  `kill` for this session's background jobs.
+  `kill` for this session's background jobs. The start form is
+  `job start [--name NAME] -- <command...>`; the arguments after `--` run as the
+  exact argv without a shell unless the argv names one, in the caller's working
+  directory, with null standard input.
 - The person-facing [`/jobs`](/reference/slash-commands/jobs/) slash command:
   list jobs, read a job's log, or kill one. It never starts a job.
 - A `session_start` hook that applies the configured log cap, reconciles the
@@ -33,14 +36,14 @@ jobs.
 ## Jobs and metadata
 
 How a job is started, limited, and stopped is covered in the
-[background jobs concept](/docs/concepts/background-jobs/). The plugin adds
+[background jobs concept](/docs/use/background-jobs/). The plugin adds
 bookkeeping on top of the host's service:
 
 - Job ids are whole numbers assigned in increasing order (`1`, `2`, `3`, ...).
   Each job's record lives at `<session>/plugins/jobs/<id>.json`, with directory
   mode `0700` and file mode `0600`, written atomically. It records the id,
-  optional name, argv, start and end times, status, truncation flag, exit code or
-  signal, and an unverified reason when there is one.
+  optional name, argv, start and end times, status, truncation flag, exit code
+  or signal, and an unverified reason when there is one.
 - The host's live status always wins over the recorded status. When the host has
   no live process for a record that says `running`, a remaining guard in
   `jobs/run/` makes the job unverified with a reason, while no guard means the
@@ -50,10 +53,10 @@ bookkeeping on top of the host's service:
 - `job wake` arms a non-blocking watch on running jobs. When the selected jobs
   settle, the host wakes the session with a developer message that reports their
   final statuses so the model can read their logs and continue, and the terminal
-  shows a primary cyan `↵` activation note (`Servo activated from N background job(s)
-  completing`) in italic dim text instead of a user message. Unverified jobs
-  cannot be woken on, and an already stopped job prints its final status instead
-  of arming a watch.
+  shows a primary cyan `↵` activation note
+  (`Servo activated from N background job(s) completing`) in italic dim text
+  instead of a user message. Unverified jobs cannot be woken on, and an already
+  stopped job prints its final status instead of arming a watch.
 
 ## Settings
 
@@ -91,18 +94,18 @@ Existing job files stay in the session directory until the session is removed.
 
 Background jobs run through the session's selected executor and get its sandbox.
 The host owns job logs under `<session>/jobs/` and guards under
-`<session>/jobs/run/`; the plugin owns metadata under `<session>/plugins/jobs/`.
-Under the `macos` executor, commands the model runs cannot write, rename, or
+`<session>/jobs/run/`; the plugin owns metadata under `<session>/plugins/jobs/`
+. Under the `macos` executor, commands the model runs cannot write, rename, or
 remove anything in `jobs/` or `plugins/`, so a job cannot alter its own guard,
 another job's log, or the plugin's records. A job's process group is signalled
 through the executor that started it.
 
 ## Related
 
-- [Background jobs](/docs/concepts/background-jobs/) explains the service and
+- [Background jobs](/docs/use/background-jobs/) explains the service and
   lifecycle.
 - [`/jobs`](/reference/slash-commands/jobs/)
 - [Session files](/reference/session-files/)
-- [Sandboxing](/docs/concepts/sandboxing/)
+- [Sandboxing](/docs/use/sandbox-and-permissions/)
 - [Built-in plugins](/reference/built-in-plugins/)
 - [Configuration](/reference/configuration/config-json/#jobs)

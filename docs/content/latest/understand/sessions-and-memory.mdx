@@ -1,0 +1,125 @@
+---
+title: How Sessions Remember
+description: "See what a session keeps, how resume restores it, and where compaction, forks, and checkpoints differ."
+order: 20
+---
+
+A session is the record of one conversation in one working directory. Closing
+the terminal does not lose it. This page explains what Servo keeps, what it
+rebuilds when you come back, and how the ways of forgetting or forking fit
+together.
+
+## What a session keeps
+
+Each session has its own directory under `~/.servo/sessions/`, named by a
+26-character ID. In it Servo keeps:
+
+- The conversation itself, as a list of what happened in order: your messages,
+  the model's replies, commands and their results, approvals, questions, and
+  turn boundaries.
+- The system prompt the session was built with.
+- Any files you attached to messages.
+- Full output for commands whose result was too long to keep inline.
+- A small cache of title, model, state, and times for fast listing.
+
+The ordered record is the source of truth. Everything else either points into it
+or can be rebuilt from it. That is why session commands can inspect a
+conversation without opening it and why a crash rarely loses more than the last
+unfinished line.
+
+## What resume rebuilds
+
+Resuming reads the record and reconstructs the conversation the model sees. It
+does not rerun anything. The result is the same conversation a live session
+would have had, which is why a resumed session picks up where it left off.
+
+A resumed session uses the working directory stored at creation to load project
+settings, not the directory you typed the resume command in. It also keeps the
+model the last run used unless you pass `-m`. A stored reasoning-effort choice
+stays while the model declares that level; an explicit `--effort` replaces it,
+and switching to another model uses that model's own remembered effort.
+
+Session creation fixes the identity: ID, working directory, and start time. A
+session keeps that directory even if it has moved.
+
+## After an interruption
+
+A session may stop in the middle of a turn: you interrupted it, the process was
+killed, or the machine lost power. On resume, Servo settles what is open before
+answering a new message.
+
+- Steps the turn had already finished stay in the conversation, so the model
+  does not repeat them.
+- A command that was waiting on a question has that question marked cancelled,
+  and the model is told no answer was given.
+- Commands and background jobs the previous process left running are checked. A
+  process that is still running and clearly belongs to the session is stopped
+  and its outcome recorded. One Servo cannot confirm is reported as unverified
+  and left alone.
+- The open turn is closed as interrupted, with tool results completed so the
+  next model request is valid.
+- If the process died while adding a record, only the incomplete last line is
+  dropped, and the session records how much was lost. A complete record that
+  cannot be read is treated as corruption and stops the open instead of
+  guessing.
+
+A session has one writer at a time. A second process trying to resume a session
+that is already open learns which process holds it and leaves the session alone.
+Listing sessions and inspecting one do not need the lock.
+
+## Compaction and context edits
+
+A long conversation eventually fills the context window.
+[Context management](/docs/use/context-management/) offers two ways to shrink
+what the model sees:
+
+- You can drop, summarize, or pin individual messages with the `context`
+  command.
+- Compaction replaces older messages with a summary. The latest turn and pinned
+  messages stay. Messages dropped before a compaction are not in the summary.
+  Running compaction again replaces the previous summary rather than adding to
+  it.
+
+Neither changes what the session recorded. The conversation still holds every
+original message, so `servo session inspect` and later resumes can see them.
+Only the view sent to the model changes.
+
+## Forks
+
+A fork copies a session up to a point into a new session. The new session gets
+its own ID and its own copy of the transcript, attached files, and model and
+reasoning choices. The original session is never changed. A pending question in
+the original is cancelled for the fork. [Checkpoints](/docs/use/checkpoints/)
+and background jobs do not come along with the fork.
+
+Fork only copies sessions you started, not a session Servo created for a title
+or a summary.
+
+## Checkpoints are not conversation history
+
+A checkpoint is a snapshot of files in your workspace, saved after each change
+Servo makes. Checkpoints live in a shadow repository inside the session's own
+directory, not in your git history, and they record file contents rather than
+messages. `/undo` restores files; it does not remove messages from the
+conversation. If you want to go back to an earlier point in the conversation
+instead, fork at that point.
+
+## Recap
+
+- A session is an ordered record of what happened, plus a rebuildable cache and
+  the files it points at.
+- Resume reconstructs the conversation and settles interrupted turns, cancelling
+  open questions and checking orphaned processes.
+- A resumed session uses its stored working directory and keeps its model unless
+  you override it.
+- Compaction and context edits change what the model sees, not what the session
+  recorded.
+- A fork copies the conversation to a new session; checkpoints snapshot
+  workspace files separately.
+
+## Next
+
+- [Managing Sessions](/docs/use/sessions/)
+- [Context Management and Compaction](/docs/use/context-management/)
+- [Checkpoints](/docs/use/checkpoints/)
+- [Session Storage reference](/reference/architecture/session-storage/)

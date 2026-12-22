@@ -13,9 +13,9 @@ user config removes it.
 
 ## Contributions
 
-- The [`/worktree`](/reference/slash-commands/worktree/) slash command: report the
-  session's checkout, create a worktree and switch to it, list the repository's
-  worktrees, and remove one Servo created.
+- The [`/worktree`](/reference/slash-commands/worktree/) slash command: report
+  the session's checkout, create a worktree and switch to it, list the
+  repository's worktrees, and remove one Servo created.
 - The [`/branch`](/reference/slash-commands/branch/) slash command: report the
   session's branch, or switch it in place.
 - The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
@@ -41,19 +41,20 @@ A name you choose must:
 Without a name, Servo draws one from a word list: an adjective, a noun, and
 three lowercase hex characters, joined by hyphens (`mechanical-dragon-7d2`).
 `worktree.default_prefix` (default `"agents"`) gives a drawn name a leading path
-segment, so the worktree lands at `<worktree.root>/<repo>/agents/mechanical-dragon-7d2`
-on branch `servo/agents/mechanical-dragon-7d2`; set it to `""` to drop the
-segment. It applies only to a name Servo draws itself and follows the same
-character rules as a name you choose, so it must be a single path segment
-(no `/`).
+segment, so the worktree lands at
+`<worktree.root>/<repo>/agents/mechanical-dragon-7d2` on branch
+`servo/agents/mechanical-dragon-7d2`; set it to `""` to drop the segment.
+
+It applies only to a name Servo draws itself and follows the same character
+rules as a name you choose, so it must be a single path segment (no `/`).
 
 A session started in a worktree records the worktree as its working directory.
 Resuming it reopens it there, and a resume never creates a second worktree.
 
 ## Automatic worktrees
 
-With `worktree.auto` set to `true`, every new top-level session gets a worktree of
-its own: the session bare `servo` opens, a session `/new` opens, and a
+With `worktree.auto` set to `true`, every new top-level session gets a worktree
+of its own: the session bare `servo` opens, a session `/new` opens, and a
 `servo run` without `--resume`.
 
 ```jsonc
@@ -64,13 +65,16 @@ its own: the session bare `servo` opens, a session `/new` opens, and a
 
 The worktree is created lazily, when the session's first prompt is sent rather
 than when the session opens, so a session opened and closed without a prompt
-leaves no checkout behind. In the terminal interface, the first prompt moves you
-to a new session in the new worktree: the surface switches to it, closes the
-unused session (which recorded nothing), sends the prompt there, and shows a note
-saying where the session now works. A command you run with `!` before the first
-prompt does the same, so it runs in the worktree and the model reads what it
-printed. `servo run` creates the worktree before it sends the task, and says so
-on stderr.
+leaves no checkout behind.
+
+In the terminal interface, the first prompt moves you to a new session in the
+new worktree: the surface switches to it, closes the unused session (which
+recorded nothing), sends the prompt there, and shows a note saying where the
+session now works.
+
+A command you run with `!` before the first prompt does the same, so it runs in
+the worktree and the model reads what it printed. `servo run` creates the
+worktree before it sends the task, and says so on stderr.
 
 The session stays where it is, with one note saying why, when its directory:
 
@@ -89,13 +93,16 @@ The session stays where it is, with one note saying why, when its directory:
 ## Trust
 
 Trust is kept per project root, and a worktree is a root of its own (see
-[`servo trust`](/reference/commands/trust/)). When Servo creates a worktree, it
-gives the new root the same decision as the checkout it came from: a trusted
-source makes a trusted worktree, and any other source makes a worktree that is not
-trusted, replacing whatever an earlier worktree at the same path left in the trust
-store. A fresh worktree of a trusted project therefore loads its project config
-without the terminal interface asking again, and `servo run` in it is not refused
-for project config the source was trusted to set.
+[`servo trust`](/reference/commands/trust/)).
+
+When Servo creates a worktree, it gives the new root the same decision as the
+checkout it came from: a trusted source makes a trusted worktree, and any other
+source makes a worktree that is not trusted, replacing whatever an earlier
+worktree at the same path left in the trust store.
+
+A fresh worktree of a trusted project therefore loads its project config without
+the terminal interface asking again, and `servo run` in it is not refused for
+project config the source was trusted to set.
 
 Removing a worktree with `/worktree rm` revokes its root. A worktree you create
 yourself with `git worktree add` gets no decision from Servo; trust it with
@@ -105,8 +112,10 @@ yourself with `git worktree add` gets no decision from Servo; trust it with
 
 - The terminal interface's title row shows the working directory and the branch
   it is on. It reads the branch again after every slash command and every turn,
-  so a `/branch` switch, or a `git switch` the agent ran, shows on the next frame.
-- [`servo session ls`](/reference/commands/session/) has a `BRANCH` column with the branch each session's directory is on now.
+  so a `/branch` switch, or a `git switch` the agent ran, shows on the next
+  frame.
+- [`servo session ls`](/reference/commands/session/) has a `BRANCH` column with
+  the branch each session's directory is on now.
 - `/worktree` names the checkout, its branch and upstream, and any other live
   session working in it.
 
@@ -118,8 +127,8 @@ With `worktree.disabled: true`:
 - `servo run --worktree` is refused with exit `2`, naming the plugin.
 - `worktree.auto` has no effect, so a disabled plugin never creates a checkout.
 
-Worktrees created earlier stay on disk. Remove them with `git worktree remove`, or
-enable the plugin again and use `/worktree rm`.
+Worktrees created earlier stay on disk. Remove them with `git worktree remove`,
+or enable the plugin again and use `/worktree rm`.
 
 ## Settings
 
@@ -148,7 +157,7 @@ worktree.
 
 ## Related
 
-- [Worktrees](/docs/concepts/worktrees/) explains the idea and why it exists.
+- [Worktrees](/docs/use/worktrees/) explains the idea and why it exists.
 - [`/worktree`](/reference/slash-commands/worktree/)
 - [`/branch`](/reference/slash-commands/branch/)
 - [servo run](/reference/commands/run/#worktrees)

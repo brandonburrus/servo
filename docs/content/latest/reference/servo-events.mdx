@@ -1,10 +1,12 @@
 ---
 title: Servo Events
 description: "The event vocabulary stored in the session log and broadcast on the live stream."
-order: 110
+order: 100
 ---
 
-The event log is the session's source of truth. Every committed event is appended to `events.jsonl`, broadcast to live listeners, and folded into the transcript for the next model request.
+The event log is the session's source of truth. Every committed event is
+appended to `events.jsonl`, broadcast to live listeners, and folded into the
+transcript for the next model request.
 
 ## Events
 
@@ -62,8 +64,8 @@ event frames. `interrupted` records whether the reply was cut short. The
 to make the missing wire bytes explicit; it is a report field, not an event
 field. Credentials are redacted before any event is written.
 
-Readers ignore unknown fields and unknown event types; this build emits only
-the events listed above.
+Readers ignore unknown fields and unknown event types; this build emits only the
+events listed above.
 
 A `network.denied` plugin event is metadata only: the redacted destination host,
 reason, and command id, plus port and timestamps, with no paths, query strings,
@@ -95,7 +97,8 @@ like other recorded text.
 
 `by` is `user` when a person answered, including by interrupting, `hook` when a
 `permission_request` handler decided it, and `policy` when the headless policy
-did or when a resume closed a request that was never answered. A build that predates these events cannot open a log that holds them.
+did or when a resume closed a request that was never answered. A build that
+predates these events cannot open a log that holds them.
 
 ### Owner questions
 
@@ -104,32 +107,37 @@ asked of the session's owner through `ask-user`, and the owner's outcome. A
 question is either free-form or offers one-line choices for single-select or
 multi-select (`multiple`). `title` is the optional box label; without it the
 surface uses `Question`. `choices` is absent for a free-form question.
-`question.requested` also carries `multiple` as a boolean. The `question_id` has
-a `q_` prefix and is separate from approval IDs; `call_id` is the hosting model
-`bash` call. The question is information, never permission: its reply never
-resolves an approval, and an approval decision never answers it. Question
-events are a plane separate from approvals, live only while the hosting call
-runs, and never fold into a transcript message. The answer reaches the model
-only as the hosting command's ordinary output (choices joined by newlines and,
-when present, a blank line, `Additional context:`, and the raw context), which
-goes through the usual output redaction.
+`question.requested` also carries `multiple` as a boolean.
+
+The `question_id` has a `q_` prefix and is separate from approval IDs; `call_id`
+is the hosting model `bash` call. The question is information, never permission:
+its reply never resolves an approval, and an approval decision never answers it.
+Question events are a plane separate from approvals, live only while the hosting
+call runs, and never fold into a transcript message.
+
+The answer reaches the model only as the hosting command's ordinary output
+(choices joined by newlines and, when present, a blank line,
+`Additional context:`, and the raw context), which goes through the usual output
+redaction.
 
 `question`, `title`, and `choices` are already redacted when recorded. A title
-and choices are trimmed, non-blank, single-line, and distinct; `multiple` requires
-choices. A free-form question accepts only a non-blank `Answered(String)`; a
-choice question accepts only `AnsweredChoices`, naming exactly one offered choice
-for single-select or one or more distinct offered choices for multi-select, plus
-optional non-blank additional context. `question.resolved` records only the
-outcome and never the answer or context: `answered` means the owner supplied a
-valid answer,
-`declined` that the owner declined, and `cancelled` that the turn, call, surface,
-resume, or fork ended before an answer was resolved. A question has no timeout;
-while it waits, the hosting call's deadline is paused and the call stays
-observed. A resume closes every question left open with `question.resolved`
-(`cancelled`); a forked session copies the question events and closes any copied
-pending question `cancelled` without touching the source. Earlier records without
-`title`, `choices`, or `multiple` decode as free-form questions with no title.
-A build that predates these events cannot open a log that holds them.
+and choices are trimmed, non-blank, single-line, and distinct; `multiple`
+requires choices. A free-form question accepts only a non-blank
+`Answered(String)`; a choice question accepts only `AnsweredChoices`, naming
+exactly one offered choice for single-select or one or more distinct offered
+choices for multi-select, plus optional non-blank additional context.
+
+`question.resolved` records only the outcome and never the answer or context:
+`answered` means the owner supplied a valid answer, `declined` that the owner
+declined, and `cancelled` that the turn, call, surface, resume, or fork ended
+before an answer was resolved. A question has no timeout; while it waits, the
+hosting call's deadline is paused and the call stays observed.
+
+A resume closes every question left open with `question.resolved` (`cancelled`);
+a forked session copies the question events and closes any copied pending
+question `cancelled` without touching the source. Earlier records without
+`title`, `choices`, or `multiple` decode as free-form questions with no title. A
+build that predates these events cannot open a log that holds them.
 
 ### Commands a person ran
 
@@ -153,17 +161,18 @@ holds them.
 `reasoning_effort` on `session.created` and `reasoning.changed` is the stored
 override, not the configured default. An absent field on `reasoning.changed`
 clears the override. `session.resumed` carries `reasoning_effort` only when
-`--effort` or `--thinking` replaced the recorded override or set a level the
-log did not yet remember for the model in use; an unsupported stored
-override is cleared with a following `reasoning.changed` whose effort is absent.
+`--effort` or `--thinking` replaced the recorded override or set a level the log
+did not yet remember for the model in use; an unsupported stored override is
+cleared with a following `reasoning.changed` whose effort is absent.
+
 A `/reload` whose model no longer declares the override clears it with
-`reasoning_effort_cleared` on its own `session.reloaded` record.
-`model.request` records the post-hook canonical effort the request actually
-asked for, which can be the model's configured default. The chat_completions
-encoder (version `4`) writes that canonical effort as `reasoning_effort`,
-overriding `params` and `extra_body` for that key, and removes any configured
-`reasoning_effort` when no canonical effort is set. Replay refuses a
-`model.request` written by an older encoder version.
+`reasoning_effort_cleared` on its own `session.reloaded` record. `model.request`
+records the post-hook canonical effort the request actually asked for, which can
+be the model's configured default. The chat_completions encoder (version `4`)
+writes that canonical effort as `reasoning_effort`, overriding `params` and
+`extra_body` for that key, and removes any configured `reasoning_effort` when no
+canonical effort is set. Replay refuses a `model.request` written by an older
+encoder version.
 
 `model.response.usage.input_tokens` is the whole prompt. `cached_tokens` (tokens
 the provider read from its prompt cache) and `cache_write_tokens` (tokens it
@@ -171,9 +180,9 @@ wrote into it) are parts of that number, not additions to it, and are left out
 when the provider reports none. A reported zero is kept: a miss is information.
 
 `model.request` carries `cache_markers: true` when the encoder marked the
-request for the provider's prompt cache (`caching.mode` of `markers`), and
-omits it otherwise. Only the fact is recorded: the markers are part of the
-bytes sent and never of the log, and a replay builds them again from the flag.
+request for the provider's prompt cache (`caching.mode` of `markers`), and omits
+it otherwise. Only the fact is recorded: the markers are part of the bytes sent
+and never of the log, and a replay builds them again from the flag.
 
 ### Content parts
 
@@ -200,16 +209,18 @@ The default `core.identity` view builds the next request in log order:
 
 The system message is the session's current system prompt: from the latest
 `session.reloaded` when present, otherwise `session.resumed` when present,
-otherwise `session.created`. It is never part
-of `message_ids`. A `model.request` hook that replaces the prompt changes the
-prompt and its hash in that request without changing the session's own prompt
-record. `session.reloaded` is committed only after the refreshed prompt, plugin
-set, dispatcher, and session wiring are ready; a failed reload leaves the
-previous record in force. A `command.invoked` with no matching `command.finished` is closed with
-exit code `1` on resume before the synthesized `tool.finished` of its turn.
+otherwise `session.created`. It is never part of `message_ids`. A
+`model.request` hook that replaces the prompt changes the prompt and its hash in
+that request without changing the session's own prompt record.
+
+`session.reloaded` is committed only after the refreshed prompt, plugin set,
+dispatcher, and session wiring are ready; a failed reload leaves the previous
+record in force. A `command.invoked` with no matching `command.finished` is
+closed with exit code `1` on resume before the synthesized `tool.finished` of
+its turn.
 
 ## Related
 
-- [Event types](/docs/architecture/session-events/)
+- [Event types](/reference/architecture/session-events/)
 - [Session Files](/reference/session-files/)
 - [Servo Protocol](/reference/servo-protocol/)

@@ -5,9 +5,9 @@ order: 30
 ---
 
 `servo skill` shows the [skills](/reference/built-in-plugins/skills/) a session
-started in the current directory would have. It runs the same `skill` command the
-model runs through `bash`, over the same list, so what you read is what the model
-would be given.
+started in the current directory would have. It runs the same `skill` command
+the model runs through `bash`, over the same list, so what you read is what the
+model would be given.
 
 ## Synopsis
 
@@ -28,9 +28,9 @@ review  project  /repo/.agents/skills/review
 deploy  global   /home/me/.claude/skills/deploy
 ```
 
-`project` skills come from the project's directories and `global` ones from yours.
-A skill whose frontmatter limits who may invoke it says so after its path:
-`(user only)` for `disable-model-invocation: true`, `(model only)` for
+`project` skills come from the project's directories and `global` ones from
+yours. A skill whose frontmatter limits who may invoke it says so after its
+path: `(user only)` for `disable-model-invocation: true`, `(model only)` for
 `user-invocable: false`, and `(neither)` for both. This list shows every skill,
 including the ones the model is not offered. Below the table, when there is
 anything to say:
@@ -59,10 +59,10 @@ With no skills it prints `no skills found` and the directories it searched.
 
 ## `servo skill load <name>`
 
-Prints the skill's first 200 lines, its directory, and the other files it carries,
-in the format described under [`skill load`](/reference/built-in-plugins/skills/#skill-load).
-It loads any skill, including one held back from the model.
-An unknown name exits 1:
+Prints the skill's first 200 lines, its directory, and the other files it
+carries, in the format described under
+[`skill load`](/reference/built-in-plugins/skills/#skill-load). It loads any
+skill, including one held back from the model. An unknown name exits 1:
 
 ```text
 error: no skill named `nope`
@@ -71,7 +71,8 @@ hint: `skill ls` lists the skills this session can load
 
 ## Notes
 
-- Skills are found from the current directory, so run it in the project you mean.
+- Skills are found from the current directory, so run it in the project you
+  mean.
 - Inside a bash tool call (`SERVO_BASH`) it answers as the model's own `skill`
   command does: skills held back from the model are not listed and do not load.
   Run from your terminal it shows and loads everything.
@@ -80,7 +81,7 @@ hint: `skill ls` lists the skills this session can load
 
 ## Related
 
-- [Skills concept](/docs/concepts/skills/)
+- [Skills concept](/docs/customize/skills/)
 - [Skills plugin](/reference/built-in-plugins/skills/)
 - [`servo trust`](/reference/commands/trust/)
 - [`servo plugin`](/reference/commands/plugin/)

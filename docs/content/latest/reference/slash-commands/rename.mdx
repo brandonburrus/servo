@@ -5,9 +5,10 @@ order: 13
 ---
 
 `/rename <name>` names the session you are in. The name is what
-[`servo session ls`](/reference/commands/session/) and the [`/resume`](/reference/slash-commands/resume/)
-picker show for it in place of the first line of its first message, and it is
-kept when the session is resumed or [forked](/reference/slash-commands/fork/).
+[`servo session ls`](/reference/commands/session/) and the
+[`/resume`](/reference/slash-commands/resume/) picker show for it in place of
+the first line of its first message, and it is kept when the session is resumed
+or [forked](/reference/slash-commands/fork/).
 
 ```text
 /rename parser rewrite
@@ -16,8 +17,9 @@ The session is now named `parser rewrite`
 
 The name is everything after the command, trimmed. It is one line, and is cut to
 60 characters with a trailing `…` when it is longer, which is the length a title
-taken from a message is cut to. Naming the session again replaces the name. A name you give is never replaced by
-the title Servo generates from the first message, whichever arrives first.
+taken from a message is cut to. Naming the session again replaces the name. A
+name you give is never replaced by the title Servo generates from the first
+message, whichever arrives first.
 
 `/rename` works while a turn is running; the turn is neither waited for nor
 stopped. It is refused with a reason for a name with a control character in it,
@@ -25,10 +27,11 @@ and for a session that has not had its first message yet, because it has no log
 to hold the name. With no name it says how it is used and changes nothing.
 
 A rename is not activity: the session keeps the date of its last turn. From
-outside the terminal interface, [`servo session rename`](/reference/commands/session/)
-does the same for a session no Servo process is running.
+outside the terminal interface,
+[`servo session rename`](/reference/commands/session/) does the same for a
+session no Servo process is running.
 
 ## See also
 
 - [Slash commands](/reference/slash-commands/)
-- [Sessions](/docs/concepts/sessions/)
+- [Sessions](/docs/use/sessions/)

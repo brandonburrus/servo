@@ -1,68 +1,55 @@
 ---
-title: What is Servo?
-description: "Servo is an agentic AI harness with one tool, built for simplicity, transparency, and extensibility."
+title: What Is Servo?
+description: "An AI agent for your terminal that reads your project, runs commands, and edits files."
 order: 5
 ---
 
-Servo is an agentic AI harness, similar to Anthropic's Claude Code or OpenAI's Codex. It turns an LLM from a basic
-chatbot into a full agent that can actually do things like writing code, analyzing data, and much more.
+Servo is an AI agent you run in your terminal. You describe a task, and Servo
+reads your project, runs commands, changes files, and reports what it found.
 
-Servo was built out of a desire for a few key differences from the frontier lab harnesses:
+You can ask Servo to fix a failing test, explain an unfamiliar module, update a
+dependency, or carry out a multi-step change. It works in the folder where you
+start it and asks before doing anything the sandbox blocks.
 
-1. **Simplicity**. Servo only exposes a single tool to the model: `bash`.
-2. **Transparency**. Servo doesn't hide anything from you, not even the system prompt.
-3. **Extensibility**. Servo uses a plugin-based architecture, which means you can disable any built-in feature you don't want.
+## What you can do with Servo
 
-Servo's agentic loop is built from the ground up in Rust, making it extremely fast. It does not rely on any frontier lab
-SDKs; instead, it handles LLM API calls directly.
+- Explore a codebase and explain how its parts connect.
+- Make changes and run the tests that cover them.
+- Run long tasks in the background while you keep talking.
+- Work on several branches at once with separate worktrees.
+- Undo file changes when a session takes a wrong turn.
 
-While this means the implementation has to handle more (prompt caching, retries, backoff, etc.), it also gives you total API
-transparency and high performance.
+## How Servo works
 
-<Callout type="note" label="Servo is in early development">
-Servo runs on macOS and Linux.
-</Callout>
+Servo sends your messages to the model provider you configure. The model replies
+with text or asks to run a command through one tool, `bash`. Servo runs the
+command, shows you the result, and sends it back to the model for the next step.
 
-## One tool to rule them all
+Because every capability is a command, the model uses the same shell tools you
+already have, such as `git`, `rg`, or `npm`. It can combine them in one call and
+see what failed before trying again.
 
-Inspired by the [Microsoft Freehand](https://github.com/microsoft/freehand) project, Servo has only a single `bash` tool built in.
-Everything else the harness can do is exposed to it via commands.
+## What stays under your control
 
-This means everything gets implicit progressive capability disclosure, reducing the size of the base system prompt to less than 100 tokens.
+Servo keeps you in the loop. Commands run under a sandbox that limits writes and
+network access. When a command fails because the sandbox refused something,
+Servo asks whether to deny it, allow the named access once, or run it without
+the sandbox.
 
-To Servo, everything is a command. This gives it the flexibility to compose entire mini programs in a single
-`bash` call, or to run shell commands in parallel inside that call. Multiple tool calls in one model reply run
-sequentially.
+Every session is saved, every change to a git checkout gets a restore point, and
+you can inspect the requests the model saw.
+[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) and
+[Checkpoints](/docs/use/checkpoints/) cover those controls in detail.
 
-It also encourages the model to use tools you probably already have installed, such as `ripgrep` or `jq`.
+## Make Servo fit your project
 
-## Complete visibility into what the model sees
+You can teach Servo how your repository works with instruction files, reusable
+skills, MCP servers, hooks, and plugins. Start with
+[Choosing How to Customize](/docs/customize/choose-your-approach/) to pick the
+smallest change that solves your problem.
 
-Servo makes it easy to see exactly what the model sees at any point in time.
+## Next
 
-In any project, run `servo session inspect --system-prompt` to see the full constructed system prompt. `servo session inspect request` and `servo session inspect response` allow you to see the low-level API requests and responses.
-
-Session transcripts are stored as plain JSONL in `~/.servo/sessions/<session_id>/events.jsonl`, so you can view the full session history.
-
-
-## Everything is a plugin
-
-Servo implements a very small core that handles the agentic loop. Everything else is a plugin, meaning you can disable any built-in feature you don't want.
-
-Don't want the interactive TUI Servo ships with? Simply add the following to your `~/.servo/config.json` file:
-
-```json title="~/.servo/config.json"
-{
-  "tui": { "disabled": true }
-}
-```
-
-You can also build your own plugins in Rust using the same API that Servo uses via the [Servo Plugin SDK](/reference/plugin-sdk/).
-
-## Get started
-
-Ready to start building with the Servo agent harness?
-
-Start by [installing Servo](/docs/install/) from crates, then
-[set up your model provider](/docs/setup-provider/). Once that's done, you're ready to run your first
-[interactive session](/docs/interactive-sessions/).
+- [Installing Servo](/docs/install/)
+- [Setting Up a Model Provider](/docs/setup-provider/)
+- [Starting Your First Session](/docs/first-session/)

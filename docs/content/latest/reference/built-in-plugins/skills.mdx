@@ -6,8 +6,9 @@ order: 20
 
 `skills` finds agent skills on disk and gives the model a way to load them. A
 skill is a directory holding a `SKILL.md` that tells the model how to do one
-kind of task. Servo follows the [Agent Skills specification](https://agentskills.io/specification),
-so a skill written for another agent loads here as it is.
+kind of task. Servo follows the
+[Agent Skills specification](https://agentskills.io/specification), so a skill
+written for another agent loads here as it is.
 
 ## Contributions
 
@@ -15,8 +16,8 @@ so a skill written for another agent loads here as it is.
   prints a skill, and `skill ls` lists them. It is installed only when at least
   one skill exists, so a session with none spends nothing on it.
 - A prompt block, `skills.index`, that follows the command index and lists each
-  skill as one `- name: description` line. The skill's instructions are not in the
-  prompt; the model loads them when a task matches.
+  skill as one `- name: description` line. The skill's instructions are not in
+  the prompt; the model loads them when a task matches.
 - One slash command per skill, `/<name>`. See
   [Run a skill yourself](#run-a-skill-yourself).
 
@@ -49,23 +50,26 @@ Read the diff, then ...
 Other fields (`license`, `compatibility`, `metadata`, `allowed-tools`) are
 allowed and ignored. A value for either true or false field that is neither is
 not read as the default: the skill is skipped and the field is named, so a typo
-cannot leave a skill open to the model it was meant to be kept from. The file may be at most 1 MiB. A skill that breaks a rule is
-skipped, not loaded with a warning: `servo skill ls` says which rule. A plain
-`description` that contains a colon followed by a space is read as text rather
-than refused.
+cannot leave a skill open to the model it was meant to be kept from. The file
+may be at most 1 MiB.
+
+A skill that breaks a rule is skipped, not loaded with a warning:
+`servo skill ls` says which rule. A plain `description` that contains a colon
+followed by a space is read as text rather than refused.
 
 ## Where skills are found
 
-Directories are searched in this order, and the first skill with a name keeps it:
+Directories are searched in this order, and the first skill with a name keeps
+it:
 
 1. The project's directories, when the project is trusted.
 2. Your own directories.
 
 By default each list holds a `skills` directory under `.servo`, `.agents`,
-`.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`, in that
-order. Your own are under your home directory, except Servo's, which is under
-`SERVO_HOME` (`~/.servo` by default). The project's are under the project root,
-the nearest directory holding `.git`.
+`.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`, in
+that order. Your own are under your home directory, except Servo's, which is
+under `SERVO_HOME` (`~/.servo` by default). The project's are under the project
+root, the nearest directory holding `.git`.
 
 The same directory reached twice, through a symlink or two listed paths, is one
 skill. A different directory with a name already taken is shadowed: it is not
@@ -75,7 +79,8 @@ outside its own directory is skipped.
 Project skills are repository text the model is told to follow, so they load
 only for a trusted project. For an untrusted one the session starts with a
 warning that names the count and `servo trust grant`, and the files are never
-opened. See [Configuration and trust](/docs/concepts/configuration-and-trust/).
+opened. See [Configuration and trust](/docs/customize/configuration-and-trust/)
+.
 
 ## `skill load`
 
@@ -92,36 +97,40 @@ Other skill files:
 - ./scripts/run.py
 ```
 
-The truncation line appears only when the body is longer than 200 lines. The file
-list covers everything under the skill's directory except `SKILL.md`, in sorted
-order, skipping hidden entries, `node_modules`, and linked directories; it stops
-at 100 files and says how many more there are. Read those files only when the
-instructions call for them.
+The truncation line appears only when the body is longer than 200 lines. The
+file list covers everything under the skill's directory except `SKILL.md`, in
+sorted order, skipping hidden entries, `node_modules`, and linked directories;
+it stops at 100 files and says how many more there are. Read those files only
+when the instructions call for them.
 
-The file is read each time, so an edit shows on the next load. Which skills exist
-is decided when the session starts: add, rename, or remove one and run `/reload`.
+The file is read each time, so an edit shows on the next load. Which skills
+exist is decided when the session starts: add, rename, or remove one and run
+`/reload`.
 
 ## Run a skill yourself
 
 Type `/<name>` in the terminal interface. Servo sends what `skill load <name>`
 prints as your next turn, inside a `<skill name="<name>">` tag, followed by
 `ARGUMENTS: <args>` when you typed anything after the name. The model gets the
-whole skill; the transcript shows your line and one dim row, `Loaded 1 skill: <name>`,
-and not the skill's text. The same row stands in for a `skill load <name>` the
-model runs itself:
+whole skill; the transcript shows your line and one dim row,
+`Loaded 1 skill: <name>`, and not the skill's text. The same row stands in for a
+`skill load <name>` the model runs itself:
 
 ```text
 /review the changes on this branch
 ```
 
 The skill appears in `/help`, in a table of its own under **Skills**, and in the
-list that opens as you type `/`, where `[Skill]` comes before its description. Each
-description is cut to fit one line. Its `argument-hint` follows the name when it has one, and a skill with none shows nothing there. If another command already
-has the name, such as a skill called `help`, the other command wins, a warning at
-startup says so, and the model can still load the skill.
+list that opens as you type `/`, where `[Skill]` comes before its description.
+Each description is cut to fit one line. Its `argument-hint` follows the name
+when it has one, and a skill with none shows nothing there.
 
-A skill whose name starts with a digit, or is over 32 characters, cannot be typed
-as a slash command; the model can still load it.
+If another command already has the name, such as a skill called `help`, the
+other command wins, a warning at startup says so, and the model can still load
+the skill.
+
+A skill whose name starts with a digit, or is over 32 characters, cannot be
+typed as a slash command; the model can still load it.
 
 ## Who can invoke a skill
 
@@ -140,16 +149,18 @@ on its own and you would never type.
 
 A held-back skill is not in the prompt, not in the model's `skill ls`, and
 `skill load` refuses it with a pointer to the slash command. That is guidance
-and not a lock: the model can still read the file with a command like `cat`,
-the way it can read anything its commands reach. [`servo skill`](/reference/commands/skill/)
-lists every skill and who may invoke it, and loads any of them. A skill with both
-fields set cannot be run by anyone except through `servo skill load`.
+and not a lock: the model can still read the file with a command like `cat`, the
+way it can read anything its commands reach.
+
+[`servo skill`](/reference/commands/skill/) lists every skill and who may invoke
+it, and loads any of them. A skill with both fields set cannot be run by anyone
+except through `servo skill load`.
 
 ## Configuration
 
-The `skills` block takes two optional lists. A list you set replaces its default,
-and `[]` turns that scope off. An unknown key or a bad entry stops the session
-from starting and names it.
+The `skills` block takes two optional lists. A list you set replaces its
+default, and `[]` turns that scope off. An unknown key or a bad entry stops the
+session from starting and names it.
 
 | Key | Type | Notes |
 |---|---|---|
@@ -170,7 +181,7 @@ is read from a project's `.servo.json` only when the project is trusted.
 
 ## Related
 
-- [Skills concept](/docs/concepts/skills/)
+- [Skills concept](/docs/customize/skills/)
 - [`servo skill`](/reference/commands/skill/)
 - [Slash commands](/reference/slash-commands/)
-- [Configuration and trust](/docs/concepts/configuration-and-trust/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)

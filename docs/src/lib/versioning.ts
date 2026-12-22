@@ -41,7 +41,7 @@ export const SECTION_ICONS: Record<Section, string> = {
 };
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
-  docs: 'Get started learning about the Servo agent harness.',
+  docs: 'Learn Servo from your first session through customization.',
   reference: 'Complete reference guide to commands, config, and SDK.',
 };
 
@@ -60,37 +60,64 @@ export const CHANGELOG_AREA = {
   tone: 'queued',
 } as const;
 
-export const DOC_GROUP_ORDER = ['start', 'concepts', 'architecture'] as const;
+export const DOC_GROUP_ORDER = ['start', 'use', 'customize', 'understand'] as const;
 
 export type DocGroup = (typeof DOC_GROUP_ORDER)[number];
 
 export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
-  start: 'Getting Started',
-  concepts: 'Concepts',
-  architecture: 'Architecture',
+  start: 'Get started',
+  use: 'Use Servo',
+  customize: 'Customize Servo',
+  understand: 'Understand Servo',
 };
 
 export const DOC_GROUP_TONES: Record<DocGroup, IconTone> = {
   start: 'accent',
+  use: 'steer',
+  customize: 'queued',
+  understand: 'user',
+};
+
+export const LEGACY_DOC_GROUP_ORDER = ['concepts', 'architecture'] as const;
+
+export type LegacyDocGroup = (typeof LEGACY_DOC_GROUP_ORDER)[number];
+
+export type AnyDocGroup = DocGroup | LegacyDocGroup;
+
+export const LEGACY_DOC_GROUP_LABELS: Record<LegacyDocGroup, string> = {
+  concepts: 'Concepts',
+  architecture: 'Architecture',
+};
+
+export const LEGACY_DOC_GROUP_TONES: Record<LegacyDocGroup, IconTone> = {
   concepts: 'steer',
   architecture: 'queued',
 };
 
 export function toneForArea(area: string): IconTone {
   if ((DOC_GROUP_ORDER as readonly string[]).includes(area)) return DOC_GROUP_TONES[area as DocGroup];
+  if ((LEGACY_DOC_GROUP_ORDER as readonly string[]).includes(area)) return LEGACY_DOC_GROUP_TONES[area as LegacyDocGroup];
   if ((SECTION_ORDER as readonly string[]).includes(area)) return SECTION_TONES[area as Section];
   return 'accent';
 }
 
 export interface DocLocation {
   section: Section;
-  group?: DocGroup;
+  group?: AnyDocGroup;
   slug: string;
   key: string;
 }
 
 export function isDocGroup(value: string): value is DocGroup {
   return (DOC_GROUP_ORDER as readonly string[]).includes(value);
+}
+
+export function isLegacyDocGroup(value: string): value is LegacyDocGroup {
+  return (LEGACY_DOC_GROUP_ORDER as readonly string[]).includes(value);
+}
+
+export function isAnyDocGroup(value: string): value is AnyDocGroup {
+  return isDocGroup(value) || isLegacyDocGroup(value);
 }
 
 export function isSection(value: string): value is Section {
@@ -104,13 +131,13 @@ export function parseDocKey(docKey: string): DocLocation {
     return { section: 'docs', slug: 'home', key: 'home' };
   }
   const [first, ...rest] = clean.split('/');
-  if (isDocGroup(first) && rest.length > 0) {
+  if (isAnyDocGroup(first) && rest.length > 0) {
     return { section: 'docs', group: first, slug: rest.join('/'), key: clean };
   }
   if (first === 'reference' && rest.length > 0) {
     return { section: first, slug: rest.join('/'), key: clean };
   }
-  throw new Error(`content path "${docKey}" must start with start/, concepts/, architecture/, or reference/`);
+  throw new Error(`content path "${docKey}" must start with start/, use/, customize/, understand/, or reference/`);
 }
 
 export function sectionOfKey(docKey: string): Section {
@@ -364,6 +391,10 @@ export function groupNav(entries: NavEntry[]): NavGroup[] {
   for (const group of DOC_GROUP_ORDER) {
     const items = entries.filter((entry) => entry.area === group).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
     if (items.length > 0) groups.push({ area: group, label: DOC_GROUP_LABELS[group], items });
+  }
+  for (const group of LEGACY_DOC_GROUP_ORDER) {
+    const items = entries.filter((entry) => entry.area === group).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    if (items.length > 0) groups.push({ area: group, label: LEGACY_DOC_GROUP_LABELS[group], items });
   }
   for (const section of SECTION_ORDER) {
     const items = entries.filter((entry) => entry.area === section).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));

@@ -1,0 +1,109 @@
+---
+title: Background Jobs
+description: "Start long-running commands, read their output, and stop or wake on them."
+order: 28
+---
+
+A background job is a command a session starts without waiting for it to finish.
+The model starts and checks jobs with the `job` command, and you can list, read,
+or kill them with `/jobs`. Jobs belong to the session, carry its sandbox, and
+stop when the session ends.
+
+## Start a job
+
+The model starts a job through `bash`:
+
+```text
+job start --name tests -- npm test
+```
+
+`job start` runs the exact arguments after `--` without a shell, in the caller's
+working directory, with null standard input. It returns the job ID immediately
+and does not wait for output. IDs are whole numbers assigned in increasing
+order.
+
+Merged standard output and error go to a private log in the session directory.
+Add `--name` to label a job in lists. A name is only a label, and an ID names
+one job within its session.
+
+## Check on jobs
+
+| Command | What it does |
+|---|---|
+| `job list` | Print one tab-separated line per job: ID, name or `-`, status, age, log size, and any truncated or unverified note. |
+| `job logs <id> [--tail LINES] [--from BYTE]` | Read a log. Without flags it prints the last 200 lines. The two flags cannot be combined, and a `--from` past the end is refused with both offsets. |
+| `job wake [all \| any \| <job-id>]` | Arm a non-blocking wake for running jobs. |
+| `job kill <id>` | Send `TERM` to the job's process group, wait two seconds, then send `KILL` if needed. A job that already ended is left alone. |
+
+A job status is `running`, `exited N` for exit code `N`, or `killed`. When Servo
+can no longer check the job's process group, it reports the job as `unverified`
+with the reason. It never reports an unverified job as running or stopped.
+`job wake` refuses an unverified job, and `job kill` checks the guard again
+before signalling.
+
+## Wake the session on a job
+
+`job wake` does not block the model's turn. It arms a watch and returns with
+`wake armed for <id>, ...`, so the model can end its turn or do other work while
+the job runs. A job ID that has already stopped prints its final status
+immediately. When no job matches `all` or `any`, the command prints
+`no background jobs are running`.
+
+Without a selector, `all` wakes when every running job stops. `any` wakes when
+the first stops. A job ID wakes when that job stops.
+
+When the selected jobs settle, Servo wakes the session with a developer message
+describing each job's final status and telling the model to continue with
+`job list` and `job logs`. The terminal draws this as an italic dim cyan note,
+`Servo activated from N background job(s) completing`, with a `↵`. If a turn is
+running, the wake waits behind it. If the session is idle, the wake starts a
+turn.
+
+A job that settles as unverified appears that way in the wake. Closing the
+session clears the wake listener.
+
+## In the terminal
+
+While any job runs, the readout shows a spinner and `Background Job(s): N` in
+the prompt's above-right slot, just before the turn clock. It stays visible
+while the session is idle.
+
+On an idle session with running jobs, `Esc` asks `Stop background jobs?`. Press
+`Enter` to force-stop every running job. Press `Esc`, `Ctrl+C`, or any other key
+to close the question without stopping them.
+
+In a condensed transcript, a successful start appears as
+`started N background jobs` in the folded work summary. A failed or unclosed
+start is not counted.
+
+## Logs and limits
+
+Each job's log lives at `<session>/jobs/<id>.log`. By default Servo keeps up to
+50 MiB per job, set by `jobs.max_log_bytes`. The cap applies as output is
+written. Bytes past it are discarded and the job is marked `truncated`. Changing
+the setting does not affect a job that already started.
+
+Displayed logs have control sequences stripped and secrets known to the session
+redacted. The deep log on disk holds the raw output for the session with the
+same permissions as other session state. Logs are removed with the session.
+
+## Session lifetime
+
+- A fork does not inherit jobs. Its session directory starts with no job logs or
+  metadata.
+- A process restart does not adopt jobs. When a session resumes, Servo checks
+  each job's process group through the session's executor. A group it confirms
+  is stopped and recorded as killed. A group it cannot confirm is left alone and
+  reported as unverified, both in status and as a warning.
+- Closing a session stops its jobs. Servo sends `TERM`, then `KILL` if needed,
+  to every running job and tries to settle any unverified guard. It does this
+  even when the jobs plugin is disabled or its cleanup fails. `/reload` keeps
+  live jobs running.
+- Disabling the jobs plugin removes the `job` command, `/jobs`, and job
+  bookkeeping. The host still starts, tracks, stops, and reconciles jobs.
+
+## Next
+
+- [Jobs reference](/reference/built-in-plugins/jobs/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Managing Sessions](/docs/use/sessions/)

@@ -5,33 +5,35 @@ order: 33
 ---
 
 `/undo` takes back a change the session made to your git checkout. It lists the
-session's restore points, restores the files to how they were just before the one
-you pick, and says what it changed. It comes from the
-[checkpoints plugin](/reference/built-in-plugins/checkpoints/) and exists only while
-that plugin is enabled. With `checkpoints.disabled: true`, or in a build without the
-plugin, `/undo` is an unknown command.
+session's restore points, restores the files to how they were just before the
+one you pick, and says what it changed. It comes from the
+[checkpoints plugin](/reference/built-in-plugins/checkpoints/) and exists only
+while that plugin is enabled. With `checkpoints.disabled: true`, or in a build
+without the plugin, `/undo` is an unknown command.
 
 ```text
 /undo
 ```
 
-It takes no arguments. Given any, it prints that `/undo` takes none and does nothing.
+It takes no arguments. Given any, it prints that `/undo` takes none and does
+nothing.
 
 ## Picking a restore point
 
 `/undo` opens a list with the newest change first. Each row shows:
 
-- a label: what the `bash` call said it was for, `Changes since the last checkpoint`
-  for a change made between calls, or `/undo to before ...` for an earlier undo;
-- how many files the change touched, and the line of your message that opened the
-  turn, as `3 files · "fix the failing test"`;
+- a label: what the `bash` call said it was for,
+  `Changes since the last checkpoint` for a change made between calls, or
+  `/undo to before ...` for an earlier undo;
+- how many files the change touched, and the line of your message that opened
+  the turn, as `3 files · "fix the failing test"`;
 - how long ago it was made, at the right edge.
 
 Move with `j` and `k` or the arrow keys, take the row with `Enter` or Space, and
 leave with `Esc`. `Esc` changes nothing.
 
-The list holds at most `checkpoints.max_history` rows, 50 by default. Older ones have
-been dropped and cannot be restored.
+The list holds at most `checkpoints.max_history` rows, 50 by default. Older ones
+have been dropped and cannot be restored.
 
 ## What it restores
 
@@ -44,19 +46,21 @@ change was made on top of the state the picked one produced.
 - A file the change created is removed.
 - Symbolic links and executable bits are restored too.
 
-Only files git does not ignore take part. Files that git ignores (in a `.gitignore`,
-`.git/info/exclude`, or your global excludes file) are never recorded and never
-touched, in either direction, so an ignored file the model deleted cannot be brought
-back. Files matching
-[`checkpoints.exclude`](/reference/built-in-plugins/checkpoints/) are treated the same
-way, and so is a file that started being ignored after the restore point you pick was
-recorded. Nested repositories and submodules are left as they are.
+Only files git does not ignore take part. Files that git ignores (in a
+`.gitignore`, `.git/info/exclude`, or your global excludes file) are never
+recorded and never touched, in either direction, so an ignored file the model
+deleted cannot be brought back. Files matching
+[`checkpoints.exclude`](/reference/built-in-plugins/checkpoints/) are treated
+the same way, and so is a file that started being ignored after the restore
+point you pick was recorded. Nested repositories and submodules are left as they
+are.
 
-If you changed files by hand or with a `!` command, or a background job did, since the last restore point,
-Servo records that state as a restore point of its own before it restores anything.
-The report names those files, and `/undo` can bring them back. When a call was
-interrupted before the session had any restore point, `/undo` records what it changed
-the same way, and lists it as `Changes since the last checkpoint`.
+If you changed files by hand or with a `!` command, or a background job did,
+since the last restore point, Servo records that state as a restore point of its
+own before it restores anything. The report names those files, and `/undo` can
+bring them back. When a call was interrupted before the session had any restore
+point, `/undo` records what it changed the same way, and lists it as
+`Changes since the last checkpoint`.
 
 ## What it prints
 
@@ -73,53 +77,58 @@ Restored the workspace to before "Fix the failing test".
 Changes made since the last checkpoint were saved first (`notes.txt`), so `/undo` can bring them back.
 ```
 
-The last line appears only when files had changed outside any restore point. When
-the checkout already matched the state you picked, it says so and changes nothing.
+The last line appears only when files had changed outside any restore point.
+When the checkout already matched the state you picked, it says so and changes
+nothing.
 
 What `/undo` prints goes to you, not to the model.
 
 ## What the model is told
 
-An undo moves files under the model without a tool call to show for it, so the next
-message you send carries a short note after your text. It names the label you picked
-and the files changed back, re-created, and removed, and says the model should read a
-file again before relying on what it remembers. The note is sent once. Two undos
-before your next message send both notes. It is kept in memory, so closing the session
-before you send another message loses it. The conversation itself is not rewound: to
-go back in the conversation, use [`/fork`](/reference/slash-commands/fork/).
+An undo moves files under the model without a tool call to show for it, so the
+next message you send carries a short note after your text. It names the label
+you picked and the files changed back, re-created, and removed, and says the
+model should read a file again before relying on what it remembers. The note is
+sent once.
+
+Two undos before your next message send both notes. It is kept in memory, so
+closing the session before you send another message loses it. The conversation
+itself is not rewound: to go back in the conversation, use
+[`/fork`](/reference/slash-commands/fork/).
 
 ## Undoing an undo
 
-An undo is itself a restore point, labelled `/undo to before ...`, so it appears in
-the next `/undo` list. Picking it puts the files back to what they were before that
-undo. The same applies to the changes Servo saved first.
+An undo is itself a restore point, labelled `/undo to before ...`, so it appears
+in the next `/undo` list. Picking it puts the files back to what they were
+before that undo. The same applies to the changes Servo saved first.
 
 ## When it refuses
 
 `/undo` does nothing, and says why, when:
 
 - a turn is running. Press `Esc` to interrupt it, then run `/undo`;
-- the plugin's hooks were switched off for the session because one of them failed
-  (the `plugin.error` event says why). The note that tells the model what an undo
-  moved is delivered by a hook, so an undo now would change files the model is never
-  told about, and no new restore points are being recorded either. Nothing is
-  changed. Resume the session with `/resume`, or start a new one, to turn the plugin
-  back on;
-- the session has no restore points yet, because no tool call has changed a file in
-  it, or because it is not in a git checkout, where checkpoints are off;
+- the plugin's hooks were switched off for the session because one of them
+  failed (the `plugin.error` event says why). The note that tells the model what
+  an undo moved is delivered by a hook, so an undo now would change files the
+  model is never told about, and no new restore points are being recorded
+  either. Nothing is changed. Resume the session with `/resume`, or start a new
+  one, to turn the plugin back on;
+- the session has no restore points yet, because no tool call has changed a file
+  in it, or because it is not in a git checkout, where checkpoints are off;
 - a restore point's content is gone (for example, your repository's `git gc`
-  removed an object it needed), in which case that point is refused and nothing is
-  changed;
+  removed an object it needed), in which case that point is refused and nothing
+  is changed;
 - the restore would need to put a file where a directory is and that directory
   holds ignored files, which a restore will not delete;
-- the restore would write over an ignored file whose content no restore point has,
-  as happens when the change you are undoing added the `.gitignore` rule that
-  now hides it. The message names the file; move it aside and run `/undo` again;
+- the restore would write over an ignored file whose content no restore point
+  has, as happens when the change you are undoing added the `.gitignore` rule
+  that now hides it. The message names the file; move it aside and run `/undo`
+  again;
 - the restore would bring back a file whose name is not valid text, which Servo
   cannot check for something in its way.
 
-A restore that fails part way is rolled back, so the checkout is left as it was and
-the report says so.
+A restore that fails part way is rolled back, so the checkout is left as it was
+and the report says so.
 
 ## What it does not restore
 
@@ -128,11 +137,12 @@ the report says so.
 - Anything outside the checkout.
 - The conversation.
 - Your git history: `/undo` never changes a branch, the index, or a commit, so
-  `git status` shows the restored files as it would show any edit you made yourself.
+  `git status` shows the restored files as it would show any edit you made
+  yourself.
 
 ## Related
 
-- [Checkpoints](/docs/concepts/checkpoints/) explains the idea and its limits.
+- [Checkpoints](/docs/use/checkpoints/) explains the idea and its limits.
 - [Checkpoints plugin](/reference/built-in-plugins/checkpoints/)
 - [Slash commands](/reference/slash-commands/)
 - [`/fork`](/reference/slash-commands/fork/)

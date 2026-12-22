@@ -29,6 +29,7 @@ npm run release    # node scripts/release.mjs (see Versioning)
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
 | `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
+| `PROSE.md` | Docs prose profile: guide and reference registers, readability rules, checklists |
 | `src/pages/` | `/`, `/docs/`, `/reference/`, `/v/[version]/...`, `/changelog/`, 404 |
 | `scripts/` | Archive/release tooling, site verification, and Node tests |
 | `public/` | `CNAME`, favicons, OG image, robots, small static scripts |
@@ -36,9 +37,10 @@ npm run release    # node scripts/release.mjs (see Versioning)
 Content lives in two sections under `content/latest/`, with release notes kept
 separately:
 
-- `start/`, `concepts/`, and `architecture/` serve Documentation at
-  `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for the
-  other groups.
+- `start/`, `use/`, `customize/`, and `understand/` serve Documentation at
+  `/docs/<slug>/` for Get started and `/docs/<group>/<slug>/` for the other
+  groups. Older editions keep their archived `concepts/` and `architecture/`
+  groups in place.
 - `reference/` serves Reference at `/reference/<slug>/`.
 - `content/changelog/` serves release notes at `/changelog/`.
 
@@ -47,6 +49,10 @@ Every entry needs `title` and `description` frontmatter and may set `order`
 
 ## Authoring
 
+- Follow `PROSE.md` (the `docs-prose` skill in `.claude/skills/docs-prose/`).
+  Pages under `start/`, `use/`, `customize/`, and `understand/` are gradual
+  guides that stay out of internals; `reference/` pages are manual-like and
+  keep exact commands, defaults, limits, and fields.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.

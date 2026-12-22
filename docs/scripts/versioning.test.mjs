@@ -10,8 +10,12 @@ import {
   compareVersions,
   docsRsAvailable,
   docsRsUrl,
+  DOC_GROUP_LABELS,
+  DOC_GROUP_ORDER,
   docRouteSlug,
+  groupNav,
   nestNavEntries,
+  parseDocKey,
   parseVersionedEntryId,
   sectionLandingHref,
   routeFor,
@@ -90,57 +94,125 @@ test('an archived snapshot of the current release stays current until a successo
 test('routeFor handles home and nested slugs', () => {
   assert.equal(routeFor('/docs/', 'home'), '/docs/');
   assert.equal(routeFor('/docs/', ''), '/docs/');
-  assert.equal(routeFor('/docs/', 'concepts/sessions'), '/docs/concepts/sessions/');
+  assert.equal(routeFor('/docs/', 'use/sessions'), '/docs/use/sessions/');
+  assert.equal(routeFor('/docs/', 'customize/skills'), '/docs/customize/skills/');
   assert.equal(routeFor('/v/0.1.0/', 'reference/servo'), '/v/0.1.0/reference/servo/');
+  assert.equal(routeFor('/docs/', 'concepts/sessions'), '/docs/concepts/sessions/');
 });
 
-test('getting started routes omit the start group', () => {
+test('getting started routes omit the start group and other groups keep their path', () => {
   assert.equal(docRouteSlug('start/install'), 'install');
+  assert.equal(docRouteSlug('use/sessions'), 'use/sessions');
+  assert.equal(docRouteSlug('customize/skills'), 'customize/skills');
+  assert.equal(docRouteSlug('understand/how-a-turn-works'), 'understand/how-a-turn-works');
+  assert.equal(docRouteSlug('reference/servo'), 'servo');
   assert.equal(docRouteSlug('concepts/sessions'), 'concepts/sessions');
   assert.equal(docRouteSlug('architecture/agent-loop'), 'architecture/agent-loop');
-  assert.equal(docRouteSlug('reference/servo'), 'servo');
   assert.equal(routeForVersion(manifest, '0.2.0', 'start/install'), '/docs/install/');
   assert.equal(routeForVersion(manifest, '0.1.0', 'start/install'), '/v/0.1.0/docs/install/');
-  assert.equal(routeForVersion(manifest, '0.2.0', 'concepts/sessions'), '/docs/concepts/sessions/');
-  assert.equal(routeForVersion(manifest, '0.2.0', 'architecture/agent-loop'), '/docs/architecture/agent-loop/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'use/sessions'), '/docs/use/sessions/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'customize/mcp'), '/docs/customize/mcp/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'understand/sessions-and-memory'), '/docs/understand/sessions-and-memory/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'reference/architecture/agent-loop'), '/reference/architecture/agent-loop/');
+  assert.equal(routeForVersion(manifest, '0.1.0', 'concepts/sessions'), '/v/0.1.0/docs/concepts/sessions/');
   assert.equal(routeForVersion(manifest, '0.2.0', 'reference/servo'), '/reference/servo/');
+});
+
+test('doc groups have the approved reading order and labels', () => {
+  assert.deepEqual([...DOC_GROUP_ORDER], ['start', 'use', 'customize', 'understand']);
+  assert.deepEqual(
+    DOC_GROUP_ORDER.map((group) => DOC_GROUP_LABELS[group]),
+    ['Get started', 'Use Servo', 'Customize Servo', 'Understand Servo'],
+  );
+  assert.deepEqual(parseDocKey('understand/how-a-turn-works'), {
+    section: 'docs',
+    group: 'understand',
+    slug: 'how-a-turn-works',
+    key: 'understand/how-a-turn-works',
+  });
+  assert.deepEqual(parseDocKey('concepts/sessions'), {
+    section: 'docs',
+    group: 'concepts',
+    slug: 'sessions',
+    key: 'concepts/sessions',
+  });
+  assert.deepEqual(parseDocKey('reference/architecture/agent-loop'), {
+    section: 'reference',
+    slug: 'architecture/agent-loop',
+    key: 'reference/architecture/agent-loop',
+  });
+  assert.throws(() => parseDocKey('notes/session'), /understand/);
+});
+
+test('navigation groups current docs first and keeps legacy archived groups last', () => {
+  const entry = (slug, area, order) => ({ slug, title: slug, description: '', area, order, href: `/${slug}/` });
+  const groups = groupNav([
+    entry('understand/plugins-and-extensions', 'understand', 40),
+    entry('start/install', 'start', 10),
+    entry('architecture/agent-loop', 'architecture', 10),
+    entry('use/sessions', 'use', 10),
+    entry('concepts/sessions', 'concepts', 10),
+    entry('customize/skills', 'customize', 21),
+  ]);
+  assert.deepEqual(
+    groups.map((group) => [group.area, group.label]),
+    [
+      ['start', 'Get started'],
+      ['use', 'Use Servo'],
+      ['customize', 'Customize Servo'],
+      ['understand', 'Understand Servo'],
+      ['concepts', 'Concepts'],
+      ['architecture', 'Architecture'],
+    ],
+  );
 });
 
 test('nested navigation nests children under their closest parent in order', () => {
   const entry = (slug, order) => ({ slug, title: slug, description: '', area: 'reference', order, href: `/${slug}/` });
   const nested = nestNavEntries([
-    entry('reference/commands', 10),
+    entry('reference/architecture', 10),
+    entry('reference/architecture/agent-loop', 10),
+    entry('reference/commands', 40),
     entry('reference/commands/plugin', 30),
     entry('reference/commands/run', 20),
     entry('reference/commands/run/deep', 10),
-    entry('reference/slash-commands', 20),
+    entry('reference/configuration', 20),
+    entry('reference/configuration/config-json', 10),
+    entry('reference/slash-commands', 50),
   ]);
 
-  assert.deepEqual(nested.map((item) => item.slug), ['reference/commands', 'reference/slash-commands']);
-  assert.deepEqual(nested[0].children.map((item) => item.slug), [
+  assert.deepEqual(nested.map((item) => item.slug), [
+    'reference/architecture',
+    'reference/commands',
+    'reference/configuration',
+    'reference/slash-commands',
+  ]);
+  assert.deepEqual(nested[0].children.map((item) => item.slug), ['reference/architecture/agent-loop']);
+  assert.deepEqual(nested[1].children.map((item) => item.slug), [
     'reference/commands/plugin',
     'reference/commands/run',
   ]);
-  assert.deepEqual(nested[0].children[1].children.map((item) => item.slug), [
+  assert.deepEqual(nested[1].children[1].children.map((item) => item.slug), [
     'reference/commands/run/deep',
   ]);
+  assert.deepEqual(nested[2].children.map((item) => item.slug), ['reference/configuration/config-json']);
 });
 
 test('section roots land on the first page in navigation order', () => {
   const groups = [
     {
       area: 'start',
-      label: 'Getting Started',
+      label: 'Get started',
       items: [
         { slug: 'start/install', title: 'Install', description: '', area: 'start', order: 10, href: '/docs/install/' },
         { slug: 'start/setup-provider', title: 'Set up a provider', description: '', area: 'start', order: 20, href: '/docs/setup-provider/' },
       ],
     },
     {
-      area: 'concepts',
-      label: 'Concepts',
+      area: 'use',
+      label: 'Use Servo',
       items: [
-        { slug: 'concepts/sessions', title: 'Sessions', description: '', area: 'concepts', order: 10, href: '/docs/concepts/sessions/' },
+        { slug: 'use/sessions', title: 'Managing Sessions', description: '', area: 'use', order: 10, href: '/docs/use/sessions/' },
       ],
     },
   ];
@@ -202,18 +274,18 @@ test('remarkVersionLinks keeps archived links inside their version tree', () => 
   const tree = {
     type: 'root',
     children: [
-      { type: 'link', url: '/docs/concepts/sessions/', children: [] },
+      { type: 'link', url: '/docs/use/sessions/', children: [] },
       { type: 'link', url: '/docs/', children: [] },
       { type: 'link', url: '/changelog/#v0-1-0', children: [] },
       { type: 'link', url: 'https://getservo.dev/docs/', children: [] },
     ],
   };
-  const path = 'content/versions/0.0.1/docs/concepts/plugins.mdx';
+  const path = 'content/versions/0.0.1/docs/use/sessions.mdx';
   plugin(tree, { path });
   assert.deepEqual(
     tree.children.map((node) => node.url),
     [
-      '/v/0.0.1/docs/concepts/sessions/',
+      '/v/0.0.1/docs/use/sessions/',
       '/v/0.0.1/docs/',
       '/changelog/#v0-1-0',
       'https://getservo.dev/docs/',
@@ -222,25 +294,25 @@ test('remarkVersionLinks keeps archived links inside their version tree', () => 
 
   const latestTree = {
     type: 'root',
-    children: [{ type: 'link', url: '/docs/concepts/sessions/', children: [] }],
+    children: [{ type: 'link', url: '/docs/use/sessions/', children: [] }],
   };
   plugin(latestTree, {
-    path: 'content/latest/docs/concepts/plugins.mdx',
+    path: 'content/latest/use/sessions.mdx',
   });
-  assert.equal(latestTree.children[0].url, '/docs/concepts/sessions/');
+  assert.equal(latestTree.children[0].url, '/docs/use/sessions/');
 });
 
 test('version options mark pages missing from a target edition as home fallbacks', () => {
   const slugs = new Map([
-    ['0.2.0', new Set(['start/install', 'concepts/sessions'])],
+    ['0.2.0', new Set(['start/install', 'use/sessions'])],
     ['0.1.0', new Set(['start/install'])],
   ]);
-  const options = versionOptions(manifest, '0.2.0', 'concepts/sessions', slugs);
+  const options = versionOptions(manifest, '0.2.0', 'use/sessions', slugs);
 
   assert.deepEqual(
     options.map(({ version, label, href, current, fallback }) => ({ version, label, href, current, fallback })),
     [
-      { version: '0.2.0', label: '0.2.0 (latest)', href: '/docs/concepts/sessions/', current: true, fallback: false },
+      { version: '0.2.0', label: '0.2.0 (latest)', href: '/docs/use/sessions/', current: true, fallback: false },
       { version: '0.1.0', label: '0.1.0', href: '/v/0.1.0/', current: false, fallback: true },
     ],
   );

@@ -1,0 +1,108 @@
+---
+title: Choosing a Model and Effort
+description: "Switch models, set reasoning effort, send files, and recover from a failed request."
+order: 20
+---
+
+Servo sends each session to the provider and model you configure. You can pick a
+default in your config and switch models or reasoning effort between turns.
+
+## Switch models in a session
+
+Run `/model` to see the current model and choose another one. The conversation
+carries over. A running turn has to finish or be interrupted before a switch
+takes effect.
+
+If the new model name cannot be resolved, the session stays on its current model
+and reports why. Explicit reasoning effort is remembered per provider and model,
+so a switch restores the level previously set for the target model. When none is
+remembered, the target model's configured default applies.
+
+<Callout type="warning" label="Switching models causes a cache loss">
+Switching to another model sends the whole session to the new model, so you pay
+the cost of a cache loss.
+</Callout>
+
+## Set reasoning effort
+
+Reasoning effort tells a model how much time to spend before it answers. Your
+provider declares the levels its models accept.
+
+Run `/effort` without an argument to see the current effort and the levels the
+model supports. Set one with a level name:
+
+```text
+/effort high
+```
+
+`/thinking` is an alias for `/effort`. An explicit level outranks the model's
+`default_reasoning_effort`, and when neither is set, requests carry no effort.
+
+Servo refuses a level the model does not declare and leaves the session
+unchanged. It does not guess endpoint capabilities. Declare levels in
+`providers.<name>.capabilities.reasoning.efforts` or on one model under
+`providers.<name>.models.<id>.capabilities.reasoning.efforts`. The
+[config.json reference](/reference/configuration/config-json/) lists the fields.
+
+The terminal interface remembers an effort level per provider and model.
+`servo run` accepts the same override:
+
+```sh
+servo run --effort high "Refactor the parser."
+```
+
+`--thinking` works as an alias.
+
+## Choose a default model
+
+Set `model.default` in `~/.servo/config.json` to choose the model for new
+sessions:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  }
+}
+```
+
+Every model reference uses `<provider>/<model>`, where the provider part matches
+a key under `providers`. The
+[config.json reference](/reference/configuration/config-json/) covers every
+provider field, including gateways, headers, extra body fields, and cache modes.
+
+## Send images and PDFs
+
+`servo run --attach` sends files with a task. Servo accepts PNG, JPEG, GIF, and
+WebP images and PDF documents.
+
+Whether a model can read a file depends on the endpoint behind it. Declare
+`capabilities.parts` on a provider or one model to list which of `text`,
+`image`, and `pdf` it accepts.
+
+- If a kind is declared and missing, Servo refuses a new attachment of that kind
+  before storing anything.
+- If no parts are declared, Servo sends the file. If the endpoint refuses it,
+  the session records one warning that names the setting to declare.
+- If you switch a session to a model that cannot read a kind it already holds,
+  Servo sends a note in the file's place and says so once per turn. The file
+  stays in the log and is sent again if you switch back.
+
+Servo redacts secrets from text. It does not read inside an image or PDF, so
+anything in a file is sent as it is.
+
+## When a request fails
+
+A request can fail from network trouble, an HTTP error, or a stream that stops
+early. Servo retries transient failures according to `model.retry`. Each failed
+attempt is recorded in the session.
+
+If the model still fails, the turn ends with an error. The session remains
+valid, and you can resume it or inspect what happened. Earlier turns and the
+failed attempt stay in its history.
+
+## Next
+
+- [Budgets](/docs/use/budgets/)
+- [Configuration and Trust](/docs/customize/configuration-and-trust/)
+- [Managing Sessions](/docs/use/sessions/)

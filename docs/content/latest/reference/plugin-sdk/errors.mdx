@@ -4,7 +4,8 @@ description: "The SDK Error enum, retry classification, and how plugin errors be
 order: 70
 ---
 
-Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant tells callers whether a failure is retryable and how the host reports it.
+Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant
+tells callers whether a failure is retryable and how the host reports it.
 
 ## Errors
 
@@ -21,9 +22,10 @@ pub enum Error {
 The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`, and
 `is_retryable()` (true for `Connect`, `Timeout`, `Stream`, and statuses `408`,
 `409`, `429`, and `5xx`). Construct the variant you mean, for example
-`Error::Invalid(...)` for bad arguments and `Error::Other(...)` for an unexpected
-plugin failure. Errors returned from a command become `-32003` and exit `1` at
-the shim; hook errors disable all hooks owned by that plugin for the session and emit `plugin.error`.
+`Error::Invalid(...)` for bad arguments and `Error::Other(...)` for an
+unexpected plugin failure. Errors returned from a command become `-32003` and
+exit `1` at the shim; hook errors disable all hooks owned by that plugin for the
+session and emit `plugin.error`.
 
 ## Related
 
@@ -45,4 +47,7 @@ fn parse_limit(raw: Option<&str>) -> Result<u32> {
 }
 ```
 
-Calling `parse_limit(None)` returns `Err(Error::Invalid(...))`, which a command reports as `-32003` and exit `1` at the shim. `Error::Status { status: 429, .. }` and `Error::Timeout(..)` return `true` from `is_retryable()`.
+Calling `parse_limit(None)` returns `Err(Error::Invalid(...))`, which a command
+reports as `-32003` and exit `1` at the shim.
+`Error::Status { status: 429, .. }` and `Error::Timeout(..)` return `true` from
+`is_retryable()`.

@@ -4,7 +4,11 @@ description: "The Provider and Executor traits that connect Servo to model endpo
 order: 60
 ---
 
-The `Provider` and `Executor` traits are the seams between the core loop and the model and process implementations. Providers are registered by plugins through a `ProviderFactory` and selected by `providers.*.api`. Executors are registered through an `ExecutorFactory` and selected by `sandbox.mode`. A `ContextPolicy` shapes the messages sent to the model and is selected internally by the host.
+The `Provider` and `Executor` traits are the seams between the core loop and the
+model and process implementations. Providers are registered by plugins through a
+`ProviderFactory` and selected by `providers.*.api`. Executors are registered
+through an `ExecutorFactory` and selected by `sandbox.mode`. A `ContextPolicy`
+shapes the messages sent to the model and is selected internally by the host.
 
 ## Provider and executor seams
 
@@ -60,8 +64,8 @@ pub trait ExecChild: Send {
 ```
 
 `encode` must be deterministic: the same request and `encoder_version` produce
-identical bytes so stored `body_sha256` hashes re-verify. Bump
-`encoder_version` in the same change that alters encoding. `send` ends after a
+identical bytes so stored `body_sha256` hashes re-verify. Bump `encoder_version`
+in the same change that alters encoding. `send` ends after a
 `ModelDelta::Finish`; cancelling the token stops it promptly.
 
 `ModelRequest.messages` holds attachments as references: a user message's
@@ -69,6 +73,7 @@ identical bytes so stored `body_sha256` hashes re-verify. Bump
 store, and the bytes ride beside the messages in `ModelRequest.media`, which the
 host fills in last and never serializes. An encoder reads what it sends from
 `media`, and refuses a part it cannot send instead of writing the reference.
+
 `ContentPart` is non-exhaustive, so a provider's `match` on it needs a wildcard
 arm, which is the place to report a kind of part the dialect has no form for.
 
@@ -78,71 +83,78 @@ the knob returns an error so the session refuses the effort before a request is
 built. The session validates the post-hook effort with this method and against
 the model's declared levels before encoding and sending.
 
-The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`. `posture`
-reports the paths, network policy, broker, and hosted-boundary caveat that
-[`servo sandbox status`](/reference/commands/sandbox/) and `/sandbox` show.
+The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`.
+`posture` reports the paths, network policy, broker, and hosted-boundary caveat
+that [`servo sandbox status`](/reference/commands/sandbox/) and `/sandbox` show.
 `reap` reconciles a process group a dead Servo left behind and must prove the
 group is the one it recorded before signalling; when it cannot, it returns
-`Reaped::Unverified` and sends nothing. `prepare` is awaited before the first
-spawn that waits for something, so an executor can do asynchronous setup off the
-caller's thread; its default does nothing. `guard` records a running child's
-process group so a later resume can stop it; its default writes nothing, matching
-`reap`'s default for an executor whose children cannot outlive the harness.
+`Reaped::Unverified` and sends nothing.
 
-`ExecChild::signal_handle` hands out a cloneable handle for signalling a
-child's process group after ownership of `wait` moves to another task. A
-`ProcessSignal` sends the whole group the same way `signal_group` does. An
-executor that cannot signal after the spawn leaves it `None`; its background jobs
-can still be observed and reaped, and `job kill` reports that the job has no
-process group to signal rather than falling back to another path.
+`prepare` is awaited before the first spawn that waits for something, so an
+executor can do asynchronous setup off the caller's thread; its default does
+nothing. `guard` records a running child's process group so a later resume can
+stop it; its default writes nothing, matching `reap` 's default for an executor
+whose children cannot outlive the harness.
+
+`ExecChild::signal_handle` hands out a cloneable handle for signalling a child's
+process group after ownership of `wait` moves to another task. A `ProcessSignal`
+sends the whole group the same way `signal_group` does. An executor that cannot
+signal after the spawn leaves it `None`; its background jobs can still be
+observed and reaped, and `job kill` reports that the job has no process group to
+signal rather than falling back to another path.
 
 Background jobs run through the same executor as foreground commands. The host
 awaits `prepare`, spawns the exact argv with null stdin and no escalation grant,
 calls `guard` with a path under the session's `jobs/run/`, and keeps the
 `signal_handle` for `job kill`. Its output is merged into the session's job log,
 and a guard left by a dead process is reconciled through `Executor::reap` on
-resume. A sandbox therefore gives background jobs the same confinement as any
-other command it starts and owns their signals.
+resume.
+
+A sandbox therefore gives background jobs the same confinement as any other
+command it starts and owns their signals.
 
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
 `ChatCompletionsFactory` for `chat_completions`; an enabled plugin can register
 another dialect. The host validates every configured `providers.<name>.api`
 against the enabled registrations after plugin load, even when that provider is
-not selected. The factory receives the resolved `ProviderEndpoint` (base URL,
-resolved key, `extra_body`, and headers) and model name; keys are passed to the
-factory and never logged. Its `Debug` output shows header and `extra_body` names
-and redacts their values, the key, and the userinfo, query, and fragment of the
-base URL. `ProviderFactory::create` may be called again for a
-different selected model or after `/reload`, so it must not assume once-per-process
-setup. An error `create` returns is shown to the person with the key, header and
-`extra_body` values, and base URL credentials it was handed replaced by
-`[redacted]`; very short values are left as written.
+not selected.
+
+The factory receives the resolved `ProviderEndpoint` (base URL, resolved key,
+`extra_body`, and headers) and model name; keys are passed to the factory and
+never logged. Its `Debug` output shows header and `extra_body` names and redacts
+their values, the key, and the userinfo, query, and fragment of the base URL.
+
+`ProviderFactory::create` may be called again for a different selected model or
+after `/reload`, so it must not assume once-per-process setup. An error `create`
+returns is shown to the person with the key, header and `extra_body` values, and
+base URL credentials it was handed replaced by `[redacted]`; very short values
+are left as written.
 
 Context policies are plugin contributions too: `core` registers
 `IdentityContextPolicy` under `identity`. The host selects the highest-priority
 registered policy and uses `identity` only when no other is registered; there is
 no config key for choosing one and the agent loop stays fixed.
 
-Executors are plugin contributions: a plugin registers an `ExecutorFactory` under
-an id, and the core refuses duplicate ids. `core` registers `LocalExecutorFactory`
-for `none`, and the `sandbox` plugin registers `macos`. Configured
-`sandbox.mode` is validated against enabled factories after load. On `/reload`,
-the provider, executor, context policy, and model are rebuilt from refreshed
-config and plugins; failure leaves the previous wiring in place.
+Executors are plugin contributions: a plugin registers an `ExecutorFactory`
+under an id, and the core refuses duplicate ids. `core` registers
+`LocalExecutorFactory` for `none`, and the `sandbox` plugin registers `macos`.
+Configured `sandbox.mode` is validated against enabled factories after load. On
+`/reload`, the provider, executor, context policy, and model are rebuilt from
+refreshed config and plugins; failure leaves the previous wiring in place.
 
 Three members support
-[rerun approvals](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command),
-and an executor that denies nothing can leave the defaults:
+[rerun approvals](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
+, and an executor that denies nothing can leave the defaults:
 
 - `ExecChild::denials` reports what the sandbox refused a child, as
   `Denial { operation, target }`. It is asked once, after a command fails.
 - `Executor::grant_for` returns the narrowest `Capabilities` (writable paths,
-  network access) that would get past all of those denials while every protection
-  stays in force, or `None` when no such grant exists.
+  network access) that would get past all of those denials while every
+  protection stays in force, or `None` when no such grant exists.
 - `SpawnSpec::grant` carries an approved `Grant` to one spawn:
-  `Grant::Capabilities` or `Grant::Unsandboxed`. `Grant` is non-exhaustive, and an
-  executor that cannot honor a grant must stay confined.
+  `Grant::Capabilities` or `Grant::Unsandboxed`. `Grant` is non-exhaustive, and
+  an executor that cannot honor a grant must stay confined.
 
 The executor only detects and enforces. The core tool path asks and reruns.
 
@@ -160,7 +172,8 @@ can reap a group recorded by a different executor id.
 
 ## Example
 
-An in-memory provider that encodes the request as JSON and echoes the wire body as its reply:
+An in-memory provider that encodes the request as JSON and echoes the wire body
+as its reply:
 
 ```rust
 use async_trait::async_trait;

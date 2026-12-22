@@ -4,11 +4,11 @@ description: "Summarize the older conversation to free the model's context windo
 order: 35
 ---
 
-`/compact` replaces the older part of the conversation with one summary, so a long
-session keeps fitting in the model's context window. It comes from the
-[compaction plugin](/reference/built-in-plugins/compaction/) and exists only while
-that plugin is enabled. With `compaction.disabled: true`, or in a build without the
-plugin, `/compact` is an unknown command.
+`/compact` replaces the older part of the conversation with one summary, so a
+long session keeps fitting in the model's context window. It comes from the
+[compaction plugin](/reference/built-in-plugins/compaction/) and exists only
+while that plugin is enabled. With `compaction.disabled: true`, or in a build
+without the plugin, `/compact` is an unknown command.
 
 ```text
 /compact
@@ -20,10 +20,11 @@ nothing.
 ## Cancelling it
 
 While the summarizer is working the surface keeps drawing, and `Esc` or `Ctrl+C`
-cancels the command. It says `` `/compact` was cancelled; nothing was changed``: the
-summarizer is stopped, no `context.edit` is recorded, and the session carries on, so
-the next turn still sends every message and a later `/compact` works. Other keys
-typed while it runs are ignored, so they neither cancel it nor end up in the prompt.
+cancels the command. It says `` `/compact` was cancelled; nothing was changed``
+: the summarizer is stopped, no `context.edit` is recorded, and the session
+carries on, so the next turn still sends every message and a later `/compact`
+works. Other keys typed while it runs are ignored, so they neither cancel it nor
+end up in the prompt.
 
 ## What it replaces
 
@@ -35,20 +36,20 @@ summary replaces those messages from the next request on.
   state.
 - Messages the model pinned with `context pin` stay as they were.
 - The system prompt is not touched.
-- Nothing is deleted. The session log keeps every message, and the replacement is
-  one `context.edit` record in it, so a resumed session sends the model the same
-  summarized view. See [Servo Events](/reference/servo-events/).
+- Nothing is deleted. The session log keeps every message, and the replacement
+  is one `context.edit` record in it, so a resumed session sends the model the
+  same summarized view. See [Servo Events](/reference/servo-events/).
 
 The summarizer is a child session offered no tool. It runs on `model.summarizer`
 from your config, or on the default model when you have not set one, on that
 provider's own endpoint and key. When the session has been compacted before, the
-summarizer is given the earlier summary with the new messages, and the new summary
-replaces the old one.
+summarizer is given the earlier summary with the new messages, and the new
+summary replaces the old one.
 
 ## What it reports
 
-On success it prints how many messages the summary replaced, a rough count of the
-tokens freed, and the tokens the last request used:
+On success it prints how many messages the summary replaced, a rough count of
+the tokens freed, and the tokens the last request used:
 
 ```text
 compacted 4 messages into one summary, freeing roughly 900 tokens. The last
@@ -58,7 +59,8 @@ the next request is a cache miss from there.
 ```
 
 The cache sentence is left out for a model whose
-[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`.
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`
+.
 
 The freed figure is an estimate at four bytes a token. The next reply's
 `input_tokens` is the real number.
@@ -69,20 +71,20 @@ there, and later requests are cached again.
 
 ## When it does nothing
 
-- Nothing older to replace. It prints `nothing to compact` and asks no model. This
-  happens in the first turn of a session and right after a compaction.
-- The summarizer fails, answers with nothing, is interrupted, or is cut off at its
-  output limit. It prints
-  `compaction failed and changed nothing` with the reason. No message is discarded
-  to make room, so you can retry or switch `model.summarizer`.
-- A very long history. Each message is cut to 4000 characters when the summarizer
-  reads it, but an older history that is still too long for the summarizer's own
-  window makes the summarizer fail, which is the previous case.
+- Nothing older to replace. It prints `nothing to compact` and asks no model.
+  This happens in the first turn of a session and right after a compaction.
+- The summarizer fails, answers with nothing, is interrupted, or is cut off at
+  its output limit. It prints `compaction failed and changed nothing` with the
+  reason. No message is discarded to make room, so you can retry or switch
+  `model.summarizer`.
+- A very long history. Each message is cut to 4000 characters when the
+  summarizer reads it, but an older history that is still too long for the
+  summarizer's own window makes the summarizer fail, which is the previous case.
 
 ## Inspecting the result
 
-`context usage` lists the session's messages and the edits in force, including the
-summary this command committed. See the
+`context usage` lists the session's messages and the edits in force, including
+the summary this command committed. See the
 [context plugin](/reference/built-in-plugins/context/).
 
 ## Automatic compaction
@@ -90,12 +92,13 @@ summary this command committed. See the
 `/compact` is the on-demand form. With `compaction.auto` on, the same compaction
 runs by itself at the start of a turn when the last reply used at least
 `compaction.auto_threshold_percent` of the model's context window. See
-[Automatic compaction](/reference/built-in-plugins/compaction/#automatic-compaction).
+[Automatic compaction](/reference/built-in-plugins/compaction/#automatic-compaction)
+.
 
 ## Related
 
 - [Slash commands](/reference/slash-commands/)
-- [Compaction concept](/docs/concepts/compaction/)
+- [Compaction concept](/docs/use/context-management/)
 - [Compaction plugin](/reference/built-in-plugins/compaction/)
 - [Context plugin](/reference/built-in-plugins/context/)
 - [Servo Events](/reference/servo-events/)

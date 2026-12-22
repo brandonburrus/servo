@@ -4,7 +4,10 @@ description: "Hook points, priorities, outcomes, configured handlers, per-sessio
 order: 40
 ---
 
-A plugin observes or changes a session by implementing the `Hook` trait and registering it with `Registry::hook`. User-configured command and HTTP handlers use the same contract through the `hooks` plugin; see the [hooks plugin reference](/reference/built-in-plugins/hooks/).
+A plugin observes or changes a session by implementing the `Hook` trait and
+registering it with `Registry::hook`. User-configured command and HTTP handlers
+use the same contract through the `hooks` plugin; see the
+[hooks plugin reference](/reference/built-in-plugins/hooks/).
 
 ## Hooks
 
@@ -64,58 +67,72 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 is.
 
 `HookOutcome` is `#[non_exhaustive]`: `Continue`, `Stop { reason }` (ends the
-turn with reason `stopped`, naming the plugin and reason in `turn.finished`'s
+turn with reason `stopped`, naming the plugin and reason in `turn.finished` 's
 `stopped_by`), `Deny { reason }` (refuses the tool call, permission request, or
 elicitation), `Allow { reason }` (grants only the narrow offered capability once
 at a permission request), `Ask { reason }` (escalates to the owner at a
 permission or elicitation request), and `Block { reason }` (stops at an
-operation boundary without ending the turn). A point accepts only the outcomes
-it allows; an unsupported outcome is a fault.
+operation boundary without ending the turn).
 
-`SessionCtx` gives `session()` (the handle a command in the same session gets,
-when the host has one: `spawn`, `context`, `context_text`, and `edit_context`
-work from a hook; `ask` and the driving calls are refused), `warn(text)` (commits
-a `warning` event whose `code` is the plugin's id), `session_id()`, `cwd()`, `context_window()` (the context
-window of the model the session asks now, absent when
-`providers.<name>.models.<id>.context_window` is not set), `model()` (the
-`ModelRef` of the provider id and model id the session asks now, which is what a
-`PriceTable` is keyed by; absent until the host says, and it follows a `/model`
-switch), `plugin()`,
-`plugin_dir()`, `redact(text)`, and
+A point accepts only the outcomes it allows; an unsupported outcome is a fault.
+
+`SessionCtx` gives `session()`, the handle a command in the same session gets
+when the host has one. From a hook, `spawn`, `context`, `context_text`, and
+`edit_context` work, while `ask` and the driving calls are refused.
+
+It also gives `warn(text)`, which commits a `warning` event whose `code` is the
+plugin's id, along with `session_id()`, `cwd()`, and `context_window()`. The
+context window belongs to the model the session asks now, and is absent when
+`providers.<name>.models.<id>.context_window` is not set.
+
+`model()` returns the `ModelRef` of the provider id and model id the session
+asks now, which is what a `PriceTable` is keyed by. It is absent until the host
+says, and it follows a `/model` switch.
+
+The remaining helpers are `plugin()`, `plugin_dir()`, `redact(text)`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
-and type. The closure is synchronous; do not await inside it.
+and type.
+
+The closure is synchronous; do not await inside it.
 
 
 `plugin_dir()` is where the plugin keeps files for this session on disk:
-`<session>/plugins/<plugin id>`, with the plugin id the context was made for, so a
-plugin is never handed another's. It is `None` when the host has no session
+`<session>/plugins/<plugin id>`, with the plugin id the context was made for, so
+a plugin is never handed another's. It is `None` when the host has no session
 directory to give, as in a unit test that never set one. Nothing creates the
-directory. Make it, with mode `0700`, before the first write. The `macos` executor
-write-denies the session's `plugins/` directory, so commands the model runs cannot
-change what a plugin keeps there, and a fork does not copy it. Keep a plugin's
-files under it and never at the top level of the session directory, which holds the
-log and the host's own files. `SessionHandle::dir` and `plugin_dir` name the same
-paths for a [command or slash command](/reference/plugin-sdk/frontends/#session-manager-and-handles).
-`servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
+directory. Make it, with mode `0700`, before the first write.
+
+The `macos` executor write-denies the session's `plugins/` directory, so
+commands the model runs cannot change what a plugin keeps there, and a fork does
+not copy it. Keep a plugin's files under it and never at the top level of the
+session directory, which holds the log and the host's own files.
+`SessionHandle::dir` and `plugin_dir` name the same paths for a
+[command or slash command](/reference/plugin-sdk/frontends/#session-manager-and-handles)
+. `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
 
 `redact(text)` returns `text` with what the session's redaction boundary removes
-taken out: the session's secrets, and anything its redactor recognises as one. A hook
-sees a call's arguments as they will run, credentials included, and the host scrubs
-only the copy it records, so a plugin that keeps any of that text itself, such as a
-label in its own store, passes it through `redact` first. It is synchronous. When the
-host installed no redactor, it returns the text unchanged, so calling it is never a
-reason to refuse to work. The host sets the redactor with
+taken out: the session's secrets, and anything its redactor recognises as one.
+
+A hook sees a call's arguments as they will run, credentials included, and the
+host scrubs only the copy it records, so a plugin that keeps any of that text
+itself, such as a label in its own store, passes it through `redact` first. It
+is synchronous.
+
+When the host installed no redactor, it returns the text unchanged, so calling
+it is never a reason to refuse to work. The host sets the redactor with
 `SessionState::set_redactor`, taking a `servo_agent_sdk::RedactFn`.
 
 An error, panic, or timeout in a hook disables all hooks owned by that plugin
 for the rest of the session, records `plugin.error`, and lets the turn continue
 as `Continue`. A panic or timeout in a configured handler disables only that
 handler until `/reload`, and an error from it fails open for that invocation;
-both record `hook.completed`. The timeout is `<plugin-id>.hook_timeout_s`,
-default 5 seconds, or the plugin's own `Manifest::with_hook_timeout_s(seconds)`
-when its hooks need longer (the compaction plugin declares 120, the checkpoints
-plugin 30, and the hooks plugin 600); the config key overrides it. A configured
-handler's `timeout_s` is capped by the hooks plugin timeout.
+both record `hook.completed`.
+
+The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's
+own `Manifest::with_hook_timeout_s(seconds)` when its hooks need longer (the
+compaction plugin declares 120, the checkpoints plugin 30, and the hooks plugin
+600); the config key overrides it. A configured handler's `timeout_s` is capped
+by the hooks plugin timeout.
 
 A `/reload` keeps both: plugin state and disabled hooks belong to the session,
 not to the reloaded plugin set, and a plugin removed and added back finds the
@@ -130,8 +147,8 @@ After all hooks run, the loop validates the post-hook effort against the model's
 declared levels and the encoder. A refused effort ends the turn with an error
 and no request is sent.
 
-`BashOutput::set_text` updates a command's returned text and recomputes its
-line and byte counts unless the output is truncated or binary.
+`BashOutput::set_text` updates a command's returned text and recomputes its line
+and byte counts unless the output is truncated or binary.
 
 ## Related
 

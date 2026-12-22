@@ -18,7 +18,7 @@ import {
   sectionHref,
   sectionLandingHref,
   sectionOfKey,
-  type DocGroup,
+  type AnyDocGroup,
   type IconTone,
   type Manifest,
   type NavEntry,
@@ -147,7 +147,7 @@ export function activeArea(docKey: string | undefined): Section | undefined {
   }
 }
 
-export function activeGroup(docKey: string | undefined): DocGroup | undefined {
+export function activeGroup(docKey: string | undefined): AnyDocGroup | undefined {
   if (!docKey || docKey === 'home') return undefined;
   return parseDocKey(docKey).group;
 }

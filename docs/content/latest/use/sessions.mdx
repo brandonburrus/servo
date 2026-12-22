@@ -1,0 +1,133 @@
+---
+title: Managing Sessions
+description: "Resume, fork, rename, and inspect the conversations Servo saves."
+order: 10
+---
+
+A session is one conversation in one working directory. Servo saves it as you
+work, so you can close the terminal, come back later, and continue from the same
+context.
+
+## Resume a session
+
+Leave a session with `/quit` or `Ctrl+C`. From the same project folder, reopen
+the most recent session you started:
+
+```sh
+servo session resume
+```
+
+Use an ID to resume a specific session:
+
+```sh
+servo session resume <id>
+```
+
+A resumed session loads its stored working directory, which may differ from the
+folder where you ran the command. If you moved or removed that directory, the
+stored path may no longer exist.
+
+For one-shot tasks, `servo run` resumes without opening the terminal interface:
+
+```sh
+servo run --resume "Now run the failing test by itself."
+servo run --resume=<id> "Try the other approach."
+```
+
+Without an ID, `--resume` picks the latest session a person started in the
+working directory. A helper session that Servo or a plugin spawned is never
+picked without its ID, though `servo session ls` still lists it.
+
+Reopening a session keeps its conversation in context. The next prompt becomes
+the next turn.
+
+## List and name sessions
+
+List sessions for the current directory, or every directory:
+
+```sh
+servo session ls
+servo session ls --all
+```
+
+A new session is titled from its first message. Servo sends that message to the
+`summarizer` model (the default model when none is set) for a few words. The
+request runs beside the first turn and does not hold it up. If it fails, the
+first line of the message becomes the title. Set `session.auto_title` to `false`
+in [`config.json`](/reference/configuration/config-json/#session) to turn titles
+off.
+
+Give a session your own name with `/rename <name>` in the terminal interface, or
+from the shell when nothing is running:
+
+```sh
+servo session rename <id> <name>
+```
+
+A name you give is kept across resumes and forks and is never replaced by a
+generated one. It is one line, cut to 60 characters. Renaming does not change
+the session's last-turn date.
+
+## Fork a session
+
+A fork is a new session that copies another up to a finished turn. Use it to try
+another direction without changing the original.
+
+```sh
+servo session fork <id>
+servo session fork <id> --at 2
+```
+
+Turns count from 1 in the order they ran. The fork keeps the earlier
+conversation, its model and reasoning effort, context edits, and question
+history. A pending question in the copy is marked cancelled. The original is
+untouched and can keep running.
+
+Checkpoints stay with the session that made them, so a fork starts without its
+source's checkpoints. A fork appears in the same directory with `(forked)` after
+its title and resumes like any other session.
+
+Only a session you started can be forked. A helper session is refused.
+
+## Switch models and effort
+
+Use `/model` between turns to switch models while keeping the conversation. Use
+`/effort` to set reasoning effort. Both choices are remembered for the target
+provider and model, and both wait for a running turn to finish or be
+interrupted.
+
+See [Choosing a Model and Effort](/docs/use/models/) for what changes when you
+switch.
+
+## After an interruption
+
+Servo writes completed steps as they happen. A crash or closed terminal leaves
+finished work on disk. When you reopen the session, Servo marks the unfinished
+turn `interrupted` and keeps every completed step.
+
+A question still waiting for an answer is marked cancelled, and the model is
+told no answer was given. Commands and background jobs that the previous process
+left running are checked on resume. Their outcome is recorded so the model does
+not repeat work blindly. See
+[How Sessions Remember](/docs/understand/sessions-and-memory/) for the full
+behavior.
+
+## Inspect what the model saw
+
+`servo session inspect` shows the prompt Servo assembled and the requests it
+recorded:
+
+```sh
+servo session inspect --system-prompt
+servo session inspect request <session> <seq>
+servo session inspect response <session> <seq>
+```
+
+The [servo session reference](/reference/commands/session/) covers every flag
+and output field.
+
+## Next
+
+- [Choosing a Model and Effort](/docs/use/models/)
+- [How Sessions Remember](/docs/understand/sessions-and-memory/)
+- [Using Worktrees](/docs/use/worktrees/)
