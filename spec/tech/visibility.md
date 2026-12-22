@@ -205,7 +205,7 @@ The keys are user-only.
 |---|---|
 | `needs_you` | A question, a permission request, or a sandbox rerun waits for an answer, from this session or an agent |
 | `error` | A turn fails, or a limit stops it |
-| `finished` | The session is idle, no agent is live, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
+| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
 
 - **`finished` is one event for turns and agents.** A turn that ends while agents still run is
   not the end of the work, and neither is the last agent ending, because its result starts
@@ -244,8 +244,9 @@ drops these sequences unless it is set to pass them through, and it shows a bell
 way, so the bell is used there. An OSC 9 message never starts with a digit and a semicolon,
 which terminals read as a progress report.
 
-Native macOS notifications wait for the desktop app. A command-line program cannot send them
-under its own name.
+With no terminal attached, [detached sessions](detached-sessions.md#while-nobody-is-attached) says
+how the owner is told. Otherwise, native macOS notifications wait for the desktop app. A
+command-line program cannot send them under its own name.
 
 ## Headless runs
 
@@ -278,7 +279,8 @@ from standard input, when the task does not come from there.
   stderr. There is no second try.
 - **Standard output holds only the JSON.** With `--json`, the last line is
   `{"type":"run.result","valid":true,"value":...}`, or `"valid":false` with `"errors"`, a list
-  of a path and a message. It is not part of the session's log.
+  of a path and a message. The session's log holds the outcome too, so that
+  [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
 - A schema that is not valid, or uses a feature Servo's checker does not know, exits `2`. A
   provider's strict mode can accept less than JSON Schema does, such as requiring every

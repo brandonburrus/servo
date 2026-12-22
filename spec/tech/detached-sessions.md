@@ -1,0 +1,440 @@
+---
+type: Technical Spec
+title: Detached sessions
+description: "The planned split of a session from its terminal: a host process for each session, /detach and attaching again, several surfaces at once, servo run --detach, sending from a script, and the connection they share."
+tags: [spec, tech, sessions, protocol, tui]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# Detached sessions
+
+**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F65`, `F136`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0005](../adr/0005-process-per-session.md)
+
+A session should keep working when its terminal goes away, and be reachable from any surface. This
+spec moves an interactive session out of the terminal's process into a small one of its own, which a
+surface connects to and leaves. Automations, the desktop app, and remote sessions build on the same
+connection later.
+
+Every command, flag, config key, method, and event below is a proposal until the owner approves this
+spec.
+
+## How it is split
+
+```mermaid
+flowchart LR
+  T[Terminal] -->|connection| H
+  D[Desktop app, later] -->|connection| H
+  C[servo session send] -->|connection| H
+  subgraph H[Session host, one for each session]
+    A[Session and its agents] --> E[Commands, jobs, MCP]
+    A --> L[(Log)]
+  end
+```
+
+- **Each session has one host**, a `servo` process with no terminal. It owns the session, its agents,
+  its jobs, and its lock. There is still no service that owns several sessions
+  ([ADR-0005](../adr/0005-process-per-session.md)).
+- **A surface is a client.** It draws, reads keys, and holds nothing the session needs. Losing it
+  loses nothing but unsent text.
+- **Every interactive session starts this way.** A running command cannot be moved to another
+  process, so a session that might be detached later has to start in one.
+- **`servo run` without `--detach` stays one process**, since it has no surface to lose. Tests,
+  containers, and scripts see no change.
+
+### What counts as running
+
+Two words are used the same way everywhere below:
+
+- **Finished**: no turn, no queued message, no live agent, no armed `job wake`, and every agent's result
+  has been read. [Agents](subagents.md), `servo run`, and
+  [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
+  turn or an agent, so a session with one is not finished.
+- **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
+  server running as a job keeps a session from being empty, not from being finished.
+
+## Leaving and coming back
+
+```
+/detach
+servo session attach [id]
+servo session ls [--running]
+servo session stop <id>... | --all
+```
+
+- **`/detach`** leaves at once and prints how to come back. The session goes on.
+- **`servo session attach`** connects to a running session, or opens a saved one. Without an ID it
+  takes the running session of this folder, asks when there are several, and falls back to the latest
+  saved one. It is the same command as `servo session resume`, under a second name, so nobody has to
+  know which state a session is in.
+- **`/resume`** lists running sessions first, with their state, and switches to the chosen one. The
+  session that was left follows the rules for `/quit` below. `/resume` and `/new` look in the
+  session's folder, not the one the terminal was opened in.
+- **`servo session ls`** gains a state: `working`, `needs you`, `idle`, or none for a saved session.
+- **`servo session stop`** interrupts the work, stops jobs and agents, and ends the host. The
+  session is saved, and [nothing starts again by itself](#queued-messages). If the host does not
+  answer within 10 seconds it is killed, and the next resume settles what it left, as after a
+  crash.
+- **Starting `servo`** says when other sessions are running, with the command that lists them.
+
+**What a client shows after attaching** is the conversation, the reply and the command output as far
+as they got, queued messages, and any question that waits.
+
+### `/quit`
+
+In an empty session `/quit` ends it, as today. Otherwise it asks:
+
+```
+Still running: 1 turn, 2 agents, 1 job
+
+ > Detach     keep working, come back with servo session attach
+   Stop       end everything and quit
+   Cancel
+```
+
+Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves.
+
+### When the terminal is lost
+
+A closed window, a dropped SSH connection, or a killed client is not a `/quit`. The user sets what
+happens, once no other surface is attached:
+
+```jsonc
+"session": { "on_disconnect": "detach" }   // "detach", "finish_turn", or "stop"
+```
+
+- **`detach`**, the default, is the same as `/detach`.
+- **`finish_turn`** lets the current turn end, then stops jobs and agents and ends the host. A question
+  that waits in that turn is refused, or it could never end.
+- **`stop`** ends everything, as today.
+
+It is user-only.
+
+### When a host ends
+
+A host that is empty and has no surface ends after 10 minutes, and the session is an ordinary saved
+one. Until then, coming back also finds its [named shells](named-shells.md) and its MCP servers. A job
+that never ends keeps its host, which `servo session ls` shows.
+
+Ending is safe against a client that arrives at that moment: the host stops accepting, looks once more
+for a connection or a queued message, and only then marks its file `ending` and goes. A client that is
+turned away waits for it to be gone and starts a new host.
+
+When the system asks it to stop, at shutdown for example, a host ends as "stop" does.
+
+## Several clients
+
+- **Every surface is the owner**, so each can type, and all see the same conversation. Messages are
+  taken in the order they arrive.
+- **A question shows everywhere.** The first answer counts, and the others see that it was answered.
+- **Queued messages belong to the session**, so all see them, and any can take one back to edit it.
+- **Each keeps its own** unsent text, scroll position, size, and theme. A list or page that a slash
+  command opened shows only where it was typed.
+- **A change to the session**, such as `/model`, shows in all of them.
+- **A script is not a surface.** `send`, `wait`, and `stop` connect too, and do not count for `/quit`,
+  `on_disconnect`, notifications, or the 10 minutes.
+
+### Queued messages
+
+A message is in the log as soon as it is queued, and again when it is delivered or taken back.
+
+**Nothing starts again by itself.** Messages that were still queued when a host ended, by a stop or a
+crash, are shown as not sent when the session is opened again. The owner sends or drops each one. A
+fork leaves them out.
+
+## While nobody is attached
+
+**Questions wait.** A permission, an `ask-user` question, a sandbox rerun, or a backup model to
+confirm waits until the owner attaches, with no time limit. Agents that do not need the answer go
+on. This replaces the headless rule for a session that has a host, since its owner can come back.
+A keychain that needs unlocking also counts as needing the owner.
+
+**The owner is told** when the work ends, fails, or needs an answer, with the events, delays, and
+fixed wording of [notifications](visibility.md#notifications):
+
+- **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
+  macOS it appears under the name of Script Editor, because a command-line program cannot use its
+  own.
+- **By any other open Servo terminal**, as a line that names the session. Each terminal looks at the
+  [host files](#finding-and-starting-a-host) every 5 seconds.
+- **By hooks**, as always.
+
+`"tui": { "notifications": { "detached": "system" } }` can be `"off"`, which leaves the last two.
+
+## `servo run --detach`
+
+```
+servo run -d "Update the dependencies and fix what breaks"
+01JFQ3M8K2T5V7W9XACDEFGHJK
+```
+
+- **It prints the session's ID and exits `0`** once the task is in the log. A bad flag or config, a
+  missing key, or a locked keychain fails before that, with today's exit codes. A key that the
+  provider rejects is only known later, and shows in `wait`. `--json` prints an object with the ID.
+- **It takes the other flags of `servo run`**: a model, limits, `--agent`, `--worktree`,
+  `--permissions`, `--attach`, `--output-schema`, and `--resume`. `--no-session` is refused, since
+  there would be nothing to come back to.
+- **The run ends** at the first turn that fails or is stopped by a limit, or when the session is first
+  finished. Its outcome is recorded then. Agents that still work after a failure go on, since the
+  owner may come back to them.
+- **Limits, the schema, and `--on-ask` hold until the run ends**, and are in the log, so a session
+  that is opened again after a crash still has them. After that it is an ordinary session, with
+  the limits of its config.
+- **Questions wait**, because the owner can attach. `--on-ask` gains the value `wait`, which is the
+  default here. With `refuse` or `fail`, no question waits, sandbox reruns included. `--approve`
+  answers those first, as today.
+
+**`servo session wait <id>`** blocks until the run ends, or for any other session until it is
+finished. It prints the last answer and exits as `servo run` would have, with `--json` too. While
+the session needs an answer it says so on stderr and goes on waiting. `--timeout SECONDS` gives up
+with exit code `124` and leaves the session alone. The outcome is in the log, so `wait` also works
+after the host has ended.
+
+## Sending from a script
+
+```
+servo session send <id> "message" [--steer] [--attach FILE] [--from NAME] [--wait]
+```
+
+- **To a running session**, the message is queued for after the current turn. `--steer` gives it to
+  the turn that is running.
+- **To a saved session**, a host is started, takes the message, and ends 10 minutes after it is
+  finished, like any other.
+- **It does not answer a question that waits.** The message is queued behind it.
+- **It is in the log before the command exits `0`**, so a crash does not lose it. The session then shows
+  it as [not sent](#queued-messages).
+- `-` in place of the message reads standard input. `--wait` waits as `servo session wait` does, for
+  the first time the session is finished after this message.
+
+**It counts as the owner speaking**, because the owner wrote the command. Hooks see it. It is not read
+for `@` files, skills, or slash commands, as `servo run` does not either: a script may build the text
+from pieces, and one of them could name a file. `--attach` sends files.
+
+**`--from NAME` marks text that came from somewhere else**, such as an issue or an email. It reaches
+the model as an [agent's answer](subagents.md#results) does: in its own message kind, between
+delimiters with a random token, with the name. In `auto` it is never evidence that the owner asked
+for anything, and hooks are told that it is not the owner's. A name has at most 40 letters, digits,
+and `-_./#:`. `servo run` takes `--from` as well, so a trigger can start a session with outside text.
+Automations will use this for every trigger.
+
+## The connection
+
+One Unix socket for each host, beside the one its commands use. Messages are JSON-RPC 2.0, one per
+line, and both sides can call the other. A line is at most 1 MiB. Anything longer, such as one very
+long message in the conversation, is sent in pieces, with other messages between them, so an interrupt
+never waits behind it.
+
+**What a surface needs today was listed from the code**, so that nothing is left on the wrong side:
+
+| Used by a surface today | Runs in | On the connection |
+|---|---|---|
+| ID, model, folder, branch, effort, sandbox, permission mode, jobs, agents, limits, display settings, the list of slash commands, status line, prompt decorations | Host | `state`: whole when a client connects, then only changes |
+| The conversation and live events | Host | `open`, then `event` |
+| Older messages | Host | `history`, in pages |
+| Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
+| `@` files and skills named in a typed prompt | Host | `complete`, and `send` with `expand` |
+| Attached files, read by the client | Both | `attachment` |
+| Interrupting, also with every job, `!` commands, model, effort, mode, name, reload | Host | `interrupt`, `shell`, `set`, `reload` |
+| Waiting until idle, and how the last turn ended | Client | Read from `state` |
+| Answering a question or a permission | Host | `answer` |
+| Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel` |
+| What a slash command shows | Client draws | `ui.print`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.edit`, `ui.switch` |
+| A page row whose detail is made when it is opened | Host | `page.detail` |
+| Closing an aside, which ends its work | Host | `aside.close` |
+| Data behind `/diff`, `/cost`, `/agents`, `/storage`, `/permissions` | Host | `data`, with the source's name |
+| Leaving and ending | Host | `leave`, `stop` |
+| Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
+| Child sessions, hooks, plugin folders, redaction | Host | Never offered |
+
+- **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it.
+- **The host reads status lines and decorations**, and sends one only when it changes. A client animates
+  by itself.
+- **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,
+  the queue, waiting questions, and a position. Events follow from that position, so none is missed
+  or shown twice. The host has to keep the reply in progress and the queue for this, which only the
+  terminal does today.
+- **A client that lost its connection for a moment** sends its last position. Committed events are
+  replayed from the log. Pieces of a reply are not, and come from the next `open`.
+- **A slow client never holds the session up.** Past 8 MiB of waiting data, its pieces of a reply are
+  dropped, and committed events are read from the log when it catches up.
+- **`ui.switch`** names a session, or a new one with its folder and whether it gets a worktree,
+  since a new session has nothing stored yet.
+- **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal.
+- **A question to a client that leaves** is answered "cancelled".
+
+The terminal has to change where it assumes a session in the same process. For example, it reads
+"whatever is ready now" for its first frame, and asks whether a turn is running without waiting.
+
+### Slash commands move
+
+Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session,
+and live in the terminal's crate today. A host that serves the desktop app must not link the
+terminal, so they move to a plugin of their own, `servo-agent-plugin-commands`. The terminal keeps
+those that act on it alone: `/detach`, `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
+`/keybinds`, and `/changelog`. A command says which side it is for when it registers, and the host is
+the default.
+
+### Finding and starting a host
+
+**Each host has a file** that names its session, process, version, socket, folder, title, state,
+and since when. The host holds a lock on that file for as long as it lives, and the system frees
+it however the host dies. A host that ends normally removes its file while it still holds the
+session's lock.
+
+- **A reader tests that lock** and never the session's, so looking cannot disturb a start. Readers
+  never delete the file. The next host of that session replaces it.
+- **The file appears complete and already locked**: it is written under another name, locked, and
+  renamed. Every update does the same.
+- In a trial with three readers in a loop, 4,000 starts and 4,000 updates had no refused start, no
+  running host that could not be found, and no half-written file. Testing the session's lock and
+  removing files that look dead, as a first design did, failed about one start in 200.
+
+**To open a session**, a client looks for its host file and attaches. Without one:
+
+1. The client starts a host and waits for one word on a pipe: ready, locked, or an error with its
+   text. After 10 seconds it gives up.
+2. The host takes the session's lock itself, binds its socket, publishes its file, and says ready.
+3. "Locked" means that another host is starting, is ending, or is not a host at all. The client keeps
+   looking at the file and the lock for up to 10 seconds: it attaches when a file appears, and starts
+   again when the lock is free. In trials all 35 pairs of clients that opened one session together
+   reached the same host.
+
+**A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo.
+`attach`, `send`, and `stop` say which process holds it, and change nothing.
+
+**Before a session exists**, the client does what needs answers first: trusting the project and setting
+up a provider. A key that the owner pastes goes to the keychain and never over the connection. A
+session that gets a worktree with its first prompt is moved inside its host, before anything is
+recorded. Its model, effort, permission mode, limits, name, and queue move with it, its lock and file
+are taken for the new ID before the old ones are let go, and clients are told the new folder and ID.
+A message from another surface waits until that is done.
+
+### Versions and updates
+
+Two sides work together when they speak the same protocol number, which changes only when it must.
+Fields and methods can be added without a new one. `hello` and `stop` never change. `hello` says who
+connects, a surface or a script, and answers with the host's version and what is running, so any
+client can at least say what a host is and end it.
+
+- **An older host**: the client says which version it runs and offers to stop it and open the session
+  again. The box names what would be interrupted.
+- **An older client**, still open after an update: it says to start `servo` again.
+- **Updating Servo does not disturb a host.** Its commands are links to the `servo` program, and would
+  suddenly run the new one, or nothing. So each version of the program that is in use is kept once, as
+  a copy in Servo's own folder, where the sandbox lets no command write, and sessions link to that. A
+  copy is 33 MB and took 4 ms as a clone on macOS and 55 ms in full. Every process that uses one holds
+  a lock on it, and the [daily pass](storage.md#everything-else) removes those that nobody holds.
+
+### The environment
+
+A host keeps the environment it was started with. A few variables go stale when the owner comes back
+from elsewhere, so an attaching surface sends them: `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
+`WAYLAND_DISPLAY`, and `XAUTHORITY`. Commands started later get them from the surface that attached
+last and is still there, and otherwise from the host's own environment. `PATH` and the rest stay.
+
+## Security
+
+- **The socket is the owner's.** It has mode `0600` in a folder with mode `0700`, and the host checks
+  that the other side is the same user.
+- **Whoever connects can approve commands**, so the model must not be able to. In every network mode
+  the `macos` sandbox denies every Unix socket but the dispatcher's and the one for DNS. A trial
+  confirmed that such a profile blocks the connection.
+- **From a `bash` call**, `attach`, `send`, `wait`, `stop`, and `servo run --detach` are refused. A
+  detached run would leave its session's limits and permissions behind. Agents are the way to start
+  work from work.
+- **What runs outside the sandbox can connect**: MCP servers, hooks, a command the owner let run
+  without it, and everything when there is no sandbox. They run as the owner and could already write
+  to the session's log ([permissions](permissions.md#security)). A project can define them only once
+  it is trusted.
+- The environment a client sends is not logged.
+
+## Platform notes
+
+- **Sleep pauses a session.** When the computer wakes, a request that broke is retried as any network
+  failure is.
+- **Linux can end a user's processes at logout**, when `KillUserProcesses` is on in systemd. A host is
+  then started with `systemd-run --user --scope`, and the user also needs
+  `loginctl enable-linger`. `servo doctor` says when that is missing. This has to be tried on such a
+  system before it is promised.
+- **macOS grants access to protected folders to the terminal app.** Whether a host keeps it after that
+  app quits has to be checked before this is built. If not, the docs say to allow `servo` itself.
+
+## Failure modes
+
+| Failure | What happens |
+|---|---|
+| The host cannot start | The client shows its error. Nothing is left behind |
+| The host crashes | Each client says so and offers to open the session again, which recovers as after any crash |
+| The host does not answer | After 5 seconds the client says so and names `servo session stop` |
+| A client crashes | As a lost terminal. The session is not affected |
+| The socket's path is too long | The shorter shared folder is used, as for the dispatcher |
+| The disk is full, or the log is lost | The host tells its clients and ends, as a session does today |
+
+## Performance targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| First frame of `servo` | p95 at most 150 ms, as today | `scripts/tui-bench.py` |
+| Ready for the first prompt | p95 at most 250 ms | The same |
+| Attaching to a session of 10,000 messages | p95 at most 300 ms | End-to-end test |
+| Added to each piece of a reply | p95 at most 2 ms | Criterion bench |
+| Memory of an idle host and its terminal together | At most 50 MB | `scripts/tui-bench.py` |
+
+An idle terminal with its session was measured at 7 MB when the target was set, and at 18 MB with
+0.10.0. The other numbers are goals until the connection exists.
+
+## Testing
+
+End-to-end tests must cover every row. They are the acceptance test for `F65` and `F136`.
+
+| Area | Cases |
+|---|---|
+| Leaving | `/detach` in a turn, with a job, and with an agent; a killed client; a closed terminal; each `on_disconnect` value, with a question waiting; each answer to `/quit`, and with a job or a `!` command only; `/quit` with a second surface and with a script connected |
+| Coming back | In the middle of a reply and of a command; with a queued message; with a question waiting; after the host ended; after a stop with messages queued, which do not start; a fork of that session; without an ID, with none, one, and several running; from another folder |
+| Several | Two surfaces type; both answer one question; one takes back a message the other queued; a list opened in one; a slow one; one with another size |
+| Alone | Each kind of question waits and is answered later; a notification for each event; none when attached; a line in another terminal |
+| `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; a job that never ends |
+| `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; `--from` excuses nothing in `auto`; a crash right after it; standard input |
+| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after the mode was changed |
+| Updates | The program is replaced, by a rename and by an overwrite, while a host runs, and its commands and agents still work; an unused copy is removed; an older host; an older client |
+| Refused | Each command from a `bash` call; a connection from the sandbox in each network mode; another user |
+| The table | Every row, with every built-in slash command; a client that leaves in the middle of a list; a file of 32 MiB sent while a turn is interrupted; a message of 3 MB in the conversation |
+
+A loopback test also runs a whole session over the connection inside one process.
+
+## Order of work
+
+1. **The rule, from now on**: a surface reaches a session only through the session interface and plain
+   data. Screens built for agents and permissions follow it, so they need no change later.
+2. The session's slash commands move to their own plugin, and the queue and the reply in progress move
+   into the session. Both are useful without a host.
+3. The connection, tested inside one process.
+4. The host, with the terminal as its first client.
+5. `/detach`, attaching, `/quit`, and notifications.
+6. `servo run --detach`, `wait`, and `send`.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| One host for each session | A crash or an update touches one session |
+| Interactive sessions always start in a host | A running command cannot change process |
+| Slash commands run in the host | They act on its files, which may be on another machine later |
+| Every surface can type | They are all the owner, and there is no handing over |
+| Nothing starts again by itself | Work the owner stopped must not come back when they look at it |
+| Questions wait | The owner can come back, so nothing is refused for being away |
+| Files with their own locks find hosts | A list kept by a service could be wrong, and testing the session's lock disturbs a start |
+| One protocol number, and a restart when it differs | Supporting old versions is worth it only once other surfaces ship |
+
+## Out of scope
+
+- **Attaching from another computer** (`F137`). The same connection can run over SSH, with no new
+  server and no new login.
+- **Cloud sessions** (`F138`). They also need a machine, credentials, and a way to move files.
+- **Schedules and triggers** (`F100`). They start sessions with what is defined here.
+- **A surface that can only watch.** Add it when someone needs it.
+- **Stopping unused MCP servers of a running host.** Some hold state, such as a browser that is signed
+  in. They end with their host.
+- **Keeping the computer awake.**
+- **Answering a question from the command line.** Attach instead.

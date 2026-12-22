@@ -16,14 +16,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out.
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
-- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`)
-  - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service.
+- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
+  - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service, and undisturbed by an update of Servo.
   - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, find running ones with `servo session ls`, end one with `servo session stop`, and ask on `/quit` when work is running.
   - [ ] **S572** — Keep a session working when its terminal is lost, unless the owner sets otherwise.
-  - [ ] **S573** — Let several surfaces use one session at once, each able to type and to answer.
+  - [ ] **S573** — Let several surfaces use one session at once, each able to type and to answer, with the queue and the reply in progress kept by the session.
   - [ ] **S574** — Let questions wait while nobody is attached, and tell the owner with a system notification.
-  - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`.
+  - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`, with its limits and outcome in the log.
   - [ ] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from` so that it never counts as the owner speaking.
+  - [ ] **S579** — Move the slash commands that act on a session out of the terminal's crate into a plugin of their own.
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
 - [ ] **F138 — Cloud sessions (proposed)** (M18) (P5) (after `F137`)

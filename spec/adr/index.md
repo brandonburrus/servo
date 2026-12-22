@@ -14,7 +14,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Proposed | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Proposed, amended by 0030 | 2026-12-08 |
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Proposed, amended by 0057 | 2026-12-08 |
-| 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed | 2026-12-08 |
+| 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed, amended by 0062 | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed, amended by 0018 | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed, amended by 0027, 0036 | 2026-12-09 |
@@ -45,7 +45,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Proposed, amends 0011 | 2026-12-18 |
 | 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Proposed, amends 0013, 0015, 0024, 0029, 0032, amended by 0058, 0061 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Proposed | 2026-12-19 |
-| 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027, amended by 0056 | 2026-12-21 |
+| 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027, amended by 0056, 0062 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Proposed, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin as the sixteenth crate](0038-publish-the-jobs-plugin.md) | Proposed, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Proposed | 2026-12-21 |
@@ -60,3 +60,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0059 | [A fork gets its own worktree, and its work comes back as uncommitted changes](0059-forks-get-a-worktree.md) | Proposed, amends 0028 | 2026-12-22 |
 | 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Proposed, amends 0011, 0034 | 2026-12-22 |
+| 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036 | 2026-12-22 |

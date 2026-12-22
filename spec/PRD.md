@@ -75,7 +75,7 @@ or automated-testing tracing, never for product analytics.
 - A swappable agent loop: the loop is fixed and small; plugins observe, modify, and drive it but never replace it. Reopen if two or more planned features cannot be built on the extension points.
 - Tuning for weaker models: Servo targets frontier models, matching FreeHand's finding that minimal harnesses underperform with weaker ones. Reopen if the owner needs a cheaper model as a daily driver.
 - Interactive programs inside bash (editors, password prompts, pagers): commands run without a terminal attached. Reopen if a common workflow cannot avoid them.
-- Always-on background service: each session runs in its own process. Reopen if the desktop app needs sessions that outlive every client.
+- A background service that owns sessions: each session runs in a process of its own, which can outlive its terminal ([ADR-0062](adr/0062-a-session-has-its-own-host.md)). A small service for schedules and triggers may come with automations. It starts sessions and never holds one.
 - A sandbox as a Terminal MVP requirement: local commands run with the owner's permissions, as in FreeHand. Containment is a separate delivery goal.
 - Homebrew distribution and a plugin marketplace: no audience yet. Reopen when other users appear.
 - Providers other than OpenAI-compatible Chat Completions in the core: they are plugins.

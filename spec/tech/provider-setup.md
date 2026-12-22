@@ -249,8 +249,8 @@ in the middle of a turn, between two requests.
 ### Asking first
 
 With `"ask"`, Servo asks before the first backup is tried: switch, keep trying, or stop. An
-agent's question queues like a [permission question](permissions.md#questions-from-agents). With
-nobody to ask, it does not switch.
+agent's question queues like a [permission question](permissions.md#questions-from-agents). In a
+headless run it does not switch, and a detached session waits.
 
 ### Going back
 

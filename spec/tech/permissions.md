@@ -295,7 +295,8 @@ open, labelled with the agent.
   session settles any other waiting question it covers.
 - **The agent holds no slot while it waits** ([subagents](subagents.md#limits)), and the
   others keep working.
-- With no surface, the headless rule applies.
+- With no surface attached, a session that has a [host](detached-sessions.md#while-nobody-is-attached)
+  waits for one. The headless rule applies only to `servo run`.
 - An agent that is stopped or interrupted takes its question with it.
 
 ## Hooks
@@ -327,9 +328,9 @@ command never started.
 |---|---|---|
 | Parser (core) | Turns a line into commands, words, redirections, and paths | Unreadable is a result, not an error |
 | Rules (core) | Holds merged entries, the mode, and session answers, and returns a decision with its reason | A bad entry stops the start |
-| Question queue (core) | Orders questions over a tree and routes answers | No surface: refuse |
+| Question queue (core) | Orders questions over a tree and routes answers | No surface: wait, or refuse in `servo run` |
 | `macos` executor | File rules as profile rules | The command does not run |
-| `tui` | The box, the notice, the status row, `/permissions` | Closing the surface refuses what is waiting |
+| `tui` | The box, the notice, the status row, `/permissions` | Leaving keeps what is waiting. Ending the session refuses it |
 
 **The parser cannot take Servo down.** `brush-parser` recurses, and a stack overflow ends the
 process. On 2026-12-22, 3,000 nested subshells overflowed an 8 MB stack, and 16,000 parsed in

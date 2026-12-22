@@ -288,8 +288,8 @@ cause, its reason, and the earlier flags.
   agent does not start over. "In a row" and the total are counted for each session by itself.
 - **Several calls in one reply count as one flag**, since the model wrote them before it saw the
   first refusal.
-- **With nobody to ask**, it is refused. `--on-ask fail` ends the run where the owner would
-  have been asked, not at a first flag.
+- **In a headless run** nobody can be asked, so it is refused. `--on-ask fail` ends the run where the
+  owner would have been asked, not at a first flag. A detached session waits.
 
 The transcript shows a flagged command with `Held back` and the reason, so the owner sees it
 even when the model finds another way.

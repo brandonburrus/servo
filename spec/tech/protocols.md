@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Protocols
-description: "Wire and log formats: the dispatcher protocol, the event schema, the planned session RPC protocol, and the external plugin protocol."
+description: "Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol."
 tags: [spec, tech, protocols]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
@@ -190,34 +190,13 @@ The `core.edits` policy (`EditContextPolicy`, in the SDK, registered by the `con
 
 The system message is the session's current system prompt: from the latest `session.reloaded` when present, otherwise from `session.resumed` when present, otherwise from `session.created`. A `session.reloaded` is committed only after the refreshed prompt, plugins, hooks, commands, provider, executor, and context policy are all ready, so a failed reload leaves the previous record in force. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded. The same holds for the other two inputs a hook may rewrite: `message_ids` names the transcript the round was built from, and `messages_blob` is present only when a hook replaced that list, holding the JSON array of the `Message` values that were sent; `tools_blob` is present only when the tool list is not the built-in `bash` schema (a hook changed it, or the session was started without tools, which records the empty list), holding the JSON array of the `ToolDefinition` values. Absent means the cited transcript and the built-in `bash` schema are what went out, so a log written before either field existed reads as one.
 
-## Serve protocol
+<a id="serve-protocol"></a>
 
-This proposed operation surface exposes `SessionManager` and `SessionHandle`
-to an out-of-process client over a wire-protocol RPC. The transport, framing,
-and wire format are chosen later; clients do not depend on stdio. The method
-names below are provisional and may change when the RPC is chosen.
+## Session connection
 
-| Method | Params | Result |
-|---|---|---|
-| `initialize` | `{client: {name, version}, protocol_version: 1}` | `{server: {version}, plugins, capabilities}` |
-| `session.create` | `{cwd, model?}` | `{session_id}` |
-| `session.resume` | `{session_id?, cwd}` | `{session_id, snapshot}` |
-| `session.list` | `{cwd?, all?}` | `{sessions: [SessionMeta]}` |
-| `session.send` | `{session_id, input}` | `{turn_id}` |
-| `session.steer` | `{session_id, input}` | `{delivery: "steered"\|"queued", turn_id}` |
-| `session.interrupt` | `{session_id}` | `{}` |
-| `session.snapshot` | `{session_id}` | `{snapshot}` |
-| `session.subscribe` | `{session_id, from_seq?}` | `{}`, then `event` notifications. `from_seq` replays committed events first. |
-| `session.shell` | `{session_id, command}` | `{shell_id}` (`SessionHandle::run_shell`; returns once the command has started, refused while a turn runs) |
-| `approval.resolve` | `{session_id, approval_id, decision}` | `{}` |
-| `slash.run` | `{session_id, name, args}` | `{}` (output arrives as events) |
-| `inspect.request` | `{session_id, seq}` | `{body, verified}` |
-| `prompt.render` | `{cwd}` | `{system_prompt, tools, contributions: [{id, plugin, tokens}]}` |
-
-Notification `event`: `{session_id, event}`, where `event` is any event above, including transient ones.
-
-A planned loopback test drives a full scenario through these operation and
-notification types over an in-process transport once the RPC contract is chosen.
+Planned (`F65`). A surface in another process drives a session over a Unix socket, with the same
+framing as the dispatcher protocol. [Detached sessions](detached-sessions.md#the-connection) holds its
+methods, versions, and rules.
 
 <a id="external-plugin-protocol-m1"></a>
 

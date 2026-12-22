@@ -16,7 +16,7 @@ the topic that owns the contract you are changing.
 
 ## Surfaces and extension
 
-* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: headless, headless frontend, TUI, and the planned serve frontend.
+* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: headless, headless frontend, TUI, and the planned session host.
 * [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [Agent visibility](visibility.md) - The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
@@ -25,9 +25,10 @@ the topic that owns the contract you are changing.
 * [Fork worktrees](fork-worktrees.md) - The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
 * [Storage and memory limits](storage.md) - The planned limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and bounds on a running process.
 * [Named shells](named-shells.md) - The planned shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
+* [Detached sessions](detached-sessions.md) - The planned split of a session from its terminal: a host process for each session, /detach and attaching again, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
 * [Subagents](subagents.md) - The planned agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
 * [Voice input](voice.md) - The planned voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
-* [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session RPC protocol, and the external plugin protocol.
+* [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol.
 * [Extension design notes](extensions.md) - How planned capabilities map onto the existing seams: commands, hooks, executors, providers, and the session API.
 
 ## Delivery

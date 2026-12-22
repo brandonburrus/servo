@@ -813,6 +813,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
 | `anthropic`, `openai`, `google` | servo-agent-plugin-anthropic, -openai, -google | The `messages`, `responses`, and `interactions` with `generate_content` APIs ([provider APIs](provider-apis.md)) |
 | `reviewer`, `systemone` | servo-agent-plugin-reviewer, -systemone | The reviewer for the `auto` permission mode, and the API that decision models such as Jev speak ([auto permissions](auto-permissions.md)) |
+| `commands` | servo-agent-plugin-commands | The slash commands that act on a session, moved out of the terminal's crate so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `external` | servo-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

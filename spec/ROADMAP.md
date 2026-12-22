@@ -131,12 +131,10 @@ Every open feature, by priority, with deferred ones last:
 | [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
-| [F30](roadmap/open/e03-tui.md) | Read-only terminal viewing (proposed) | P3 | M14 | `F70` |
 | [F66](roadmap/open/e07-desktop.md) | Shared desktop sessions | P3 | M14 | `F65` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F65` |
 | [F68](roadmap/open/e07-desktop.md) | Extensions and canvases | P3 | M14 | `F66` |
 | [F69](roadmap/open/e07-desktop.md) | Additional desktop inputs | P3 | M14 |  |
-| [F70](roadmap/open/e07-desktop.md) | Cross-client read-only following (conditional) | P3 | M14 | `F65` |
 | [F71](roadmap/open/e08-web.md) | Browser surface | P3 | M14 | `F65`, `F36` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46` |
 | [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P3 | M14 | `F125` |
@@ -172,11 +170,11 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [7](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
-| E7 | Desktop App | [6](roadmap/open/e07-desktop.md) | 0 |
+| E7 | Desktop App | [5](roadmap/open/e07-desktop.md) | 0 |
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
 | E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |

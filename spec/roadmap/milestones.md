@@ -72,7 +72,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Answer a child's question at the parent's surface.
   - [ ] Refuse a project file that loosens a permission.
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`.
-  It comes before the screens for visibility and providers, so they are built once, over the session connection.
+  The design is [detached sessions](../tech/detached-sessions.md). Its end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
   - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
   - [ ] Use one session from two terminals.
@@ -115,7 +115,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Record the first benchmark baseline.
   - [ ] Install a release binary, complete first run, and update it.
 - [ ] **M14 — Desktop and web.** Drive Servo from a desktop app and a browser over the session connection. **Requires:** `F27`, `F66`, `F67`, `F68`, `F69`, `F71`, `F86`.
-  The session connection (`F65`) ships earlier, with detached sessions. Diff review with accept and reject (`F115`) and following a live session (`F70`, `F30`) are assigned here and do not gate the milestone.
+  The session connection (`F65`) ships earlier, with detached sessions. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Inspect and control a session through the shared session API.
   - [ ] Send a turn, inspect the result, and interrupt it from the desktop app and from the browser.

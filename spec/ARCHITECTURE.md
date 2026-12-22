@@ -70,7 +70,7 @@ flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
-  DESK[Desktop app, planned] -->|wire-protocol RPC<br/>transport TBD| SERVE[serve frontend, planned]
+  DESK[Desktop app, planned] -->|session connection| SERVE[session host, planned]
   TUI --> CORE
   RUN --> CORE
   SERVE --> CORE
@@ -96,7 +96,7 @@ flowchart LR
 
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
-| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture and process contracts (`Executor`, `ExecChild`, `ExecutorInfo`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`, `ExitStatus`), the background process contract (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette with its five built-in themes. | serde |
+| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session connection operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture and process contracts (`Executor`, `ExecChild`, `ExecutorInfo`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`, `ExitStatus`), the background process contract (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette with its five built-in themes. | serde |
 | `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
@@ -142,11 +142,11 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
-- **Session RPC protocol** (planned): exposes session operations over a wire-protocol RPC whose transport, framing, and wire format are chosen later; clients do not depend on stdio.
+- **Session connection** (planned): lets a surface in another process drive a session over a private Unix socket ([detached sessions](tech/detached-sessions.md#the-connection)).
 - **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests.
-The complete session RPC operation types and in-process transport loopback are
+The complete session connection types and in-process transport loopback are
 planned, not an existing out-of-process session transport.
 
 ## Decisions
@@ -157,7 +157,7 @@ planned, not an existing out-of-process session transport.
 | Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
-| Process model | One process per session | Always-on daemon | [0005](adr/0005-process-per-session.md) |
+| Process model | One process per session, apart from its terminal once [detached sessions](tech/detached-sessions.md) ship | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
 | Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |

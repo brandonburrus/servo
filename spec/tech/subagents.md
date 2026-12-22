@@ -25,7 +25,8 @@ change to one goes back to the owner before it is built.
 - One model-facing tool: `agent` is a command run through `bash`.
 - The loop is fixed. An agent is an ordinary child session and runs the same loop.
 - Plugins depend only on `servo-agent-sdk`.
-- Nothing outlives the process, so an agent stops when Servo does.
+- An agent lives in its session's process, which can go on without a terminal
+  ([detached sessions](detached-sessions.md)), and stops when that process does.
 - The prompt says what `agent` does. It does not say when to use it or when not to.
 
 ## Terms
@@ -408,7 +409,8 @@ it does `/keybinds`, from what the session reports; another surface gets the lis
 noted at the parent's next request. The note does not start a turn.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
-background agents alone. **Quitting** with agents queued or running asks first.
+background agents alone. **Quitting** with agents queued or running
+asks first ([detached sessions](detached-sessions.md#quit)).
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the

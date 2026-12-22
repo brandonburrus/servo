@@ -28,8 +28,8 @@ The test of the seams is that a planned capability lands as a contribution rathe
 | Undo/checkpoints | `checkpoints` plugin (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)). A shadow git repository in the session's plugin state directory (`<session>/plugins/checkpoints/`), written by `ToolBefore` and `ToolAfter` hooks: one restore point per call that changed the checkout, plus one for changes made between calls and one for each undo. It runs only inside a git checkout and never touches the checkout's refs, index, or config. `/undo` lists the restore points, restores a chosen one's before-state, names what it changed, and tells the model in the next user message. `checkpoints.max_history` (default 50) bounds the rows. See [plugin system](plugin-system.md#checkpoints-plugin). |
 | Providers | `anthropic` (Messages API) and `openai-responses` plugins |
 | Subagents, `/btw`, spend limits, cost, keychain | As in the Session API table. Spend limits are the `budgeting` plugin (`F12`); cost uses the model's `pricing`, else the models.dev catalog's price (`F118`), with its cache rates. Keychain through the `keyring` crate. |
-| Desktop | Tauri app. Per session it drives a `servo` process through the planned session RPC, whose transport is decided later. Sessions are shared with the CLI through the same store and locks. |
-| Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` session RPC operations. Interface details are open. |
-| Inspector | Desktop view over events and request recipes, using planned session RPC inspection operations |
+| Desktop | Tauri app. Per session it drives a `servo` process through the planned [session connection](detached-sessions.md#the-connection). Sessions are shared with the CLI through the same store and locks. |
+| Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` session connection operations. Interface details are open. |
+| Inspector | Desktop view over events and request recipes, using the session connection's inspection operations |
 | Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
 | ACP, web UI | Frontend plugins over `SessionManager` |
