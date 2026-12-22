@@ -1722,6 +1722,13 @@ impl Session {
             .unwrap_or_else(|| ModelSelector::new(self.model_selector()))
     }
 
+    /// The transcript's entries, borrowed: what a caller that wants a length or a
+    /// tail reads, since [`messages`](Self::messages) copies every one of them.
+    #[must_use]
+    pub fn entries(&self) -> &[TranscriptEntry] {
+        self.transcript.entries()
+    }
+
     /// The transcript a provider would be sent next.
     #[must_use]
     pub fn messages(&self) -> Vec<Message> {

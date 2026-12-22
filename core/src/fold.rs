@@ -9,8 +9,9 @@
 use std::collections::BTreeMap;
 
 use servo_agent_sdk::{
-    ApprovalRecord, AssistantBlock, CallId, ContextEdit, Escalation, Event, EventPayload, Message,
-    MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionSnapshot, TurnRecord, display_safe,
+    ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
+    EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionSnapshot,
+    TurnRecord, display_safe,
 };
 
 pub use servo_agent_sdk::tool_result_text;
@@ -35,6 +36,29 @@ pub(crate) struct Sized {
 ///
 /// This is the one rule for what a message costs: `context` reports it to the model
 /// and `/inspect` shows it to a person, and two copies of it would drift.
+/// The length of [`Message::text`] without building it: sizing runs at every tool
+/// call, and building the text would copy the whole transcript to count it.
+fn text_len(message: &Message) -> usize {
+    match message {
+        Message::User { content, .. } | Message::Tool { content, .. } => content
+            .iter()
+            .map(|part| match part {
+                ContentPart::Text { text } => text.len(),
+                _ => 0,
+            })
+            .sum(),
+        Message::Developer { content } => content.len(),
+        Message::Assistant { blocks, .. } => blocks
+            .iter()
+            .map(|block| match block {
+                AssistantBlock::Text { text } => text.len(),
+                _ => 0,
+            })
+            .sum(),
+        _ => 0,
+    }
+}
+
 pub(crate) fn sized<'a>(
     messages: impl IntoIterator<Item = (Option<&'a MsgId>, &'a Message)>,
 ) -> Vec<Sized> {
@@ -43,7 +67,7 @@ pub(crate) fn sized<'a>(
     for (id, message) in messages {
         if let Message::Tool { tool_call_id, .. } = message {
             if let Some(owner) = owners.get(tool_call_id) {
-                sizes[*owner].bytes += message.text().len();
+                sizes[*owner].bytes += text_len(message);
             }
             continue;
         }
@@ -51,8 +75,8 @@ pub(crate) fn sized<'a>(
             continue;
         };
         let (role, bytes) = match message {
-            Message::User { .. } => ("user", message.text().len()),
-            Message::Developer { .. } => ("developer", message.text().len()),
+            Message::User { .. } => ("user", text_len(message)),
+            Message::Developer { .. } => ("developer", text_len(message)),
             Message::Assistant { blocks, .. } => {
                 let mut arguments = 0;
                 for block in blocks {
@@ -61,7 +85,7 @@ pub(crate) fn sized<'a>(
                         arguments += call.arguments_raw.len();
                     }
                 }
-                ("assistant", message.text().len() + arguments)
+                ("assistant", text_len(message) + arguments)
             }
             Message::Tool { .. } => continue,
             _ => ("unknown", 0),

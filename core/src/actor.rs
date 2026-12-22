@@ -1139,7 +1139,7 @@ async fn run(
     let cancel = CancellationToken::new();
     let cancel_source = session.cancel_source();
     cancel_source.store(0, std::sync::atomic::Ordering::Relaxed);
-    let before = session.messages().len();
+    let before = session.entries().len();
     // Open before the turn is first polled: a steer that is already in the mailbox
     // when this turn is picked up is answered by the select below, possibly ahead of
     // the turn's own first step, and an inbox not yet open would send it to the queue.
@@ -1305,7 +1305,7 @@ async fn run(
     if closing(mailbox) {
         idle.end();
     }
-    let said = answer_since(&session.messages(), before);
+    let said = answer_since(session.entries(), before);
     let finished = TurnOutcome::new(turn, reason, said.clone().unwrap_or_default());
     // Before the count is released: an owner woken by it reads this next.
     idle.note_failure(session.log_failure());

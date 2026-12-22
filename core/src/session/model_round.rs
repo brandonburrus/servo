@@ -89,8 +89,8 @@ impl<'a> ModelRound<'a> {
             });
         }
         if let Some(pass) = self.session.redaction.pass() {
-            pass.request(&mut request);
-            messages_changed = true;
+            // Only what it did change is worth a second view to compare against.
+            messages_changed |= pass.request(&mut request);
         }
         if let Some(effort) = &request.reasoning_effort
             && let Err(error) = self.session.accept_effort(effort)

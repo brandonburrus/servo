@@ -1458,10 +1458,10 @@ async fn turn(
     cancel: &CancellationToken,
 ) -> (Result<String>, TurnReason) {
     let id = session.id().clone();
-    let before = session.messages().len();
+    let before = session.entries().len();
     match session.send(task, cancel).await {
         Ok(ran) => {
-            let answer = answer_since(&session.messages(), before);
+            let answer = answer_since(session.entries(), before);
             (answered(&id, answer, ran.reason), ran.reason)
         }
         Err(error) => (Err(error), TurnReason::Error),
@@ -1487,16 +1487,18 @@ pub(crate) fn answered(
 /// the message the turn asked: a user message or a developer wake, since both
 /// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
 /// one it does not have must not be taken from an earlier turn.
-pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String> {
-    let asked = messages
-        .get(before..)?
-        .iter()
-        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))?;
-    messages[before + asked + 1..]
+pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option<String> {
+    let asked = entries.get(before..)?.iter().rposition(|entry| {
+        matches!(
+            entry.message,
+            Message::User { .. } | Message::Developer { .. }
+        )
+    })?;
+    entries[before + asked + 1..]
         .iter()
         .rev()
-        .find_map(|message| match message {
-            Message::Assistant { .. } => Some(message.text()),
+        .find_map(|entry| match &entry.message {
+            Message::Assistant { .. } => Some(entry.message.text()),
             _ => None,
         })
 }

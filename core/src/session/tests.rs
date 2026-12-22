@@ -18,7 +18,8 @@ use crate::{
 };
 
 use super::{
-    CallId, Emitter, EndReason, Message, MsgId, ResumeFindings, Session, SessionSettings, ToolCall,
+    CallId, ContextPolicy, Emitter, EndReason, Message, MsgId, ResumeFindings, Session,
+    SessionSettings, ToolCall,
 };
 
 /// A spill that could not be written leaves `output_path` empty while the text
@@ -13683,4 +13684,61 @@ async fn the_kind_and_hint_of_a_stop_reach_the_turn_and_the_log() {
         panic!("one ending: {closing:?}");
     };
     assert_eq!(stopped_by.as_ref(), Some(&expected));
+}
+
+/// The identity view, counted. It keeps the identity id, so the session treats
+/// what it shows as recomputable from the log.
+#[derive(Debug, Default)]
+struct CountedView(Arc<AtomicUsize>);
+
+impl ContextPolicy for CountedView {
+    fn id(&self) -> &str {
+        servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
+    }
+
+    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<Message> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        snapshot.messages.clone()
+    }
+}
+
+/// A view is a copy of the whole transcript, so a round builds one. A second is
+/// only worth it to find out whether something rewrote what goes out.
+#[tokio::test]
+async fn a_round_builds_one_view_when_redaction_changes_no_message() {
+    let cwd = std::env::temp_dir();
+    let views = Arc::new(AtomicUsize::new(0));
+    let mut session = session_with(&cwd, &Keeps::default(), Arc::new(Answers::default()))
+        .with_context_policy(Arc::new(CountedView(Arc::clone(&views))));
+    session.set_redaction(test_redaction());
+
+    session
+        .send("nothing to hide", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    assert_eq!(views.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn the_entries_are_lent_rather_than_copied_out() {
+    let cwd = std::env::temp_dir();
+    let mut session = session_with(
+        &cwd,
+        &Keeps::default(),
+        Arc::new(Answers::replying("hello")),
+    );
+    assert!(session.entries().is_empty(), "nothing has been said yet");
+
+    session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    let said: Vec<String> = session
+        .entries()
+        .iter()
+        .map(|entry| entry.message.text())
+        .collect();
+    assert_eq!(said, ["hi", "hello"]);
 }

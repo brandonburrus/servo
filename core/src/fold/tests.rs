@@ -11,9 +11,9 @@ fn a_shell_tag_is_neutralised_whatever_its_case() {
 }
 
 use servo_agent_sdk::{
-    BlobRef, CallId, CommittedPayload, ContentPart, ErrorKind, EventPayload, FinishReason, Message,
-    MsgId, ReapOutcome, ReasoningField, ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason,
-    Usage,
+    AssistantBlock, BlobRef, CallId, CommittedPayload, ContentPart, ErrorKind, EventPayload,
+    FinishReason, Message, MsgId, ReapOutcome, ReasoningField, ReqId, SessionId, Sha256Hex,
+    ToolCall, TurnId, TurnReason, Usage,
 };
 
 use super::*;
@@ -1022,4 +1022,54 @@ fn a_reply_without_reasoning_details_folds_to_a_message_without_them() {
     ]);
     assert_eq!(snapshot.messages[1].reasoning_details(), None);
     assert_eq!(snapshot.messages[1], Message::assistant("done"));
+}
+
+#[test]
+fn a_length_is_measured_as_the_text_would_render() {
+    let user = Message::User {
+        content: vec![
+            ContentPart::Text {
+                text: "look ".to_owned(),
+            },
+            ContentPart::Image {
+                media_type: "image/png".to_owned(),
+                blob: BlobRef::new("sha256:x"),
+                name: None,
+            },
+            ContentPart::Text {
+                text: "here".to_owned(),
+            },
+        ],
+        name: None,
+    };
+    let assistant = Message::Assistant {
+        blocks: vec![
+            AssistantBlock::Reasoning {
+                text: "thinking".to_owned(),
+                opaque: None,
+            },
+            AssistantBlock::Text {
+                text: "answer".to_owned(),
+            },
+            AssistantBlock::ToolCall(ToolCall::new(
+                CallId::from("call_1"),
+                "bash".to_owned(),
+                "{}".to_owned(),
+            )),
+        ],
+        reasoning_details: None,
+        reasoning_field: None,
+        name: None,
+    };
+    let developer = Message::Developer {
+        content: "wake up".to_owned(),
+    };
+    let empty = Message::User {
+        content: Vec::new(),
+        name: None,
+    };
+
+    for message in [user, assistant, developer, empty] {
+        assert_eq!(text_len(&message), message.text().len(), "{message:?}");
+    }
 }

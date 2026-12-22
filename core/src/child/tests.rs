@@ -1876,20 +1876,20 @@ fn a_reply_is_read_from_the_current_turn_only() {
             name: None,
         },
     ];
-    assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));
-    assert_eq!(answer_since(&messages, 2).as_deref(), Some("new"));
+    assert_eq!(since(&messages, 0).as_deref(), Some("new"));
+    assert_eq!(since(&messages, 2).as_deref(), Some("new"));
     assert_eq!(
-        answer_since(&messages, 4),
+        since(&messages, 4),
         None,
         "a turn that committed nothing has no answer, not the one before it"
     );
     assert_eq!(
-        answer_since(&messages, 2),
+        since(&messages, 2),
         Some("new".to_owned()),
         "a turn asked later must not answer with an earlier one"
     );
     assert_eq!(
-        answer_since(&[messages[0].clone()], 0),
+        since(&[messages[0].clone()], 0),
         None,
         "a turn a hook stopped asked nothing, so it has no answer"
     );
@@ -2820,6 +2820,14 @@ fn a_finished_turn_with_no_reply_says_so() {
     );
 }
 
+fn since(messages: &[Message], before: usize) -> Option<String> {
+    let entries: Vec<TranscriptEntry> = messages
+        .iter()
+        .map(|message| TranscriptEntry::new(None, message.clone()))
+        .collect();
+    answer_since(&entries, before)
+}
+
 /// The answer is the last thing the model said in the turn that was asked, and
 /// a turn that was stopped before the model said anything has none of its own
 /// to report.
@@ -2832,11 +2840,11 @@ fn an_answer_is_the_last_thing_said_after_the_question() {
         Message::assistant("second answer"),
     ];
     assert_eq!(
-        answer_since(&messages, 2).as_deref(),
+        since(&messages, 2).as_deref(),
         Some("second answer"),
         "an earlier turn's answer is not this turn's"
     );
-    assert_eq!(answer_since(&messages, 0).as_deref(), Some("second answer"));
+    assert_eq!(since(&messages, 0).as_deref(), Some("second answer"));
 
     let asked_nothing = vec![
         Message::user("first"),
@@ -2844,12 +2852,12 @@ fn an_answer_is_the_last_thing_said_after_the_question() {
         Message::user("second"),
     ];
     assert_eq!(
-        answer_since(&asked_nothing, 2),
+        since(&asked_nothing, 2),
         None,
         "a turn the model has not answered has no answer yet"
     );
     assert_eq!(
-        answer_since(&messages, 9),
+        since(&messages, 9),
         None,
         "a turn that is not in the transcript has no answer"
     );
