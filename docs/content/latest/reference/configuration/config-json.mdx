@@ -150,9 +150,9 @@ and `decision` roles stay where they are.
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
 | `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities`, and `request` (see below). |
 
-Encoder-owned headers that config may not replace: `authorization`,
-`content-type`, `accept`, `host`, `content-length`, `connection`, and
-`transfer-encoding`.
+Headers config may not set: `host`, `content-length`, `connection`, and
+`transfer-encoding` for any `api`, and also `authorization`, `content-type`,
+and `accept` for `chat_completions`, which sets them itself.
 
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`

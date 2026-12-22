@@ -38,6 +38,13 @@ pub(crate) use encoder::{
     supports_version,
 };
 
+/// The headers this provider sets on every request. A request carries exactly
+/// one auth scheme and one media type, so a configured one would be a silent
+/// duplicate.
+pub(super) const OWN_HEADERS: &[&str] = &["accept", "authorization", "content-type"];
+pub(super) const OWN_HEADERS_HINT: &str = "servo sends authorization, content-type, and accept, \
+     and a different auth scheme is not supported yet";
+
 /// How long a whole non-streaming reply may take before the request is abandoned.
 ///
 /// Nothing in the spec pins this yet. It has to be generous: a long answer from a

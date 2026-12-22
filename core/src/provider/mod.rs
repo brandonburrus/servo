@@ -17,6 +17,20 @@ use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderW
 
 pub use chat_completions::ChatCompletions;
 
+/// The headers `api`'s encoder sets on every request, which config may
+/// therefore not set, and what to say when it tries. Only the built-in answers
+/// here: a plugin's provider is handed the configured headers and refuses its
+/// own when it is built.
+pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static str) {
+    match api {
+        crate::config::DEFAULT_API => (
+            chat_completions::OWN_HEADERS,
+            chat_completions::OWN_HEADERS_HINT,
+        ),
+        _ => (&[], "it belongs to the HTTP connection"),
+    }
+}
+
 /// How long the TCP/TLS connection may take to establish.
 pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
 

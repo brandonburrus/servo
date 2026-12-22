@@ -6269,3 +6269,62 @@ fn a_project_edit_refuses_a_project_file_that_is_not_valid_and_leaves_it_alone()
         "{ \"hello\": "
     );
 }
+
+/// Load one provider of `api` carrying `header`.
+fn provider_with_header(api: &str, header: &str) -> Result<Config, ConfigError> {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/m"},
+            "providers": {
+                "gateway": {
+                    "api": api,
+                    "base_url": "https://gateway.example/v1",
+                    "api_key_env": "K",
+                    "headers": { header: "value" }
+                }
+            }
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path())
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("K", "sk-test");
+    load(&sources, None)
+}
+
+/// The auth scheme and media types are the encoder's to choose, so which of
+/// them config may not set depends on the provider that encodes.
+#[test]
+fn another_apis_provider_may_set_the_headers_chat_completions_sets() {
+    for header in ["authorization", "accept", "content-type"] {
+        let config = provider_with_header("messages", header).expect(header);
+        assert_eq!(
+            config.providers["gateway"]
+                .headers
+                .get(header)
+                .map(String::as_str),
+            Some("value")
+        );
+    }
+}
+
+/// A header that frames the connection belongs to the transport, whoever
+/// encodes the request.
+#[test]
+fn a_framing_header_is_refused_for_every_api() {
+    for api in ["messages", "chat_completions"] {
+        for header in ["connection", "content-length", "host", "transfer-encoding"] {
+            let error = provider_with_header(api, header).expect_err(header);
+            assert_eq!(
+                error.problem(),
+                format!("provider `gateway` sets the {header} header, which servo sets itself")
+            );
+        }
+    }
+    let error = provider_with_header("messages", "Host").expect_err("host");
+    assert_eq!(
+        error.hint(),
+        "remove providers.gateway.headers.host; it belongs to the HTTP connection"
+    );
+}

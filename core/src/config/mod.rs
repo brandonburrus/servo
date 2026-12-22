@@ -91,19 +91,11 @@ pub fn default_sandbox_mode() -> &'static str {
 /// What a `model` string may name as its encoder.
 pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API];
 
-/// The headers the encoder sets for itself, so a configured header may not
-/// replace them. A request carries exactly one auth scheme and one media type;
-/// letting config choose either would be a silent duplicate, and framing headers
-/// belong to the transport.
-pub(crate) const RESERVED_HEADERS: &[&str] = &[
-    "accept",
-    "authorization",
-    "connection",
-    "content-length",
-    "content-type",
-    "host",
-    "transfer-encoding",
-];
+/// Headers that frame the connection. They belong to the transport, so no
+/// provider may be configured with one. An encoder reserves its own on top of
+/// these ([`crate::provider::reserved_headers`]).
+pub(crate) const TRANSPORT_HEADERS: &[&str] =
+    &["connection", "content-length", "host", "transfer-encoding"];
 
 /// Where to declare reasoning levels when a model's effort is unsupported.
 pub const REASONING_CAPABILITIES_HINT: &str = "declare the accepted levels in providers.<name>.capabilities.reasoning.efforts, or \

@@ -14,6 +14,9 @@ use servo_agent_sdk::{
     ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
+use crate::provider::reserved_headers;
+
+use super::TRANSPORT_HEADERS;
 use super::ToolChoice;
 use super::error::ConfigError;
 use super::files::{KeyPath, LayerSource, Origins};
@@ -24,9 +27,8 @@ use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, RESERVED_HEADERS, ReasoningCapabilities, RequestKnobs,
-    RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig,
-    TrustDenyBehavior, TuiConfig,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
+    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -117,17 +119,17 @@ fn extract_providers(
                     ));
                 };
                 let header = header.to_ascii_lowercase();
-                if RESERVED_HEADERS.contains(&header.as_str()) {
+                let (reserved, why) = reserved_headers(&api);
+                if TRANSPORT_HEADERS.contains(&header.as_str())
+                    || reserved.contains(&header.as_str())
+                {
                     return Err(located(
                         origins,
                         &field("headers"),
                         format!(
                             "provider `{name}` sets the {header} header, which servo sets itself"
                         ),
-                        format!(
-                            "remove providers.{name}.headers.{header}; servo sends authorization, \
-                             content-type, and accept, and a different auth scheme is not supported yet"
-                        ),
+                        format!("remove providers.{name}.headers.{header}; {why}"),
                     ));
                 }
                 headers.insert(header, header_value.to_owned());
