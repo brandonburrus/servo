@@ -73,7 +73,10 @@ impl SlashCommand for Help {
     fn details(&self) -> &str {
         "With no argument it lists every command this build has, with the arguments \
          each one takes. With a name it says what that command does, and a command's \
-         other spellings reach it too, so `/help q` answers for `/help quit`."
+         other spellings reach it too, so `/help q` answers for `/help quit`. A command \
+         with subcommands lists them, and `/help <command> <subcommand>` or \
+         `/help /<command> <subcommand>` explains one. For a skill it shows its metadata \
+         and reference files."
     }
 
     async fn run(
@@ -88,7 +91,7 @@ impl SlashCommand for Help {
             // name it answers for that name alone: one list read two ways, so a
             // command that can be typed can be explained.
             "" => services.print(&listing(docs, terminal_width())),
-            name => services.print(&explained(&docs, name)),
+            name => services.print(&explained_at(&docs, name, terminal_width())),
         }
         Ok(())
     }
@@ -202,23 +205,79 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
 /// it. Each table is measured on its own, because a table's first column is as
 /// wide as its longest command and so what is left for the second is its own.
 fn table(docs: &[CommandDoc], width: Option<usize>) -> String {
-    let room = width.and_then(|width| summary_room(docs, width));
+    let rows: Vec<Row> = docs
+        .iter()
+        .map(|doc| Row {
+            spelled: listed_spelled(doc),
+            summary: doc.summary.clone(),
+            aliases: doc
+                .aliases
+                .iter()
+                .map(|alias| format!("/{alias}"))
+                .collect(),
+        })
+        .collect();
+    table_rows(&rows, width)
+}
+
+/// The subcommands of `/parent`, with their full spellings in the first column.
+fn subcommands_table(parent: &str, docs: &[CommandDoc], width: Option<usize>) -> String {
+    let rows: Vec<Row> = docs
+        .iter()
+        .map(|doc| {
+            let usage = listed_usage(&doc.usage);
+            let spelled = match usage.is_empty() {
+                true => format!("{parent} {}", doc.name),
+                false => format!("{parent} {} {usage}", doc.name),
+            };
+            Row {
+                spelled,
+                summary: doc.summary.clone(),
+                aliases: doc
+                    .aliases
+                    .iter()
+                    .map(|alias| format!("{parent} {alias}"))
+                    .collect(),
+            }
+        })
+        .collect();
+    table_rows(&rows, width)
+}
+
+/// A table row before its cells are escaped: the command as it is typed, the
+/// description, and the full spellings of its aliases.
+struct Row {
+    spelled: String,
+    summary: String,
+    aliases: Vec<String>,
+}
+
+/// The rows of one two-column table, with the descriptions cut to `width`.
+fn table_rows(rows: &[Row], width: Option<usize>) -> String {
+    let room = width.and_then(|width| summary_room(rows, width));
     // An empty header row is how a Markdown table says it has no headers: the
     // surface draws the rows and nothing above them.
     let mut text = String::from("| | |\n| - | - |\n");
-    for doc in docs {
-        let aliases = match doc.aliases.is_empty() {
+    for row in rows {
+        let aliases = match row.aliases.is_empty() {
             true => String::new(),
-            false => format!(" (alias: {})", spellings(&doc.aliases)),
+            false => format!(
+                " (alias: {})",
+                row.aliases
+                    .iter()
+                    .map(|alias| format!("`{alias}`"))
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            ),
         };
         let description = match room {
-            Some(room) => fitted(&doc.summary, &aliases, room),
-            None => format!("{}{aliases}", doc.summary),
+            Some(room) => fitted(&row.summary, &aliases, room),
+            None => format!("{}{aliases}", row.summary),
         };
         let _ = writeln!(
             text,
             "| `{}` | {} |",
-            cell(&listed_spelled(doc)),
+            cell(&row.spelled),
             cell(&description)
         );
     }
@@ -251,14 +310,19 @@ const MIN_SUMMARY: usize = 12;
 /// spells the full usage.
 const USAGE_HINT_MAX: usize = 30;
 
+/// The argument hint as a `/help` table spells it: whole, or `[cmd]` when it is
+/// longer than the table's hint column allows.
+fn listed_usage(usage: &str) -> &str {
+    match list::cells(usage) > USAGE_HINT_MAX {
+        true => "[cmd]",
+        false => usage,
+    }
+}
+
 /// A command as the `/help` listing spells it: its name and the arguments it
 /// takes, with a hint too long for the table reduced to `[cmd]`.
 fn listed_spelled(doc: &CommandDoc) -> String {
-    let usage = doc.usage.as_str();
-    let usage = match list::cells(usage) > USAGE_HINT_MAX {
-        true => "[cmd]",
-        false => usage,
-    };
+    let usage = listed_usage(&doc.usage);
     match usage.is_empty() {
         true => format!("/{}", doc.name),
         false => format!("/{} {usage}", doc.name),
@@ -276,11 +340,8 @@ const GRID: usize = 7;
 /// margin on both sides — less the table's grid and the widest command as the
 /// listing spells it, since the table gives the first column what its longest row
 /// needs and the second what is left.
-fn summary_room(docs: &[CommandDoc], width: usize) -> Option<usize> {
-    let names = docs
-        .iter()
-        .map(|doc| list::cells(&listed_spelled(doc)))
-        .max()?;
+fn summary_room(rows: &[Row], width: usize) -> Option<usize> {
+    let names = rows.iter().map(|row| list::cells(&row.spelled)).max()?;
     let room = width.checked_sub(2 * MARK + GRID + names)?;
     (room >= MIN_SUMMARY).then_some(room)
 }
@@ -310,31 +371,107 @@ fn cell(text: &str) -> String {
 /// can be typed can be asked about. A spelling nothing answers to is reported as a
 /// name nobody has rather than as a failure, because the person is looking for
 /// something they saw somewhere: the list that has it is a keystroke away.
+#[cfg(test)]
 fn explained(docs: &[CommandDoc], name: &str) -> String {
-    let wanted = name.trim().trim_start_matches('/').to_lowercase();
-    let Some(doc) = docs
+    explained_at(docs, name, None)
+}
+
+/// What `/help <name>` says, with tables cut to the terminal's `width` when known.
+///
+/// A target may name a subcommand path (`/jobs list`, `jobs list`, `"/jobs list"`),
+/// with each word resolved through the command it follows. A command with
+/// subcommands lists them; a subcommand is explained like a command of its own.
+fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String {
+    let words: Vec<String> = name
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c| c == '"' || c == '\'')
+                .trim_start_matches('/')
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    let wanted = words.join(" ");
+    let Some(first) = words.first() else {
+        return format!(
+            "There is no command named `/{wanted}`; `/help` lists the ones this build has"
+        );
+    };
+    let Some(top) = docs
         .iter()
-        .find(|doc| doc.name == wanted || doc.aliases.contains(&wanted))
+        .find(|doc| doc.name == *first || doc.aliases.contains(first))
     else {
         return format!(
             "There is no command named `/{wanted}`; `/help` lists the ones this build has"
         );
     };
-    let mut text = format!("**`{}`**\n\n{}", doc.spelled(), doc.summary);
+    let mut chain: Vec<&CommandDoc> = vec![top];
+    for (at, word) in words.iter().enumerate().skip(1) {
+        let parent = *chain.last().expect("the chain starts with a command");
+        let Some(next) = parent
+            .subcommands
+            .iter()
+            .find(|doc| doc.name == *word || doc.aliases.contains(word))
+        else {
+            let parent_path = canonical_path(&chain);
+            let shown = format!("{parent_path} {}", words[at..].join(" "));
+            return format!(
+                "There is no subcommand named `{shown}`; `/help {parent_path}` lists the ones it has"
+            );
+        };
+        chain.push(next);
+    }
+    let doc = *chain.last().expect("the chain starts with a command");
+    let path = canonical_path(&chain);
+    let mut text = match doc.usage.is_empty() {
+        true => format!("**`{path}`**\n\n{}", doc.summary),
+        false => format!("**`{path} {}`**\n\n{}", doc.usage, doc.summary),
+    };
     if !doc.details.is_empty() {
         let _ = write!(text, "\n\n{}", doc.details);
     }
     if !doc.aliases.is_empty() {
-        let _ = write!(text, "\n\nOther spellings: {}", spellings(&doc.aliases));
+        let parent = match chain.len() {
+            1 => String::new(),
+            _ => canonical_path(&chain[..chain.len() - 1]),
+        };
+        let _ = write!(
+            text,
+            "\n\nOther spellings: {}",
+            spellings_at(&parent, &doc.aliases)
+        );
+    }
+    if !doc.subcommands.is_empty() {
+        let _ = write!(
+            text,
+            "\n\n**Subcommands**\n\n{}",
+            subcommands_table(&path, &doc.subcommands, width)
+        );
     }
     text
 }
 
-/// How a list of aliases reads inside a sentence: `` `/exit`, `/q` ``.
-fn spellings(aliases: &[String]) -> String {
+/// The canonical spelling of a resolved command path: `/jobs`, `/jobs logs`.
+fn canonical_path(chain: &[&CommandDoc]) -> String {
+    format!(
+        "/{}",
+        chain
+            .iter()
+            .map(|doc| doc.name.as_str())
+            .collect::<Vec<&str>>()
+            .join(" ")
+    )
+}
+
+/// How a list of aliases reads inside a sentence: `` `/exit`, `/q` ``. Under a
+/// parent command each alias carries the parent's path: `` `/jobs list` ``.
+fn spellings_at(parent: &str, aliases: &[String]) -> String {
     aliases
         .iter()
-        .map(|alias| format!("`/{alias}`"))
+        .map(|alias| match parent.is_empty() {
+            true => format!("`/{alias}`"),
+            false => format!("`{parent} {alias}`"),
+        })
         .collect::<Vec<String>>()
         .join(", ")
 }
@@ -699,6 +836,14 @@ impl SlashCommand for Permissions {
 
     fn details(&self) -> &str {
         "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; with `ls` or `list` it reports the same."
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "Show the approval policy and what has been granted")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details("With no argument, `/permissions` does the same."),
+        ]
     }
 
     async fn run(
@@ -1626,6 +1771,32 @@ impl SlashCommand for Plugin {
          effect in the next session."
     }
 
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "List installed plugins")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details("With no argument, `/plugin` does the same."),
+            CommandDoc::new("enable", "Enable an installed plugin")
+                .with_usage("<name>")
+                .with_details(
+                    "Writes the user config for the named plugin and reports its rebuilt \
+                     contributions. Refused for a required plugin, the active frontend plugin, \
+                     or a plugin providing the selected provider, executor, or context policy. \
+                     Changes to its own contributions arrive after `/reload`; a plugin that \
+                     owns a frontend takes effect in the next session.",
+                ),
+            CommandDoc::new("disable", "Disable an installed plugin")
+                .with_usage("<name>")
+                .with_details(
+                    "Writes the user config for the named plugin and reports its rebuilt \
+                     contributions. Refused for a required plugin, the active frontend plugin, \
+                     or a plugin providing the selected provider, executor, or context policy. \
+                     Changes to its own contributions arrive after `/reload`; a plugin that \
+                     owns a frontend takes effect in the next session.",
+                ),
+        ]
+    }
+
     async fn run(
         &self,
         args: &str,
@@ -1833,6 +2004,29 @@ impl SlashCommand for Config {
          (after `/reload`, in the next session, or after a restart) and never applies \
          it to the running session. A key is one word: a quoted key segment holding a \
          space is split at the space."
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "List every key the user config sets")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details("With no argument, `/config` does the same."),
+            CommandDoc::new("get", "Print one key's value")
+                .with_usage("<key>")
+                .with_details("Reads the key from the user config file."),
+            CommandDoc::new("set", "Set one key in the user config")
+                .with_usage("<key> <value>")
+                .with_details(
+                    "Takes the rest of the line after the key as the value, read as JSON when \
+                     it parses and as text otherwise. Validated first and refused without \
+                     touching the file. Never applies it to the running session.",
+                ),
+            CommandDoc::new("unset", "Remove one key from the user config")
+                .with_usage("<key>")
+                .with_details(
+                    "Removes the key from the user config file after validating the change.",
+                ),
+        ]
     }
 
     async fn run(
@@ -3576,6 +3770,173 @@ mod tests {
             explained(&docs, "nope"),
             "There is no command named `/nope`; `/help` lists the ones this build has"
         );
+    }
+
+    /// A command with subcommands lists them by their full spellings in its own
+    /// help, and a path reaches one directly with or without its slashes.
+    #[test]
+    fn help_of_a_command_lists_its_subcommands_and_explains_one_by_path() {
+        let docs = vec![
+            doc(
+                "jobs",
+                "[list | logs <id> [--tail N | --from BYTE] | kill <id>]",
+                "Manage background jobs",
+            )
+            .with_details("Run jobs in the background.")
+            .with_subcommands(vec![
+                doc("list", "", "List this session's background jobs"),
+                doc(
+                    "logs",
+                    "<id> [--tail N | --from BYTE]",
+                    "Read a background job's log",
+                )
+                .with_details("Reads the job's log."),
+                doc("kill", "<id>", "Stop a background job"),
+                doc(
+                    "watch",
+                    "<id> [--follow | --no-follow] [--interval N]",
+                    "Watch a background job",
+                ),
+            ]),
+            doc("mcp", "[command]", "Configure MCP servers").with_subcommands(vec![
+                doc("ls", "", "List configured MCP servers").with_aliases(vec!["list".to_owned()]),
+                doc("rm", "<name>", "Remove an MCP server")
+                    .with_aliases(vec!["remove".to_owned(), "delete".to_owned()]),
+            ]),
+        ];
+        let jobs = explained(&docs, "jobs");
+        assert!(
+            jobs.starts_with("**`/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`**"),
+            "{jobs}"
+        );
+        assert!(jobs.contains("**Subcommands**"), "{jobs}");
+        assert!(
+            jobs.contains("| `/jobs list` | List this session's background jobs |"),
+            "{jobs}"
+        );
+        assert!(
+            jobs.contains(
+                "| `/jobs logs <id> [--tail N \\| --from BYTE]` | Read a background job's log |"
+            ),
+            "{jobs}"
+        );
+        assert!(
+            jobs.contains("| `/jobs kill <id>` | Stop a background job |"),
+            "{jobs}"
+        );
+        assert!(
+            jobs.contains("| `/jobs watch [cmd]` | Watch a background job |"),
+            "a hint too long for the column is reduced to [cmd]: {jobs}"
+        );
+
+        let logs = explained(&docs, "jobs logs");
+        assert!(
+            logs.starts_with("**`/jobs logs <id> [--tail N | --from BYTE]`**"),
+            "{logs}"
+        );
+        assert!(logs.contains("Reads the job's log."), "{logs}");
+        assert_eq!(
+            explained(&docs, "/jobs list"),
+            explained(&docs, "jobs list")
+        );
+        assert_eq!(
+            explained(&docs, "/jobs logs"),
+            logs,
+            "the detail spelling reaches the same subcommand"
+        );
+        assert_eq!(
+            explained(&docs, "\"/jobs logs\""),
+            logs,
+            "a quoted path reaches it too"
+        );
+        assert_eq!(
+            explained(&docs, "jobs nope"),
+            "There is no subcommand named `/jobs nope`; `/help /jobs` lists the ones it has"
+        );
+    }
+
+    /// A subcommand's aliases are named under their parent, both in its own help
+    /// and in its row of the parent's table, and resolve to the canonical name.
+    #[test]
+    fn help_resolves_subcommand_aliases_under_their_parent() {
+        let docs = vec![
+            doc("mcp", "[command]", "Configure MCP servers").with_subcommands(vec![
+                doc("ls", "", "List configured MCP servers").with_aliases(vec!["list".to_owned()]),
+                doc("rm", "<name>", "Remove an MCP server")
+                    .with_aliases(vec!["remove".to_owned(), "delete".to_owned()]),
+            ]),
+        ];
+        let mcp = explained(&docs, "mcp");
+        assert!(
+            mcp.contains("| `/mcp ls` | List configured MCP servers (alias: `/mcp list`) |"),
+            "{mcp}"
+        );
+        assert!(
+            mcp.contains(
+                "| `/mcp rm <name>` | Remove an MCP server (alias: `/mcp remove`, `/mcp delete`) |"
+            ),
+            "{mcp}"
+        );
+        let list = explained(&docs, "mcp list");
+        assert!(list.starts_with("**`/mcp ls`**"), "{list}");
+        assert!(
+            list.contains("Other spellings: `/mcp list`"),
+            "the alias carries its parent: {list}"
+        );
+        assert_eq!(explained(&docs, "mcp ls"), list);
+        assert_eq!(explained(&docs, "/mcp list"), list);
+        let rm = explained(&docs, "mcp delete");
+        assert!(rm.starts_with("**`/mcp rm <name>`**"), "{rm}");
+        assert!(
+            rm.contains("Other spellings: `/mcp remove`, `/mcp delete`"),
+            "{rm}"
+        );
+        assert_eq!(
+            explained(&docs, "mcp nope"),
+            "There is no subcommand named `/mcp nope`; `/help /mcp` lists the ones it has"
+        );
+    }
+
+    /// Every subcommand a built-in documents can be asked about, and `/help` says
+    /// which nested commands it accepts.
+    #[test]
+    fn every_builtin_subcommand_can_be_asked_about() {
+        let docs = crate::surface::listed(&builtins());
+        let help = explained(&docs, "help");
+        assert!(
+            help.contains("`/help <command> <subcommand>`")
+                && help.contains("`/help /<command> <subcommand>`"),
+            "{help}"
+        );
+        for doc in &docs {
+            for sub in &doc.subcommands {
+                let path = format!("{} {}", doc.name, sub.name);
+                let said = explained(&docs, &path);
+                assert!(
+                    !said.contains("There is no subcommand"),
+                    "{path} is explained: {said}"
+                );
+                assert!(
+                    said.starts_with(&format!("**`/{path}")),
+                    "the heading names the full path: {said}"
+                );
+                for alias in &sub.aliases {
+                    assert_eq!(
+                        explained(&docs, &format!("{} {}", doc.name, alias)),
+                        said,
+                        "{alias} is another way to say {path}"
+                    );
+                }
+            }
+        }
+        let plugin = explained(&docs, "plugin");
+        assert!(plugin.contains("| `/plugin ls` | "), "{plugin}");
+        assert!(plugin.contains("(alias: `/plugin list`)"), "{plugin}");
+        let list = explained(&docs, "plugin list");
+        assert!(list.starts_with("**`/plugin ls`**"), "{list}");
+        assert!(list.contains("Other spellings: `/plugin list`"), "{list}");
+        let set = explained(&docs, "config set");
+        assert!(set.starts_with("**`/config set <key> <value>`**"), "{set}");
     }
 
     /// `/help <name>` is a question about one command, not a listing: the answer

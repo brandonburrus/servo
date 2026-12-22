@@ -950,6 +950,7 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
                         .map(|alias| (*alias).to_owned())
                         .collect(),
                 )
+                .with_subcommands(command.subcommands())
         })
         .collect()
 }

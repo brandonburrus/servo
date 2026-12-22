@@ -2104,6 +2104,53 @@ fn help_lists_the_commands_this_build_has() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// `/help <skill>` names the skill's metadata and its reference files, and
+/// `/help <command> <subcommand>` reaches a nested command with or without its
+/// slashes.
+#[test]
+fn help_explains_a_skill_and_a_nested_command_by_path() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/fix");
+    std::fs::create_dir_all(dir.join("references")).expect("a references directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: fix\ndescription: Fix a bug.\nargument-hint: [issue-number]\ndisable-model-invocation: true\n---\n\nBody of fix.\n",
+    )
+    .expect("a skill file");
+    std::fs::write(dir.join("references/guide.md"), "guide\n").expect("a reference file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help fix\r");
+    surface.wait_for("Scope: global");
+    surface.wait_for("Argument hint: [issue-number]");
+    surface.wait_for("Invocation: you only; the model cannot invoke it");
+    let skill = surface.screen.text();
+    assert!(skill.contains("Reference files"), "{skill}");
+    assert!(
+        skill.contains("./references/guide.md"),
+        "the reference file is listed: {skill}"
+    );
+    assert_eq!(mock.received(), 0, "help is answered by the surface");
+
+    surface.type_at("/help jobs\r");
+    surface.wait_for("Subcommands");
+    surface.wait_for("/jobs kill <id>");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help /jobs list\r");
+    surface.wait_for("does the same.");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help jobs kill\r");
+    surface.wait_for("Stops the job with the given id.");
+    assert_eq!(mock.received(), 0, "help is answered by the surface");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// The completion list belongs to the surface, not to the app it was built
 /// with. A switched-to session is a fresh app, and a field that offers nothing
 /// after it is a field that stopped working for the rest of the run: typing
