@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T12:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0051](0051-stop-kind-and-plugin-cli-verbs.md) · [ADR-0052](0052-sdk-contract-shape.md)
 
 ## Context
 

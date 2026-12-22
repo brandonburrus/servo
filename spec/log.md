@@ -2,6 +2,15 @@
 
 ## 2026-12-22
 
+- The code review remediation is closed. The roadmap checks `S495`, `S496`,
+  `S498` to `S503`, `F122`, `F123`, and `E12`; `S173` stays open until the owner
+  records an evaluation baseline. [ADR-0050](adr/0050-accepted-review-risks.md)
+  adds the remainders the owner accepted and the visible differences of the
+  virtualized transcript, [ADR-0052](adr/0052-sdk-contract-shape.md) is
+  accepted with its approved signature extensions, and the review document is
+  deleted. The plugin system spec, the registration reference, and the config
+  spec now describe the split session handle, the public manifest fields, and
+  the CST config edit.
 - [ADR-0050](adr/0050-accepted-review-risks.md) records the review findings left
   as they are, each with its trigger. [ADR-0051](adr/0051-stop-kind-and-plugin-cli-verbs.md)
   (stop kind and plugin CLI verbs) and [ADR-0052](adr/0052-sdk-contract-shape.md)

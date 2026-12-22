@@ -55,8 +55,8 @@ The workspace manifests are the sole source of the published set and its order.
   Adding or removing a published crate is a manifest change; changing this
   policy needs a new ADR. Earlier decisions remain the record of why each crate
   entered the set, but their active wording defers the set and order to the
-  manifests and this ADR. Historical changelog entries and the code-review
-  finding text keep their dated record.
+  manifests and this ADR. Historical changelog entries keep their dated
+  record.
 
 ## Consequences
 

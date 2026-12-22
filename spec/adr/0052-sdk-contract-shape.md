@@ -3,21 +3,21 @@ type: Architecture Decision Record
 title: "ADR-0052: The SDK contract is extensible, owned, serializable, and narrowed"
 description: "Open public types are non_exhaustive, plugin contract types are owned and serializable with async register and render, commands and hooks get a narrower session handle, event sequence and time travel together, and tool output carries structured annotations."
 tags: [spec, adr, plugins, sdk, protocol]
-status: draft
+status: stable
 generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0052: The SDK contract is extensible, owned, serializable, and narrowed
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md) · [ADR-0048](0048-canonical-content-blocks-and-protocol-v3.md)
 
 ## Context
 
-Four findings in the [code review](../CODE_REVIEW.md) are partly fixed, and two
-smaller ones sit beside them.
+Four findings from the 2026-12-19 code review were partly fixed, and two smaller
+ones sat beside them.
 
 - `ARCH-1`: many public types can still break a plugin when they gain a field or
   variant.
@@ -156,6 +156,19 @@ after it is resumed.
 No `session.full_sync` key is added, and the store syncs as it did by default.
 On macOS the standard library's `File::sync_all` already flushes the drive
 cache, so the mode added nothing there.
+
+### Approved signature extensions
+
+Building the above needed more signature changes than it names. The owner
+approved these:
+
+- Core's plugin-load functions (`PluginSet::load`, `load_in`, and the
+  administration variants) and prompt-render functions (`prompt::render`,
+  `render_with`) are async.
+- `CurrentSession::handle`, `Dispatcher::start`, and `Session::set_session_handle`
+  take or return the narrower `Arc<dyn SessionOps>`.
+- `ContextInfo::summarizer_limit: Option<u64>` is a public field: compaction
+  sizes the summarizer's input to that model's window.
 
 ### What stays as it is
 

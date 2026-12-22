@@ -16,8 +16,8 @@ generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 
 ## Context
 
-`ARCH-24` in the [code review](../CODE_REVIEW.md): the CLI's composition root
-hard-codes plugin knowledge. `servo run` exits 4 only when the stopping plugin is
+`ARCH-24` from the 2026-12-19 code review: the CLI's composition root hard-codes
+plugin knowledge. `servo run` exits 4 only when the stopping plugin is
 `budgeting`, picks its hint by matching the text of the budgeting plugin's stop
 reason, and a hook fault from any other plugin exits 0, which reads as success.
 `servo skill` is wired into the CLI although a plugin owns it.

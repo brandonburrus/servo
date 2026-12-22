@@ -759,14 +759,14 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.
   - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
-  - [ ] **F122 — SDK contract pass** (M9) (after `F79`, before `F53`, `F65`, `F80`, `F82`, `F83`)
-    - [ ] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0046](adr/0046-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0047](adr/0047-feature-gated-sdk-crate.md), [ADR-0048](adr/0048-canonical-content-blocks-and-protocol-v3.md))
-- [ ] **E12 — Code review remediation**
-  - [ ] **F123 — Code review remediation** (P1)
+  - [x] **F122 — SDK contract pass** (M9) (after `F79`, before `F53`, `F65`, `F80`, `F82`, `F83`)
+    - [x] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0046](adr/0046-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0047](adr/0047-feature-gated-sdk-crate.md), [ADR-0048](adr/0048-canonical-content-blocks-and-protocol-v3.md))
+- [x] **E12 — Code review remediation**
+  - [x] **F123 — Code review remediation**
     - [x] **S504** — Re-verify every review finding at current HEAD and record the owner decision keeping three CI jobs advisory.
     - [x] **S505** — Add CI containment and invariants, supply-chain and plugin dependency checks, OTLP feature, and harness cleanup.
     - [x] **S506** — Derive publishing from manifests, add preflight and dist profile, accept shipped ADRs, and pin tooling.
-    - [x] **S507** — Triage every unverified lead in §12 with a reproducing test or an ADR-recorded residual risk.
+    - [x] **S507** — Triage every unverified review lead with a reproducing test or an ADR-recorded residual risk.
     - [x] **S508** — Apply independent security and robustness fixes across config, broker, Git, MCP, CLI, and context matching.
     - [x] **S509** — Bind trust to content hashes, narrow project config keys, and stop projects raising limits or cost caps.
     - [x] **S483** — Harden sandbox defaults for reads, environment, lookups, approvals, workspace denies, and private temp directories.
@@ -781,14 +781,14 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S492** — Introduce per-point typed hooks, host-only APIs, explicit priority phases, split error taxonomy, and remove plugin-specific seams.
     - [x] **S493** — Split session handle and manager roles, add SDK testing, feature-gate the SDK, and use content blocks.
     - [x] **S494** — Add torn-tail property tests, determinism checks, benchmarks, fuzz targets, and eval harness CI.
-    - [ ] **S495** — Remove blocking I/O, share HTTP clients, reduce copies, cache snapshots, bound startup, and load MCP lazily.
-    - [ ] **S496** — Preserve the bench evidence while optimizing TUI parsing, caching, virtualization, mouse coalescing, idle frame skipping, and tool-call folding.
+    - [x] **S495** — Remove blocking I/O, share HTTP clients, reduce copies, cache snapshots, bound startup, and load MCP lazily.
+    - [x] **S496** — Preserve the bench evidence while optimizing TUI parsing, caching, virtualization, mouse coalescing, idle frame skipping, and tool-call folding.
     - [x] **S497** — Extract a pure transcript reducer, separate committed and transient payloads, and decompose session and store concerns.
-    - [ ] **S498** — Add an SDK store reader, unify session assembly and driver paths, and delete the dead headless path.
-    - [ ] **S499** — Consolidate verbs, plugin seams, loading, rendering, input, config, telemetry, provider, and sandbox policy types.
-    - [ ] **S500** — Share plugin utilities through the SDK, including log reading, state, budgeting, helpers, and MCP adapter decisions.
-    - [ ] **S501** — Split inline tests into `tests.rs` files across the workspace.
-    - [ ] **S502** — Close out the spec and docs with one-line roadmap slices, spec lint, shipped-only docs, and updated agent guidance.
+    - [x] **S498** — Add an SDK store reader, unify session assembly and driver paths, and delete the dead headless path.
+    - [x] **S499** — Consolidate verbs, plugin seams, loading, rendering, input, config, telemetry, and provider code; shared report renderers and a sandbox policy type are accepted risks. ([ADR-0050](adr/0050-accepted-review-risks.md))
+    - [x] **S500** — Read session logs through the SDK and share one budgeting tally; plugin state, plugin helpers, and the MCP HTTP fork are accepted risks. ([ADR-0050](adr/0050-accepted-review-risks.md))
+    - [x] **S501** — Split the large inline test modules into `tests.rs` files across the workspace.
+    - [x] **S502** — Close out the spec and docs with one-line roadmap slices, spec lint, shipped-only docs, and updated agent guidance.
 
 ### Configuration ownership notes
 
