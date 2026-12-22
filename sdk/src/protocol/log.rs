@@ -3,10 +3,10 @@
 //! Plugins and tools that need records from a session the host is not driving
 //! use this reader instead of spelling the store layout again. It carries the
 //! store's committed-record rule (a record exists only once its newline is
-//! written), the no-follow open, and the schema-version gate.
+//! written), the refusal to read through a link, and the schema-version gate.
 
 use std::fmt;
-use std::fs::OpenOptions;
+use std::fs::{File, Metadata};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
@@ -61,12 +61,36 @@ impl<E: fmt::Display> fmt::Display for LogReadError<E> {
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for LogReadError<E> {}
 
+/// Open the file `named` describes, never through a symbolic link.
+///
+/// `protocol` depends on serde alone, so there is no `O_NOFOLLOW` to pass.
+/// `named` comes from `symlink_metadata`, and on Unix the descriptor must be
+/// that same file, so a link swapped in between the two calls is refused too.
+/// The store only appends to an existing log, so no legitimate write changes
+/// which file the name holds.
+fn open_inspected<E>(path: &Path, named: &Metadata) -> Result<File, LogReadError<E>> {
+    let link = || LogReadError::Link(path.to_path_buf());
+    if named.file_type().is_symlink() {
+        return Err(link());
+    }
+    let file = File::open(path).map_err(LogReadError::Io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let opened = file.metadata().map_err(LogReadError::Io)?;
+        if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+            return Err(link());
+        }
+    }
+    Ok(file)
+}
+
 /// Visit every committed record line of the log at `path`, without the
 /// trailing newline.
 ///
 /// Bytes after the last newline are a torn tail and are ignored. The whole
-/// file is read only through a non-following descriptor; a symlink is reported
-/// as [`LogReadError::Link`] rather than read. Schema gating happens before the
+/// file is read only if the name itself is that file; a symlink is reported as
+/// [`LogReadError::Link`] rather than read. Schema gating happens before the
 /// visitor sees a record, so a log from a newer build is named rather than
 /// decoded field by field.
 ///
@@ -78,20 +102,8 @@ pub fn visit_committed<E>(
     path: &Path,
     mut visitor: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), LogReadError<E>> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
-    }
-    let file = options.open(path).map_err(|error| {
-        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            LogReadError::Link(path.to_path_buf())
-        } else {
-            LogReadError::Io(error)
-        }
-    })?;
+    let named = std::fs::symlink_metadata(path).map_err(LogReadError::Io)?;
+    let file = open_inspected(path, &named)?;
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     let mut index = 0usize;

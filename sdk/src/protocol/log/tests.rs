@@ -66,3 +66,40 @@ fn a_symlink_is_refused() {
     let error = collect(&link).expect_err("link refused");
     assert!(matches!(error, LogReadError::Link(_)));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_is_refused_as_a_link() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let link = dir.path().join("events.jsonl");
+    std::os::unix::fs::symlink(dir.path().join("absent"), &link).expect("symlink");
+    let error = collect(&link).expect_err("link refused");
+    assert!(matches!(error, LogReadError::Link(_)));
+}
+
+#[test]
+fn a_missing_log_is_an_io_not_found_error() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let error = collect(&dir.path().join("events.jsonl")).expect_err("nothing to read");
+    assert!(matches!(
+        error,
+        LogReadError::Io(ref cause) if cause.kind() == std::io::ErrorKind::NotFound
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_swapped_in_after_the_name_was_inspected_is_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let log = dir.path().join("events.jsonl");
+    std::fs::write(&log, created(4)).expect("write");
+    let inspected = std::fs::symlink_metadata(&log).expect("metadata");
+
+    let target = NamedTempFile::new().expect("temp file");
+    std::fs::remove_file(&log).expect("remove");
+    std::os::unix::fs::symlink(target.path(), &log).expect("symlink");
+
+    let error = super::open_inspected::<std::convert::Infallible>(&log, &inspected)
+        .expect_err("swapped link refused");
+    assert!(matches!(error, LogReadError::Link(_)));
+}

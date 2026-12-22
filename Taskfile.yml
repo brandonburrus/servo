@@ -261,6 +261,7 @@ tasks:
       - task: schema:check
       - task: spec:lint
       - cargo check -p servo-agent --no-default-features --locked
+      - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
       - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
       - python3 -m unittest discover -s scripts/tests
       - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests
