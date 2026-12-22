@@ -338,13 +338,13 @@ fn said(calls: &[&str]) -> CommittedPayload {
         msg_id: MsgId::from("msg_reply"),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = None::<String> {
-                if !reasoning.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
+            if let Some(reasoning) = None::<String>
+                && !reasoning.is_empty()
+            {
+                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                    text: reasoning,
+                    opaque: None,
+                });
             }
             let text = String::new();
             if !text.is_empty() {

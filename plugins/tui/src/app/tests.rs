@@ -2555,13 +2555,13 @@ fn reply_payload(text: &str) -> CommittedPayload {
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = None::<String> {
-                if !reasoning.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
+            if let Some(reasoning) = None::<String>
+                && !reasoning.is_empty()
+            {
+                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                    text: reasoning,
+                    opaque: None,
+                });
             }
             let text = text.to_owned();
             if !text.is_empty() {
@@ -4935,13 +4935,13 @@ fn reply_event_with_tokens(
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = reasoning.map(ToOwned::to_owned) {
-                if !reasoning.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
+            if let Some(reasoning) = reasoning.map(ToOwned::to_owned)
+                && !reasoning.is_empty()
+            {
+                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                    text: reasoning,
+                    opaque: None,
+                });
             }
             let text = text.to_owned();
             if !text.is_empty() {

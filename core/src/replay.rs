@@ -557,6 +557,7 @@ fn blob_json<T: serde::de::DeserializeOwned>(
 /// Once reconciled, a built-in context policy's view is recomputed from the
 /// folded snapshot rather than read from a blob: the record names the policy
 /// and how many context edits the log held, so replay reproduces the view.
+#[allow(clippy::too_many_arguments)]
 fn transcript(
     events: &[Event],
     cited: &[MsgId],

@@ -2325,13 +2325,13 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = String::new();
                 if !text.is_empty() {
@@ -2361,13 +2361,13 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = String::new();
                 if !text.is_empty() {
@@ -3101,13 +3101,13 @@ async fn an_abandoned_turn_answers_the_calls_nobody_reached() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = String::new();
                 if !text.is_empty() {
@@ -5350,13 +5350,13 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
             msg_id: MsgId::from("msg_3"),
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = String::new();
                 if !text.is_empty() {

@@ -3494,16 +3494,15 @@ impl StreamedReply {
                     }
                 } else if !self.reasoning.has_pending()
                     && let Some(opaque) = self.reasoning_opaque.take()
-                {
-                    if let Some(event) = delta_event(
+                    && let Some(event) = delta_event(
                         req_id,
                         &ModelDelta::Reasoning {
                             text: String::new(),
                             opaque: Some(opaque),
                         },
-                    ) {
-                        events.push(event);
-                    }
+                    )
+                {
+                    events.push(event);
                 }
                 self.release_deferred_text(req_id, pass, &mut events);
             }
@@ -3585,9 +3584,11 @@ impl StreamedReply {
 /// the attempt ends. The call's id and name carry no command content and can
 /// still open the composing row at once, so the surface shows the action while
 /// its arguments arrive.
+type ToolCallMeta = (Option<CallId>, Option<String>, Option<ProviderOpaque>);
+
 #[derive(Default)]
 struct StreamedToolMeta {
-    seen: BTreeMap<u32, (Option<CallId>, Option<String>, Option<ProviderOpaque>)>,
+    seen: BTreeMap<u32, ToolCallMeta>,
 }
 
 impl StreamedToolMeta {

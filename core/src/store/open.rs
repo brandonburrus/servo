@@ -216,8 +216,11 @@ impl OpenSession {
     pub(super) fn write_log(&self, event: Event) -> io::Result<Event> {
         let tx = self.writer()?;
         let (ack, reply) = mpsc::sync_channel(1);
-        tx.send(LogCommand::Write { event, ack })
-            .map_err(|_| io::Error::other("the session's log writer has stopped"))?;
+        tx.send(LogCommand::Write {
+            event: Box::new(event),
+            ack,
+        })
+        .map_err(|_| io::Error::other("the session's log writer has stopped"))?;
         reply
             .recv()
             .map_err(|_| io::Error::other("the session's log writer has stopped"))?
@@ -286,7 +289,7 @@ const LOG_QUEUE_CAPACITY: usize = 128;
 /// One request to the session's writer thread.
 pub(crate) enum LogCommand {
     Write {
-        event: Event,
+        event: Box<Event>,
         ack: SyncSender<io::Result<Event>>,
     },
     Sync {
@@ -412,7 +415,7 @@ fn run_writer(mut state: LogWriterState, rx: Receiver<LogCommand>) {
     while let Ok(command) = rx.recv() {
         match command {
             LogCommand::Write { event, ack } => {
-                let _ = ack.send(state.write(event));
+                let _ = ack.send(state.write(*event));
             }
             LogCommand::Sync { ack } => {
                 let _ = ack.send(state.sync());

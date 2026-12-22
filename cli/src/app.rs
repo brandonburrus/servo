@@ -778,7 +778,7 @@ impl Prepared {
         let audit_path = self
             .home
             .as_ref()
-            .map(|home| servo_agent_sdk::network_denials_path(&home));
+            .map(|home| servo_agent_sdk::network_denials_path(home));
         let redactor: std::sync::Arc<dyn TextRedactor> = std::sync::Arc::new(BoundaryRedactor {
             boundary: boundary.clone(),
         });

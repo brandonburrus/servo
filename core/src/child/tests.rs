@@ -1543,13 +1543,13 @@ fn a_reply_is_read_from_the_current_turn_only() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = "old".to_owned();
                 if !text.is_empty() {
@@ -1567,13 +1567,13 @@ fn a_reply_is_read_from_the_current_turn_only() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = "new".to_owned();
                 if !text.is_empty() {

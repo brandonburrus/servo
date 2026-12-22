@@ -91,13 +91,13 @@ fn said_in_turn(text: &str) -> EventPayload {
         msg_id: servo_agent_sdk::MsgId::from("msg"),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = None::<String> {
-                if !reasoning.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
+            if let Some(reasoning) = None::<String>
+                && !reasoning.is_empty()
+            {
+                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                    text: reasoning,
+                    opaque: None,
+                });
             }
             let text = text.to_owned();
             if !text.is_empty() {

@@ -145,13 +145,13 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
         msg_id: MsgId::from("msg-2"),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = Some(reasoning.to_owned()) {
-                if !reasoning.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
+            if let Some(reasoning) = Some(reasoning.to_owned())
+                && !reasoning.is_empty()
+            {
+                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                    text: reasoning,
+                    opaque: None,
+                });
             }
             let text = text.to_owned();
             if !text.is_empty() {
@@ -914,13 +914,13 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
             msg_id: MsgId::from("msg-2"),
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = "PARTIAL_VISIBLE".to_owned();
                 if !text.is_empty() {

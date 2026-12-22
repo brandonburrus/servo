@@ -809,6 +809,7 @@ impl Drop for LastWords {
 }
 
 /// Take every turn the frontend sends, one at a time, until the session ends.
+#[allow(clippy::too_many_arguments)]
 async fn drive(
     mut session: Session,
     ids: Ids,
@@ -920,6 +921,7 @@ struct Mailbox<'a> {
 /// Every way out of the turn loop is this value: the teardown belongs to
 /// [`drive`], which is the one place that can promise it runs even when the loop
 /// itself unwinds.
+#[allow(clippy::too_many_arguments)]
 async fn turns(
     session: &mut Session,
     ids: &Ids,
@@ -1598,6 +1600,7 @@ struct Closing {
 }
 
 /// End the session, let go of what it held, and tell the closer how it went.
+#[allow(clippy::too_many_arguments)]
 async fn end(
     fanout: Option<&Fanout>,
     mut session: Session,

@@ -132,13 +132,13 @@ fn response(
         msg_id: MsgId::from(msg_id),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = None::<String> {
-                if !reasoning.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
-                }
+            if let Some(reasoning) = None::<String>
+                && !reasoning.is_empty()
+            {
+                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                    text: reasoning,
+                    opaque: None,
+                });
             }
             let text = text.to_owned();
             if !text.is_empty() {
@@ -264,13 +264,13 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = "checking".to_owned();
                 if !text.is_empty() {
@@ -345,13 +345,13 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
         Message::Assistant {
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = String::new();
                 if !text.is_empty() {

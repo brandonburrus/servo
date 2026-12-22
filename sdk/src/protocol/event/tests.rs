@@ -75,7 +75,7 @@ fn a_developer_message_round_trips_as_its_own_event() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload.clone())
+        payload.clone()
     );
 }
 
@@ -93,7 +93,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
     let plain = EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg_4"),
@@ -175,7 +175,7 @@ fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
 }
 
@@ -369,7 +369,7 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
     assert_eq!(json["thought_ms"], 6400);
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
 
     let quiet = EventPayload::ModelResponse {
@@ -499,7 +499,7 @@ fn a_resume_event_round_trips() {
     assert!(json.get("provider").is_none());
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload.clone())
+        payload.clone()
     );
 
     // A record written before `session.resumed` carried the version reads
@@ -508,7 +508,7 @@ fn a_resume_event_round_trips() {
     legacy.as_object_mut().unwrap().remove("schema_version");
     assert_eq!(
         serde_json::from_value::<EventPayload>(legacy).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
 }
 
@@ -618,7 +618,7 @@ fn a_resume_event_keeps_the_model_override() {
     assert_eq!(json["dropped_bytes"], 17);
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
 }
 
@@ -636,7 +636,7 @@ fn a_model_change_round_trips() {
     assert_eq!(json["model"], "gpt-5");
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
 }
 
@@ -654,7 +654,7 @@ fn a_rename_is_a_flat_dotted_line() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        EventPayload::from(payload)
+        payload
     );
     let missing = serde_json::json!({"type": "session.renamed"});
     assert!(serde_json::from_value::<EventPayload>(missing).is_err());

@@ -342,6 +342,7 @@ impl<'de> Deserialize<'de> for RawModel {
     }
 }
 
+#[derive(Default)]
 struct LenientModel(RawModel);
 
 impl<'de> Deserialize<'de> for LenientModel {
@@ -389,14 +390,9 @@ impl<'de> Deserialize<'de> for LenientModel {
     }
 }
 
-impl Default for LenientModel {
-    fn default() -> Self {
-        Self(RawModel::default())
-    }
-}
-
 /// A field that only has meaning when the JSON is an object; anything else is
 /// absent instead of an error.
+#[derive(Default)]
 struct OptionalMap<T>(Option<T>);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalMap<T> {
@@ -441,12 +437,6 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalMap<T> {
         }
 
         deserializer.deserialize_any(OptionalMapVisitor(std::marker::PhantomData))
-    }
-}
-
-impl<T> Default for OptionalMap<T> {
-    fn default() -> Self {
-        Self(None)
     }
 }
 

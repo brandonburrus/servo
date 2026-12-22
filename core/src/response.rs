@@ -392,6 +392,7 @@ pub fn response(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile(
     parsed: &ParsedReply,
     blocks: &[AssistantBlock],

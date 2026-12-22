@@ -93,7 +93,7 @@ pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload)
                 .rev()
                 .find(|turn| turn.turn_id == *turn_id)
             {
-                turn.reason = Some(reason.clone());
+                turn.reason = Some(*reason);
             }
         }
         EventPayload::CommandReaped {
@@ -103,7 +103,7 @@ pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload)
             session_id,
         } => snapshot.reaped.push(ReapedRecord::new(
             *pid,
-            outcome.clone(),
+            *outcome,
             reason.as_ref().map(|reason| safe_string(reason.clone())),
             session_id
                 .as_ref()
@@ -170,7 +170,7 @@ pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload)
                 .rev()
                 .find(|record| record.question_id == *question_id)
             {
-                record.outcome = Some(outcome.clone());
+                record.outcome = Some(*outcome);
             }
         }
         EventPayload::ModelError {
