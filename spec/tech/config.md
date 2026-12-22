@@ -821,9 +821,13 @@ Future domains, owned by existing roadmap slices, are:
   JSON and the text itself otherwise. A key the schema does not place, or one
   under a plugin this build does not install, is refused before anything is read
   or written. Each write reports when a running servo applies it, from the key
-  tree (`core/src/config/schema.rs`), where every key states that timing and what a
+  tree (`core/src/config/schema.rs`), where every key states that timing, what a
   project file may do with it (user-only, project, narrow-only, or
-  trust-gated): `after /reload` for what the reload refresher
+  trust-gated), and the default and description the reference gives it. The
+  reference page's `budgets`, `sandbox`, `permissions`, `bash`, `tui`,
+  `telemetry`, `logging`, `session`, and `trust` tables are written from the tree:
+  `task docs:config` rewrites them and a core test fails while one is stale.
+  The timings a write reports are `after /reload` for what the reload refresher
   rebuilds (`providers`, `sandbox`, `bash`, `budgets`, `permissions`,
   `model.summarizer`/`model.decision`, plugin settings and hook timeouts),
   `next session` for what a session reads when it opens (`model.default`, `tui`

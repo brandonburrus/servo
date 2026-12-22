@@ -1,0 +1,415 @@
+//! Holds the configuration reference page to the key tree.
+//!
+//! The tables between `{/* config:<root> */}` and `{/* /config */}` are written
+//! from the tree here; `task docs:config` rewrites them.
+
+use super::super::{Config, ConfigError, Sources, load};
+use super::*;
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+/// The roots whose tables are written from the tree.
+const TABLES: [&str; 9] = [
+    "budgets",
+    "sandbox",
+    "permissions",
+    "bash",
+    "tui",
+    "telemetry",
+    "logging",
+    "session",
+    "trust",
+];
+
+const END: &str = "{/* /config */}";
+
+fn page_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/content/latest/reference/configuration/config-json.mdx")
+}
+
+fn page() -> String {
+    std::fs::read_to_string(page_path()).expect("the reference page")
+}
+
+/// `page` with the table inside every `config:<root>` marker rebuilt.
+fn regenerate(page: &str) -> Result<String, String> {
+    let mut fresh = String::new();
+    let mut rest = page;
+    while let Some(start) = rest.find("{/* config:") {
+        let open = rest[start..]
+            .find("*/}")
+            .map(|at| start + at + "*/}".len())
+            .ok_or("an opening marker is not closed")?;
+        let root = rest[start + "{/* config:".len()..open - "*/}".len()].trim();
+        let entry = find(ROOTS, root).ok_or_else(|| format!("`{root}` is not a config root"))?;
+        let end = rest[open..]
+            .find(END)
+            .map(|at| open + at)
+            .ok_or_else(|| format!("the `{root}` table has no {END}"))?;
+        fresh.push_str(&rest[..open]);
+        fresh.push_str("\n\n");
+        fresh.push_str(&table(entry));
+        fresh.push('\n');
+        fresh.push_str(END);
+        rest = &rest[end + END.len()..];
+    }
+    fresh.push_str(rest);
+    Ok(fresh)
+}
+
+fn table(root: &Entry) -> String {
+    let mut table = "| Key | User-only | Type | Default | Meaning | Applies |\n\
+                     |---|---|---|---|---|---|\n"
+        .to_owned();
+    rows(root, "", &mut table);
+    table
+}
+
+/// One row for every key under `entry` that holds a value, named from the root.
+fn rows(entry: &Entry, prefix: &str, table: &mut String) {
+    let Node::Object(fields) = &entry.node else {
+        return;
+    };
+    for field in *fields {
+        let key = join(prefix, field.name);
+        if matches!(field.node, Node::Object(_)) {
+            rows(field, &key, table);
+            continue;
+        }
+        let user_only = match field.scope {
+            Scope::UserOnly => "Yes",
+            Scope::Project => "No",
+            Scope::NarrowOnly => "No, narrows only",
+            Scope::TrustGated => "No, once trusted",
+        };
+        let default = match field.doc.default {
+            Default::Json(value) => format!("`{value}`"),
+            Default::Text(text) => text.to_owned(),
+            Default::Required => "required".to_owned(),
+            Default::None => "none".to_owned(),
+        };
+        let cells = [
+            format!("`{key}`"),
+            user_only.to_owned(),
+            kind(&field.node),
+            default,
+            field.doc.text.to_owned(),
+            field.applies.as_str().replace("/reload", "`/reload`"),
+        ];
+        let cells = cells.map(|cell| cell.replace('|', "\\|"));
+        writeln!(table, "| {} |", cells.join(" | ")).expect("writing to a string");
+    }
+}
+
+/// The Type column.
+fn kind(node: &Node) -> String {
+    match node {
+        Node::String => "string".to_owned(),
+        Node::OneOf(values) => values
+            .iter()
+            .map(|value| format!("`{value}`"))
+            .collect::<Vec<_>>()
+            .join(" | "),
+        Node::Integer => "integer".to_owned(),
+        Node::Number => "number".to_owned(),
+        Node::Bool => "boolean".to_owned(),
+        Node::Strings => "array of strings".to_owned(),
+        Node::Any => "any".to_owned(),
+        Node::Object(_) | Node::OpenObject(_) | Node::Map(_) => "object".to_owned(),
+    }
+}
+
+/// Every entry in the tree with the path that reaches it, a map's entries under
+/// the name given for it.
+fn every_entry() -> Vec<(Vec<&'static str>, &'static Entry)> {
+    fn visit(
+        entry: &'static Entry,
+        mut path: Vec<&'static str>,
+        found: &mut Vec<(Vec<&'static str>, &'static Entry)>,
+    ) {
+        found.push((path.clone(), entry));
+        let mut node = &entry.node;
+        while let Node::Map(inner) = node {
+            path.push(match path.last() {
+                Some(&"providers") => "openai",
+                Some(&"models") => "m",
+                _ => "name",
+            });
+            node = inner;
+        }
+        if let Node::Object(fields) | Node::OpenObject(fields) = node {
+            for field in *fields {
+                let mut path = path.clone();
+                path.push(field.name);
+                visit(field, path, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for root in ROOTS {
+        visit(root, vec![root.name], &mut found);
+    }
+    visit(&PLUGIN, vec!["some-plugin"], &mut found);
+    visit(&MCP, vec!["mcp"], &mut found);
+    found
+}
+
+/// The smallest config the defaults are tried against. The collector endpoint is
+/// there so the other `telemetry.otlp` keys have a block to sit in.
+fn base() -> Value {
+    json!({
+        "model": {"default": "openai/m"},
+        "providers": {"openai": {
+            "base_url": "https://api.openai.com/v1",
+            "api_key_env": "K",
+            "models": {"m": {}}
+        }},
+        "telemetry": {"otlp": {"endpoint": "http://localhost:4317"}}
+    })
+}
+
+fn with(mut config: Value, path: &[&str], value: Value) -> Value {
+    let mut slot = &mut config;
+    for segment in path {
+        slot = slot
+            .as_object_mut()
+            .expect("an object on the way to the key")
+            .entry(*segment)
+            .or_insert_with(|| json!({}));
+    }
+    *slot = value;
+    config
+}
+
+fn loaded(config: &Value) -> Result<Config, ConfigError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("config.json");
+    std::fs::write(&file, config.to_string()).expect("write");
+    let sources = Sources::new(dir.path())
+        .with_user_config(file)
+        .with_env("K", "sk-test");
+    load(&sources, None)
+}
+
+/// Whether two loads resolved every core setting alike.
+fn same_settings(one: &Config, other: &Config) -> bool {
+    let Config {
+        model,
+        endpoint,
+        providers,
+        sandbox,
+        bash,
+        model_roles,
+        budgets,
+        tui,
+        telemetry,
+        logging,
+        session,
+        trust,
+        permissions,
+        // The plugins' raw blocks, the catalog cache, and how this run was
+        // started are not core settings.
+        plugins: _,
+        catalog: _,
+        overridden: _,
+        key_env_named: _,
+    } = one;
+    *model == other.model
+        && *endpoint == other.endpoint
+        && *providers == other.providers
+        && *sandbox == other.sandbox
+        && *bash == other.bash
+        && *model_roles == other.model_roles
+        && *budgets == other.budgets
+        && *tui == other.tui
+        && *telemetry == other.telemetry
+        && *logging == other.logging
+        && *session == other.session
+        && *trust == other.trust
+        && *permissions == other.permissions
+}
+
+/// The fields of `entry`'s block that no table row under `heading` names.
+fn undocumented(page: &str, heading: &str, fields: &[Entry]) -> Vec<&'static str> {
+    let section = page
+        .split_once(&format!("\n{heading}\n"))
+        .map_or("", |(_, rest)| rest);
+    let section = section.split_once("\n## ").map_or(section, |(own, _)| own);
+    fields
+        .iter()
+        .map(|field| field.name)
+        .filter(|name| {
+            !section
+                .lines()
+                .any(|line| line.starts_with(&format!("| `{name}` |")))
+        })
+        .collect()
+}
+
+fn fields_of(node: &'static Node) -> &'static [Entry] {
+    match node {
+        Node::Object(fields) => fields,
+        Node::Map(inner) => fields_of(inner),
+        _ => &[],
+    }
+}
+
+#[test]
+fn the_reference_tables_match_the_key_tree() {
+    let page = page();
+    for root in TABLES {
+        assert_eq!(
+            page.matches(&format!("{{/* config:{root} */}}")).count(),
+            1,
+            "the reference page needs exactly one `config:{root}` marker"
+        );
+    }
+    let fresh = regenerate(&page).expect("well-formed markers");
+    if std::env::var_os("UPDATE_CONFIG_DOCS").is_some() {
+        std::fs::write(page_path(), fresh).expect("rewrite the reference page");
+        return;
+    }
+    let stale = page
+        .lines()
+        .zip(fresh.lines())
+        .find(|(old, new)| old != new);
+    assert!(
+        page == fresh,
+        "a reference table is stale; run `task docs:config`. First difference: {stale:#?}"
+    );
+}
+
+#[test]
+fn regenerating_rewrites_only_what_is_between_the_markers() {
+    let page = "before\n{/* config:tui */}\nold row\n{/* /config */}\nafter\n";
+    let fresh = regenerate(page).expect("well-formed markers");
+    assert!(
+        fresh.starts_with("before\n{/* config:tui */}\n\n| Key |"),
+        "{fresh}"
+    );
+    assert!(fresh.ends_with("|\n\n{/* /config */}\nafter\n"), "{fresh}");
+    assert!(!fresh.contains("old row"), "{fresh}");
+    assert!(
+        fresh.contains("| `submit_while_running` | Yes | `steer` \\| `queue` | `\"steer\"` |"),
+        "a `|` inside a cell is escaped: {fresh}"
+    );
+    assert_eq!(regenerate(&fresh).as_deref(), Ok(fresh.as_str()));
+}
+
+#[test]
+fn a_marker_without_an_end_or_naming_no_root_is_refused() {
+    assert!(regenerate("{/* config:tui */}\n").is_err());
+    assert!(regenerate("{/* config:nope */}\n{/* /config */}\n").is_err());
+    assert!(regenerate("{/* config:tui").is_err());
+}
+
+#[test]
+fn every_key_carries_a_description() {
+    let bare: Vec<String> = every_entry()
+        .into_iter()
+        .filter(|(_, entry)| entry.doc.text.is_empty())
+        .map(|(path, _)| path.join("."))
+        .collect();
+    assert_eq!(bare, Vec::<String>::new());
+}
+
+#[test]
+fn every_json_default_loads_as_the_same_settings_as_leaving_it_out() {
+    let bare = loaded(&base()).expect("the base config");
+    let mut tried = 0;
+    for (path, entry) in every_entry() {
+        let Default::Json(default) = entry.doc.default else {
+            continue;
+        };
+        let key = path.join(".");
+        let value: Value = serde_json::from_str(default).expect("a default that is JSON");
+        tried += 1;
+        // The host reads these two from the plugin's block, which is not among
+        // the settings compared below, so hold them to the host's own fallback.
+        match entry.name {
+            "disabled" => assert_eq!(value, json!(false), "{key}"),
+            "hook_timeout_s" => {
+                assert_eq!(value, json!(crate::DEFAULT_HOOK_TIMEOUT.as_secs()), "{key}")
+            }
+            _ => {
+                let given = loaded(&with(base(), &path, value))
+                    .unwrap_or_else(|error| panic!("{key}: {error}"));
+                assert!(
+                    same_settings(&given, &bare),
+                    "{key} does not default to {default}"
+                );
+            }
+        }
+    }
+    assert!(tried > 0, "no key states a JSON default");
+}
+
+#[test]
+fn a_value_that_is_not_the_default_is_told_apart() {
+    let bare = loaded(&base()).expect("the base config");
+    for (path, value) in [
+        (["bash", "default_timeout_s"], json!(121)),
+        (["session", "auto_title"], json!(false)),
+    ] {
+        let given = loaded(&with(base(), &path, value)).expect("a valid config");
+        assert!(!same_settings(&given, &bare), "{path:?}");
+    }
+}
+
+#[test]
+fn every_listed_value_loads_and_no_other_does() {
+    let mut tried = 0;
+    for (path, entry) in every_entry() {
+        let Node::OneOf(values) = entry.node else {
+            continue;
+        };
+        let key = path.join(".");
+        for value in values {
+            tried += 1;
+            loaded(&with(base(), &path, json!(value)))
+                .unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
+        }
+        assert!(
+            loaded(&with(base(), &path, json!("nope"))).is_err(),
+            "{key}"
+        );
+    }
+    assert!(tried > 0, "no key lists its values");
+}
+
+#[test]
+fn a_key_with_listed_values_is_still_reported_as_a_string() {
+    let error = loaded(&with(base(), &["tui", "bash_verbosity"], json!(5)))
+        .expect_err("a number is not a level");
+    assert_eq!(
+        error.problem(),
+        "sets tui.bash_verbosity to a number, where a string is expected"
+    );
+    let below = ["tui", "bash_verbosity", "x"].map(str::to_owned);
+    assert!(locate(&below).is_err());
+}
+
+#[test]
+fn every_provider_and_model_field_is_documented() {
+    let page = page();
+    for (heading, root) in [("## `providers`", "providers"), ("## `model`", "model")] {
+        let node = &find(ROOTS, root).expect("a core root").node;
+        assert_eq!(
+            undocumented(&page, heading, fields_of(node)),
+            Vec::<&str>::new(),
+            "add a table row under {heading}"
+        );
+    }
+}
+
+#[test]
+fn a_field_with_no_row_in_its_own_section_is_named() {
+    let page = "\n## `model`\n\n| `default` | Yes |\n\n## other\n\n| `decision` | No |\n";
+    let model = fields_of(&find(ROOTS, "model").expect("a core root").node);
+    assert_eq!(
+        undocumented(page, "## `model`", model),
+        vec!["summarizer", "decision"]
+    );
+}

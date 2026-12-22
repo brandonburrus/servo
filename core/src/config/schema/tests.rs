@@ -1225,9 +1225,13 @@ fn narrows(user: &str, document: &Value) -> bool {
     let user: Value = serde_json::from_str(user).expect("test JSON");
     let source = Path::new("/repo/.servo.json");
     let mut layer = document.clone();
-    let checked =
-        super::super::narrow_project_sandbox(&mut layer, &user, &Default::default(), source)
-            .and_then(|()| super::super::narrow_project_bash(&mut layer, &user, source));
+    let checked = super::super::narrow_project_sandbox(
+        &mut layer,
+        &user,
+        &std::default::Default::default(),
+        source,
+    )
+    .and_then(|()| super::super::narrow_project_bash(&mut layer, &user, source));
     checked.is_err() || layer != *document
 }
 
@@ -1333,8 +1337,20 @@ fn an_object_where_a_project_value_belongs_is_left_for_the_shape_check() {
 #[test]
 fn the_core_roots_are_listed_from_the_tree_in_its_order() {
     let tree = [
-        entry("b", Scope::Project, ConfigApply::Reload, Node::Bool),
-        entry("a", Scope::UserOnly, ConfigApply::Restart, Node::Bool),
+        entry(
+            "b",
+            Scope::Project,
+            ConfigApply::Reload,
+            doc(Default::None, "B."),
+            Node::Bool,
+        ),
+        entry(
+            "a",
+            Scope::UserOnly,
+            ConfigApply::Restart,
+            doc(Default::None, "A."),
+            Node::Bool,
+        ),
     ];
     assert_eq!(names::<2>(&tree), ["b", "a"]);
     assert_eq!(CORE_ROOTS.first(), Some(&"model"));

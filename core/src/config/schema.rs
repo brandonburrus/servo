@@ -12,6 +12,7 @@ use servo_agent_sdk::ConfigApply;
 
 use super::error::ConfigError;
 use ConfigApply::{NextSession, Reload, Restart};
+use Default::{Json, None as Unset, Required, Text};
 use Scope::{NarrowOnly, Project, TrustGated, UserOnly};
 
 /// The top-level core domains, as [`ROOTS`] lists them. Anything else at the root
@@ -46,22 +47,74 @@ pub(crate) fn is_reserved_root(key: &str) -> bool {
 }
 
 /// One key of the tree: its name, the shape of its value, what a project file may
-/// do with it, and when a change to it reaches a running `servo`. A new key has
-/// to state all of them.
+/// do with it, when a change to it reaches a running `servo`, and what the
+/// reference says about it. A new key has to state all of them.
 pub(super) struct Entry {
     pub(super) name: &'static str,
     pub(super) node: Node,
     pub(super) scope: Scope,
     pub(super) applies: ConfigApply,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by the test that writes the reference tables"
+        )
+    )]
+    pub(super) doc: Doc,
 }
 
-const fn entry(name: &'static str, scope: Scope, applies: ConfigApply, node: Node) -> Entry {
+/// What the configuration reference says about a key.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "read by the test that writes the reference tables"
+    )
+)]
+pub(super) struct Doc {
+    pub(super) default: Default,
+    pub(super) text: &'static str,
+}
+
+/// What a key is when no layer sets it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "read by the test that writes the reference tables"
+    )
+)]
+pub(super) enum Default {
+    /// A value that, written in a config, loads the same as leaving the key out.
+    /// A test holds each one to that.
+    Json(&'static str),
+    /// A default no one value states, such as one that depends on the platform.
+    Text(&'static str),
+    /// The key must be there when its block is.
+    Required,
+    /// Unset.
+    None,
+}
+
+const fn entry(
+    name: &'static str,
+    scope: Scope,
+    applies: ConfigApply,
+    doc: Doc,
+    node: Node,
+) -> Entry {
     Entry {
         name,
         node,
         scope,
         applies,
+        doc,
     }
+}
+
+const fn doc(default: Default, text: &'static str) -> Doc {
+    Doc { default, text }
 }
 
 /// What a project file may do with a key. User config may set every key.
@@ -87,6 +140,18 @@ pub(super) enum Scope {
 pub(super) enum Node {
     /// A JSON string.
     String,
+    /// A JSON string that is one of these. It is walked as any string is: the
+    /// extractor owns the check and the message.
+    OneOf(
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "read by the test that writes the reference tables"
+            )
+        )]
+        &'static [&'static str],
+    ),
     /// A JSON number that is a non-negative integer.
     Integer,
     /// A JSON number that is finite and not negative, whole or not.
@@ -109,16 +174,46 @@ pub(super) enum Node {
 
 /// What a provider or one of its models charges, in USD per million tokens.
 const PRICING: Node = Node::Object(&[
-    entry("input_per_mtok", UserOnly, Reload, Node::Number),
-    entry("output_per_mtok", UserOnly, Reload, Node::Number),
+    entry(
+        "input_per_mtok",
+        UserOnly,
+        Reload,
+        doc(Required, "USD per million input tokens."),
+        Node::Number,
+    ),
+    entry(
+        "output_per_mtok",
+        UserOnly,
+        Reload,
+        doc(Required, "USD per million output tokens."),
+        Node::Number,
+    ),
 ]);
 
 /// Whether to cache a prefix, and what a cache read and write cost in USD per
 /// million tokens.
 const CACHING: Node = Node::Object(&[
-    entry("mode", UserOnly, Reload, Node::String),
-    entry("read_per_mtok", UserOnly, Reload, Node::Number),
-    entry("write_per_mtok", UserOnly, Reload, Node::Number),
+    entry(
+        "mode",
+        UserOnly,
+        Reload,
+        doc(Text("`prefix`"), "How the endpoint's prompt cache is fed."),
+        Node::String,
+    ),
+    entry(
+        "read_per_mtok",
+        UserOnly,
+        Reload,
+        doc(Unset, "USD per million tokens read from the cache."),
+        Node::Number,
+    ),
+    entry(
+        "write_per_mtok",
+        UserOnly,
+        Reload,
+        doc(Unset, "USD per million tokens written to the cache."),
+        Node::Number,
+    ),
 ]);
 
 /// The `capabilities` block, which a provider and a model each take.
@@ -127,48 +222,226 @@ const CAPABILITIES: Node = Node::Object(&[
         "reasoning",
         UserOnly,
         Reload,
+        doc(Unset, "How reasoning is asked for and returned."),
         // `echo` is Any, so a boolean or a misspelled token gets the extractor's
         // hint naming the four echo shapes rather than only "a string".
         Node::Object(&[
-            entry("efforts", UserOnly, Reload, Node::Strings),
-            entry("echo", UserOnly, Reload, Node::Any),
+            entry(
+                "efforts",
+                UserOnly,
+                Reload,
+                doc(Unset, "The reasoning levels accepted."),
+                Node::Strings,
+            ),
+            entry(
+                "echo",
+                UserOnly,
+                Reload,
+                doc(Unset, "How reasoning is sent back to the endpoint."),
+                Node::Any,
+            ),
         ]),
     ),
-    entry("parts", UserOnly, Reload, Node::Strings),
-    entry("system_role", UserOnly, Reload, Node::String),
-    entry("request_params", UserOnly, Reload, Node::Strings),
+    entry(
+        "parts",
+        UserOnly,
+        Reload,
+        doc(Unset, "The kinds of input accepted."),
+        Node::Strings,
+    ),
+    entry(
+        "system_role",
+        UserOnly,
+        Reload,
+        doc(Unset, "The role the system prompt is sent under."),
+        Node::String,
+    ),
+    entry(
+        "request_params",
+        UserOnly,
+        Reload,
+        doc(Unset, "The request knobs accepted."),
+        Node::Strings,
+    ),
 ]);
 
 /// The typed request knobs a model profile sends. Only a model has them.
 const REQUEST: Node = Node::Object(&[
-    entry("tool_choice", UserOnly, Reload, Node::String),
-    entry("parallel_tool_calls", UserOnly, Reload, Node::Bool),
-    entry("response_format", UserOnly, Reload, Node::Any),
-    entry("strict_tools", UserOnly, Reload, Node::Bool),
-    entry("max_completion_tokens", UserOnly, Reload, Node::Integer),
-    entry("seed", UserOnly, Reload, Node::Any),
+    entry(
+        "tool_choice",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "Whether the model may, must, or must not call a tool.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "parallel_tool_calls",
+        UserOnly,
+        Reload,
+        doc(Unset, "Whether one response may call several tools."),
+        Node::Bool,
+    ),
+    entry(
+        "response_format",
+        UserOnly,
+        Reload,
+        doc(Unset, "The shape the answer takes."),
+        Node::Any,
+    ),
+    entry(
+        "strict_tools",
+        UserOnly,
+        Reload,
+        doc(Unset, "Whether tool arguments must match the tool schema."),
+        Node::Bool,
+    ),
+    entry(
+        "max_completion_tokens",
+        UserOnly,
+        Reload,
+        doc(Unset, "The most tokens one response may produce."),
+        Node::Integer,
+    ),
+    entry(
+        "seed",
+        UserOnly,
+        Reload,
+        doc(Unset, "The sampling seed."),
+        Node::Any,
+    ),
 ]);
 
 const MODEL_PROFILE: Node = Node::Object(&[
-    entry("capabilities", UserOnly, Reload, CAPABILITIES),
-    entry("request", UserOnly, Reload, REQUEST),
-    entry("default_reasoning_effort", UserOnly, Reload, Node::String),
-    entry("context_window", UserOnly, Reload, Node::Integer),
-    entry("pricing", UserOnly, Reload, PRICING),
-    entry("caching", UserOnly, Reload, CACHING),
+    entry(
+        "capabilities",
+        UserOnly,
+        Reload,
+        doc(Unset, "What this model accepts, over the provider's."),
+        CAPABILITIES,
+    ),
+    entry(
+        "request",
+        UserOnly,
+        Reload,
+        doc(Unset, "Request knobs sent with every call to this model."),
+        REQUEST,
+    ),
+    entry(
+        "default_reasoning_effort",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "The reasoning level asked for unless a session picks one.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "context_window",
+        UserOnly,
+        Reload,
+        doc(Unset, "The model's context window in tokens."),
+        Node::Integer,
+    ),
+    entry(
+        "pricing",
+        UserOnly,
+        Reload,
+        doc(Unset, "What this model charges, over the provider's."),
+        PRICING,
+    ),
+    entry(
+        "caching",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "This model's cache mode and rates, over the provider's.",
+        ),
+        CACHING,
+    ),
 ]);
 
 const PROVIDER: Node = Node::Object(&[
-    entry("api", UserOnly, Reload, Node::String),
-    entry("base_url", UserOnly, Reload, Node::String),
-    entry("api_key_env", UserOnly, Reload, Node::String),
-    entry("api_key_secret", UserOnly, Reload, Node::String),
-    entry("extra_body", TrustGated, Reload, Node::OpenObject(&[])),
-    entry("headers", UserOnly, Reload, Node::Map(&Node::String)),
-    entry("pricing", UserOnly, Reload, PRICING),
-    entry("capabilities", UserOnly, Reload, CAPABILITIES),
-    entry("caching", UserOnly, Reload, CACHING),
-    entry("models", Project, Reload, Node::Map(&MODEL_PROFILE)),
+    entry(
+        "api",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""chat_completions""#),
+            "The encoder that speaks this endpoint's dialect.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "base_url",
+        UserOnly,
+        Reload,
+        doc(Unset, "The endpoint root, including its API prefix."),
+        Node::String,
+    ),
+    entry(
+        "api_key_env",
+        UserOnly,
+        Reload,
+        doc(Unset, "The environment variable holding the key."),
+        Node::String,
+    ),
+    entry(
+        "api_key_secret",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`provider/<name>` when `api_key_env` is unset too"),
+            "The secret name holding the key.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "extra_body",
+        TrustGated,
+        Reload,
+        doc(Json("{}"), "Merged into every request body."),
+        Node::OpenObject(&[]),
+    ),
+    entry(
+        "headers",
+        UserOnly,
+        Reload,
+        doc(Json("{}"), "Extra headers on every request."),
+        Node::Map(&Node::String),
+    ),
+    entry(
+        "pricing",
+        UserOnly,
+        Reload,
+        doc(Unset, "What every model of this provider charges."),
+        PRICING,
+    ),
+    entry(
+        "capabilities",
+        UserOnly,
+        Reload,
+        doc(Unset, "What this provider's models accept."),
+        CAPABILITIES,
+    ),
+    entry(
+        "caching",
+        UserOnly,
+        Reload,
+        doc(Unset, "The cache mode and rates of this endpoint."),
+        CACHING,
+    ),
+    entry(
+        "models",
+        Project,
+        Reload,
+        doc(Unset, "Per-model profiles keyed by model id."),
+        Node::Map(&MODEL_PROFILE),
+    ),
 ]);
 
 /// Top-level plugin/built-in entry: host-reserved keys are typed here, the rest
@@ -177,108 +450,534 @@ static PLUGIN: Entry = entry(
     "<id>",
     TrustGated,
     Reload,
+    doc(Unset, "The block of the plugin with this id."),
     Node::OpenObject(&[
-        entry("disabled", UserOnly, Reload, Node::Bool),
-        entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
+        entry(
+            "disabled",
+            UserOnly,
+            Reload,
+            doc(Json("false"), "Turns the plugin off."),
+            Node::Bool,
+        ),
+        entry(
+            "hook_timeout_s",
+            UserOnly,
+            Reload,
+            doc(
+                Text("`5`, unless the plugin declares its own"),
+                "Seconds a hook may run before it is disabled for the session.",
+            ),
+            Node::Integer,
+        ),
     ]),
 );
 
 const TUI: Node = Node::Object(&[
-    entry("bash_verbosity", Project, NextSession, Node::String),
-    entry("transcript_verbosity", Project, NextSession, Node::String),
-    entry("submit_while_running", UserOnly, NextSession, Node::String),
-    entry("disabled", UserOnly, NextSession, Node::Bool),
-    entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
+    entry(
+        "bash_verbosity",
+        Project,
+        NextSession,
+        doc(
+            Json(r#""command""#),
+            "How much of a command block is shown by default. A failed command shows its \
+             output at every level. `servo run --bash-verbosity LEVEL` overrides it for \
+             one run.",
+        ),
+        Node::OneOf(&["description", "command", "output"]),
+    ),
+    entry(
+        "transcript_verbosity",
+        Project,
+        NextSession,
+        doc(
+            Json(r#""condensed""#),
+            "How the interactive transcript groups work. In `condensed`, contiguous pure \
+             thoughts, working or succeeded commands, and loaded skills fold into one \
+             summary row, keeping the current action visible until the next arrives; \
+             `full` draws every block normally. Prose, notes, failures, and user turns \
+             always stay visible.",
+        ),
+        Node::OneOf(&["full", "condensed"]),
+    ),
+    entry(
+        "submit_while_running",
+        UserOnly,
+        NextSession,
+        doc(
+            Json(r#""steer""#),
+            "What `Enter` does with a line typed while a turn runs: `steer` delivers it \
+             to the running turn, which reads it at its next step; `queue` holds it for \
+             the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a \
+             session opens.",
+        ),
+        Node::OneOf(&["steer", "queue"]),
+    ),
+    entry(
+        "disabled",
+        UserOnly,
+        NextSession,
+        doc(
+            Json("false"),
+            "Turns off the `tui` plugin. Host-owned key stripped before the plugin reads \
+             its settings.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "hook_timeout_s",
+        UserOnly,
+        Reload,
+        doc(
+            Json("5"),
+            "Seconds a hook may run before it is disabled for the session.",
+        ),
+        Node::Integer,
+    ),
 ]);
 
 const MODEL: Node = Node::Object(&[
-    entry("default", Project, NextSession, Node::String),
-    entry("summarizer", Project, Reload, Node::String),
-    entry("decision", Project, Reload, Node::String),
+    entry(
+        "default",
+        Project,
+        NextSession,
+        doc(Required, "The session's primary work."),
+        Node::String,
+    ),
+    entry(
+        "summarizer",
+        Project,
+        Reload,
+        doc(Text("the default model"), "Summarization calls."),
+        Node::String,
+    ),
+    entry(
+        "decision",
+        Project,
+        Reload,
+        doc(Text("the default model"), "Lightweight decision calls."),
+        Node::String,
+    ),
 ]);
 
 const BUDGETS: Node = Node::Object(&[entry(
     "system_prompt_warn_limit",
     Project,
     Reload,
+    doc(
+        Json("4000"),
+        "Estimated-token threshold for a soft warning naming the top prompt contributors. \
+         `0` is rejected. The session still starts and the prompt is not trimmed.",
+    ),
     Node::Integer,
 )]);
 
 const SANDBOX: Node = Node::Object(&[
-    entry("disabled", UserOnly, Reload, Node::Bool),
-    entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
-    entry("mode", NarrowOnly, Reload, Node::String),
-    entry("read_deny", NarrowOnly, Reload, Node::Strings),
-    entry("env_allow", NarrowOnly, Reload, Node::Strings),
+    entry(
+        "disabled",
+        UserOnly,
+        Reload,
+        doc(
+            Json("false"),
+            "Turns off the `sandbox` plugin. Host-owned key stripped before the plugin \
+             reads its settings.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "hook_timeout_s",
+        UserOnly,
+        Reload,
+        doc(
+            Json("5"),
+            "Seconds a hook may run before it is disabled for the session.",
+        ),
+        Node::Integer,
+    ),
+    entry(
+        "mode",
+        NarrowOnly,
+        Reload,
+        doc(
+            Text(r#"`"macos"` on macOS, `"none"` elsewhere"#),
+            "Executor id registered by an enabled plugin factory. `none` runs commands \
+             unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt \
+             profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. \
+             An unknown or unavailable id is validated after plugins load and is an error \
+             naming the key and registered executors.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "read_deny",
+        NarrowOnly,
+        Reload,
+        doc(
+            Text("credential and history paths (below)"),
+            "Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or \
+             an absolute path, non-empty and without control characters or `..`. Setting \
+             it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, \
+             the user config file, and Servo state) stay protected whatever this list \
+             holds.",
+        ),
+        Node::Strings,
+    ),
+    entry(
+        "env_allow",
+        NarrowOnly,
+        Reload,
+        doc(
+            Text("standard shell/toolchain list (below)"),
+            "Environment variables a `bash` command may inherit. Each entry is a variable \
+             name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, \
+             or `_`. Setting it replaces the defaults. Servo's own variables are set after \
+             this filter and cannot be removed by it.",
+        ),
+        Node::Strings,
+    ),
     entry(
         "network",
         Project,
         Reload,
+        doc(Unset, "What the network is to a command."),
         Node::Object(&[
-            entry("mode", NarrowOnly, Reload, Node::String),
-            entry("allow", NarrowOnly, Reload, Node::Strings),
-            entry("deny", NarrowOnly, Reload, Node::Strings),
+            entry(
+                "mode",
+                NarrowOnly,
+                Reload,
+                doc(
+                    Json(r#""off""#),
+                    "How much outbound network commands may use. `\"deny\"` is an accepted \
+                     alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty \
+                     `network.deny`.",
+                ),
+                Node::OneOf(&["off", "allowlist", "open"]),
+            ),
+            entry(
+                "allow",
+                NarrowOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Destinations reachable in `allowlist` mode. Each rule is `host`, \
+                     `host:port`, or `[ipv6]:port`; a leading `*.` matches strict \
+                     subdomains. Port `0` is rejected.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "deny",
+                NarrowOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Destinations always denied. Deny wins over allow. Non-empty rules \
+                     require a mode that can enforce them; `open` is a configuration \
+                     error.",
+                ),
+                Node::Strings,
+            ),
         ]),
     ),
 ]);
 
 const BASH: Node = Node::Object(&[
-    entry("default_timeout_s", NarrowOnly, Reload, Node::Integer),
-    entry("max_timeout_s", NarrowOnly, Reload, Node::Integer),
-    entry("inline_output_bytes", NarrowOnly, Reload, Node::Integer),
-    entry("inline_output_lines", NarrowOnly, Reload, Node::Integer),
-    entry("max_output_bytes", NarrowOnly, Reload, Node::Integer),
-    entry("env_strip", UserOnly, Reload, Node::Strings),
+    entry(
+        "default_timeout_s",
+        NarrowOnly,
+        Reload,
+        doc(Json("120"), "Timeout when the model does not name one."),
+        Node::Integer,
+    ),
+    entry(
+        "max_timeout_s",
+        NarrowOnly,
+        Reload,
+        doc(
+            Json("3600"),
+            "Ceiling every requested timeout is clamped to.",
+        ),
+        Node::Integer,
+    ),
+    entry(
+        "inline_output_bytes",
+        NarrowOnly,
+        Reload,
+        doc(Json("16384"), "Bytes of command output returned inline."),
+        Node::Integer,
+    ),
+    entry(
+        "inline_output_lines",
+        NarrowOnly,
+        Reload,
+        doc(Json("400"), "Lines of command output returned inline."),
+        Node::Integer,
+    ),
+    entry(
+        "max_output_bytes",
+        NarrowOnly,
+        Reload,
+        doc(
+            Json("67108864"),
+            "Most bytes a spilled `outputs/bash-<n>.txt` may save; must be positive.",
+        ),
+        Node::Integer,
+    ),
+    entry(
+        "env_strip",
+        UserOnly,
+        Reload,
+        doc(
+            Json("[]"),
+            "Variables removed from every command's environment.",
+        ),
+        Node::Strings,
+    ),
 ]);
 
 const TELEMETRY: Node = Node::Object(&[entry(
     "otlp",
     UserOnly,
     Restart,
+    doc(Unset, "OTLP trace export. Absent, tracing is off."),
     Node::Object(&[
-        entry("endpoint", UserOnly, Restart, Node::String),
-        entry("protocol", UserOnly, Restart, Node::String),
-        entry("include_content", UserOnly, NextSession, Node::Bool),
+        entry(
+            "endpoint",
+            UserOnly,
+            Restart,
+            doc(
+                Required,
+                "Absolute `http://` or `https://` collector URL, required when `otlp` is \
+                 present. Userinfo is rejected. For gRPC, an authority or root path with \
+                 no query or fragment. For HTTP, the full traces URL, used verbatim; Servo \
+                 never appends `/v1/traces`. Redirects are not followed.",
+            ),
+            Node::String,
+        ),
+        entry(
+            "protocol",
+            UserOnly,
+            Restart,
+            doc(
+                Text("inferred from the endpoint"),
+                "When omitted, a path ending in `/v1/traces` selects `http`; every other \
+                 endpoint defaults to `grpc`.",
+            ),
+            Node::OneOf(&["grpc", "http"]),
+        ),
+        entry(
+            "include_content",
+            UserOnly,
+            NextSession,
+            doc(
+                Json("false"),
+                "Allow interaction content in span attributes. Credentials are never \
+                 exported, even when true.",
+            ),
+            Node::Bool,
+        ),
     ]),
 )]);
 
 const LOGGING: Node = Node::Object(&[
-    entry("level", UserOnly, NextSession, Node::String),
-    entry("include_content", UserOnly, NextSession, Node::Bool),
+    entry(
+        "level",
+        UserOnly,
+        NextSession,
+        doc(
+            Json(r#""info""#),
+            "Minimum level written locally. `SERVO_LOG_LEVEL` overrides it.",
+        ),
+        Node::OneOf(&["error", "warn", "info", "debug", "trace", "off"]),
+    ),
+    entry(
+        "include_content",
+        UserOnly,
+        NextSession,
+        doc(
+            Json("false"),
+            "Write interaction content locally. Credentials are never written. \
+             Independent of `telemetry.otlp.include_content`.",
+        ),
+        Node::Bool,
+    ),
 ]);
 
-const SESSION: Node = Node::Object(&[entry("auto_title", Project, NextSession, Node::Bool)]);
+const SESSION: Node = Node::Object(&[entry(
+    "auto_title",
+    Project,
+    NextSession,
+    doc(
+        Json("true"),
+        "Title a new session from its first message. The message is sent once to the \
+         `summarizer` model role (the default model when none is set) for a title of a few \
+         words, which a listing shows instead of the first line of the message. `false` \
+         makes no request.",
+    ),
+    Node::Bool,
+)]);
 
-const TRUST: Node = Node::Object(&[entry("deny_behavior", UserOnly, Restart, Node::String)]);
+const TRUST: Node = Node::Object(&[entry(
+    "deny_behavior",
+    UserOnly,
+    Restart,
+    doc(
+        Json(r#""quit""#),
+        "What bare `servo` does after you decline the startup trust question in the TUI \
+         for an untrusted project workspace (a repository or a directory with project \
+         config): exit without starting, or start with every layer of the untrusted \
+         project's config skipped and a visible notice naming its keys. Headless runs \
+         always refuse with the grant hint, and a child session inherits its parent \
+         surface's policy.",
+    ),
+    Node::OneOf(&["quit", "no_config"]),
+)]);
 
 const PERMISSIONS: Node = Node::Object(&[entry(
     "approval",
     UserOnly,
     Reload,
+    doc(
+        Unset,
+        "What a session with nobody to ask may approve by itself.",
+    ),
     Node::Object(&[
-        entry("headless", UserOnly, Reload, Node::String),
-        entry("roots", UserOnly, Reload, Node::Strings),
-        entry("hosts", UserOnly, Reload, Node::Strings),
+        entry(
+            "headless",
+            UserOnly,
+            Reload,
+            doc(
+                Json(r#""never""#),
+                "How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) \
+                 is answered when there is nobody to ask: `servo run` and child sessions. \
+                 `always` reruns once with a narrow grant only when it lies within \
+                 `approval.roots` and `approval.hosts`; it never opens the network or runs \
+                 unsandboxed. `servo run --approve` overrides the policy for one run and \
+                 still uses these bounds.",
+            ),
+            Node::OneOf(&["never", "always"]),
+        ),
+        entry(
+            "roots",
+            UserOnly,
+            Reload,
+            doc(
+                Json("[]"),
+                "Folders a headless `always` narrow write grant must stay within. Empty \
+                 covers nothing. Each entry is absolute and contains no `..`.",
+            ),
+            Node::Strings,
+        ),
+        entry(
+            "hosts",
+            UserOnly,
+            Reload,
+            doc(
+                Json("[]"),
+                "Destinations a headless `always` narrow network grant must be covered \
+                 by. Empty covers nothing. Rules take the same `host`, `host:port`, and \
+                 `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered \
+                 host grants. An open network is never granted.",
+            ),
+            Node::Strings,
+        ),
     ]),
 )]);
 
 /// Every core domain.
 const ROOTS: &[Entry] = &[
-    entry("model", Project, NextSession, MODEL),
-    entry("providers", Project, Reload, Node::Map(&PROVIDER)),
-    entry("budgets", Project, Reload, BUDGETS),
-    entry("bash", Project, Reload, BASH),
-    entry("sandbox", Project, Reload, SANDBOX),
-    entry("tui", Project, NextSession, TUI),
+    entry(
+        "model",
+        Project,
+        NextSession,
+        doc(Unset, "Which model each role uses."),
+        MODEL,
+    ),
+    entry(
+        "providers",
+        Project,
+        Reload,
+        doc(Unset, "Endpoints keyed by provider name."),
+        Node::Map(&PROVIDER),
+    ),
+    entry(
+        "budgets",
+        Project,
+        Reload,
+        doc(Unset, "Soft limits that warn."),
+        BUDGETS,
+    ),
+    entry(
+        "bash",
+        Project,
+        Reload,
+        doc(Unset, "Limits for the `bash` tool."),
+        BASH,
+    ),
+    entry(
+        "sandbox",
+        Project,
+        Reload,
+        doc(Unset, "How confined a command runs."),
+        SANDBOX,
+    ),
+    entry(
+        "tui",
+        Project,
+        NextSession,
+        doc(Unset, "What the terminal surfaces show."),
+        TUI,
+    ),
     // Opaque by design: nothing inside it is validated.
-    entry("experimental", UserOnly, Restart, Node::OpenObject(&[])),
-    entry("telemetry", UserOnly, Restart, TELEMETRY),
-    entry("logging", UserOnly, NextSession, LOGGING),
-    entry("trust", UserOnly, Restart, TRUST),
-    entry("permissions", UserOnly, Reload, PERMISSIONS),
-    entry("session", Project, NextSession, SESSION),
+    entry(
+        "experimental",
+        UserOnly,
+        Restart,
+        doc(Unset, "Reserved."),
+        Node::OpenObject(&[]),
+    ),
+    entry(
+        "telemetry",
+        UserOnly,
+        Restart,
+        doc(Unset, "Operational trace export."),
+        TELEMETRY,
+    ),
+    entry(
+        "logging",
+        UserOnly,
+        NextSession,
+        doc(Unset, "The local diagnostic log."),
+        LOGGING,
+    ),
+    entry(
+        "trust",
+        UserOnly,
+        Restart,
+        doc(Unset, "Project-trust preferences."),
+        TRUST,
+    ),
+    entry(
+        "permissions",
+        UserOnly,
+        Reload,
+        doc(Unset, "Approval preferences."),
+        PERMISSIONS,
+    ),
+    entry(
+        "session",
+        Project,
+        NextSession,
+        doc(Unset, "How a session behaves."),
+        SESSION,
+    ),
     // The name of the theme to draw with; what it names is checked where it is read.
-    entry("theme", UserOnly, Restart, Node::String),
+    entry(
+        "theme",
+        UserOnly,
+        Restart,
+        doc(Json(r#""dark""#), "The theme Servo draws with."),
+        Node::String,
+    ),
 ];
 
 /// The `mcp` plugin block, whose per-server keys that the tree names state
@@ -287,17 +986,35 @@ static MCP: Entry = entry(
     "mcp",
     TrustGated,
     Reload,
+    doc(Unset, "The block of the MCP client plugin."),
     Node::OpenObject(&[
-        entry("disabled", UserOnly, Reload, Node::Bool),
-        entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
+        entry(
+            "disabled",
+            UserOnly,
+            Reload,
+            doc(Json("false"), "Turns the plugin off."),
+            Node::Bool,
+        ),
+        entry(
+            "hook_timeout_s",
+            UserOnly,
+            Reload,
+            doc(
+                Json("5"),
+                "Seconds a hook may run before it is disabled for the session.",
+            ),
+            Node::Integer,
+        ),
         entry(
             "servers",
             TrustGated,
             Reload,
+            doc(Unset, "The MCP servers, keyed by name."),
             Node::Map(&Node::OpenObject(&[entry(
                 "timeout_s",
                 TrustGated,
                 Reload,
+                doc(Unset, "Seconds a call to this server may take."),
                 Node::Integer,
             )])),
         ),
@@ -393,7 +1110,13 @@ fn locate_in(
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
-        Node::String | Node::Integer | Node::Number | Node::Bool | Node::Strings | Node::Any => {
+        Node::String
+        | Node::OneOf(_)
+        | Node::Integer
+        | Node::Number
+        | Node::Bool
+        | Node::Strings
+        | Node::Any => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -697,7 +1420,7 @@ fn walk(
 ) -> Result<(), ConfigError> {
     match node {
         Node::Any => Ok(()),
-        Node::String => expect(value, path, source, "a string", Value::is_string),
+        Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
@@ -949,5 +1672,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(test)]
+mod reference_tests;
 #[cfg(test)]
 mod tests;

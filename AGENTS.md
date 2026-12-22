@@ -106,6 +106,7 @@ task coverage         # line coverage + the per-crate floors
 task spec:validate    # OKF conformance for the spec bundle (needs PyYAML)
 task spec:lint        # roadmap IDs, checkboxes, relative links, and line length
 task docs:check       # Astro types, docs tooling tests, build, and link check
+task docs:config      # rewrite the config reference tables from core/src/config/schema.rs
 task docs:dev         # docs site dev server
 task docs:archive -- <version>   # freeze the tagged docs as /v/<version>/
 task docs:release -- <version>   # advance the current docs version

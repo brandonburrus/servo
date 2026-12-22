@@ -281,6 +281,13 @@ tasks:
     cmds:
       - npm run build
 
+  docs:config:
+    desc: Rewrite the generated tables in the config reference from the key tree
+    env:
+      UPDATE_CONFIG_DOCS: "1"
+    cmds:
+      - cargo test -p servo-agent-core --locked --lib the_reference_tables_match_the_key_tree
+
   docs:check:
     desc: Check docs types, tests, build, and local links for every edition
     dir: docs
