@@ -15,6 +15,10 @@
   deleted. The plugin system spec, the registration reference, and the config
   spec now describe the split session handle, the public manifest fields, and
   the CST config edit.
+- Session titles are folded through `display_safe` like other metadata, and the
+  CLI spells bidirectional formatting characters in listings and inspection and
+  escapes them in `--json` output (`SEC-25`). The verified request body
+  `session inspect request` prints is still verbatim.
 - [ADR-0050](adr/0050-accepted-review-risks.md) records the review findings left
   as they are, each with its trigger. [ADR-0051](adr/0051-stop-kind-and-plugin-cli-verbs.md)
   (stop kind and plugin CLI verbs) and [ADR-0052](adr/0052-sdk-contract-shape.md)

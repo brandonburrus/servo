@@ -34,7 +34,7 @@ use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
     BlobRef, ChildKind, CommittedPayload, ContentPart, EVENT_SCHEMA_VERSION, Event, EventPayload,
     Forked, ForkedFrom, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus,
-    TurnReason,
+    TurnReason, display_safe,
 };
 
 use crate::clock::utc_now;

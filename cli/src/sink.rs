@@ -26,6 +26,7 @@ use servo_agent_sdk::{
 
 use crate::hint;
 use crate::style::{self, Ink};
+use crate::table::printable_json;
 
 /// What the sink does with each event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,7 +357,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         match self.mode {
             Mode::Jsonl => {
                 if let Ok(line) = serde_json::to_string(event) {
-                    let _ = writeln!(self.out, "{line}");
+                    let _ = writeln!(self.out, "{}", printable_json(line));
                 }
                 // The log goes to stdout; a failure, and a command a dead
                 // process left in the workspace, still deserve a line in words.

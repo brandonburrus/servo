@@ -1917,6 +1917,56 @@ fn the_log_is_what_the_sink_writes() {
     assert_eq!(reopened.meta().title.as_deref(), Some("hello"));
 }
 
+/// A title is drawn by every listing, so it is folded like any other text a
+/// surface reads: the log keeps what was recorded and the index does not.
+#[test]
+fn a_title_is_folded_without_bidi_controls_from_either_source() {
+    let id = named("titled");
+    let message = user(2, "fix \u{202e}the \u{2066}parser");
+    let (meta, _) = rebuild_meta(&id, std::slice::from_ref(&message));
+    assert_eq!(meta.title.as_deref(), Some("fix the parser"));
+
+    for generated in [false, true] {
+        let renamed = Event::committed(
+            3,
+            "2026-12-09T10:00:02.000Z",
+            CommittedPayload::SessionRenamed {
+                title: "a \u{202e}name\u{2069}".to_owned(),
+                generated,
+            },
+        );
+        let (meta, _) = rebuild_meta(&id, &[message.clone(), renamed]);
+        assert_eq!(meta.title.as_deref(), Some("a name"), "{generated}");
+    }
+}
+
+#[test]
+fn a_first_line_of_only_bidi_controls_is_not_the_title() {
+    let message = user(2, "\u{202e}\u{2069}\nthe real line");
+    let (meta, _) = rebuild_meta(&named("titled"), &[message]);
+    assert_eq!(meta.title.as_deref(), Some("the real line"));
+}
+
+#[test]
+fn an_index_holding_a_bidi_title_is_listed_without_it() {
+    let (_home, store) = store();
+    let open = Arc::new(store.create(new_session("/work")).expect("create"));
+    let id = open.meta().id.clone();
+    let dir = open.dir().to_path_buf();
+    let events = open.sink(Arc::new(DiscardEvents));
+    events.write(created(&id, "/work")).expect("write");
+    drop(events);
+    drop(open);
+
+    // An index an earlier build wrote, which a listing reads without the log.
+    let mut stale = read_meta(&dir).expect("read index");
+    stale.title = Some("old\u{202e} name".to_owned());
+    write_meta(&dir, &stale).expect("write stale index");
+
+    let listed = store.list(None).expect("a listing");
+    assert_eq!(listed.entries[0].title.as_deref(), Some("old name"));
+}
+
 #[test]
 fn open_replaces_a_stale_index_with_what_the_log_says() {
     let (_home, store) = store();

@@ -195,9 +195,10 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `reasoning.changed` | Nothing: reasoning effort is request metadata, not a message. The next request carries it as `model.request.reasoning_effort` when one is in force. |
 | `session.renamed` | Nothing: a name is the session's label, not a message. |
 
-Text the fold puts in a message, snapshot, warning, or error is passed through
-`servo_agent_sdk::display_safe`: terminal escape sequences, control characters
-other than newline and tab, and the bidirectional formatting characters
+Text the fold puts in a message, snapshot, warning, or error, and a session's
+title in the index, is passed through `servo_agent_sdk::display_safe`:
+terminal escape sequences, control characters other than
+newline and tab, and the bidirectional formatting characters
 U+202A–U+202E and U+2066–U+2069 are left out. The log keeps the recorded values;
 only the folded view a model or surface reads is cleaned. A surface that adds
 its own styling applies it after cleaning so its sequences are not removed.

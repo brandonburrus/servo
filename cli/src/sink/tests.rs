@@ -198,6 +198,30 @@ fn a_log_keeps_its_delta_and_the_answer_stream_stays_empty() {
     );
 }
 
+/// A title is a model's or a person's words, and a log printed to a terminal
+/// is drawn like anything else.
+#[test]
+fn a_log_spells_a_bidi_control_and_keeps_the_recorded_value() {
+    let mut writer = writer(Mode::Jsonl);
+    let renamed = Event::committed(
+        6,
+        "2026-01-01T00:00:00Z",
+        CommittedPayload::SessionRenamed {
+            title: "a \u{202e}name".to_owned(),
+            generated: true,
+        },
+    );
+    writer.event(&renamed);
+    let line = String::from_utf8(writer.out).expect("the log is text");
+    assert!(!line.contains('\u{202e}'), "{line:?}");
+    assert_eq!(
+        serde_json::from_str::<Event>(line.trim())
+            .expect("the line is an event")
+            .payload,
+        renamed.payload
+    );
+}
+
 /// The answer is the last line of a run, and queued progress is drawn by
 /// another thread: printing it directly would put it inside the block of the
 /// command that produced it whenever that stream was behind.

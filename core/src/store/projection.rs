@@ -6,6 +6,8 @@ pub(super) fn first_text(content: &[ContentPart]) -> Option<String> {
         ContentPart::Text { text } => Some(text.as_str()),
         _ => None,
     })?;
+    // Cleaned before a line is picked: one that draws as nothing is not a title.
+    let text = display_safe(text);
     let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
     Some(shorten(first))
 }
@@ -93,10 +95,15 @@ pub(super) fn scan(
 pub(super) fn read_meta(dir: &Path) -> Result<SessionMeta, StoreError> {
     let path = dir.join(META_FILE);
     let bytes = read_private(&path).map_err(|error| StoreError::io(&path, error))?;
-    serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
-        path,
-        reason: error.to_string(),
-    })
+    let mut meta: SessionMeta =
+        serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
+            path,
+            reason: error.to_string(),
+        })?;
+    // A listing reads this cache without the log, and an earlier build wrote
+    // titles into it as they were recorded.
+    meta.title = meta.title.map(safe_string);
+    Ok(meta)
 }
 
 /// Write `meta.json` in one step: a reader sees the old file or the new one.
@@ -203,9 +210,9 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
         EventPayload::SessionRenamed { title, generated } => {
             if !*generated {
                 *named = true;
-                meta.title = Some(title.clone());
+                meta.title = Some(safe_string(title.clone()));
             } else if !*named {
-                meta.title = Some(title.clone());
+                meta.title = Some(safe_string(title.clone()));
             }
         }
         EventPayload::TurnStarted { .. } => {

@@ -14,6 +14,7 @@ use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason};
 
 use crate::args::Fail;
 use crate::out::Out;
+use crate::table::printable_json;
 
 /// Where sessions live, and the directory this process was started in.
 ///
@@ -168,7 +169,7 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
         for row in &rows {
             match serde_json::to_string(row) {
                 Ok(line) => {
-                    out.line(line)?;
+                    out.line(printable_json(line))?;
                     if out.is_closed() {
                         break;
                     }

@@ -56,6 +56,21 @@ fn the_human_report_prints_the_prompt_then_its_sizes() {
     assert!(text.contains("prompt total:"));
 }
 
+/// The prompt holds text from files and the environment, which is not to
+/// reorder the terminal it is read on.
+#[test]
+fn the_human_report_spells_bidi_controls_in_the_prompt() {
+    let plugins = plugins();
+    let env = PromptEnv::new("macos", "aarch64", "/re\u{202e}po", "2026-12-09");
+    let commands = plugins.index();
+    let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
+
+    let text = human(&prompt, &[bash_tool_schema()]);
+
+    assert!(!text.contains('\u{202e}'), "{text}");
+    assert!(text.contains(r"/re\u{202e}po"), "{text}");
+}
+
 /// A replay the way the core hands one back: the recorded fingerprint and the
 /// recomputed one agree, which is the only shape a body reaches stdout in.
 fn replayed(body: &str, recorded: &str) -> Replay {

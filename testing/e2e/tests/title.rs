@@ -170,3 +170,49 @@ fn a_summarizer_that_answers_with_nothing_leaves_the_first_message_as_the_title(
     let listing = run(scratch.path(), &mock, &["session", "ls"]);
     assert!(String::from_utf8_lossy(&listing.stdout).contains("first question"));
 }
+
+/// A title and a reply are a model's words. Nothing in them reorders the
+/// terminal on any surface that prints them, and the log keeps what was said.
+#[test]
+fn bidi_controls_in_a_stored_session_reach_no_cli_surface() {
+    const OVERRIDE: char = '\u{202e}';
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock =
+        Mock::start(vec![reply("the \u{202e}answer")]).answering_titles("Parser \u{202e}pass");
+
+    let printed = |args: &[&str]| {
+        let output = run(scratch.path(), &mock, args);
+        String::from_utf8(output.stdout).expect("stdout is text")
+    };
+    let streamed = printed(&["run", "--json", "please rewrite the parser"]);
+    assert!(streamed.contains("session.renamed"), "{streamed}");
+    assert!(!streamed.contains(OVERRIDE), "{streamed:?}");
+
+    let session = only_session(scratch.path());
+    let recorded = log(&session);
+    assert!(recorded.contains(OVERRIDE), "the log keeps the record");
+    let id = session.file_name().expect("an id").to_string_lossy();
+    let seq = recorded
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a record"))
+        .find(|record| record["type"] == "model.response")
+        .expect("a stored reply")["seq"]
+        .to_string();
+
+    for (args, shown) in [
+        (&["session", "ls"][..], "Parser pass"),
+        (&["session", "ls", "--json"], "Parser pass"),
+        (
+            &["session", "inspect", "response", &id, &seq],
+            "the \\u{202e}answer",
+        ),
+        (
+            &["session", "inspect", "response", &id, &seq, "--json"],
+            "the \\u202eanswer",
+        ),
+    ] {
+        let text = printed(args);
+        assert!(text.contains(shown), "{args:?}: {text:?}");
+        assert!(!text.contains(OVERRIDE), "{args:?}: {text:?}");
+    }
+}

@@ -256,7 +256,7 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
     // reports the prompt, which none of them are part of.
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
-            Ok(text) => printed(|out| out.line(text)),
+            Ok(text) => printed(|out| out.line(table::printable_json(text))),
             Err(error) => missing(
                 &format!("the report could not be serialized: {error}"),
                 "this is a bug in servo",
