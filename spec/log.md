@@ -2,7 +2,7 @@
 
 ## 2026-12-22
 
-- Designed providers (`F9`, `F103`, `F127`): the planned [provider setup](tech/provider-setup.md)
+- The owner approved the providers design (`F9`, `F103`, `F127`): the planned [provider setup](tech/provider-setup.md)
   and [provider APIs](tech/provider-apis.md) specs and
   [ADR-0057](adr/0057-provider-apis-and-thinking.md), which amends ADR-0004 and ADR-0011. Google
   gets two APIs, `interactions` and `generate_content`. Rewrote the slices and the `M10` gate,
