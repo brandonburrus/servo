@@ -57,8 +57,8 @@ impl Kind {
     ///
     /// A PDF must start with its header: the format allows a little junk before
     /// it, and a file that does is one an endpoint is likely to refuse too. An MP3
-    /// opens on an `ID3` tag or, with none, straight on a frame header, so both
-    /// are read.
+    /// opens on an ID3v2 tag of revision 2, 3, or 4 or, with none, straight on a
+    /// frame header, so both are read.
     #[must_use]
     pub fn sniff(bytes: &[u8]) -> Option<Self> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -73,7 +73,7 @@ impl Kind {
             Some(Self::Pdf)
         } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
             Some(Self::Wav)
-        } else if bytes.starts_with(b"ID3") || is_mpeg_frame(bytes) {
+        } else if matches!(bytes, [b'I', b'D', b'3', 2..=4, ..]) || is_mp3_frame(bytes) {
             Some(Self::Mp3)
         } else {
             None
@@ -127,17 +127,22 @@ impl Kind {
     }
 }
 
-/// Whether `bytes` open on an MPEG audio frame header.
+/// Whether `bytes` open on an MPEG Layer III frame header.
 ///
-/// Eleven bits of sync (a 0xff byte, then three more set bits), then a version
-/// and a layer. The reserved values (version `01`, layer `00`) are what a file
-/// that merely starts with 0xff, a JPEG or a stray binary, almost always shows,
-/// so refusing them keeps those out without reading further.
-fn is_mpeg_frame(bytes: &[u8]) -> bool {
-    let [0xff, second, ..] = bytes else {
+/// Eleven bits of sync (a 0xff byte, then three more set bits), a version that is
+/// not the reserved `01`, the layer bits for Layer III, then a bitrate index that
+/// is not `1111` and a sample rate index that is not `11`. A UTF-16 text file
+/// opens on the byte-order mark `FF FE`, which reads as Layer I, so only Layer III
+/// keeps one out of an audio request.
+fn is_mp3_frame(bytes: &[u8]) -> bool {
+    let [0xff, second, third, ..] = bytes else {
         return false;
     };
-    second & 0xe0 == 0xe0 && (second >> 1) & 0x03 != 0 && (second >> 3) & 0x03 != 0x01
+    second & 0xe0 == 0xe0
+        && (second >> 3) & 0x03 != 0x01
+        && (second >> 1) & 0x03 == 0x01
+        && third >> 4 != 0x0f
+        && (third >> 2) & 0x03 != 0x03
 }
 
 /// Why a file was not taken.
@@ -281,24 +286,48 @@ mod tests {
     }
 
     /// An MP3 with no `ID3` tag starts on a frame header: eleven bits of sync,
-    /// then a version and a layer that name something real.
+    /// a version that names something, Layer III, and a bitrate and sample rate
+    /// the format defines.
     #[test]
-    fn an_mp3_frame_sync_is_read_for_each_real_version_and_layer() {
-        for second in [0xfb, 0xfa, 0xf3, 0xf2, 0xf5, 0xe3, 0xe2] {
+    fn an_mp3_frame_sync_is_read_for_each_real_version_of_layer_three() {
+        for second in [0xfb, 0xfa, 0xf3, 0xf2, 0xe3, 0xe2] {
             assert_eq!(
                 kind_of(&[0xff, second, 0x90, 0x00]),
                 Ok(Kind::Mp3),
                 "{second:#x}"
             );
         }
+        // Free-format bitrate and the highest defined rate and sample rate.
+        for third in [0x00, 0xe8] {
+            assert_eq!(
+                kind_of(&[0xff, 0xfb, third, 0x00]),
+                Ok(Kind::Mp3),
+                "{third:#x}"
+            );
+        }
+    }
+
+    /// Every ID3v2 revision in use opens a tagged MP3.
+    #[test]
+    fn an_id3_tag_of_a_real_revision_is_read() {
+        for version in [2, 3, 4] {
+            assert_eq!(
+                kind_of(&[b'I', b'D', b'3', version, 0, 0, 0, 0, 0, 0]),
+                Ok(Kind::Mp3),
+                "{version}"
+            );
+        }
     }
 
     /// A first byte of 0xff is a JPEG's and a thousand other formats' too, so the
-    /// byte after it has to be a frame header's: sync bits set, a layer that is not
-    /// the reserved 00, a version that is not the reserved 01.
+    /// bytes after it have to be an MP3 frame header's: sync bits set, a version
+    /// that is not the reserved 01, Layer III, a bitrate index that is not 1111,
+    /// and a sample rate index that is not 11.
     #[test]
     fn random_bytes_that_start_with_0xff_are_not_audio() {
-        for second in [0x00, 0x7f, 0xc0, 0xd8, 0xe0, 0xe1, 0xe8, 0xe9, 0xf1] {
+        for second in [
+            0x00, 0x7f, 0xc0, 0xd8, 0xe0, 0xe1, 0xe8, 0xe9, 0xf1, 0xf5, 0xfd, 0xff,
+        ] {
             assert!(
                 matches!(
                     kind_of(&[0xff, second, 0x90, 0x00]),
@@ -307,7 +336,36 @@ mod tests {
                 "{second:#x}"
             );
         }
-        for bytes in [&b"\xff"[..], b"ID", b"ID4\x04"] {
+        for third in [0xf0, 0xfc, 0x0c, 0x9c] {
+            assert!(
+                matches!(
+                    kind_of(&[0xff, 0xfb, third, 0x00]),
+                    Err(AttachmentError::Unrecognized { .. })
+                ),
+                "{third:#x}"
+            );
+        }
+        for bytes in [&b"\xff"[..], b"\xff\xfb"] {
+            assert!(
+                matches!(kind_of(bytes), Err(AttachmentError::Unrecognized { .. })),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    /// A UTF-16 text file opens on the byte-order mark `FF FE`, and a text file
+    /// can open on the letters "ID3": neither is a recording.
+    #[test]
+    fn text_that_begins_like_an_mp3_is_not_audio() {
+        for bytes in [
+            &b"\xff\xfeh\0i\0\n\0"[..],
+            b"ID3 is the tag format MP3 files carry.\n",
+            b"ID3\x05\0\0\0\0\0\0",
+            b"ID3\x01\0\0\0\0\0\0",
+            b"ID3",
+            b"ID",
+            b"ID4\x04",
+        ] {
             assert!(
                 matches!(kind_of(bytes), Err(AttachmentError::Unrecognized { .. })),
                 "{bytes:?}"

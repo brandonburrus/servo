@@ -22,6 +22,9 @@
 - `request.tool_choice: "required"` goes only on the first model request of a turn,
   so a turn can end. Updated [config](tech/config.md) and
   [providers](tech/providers.md).
+- A file is read as MP3 only when it opens on an ID3v2 tag of revision 2 to 4 or an
+  MPEG Layer III frame header, so a UTF-16 text file is not sent as audio. Updated
+  [providers](tech/providers.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between

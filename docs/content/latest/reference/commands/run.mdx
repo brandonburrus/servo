@@ -50,8 +50,9 @@ servo run --attach standup.mp3 "list the action items"
 reads the file's first bytes to decide what it is, so the name does not matter:
 a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
 refused. Audio is read the same way: a WAV starts with `RIFF` and `WAVE`, and an
-MP3 with an `ID3` tag or an MPEG audio frame header. Each file can be at most
-32 MiB, and your endpoint may enforce a lower limit of its own.
+MP3 with an ID3v2 tag (version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
+Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of
+its own.
 
 The `chat_completions` encoder sends a recording as an `input_audio` part with its
 format (`wav` or `mp3`) and the bytes in base64. Whether the model can listen is up
