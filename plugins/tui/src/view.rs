@@ -14,6 +14,8 @@
 //! the space is enforced when the transcript is assembled rather than by whichever
 //! block happened to be drawn last.
 
+mod cache;
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -48,6 +50,9 @@ use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
+
+use cache::{Changed, Settings};
+pub(crate) use cache::{Rendered, Snapshot};
 
 /// How many rows of transcript the field may never take.
 ///
@@ -173,6 +178,8 @@ pub(crate) struct View<'a> {
     pub(crate) cache: Option<&'a RefCell<Rendered>>,
     /// The first block whose lines are no longer the ones the cache holds.
     pub(crate) dirty: usize,
+    /// Blocks before `dirty` that changed where they stand.
+    pub(crate) touched: &'a [usize],
     /// The transcript as it was when the reader scrolled away from the newest row.
     pub(crate) frozen: Option<&'a Snapshot>,
     /// Rows that have arrived below the frozen view since it froze.
@@ -290,6 +297,7 @@ impl<'a> From<&'a App> for View<'a> {
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
+            touched: &app.touched,
             frozen: app.frozen.as_ref(),
             unseen: app.unseen,
             frozen_high: app.frozen_high,
@@ -350,60 +358,6 @@ impl Default for Settled {
             high: 0,
             force_stop_shown: false,
         }
-    }
-}
-
-/// The transcript's rendered rows, kept while the reader scrolls away from them.
-///
-/// Rebuilding from the live blocks would let a streaming turn reflow what the
-/// reader is looking at, which is the one thing freezing the viewport is for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Snapshot {
-    width: usize,
-    blocks: Vec<Arc<[Line<'static>]>>,
-    expandable: Vec<bool>,
-    /// The block index each drawn unit starts at, so `Ctrl+O` opens the unit the
-    /// reader is looking at even after the live transcript has moved on.
-    starts: Vec<usize>,
-    /// The first row of each unit in `blocks`, parallel to `blocks`.
-    offsets: Vec<usize>,
-    /// Total rows across every unit, without the trailing blank row.
-    rows: usize,
-    /// The rows the transcript had arrived in when it was frozen.
-    arrived: usize,
-}
-
-impl Snapshot {
-    fn new(
-        blocks: &[Arc<[Line<'static>]>],
-        layout: &[Unit],
-        opens: &[bool],
-        width: usize,
-        arrived: usize,
-    ) -> Self {
-        let mut offsets = Vec::with_capacity(blocks.len());
-        let mut rows = 0;
-        for block in blocks {
-            offsets.push(rows);
-            rows += block.len();
-        }
-        Self {
-            width,
-            blocks: blocks.to_vec(),
-            expandable: opens.to_vec(),
-            starts: layout.iter().map(|unit| unit.start()).collect(),
-            offsets,
-            rows,
-            arrived,
-        }
-    }
-
-    fn total(&self) -> usize {
-        self.rows + 1
-    }
-
-    fn opens(&self, at: usize) -> bool {
-        self.expandable.get(at).copied().unwrap_or(false)
     }
 }
 
@@ -1244,29 +1198,27 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             )
         })
         .collect();
-    let reset = rendered.width != width
-        || rendered.ink != Some(ink)
-        || rendered.transcript != view.transcript;
-    let anchor = if reset {
-        None
-    } else {
-        rendered.anchor.filter(|_| rendered.top == view.scroll)
-    };
-    let (live_blocks, live_arrived, live_total, live_starts) = rendered.frame(
-        view.blocks,
-        &layout,
+    let settings = Settings {
         width,
-        view.dirty,
         ink,
-        view.commands,
-        live_limit,
-        view.expanded_reply,
-        view.transcript,
-        view.expanded_group,
+        commands: view.commands,
+        live: live_limit,
+        expanded: view.expanded_reply,
+        transcript: view.transcript,
+        expanded_group: view.expanded_group,
         busy,
-        view.turn_start,
-        view.hide_timers,
-    );
+        turn_start: view.turn_start,
+        hide_timers: view.hide_timers,
+    };
+    // Rows of another width, palette, or verbosity have nothing to anchor to.
+    let anchor = rendered
+        .anchor
+        .filter(|_| !rendered.stale(&settings) && rendered.top == view.scroll);
+    let changed = Changed {
+        from: view.dirty,
+        touched: view.touched,
+    };
+    let (live_arrived, live_total) = rendered.frame(view.blocks, &layout, settings, changed);
     let bottom_of = |total: usize| match (total > height, height > 1) {
         (true, true) => total - height + 1,
         (true, false) => total - height,
@@ -1285,10 +1237,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         live_bottom.max(view.scroll.min(last_content))
     };
 
-    let mut freeze = None;
+    let mut freeze = false;
     let mut unseen = 0usize;
     let mut high = 0usize;
-    let (blocks, total, top, follow, kept) = match view.frozen {
+    let (total, top, follow, kept) = match view.frozen {
         Some(snapshot) if !view.follow && snapshot.width == width => {
             let total = snapshot.total();
             let bottom = bottom_of(total);
@@ -1302,38 +1254,28 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
                 unseen = view
                     .unseen
                     .saturating_add(live_arrived.saturating_sub(seen));
-                (
-                    snapshot.blocks.as_slice(),
-                    total,
-                    top,
-                    false,
-                    Some(snapshot),
-                )
+                (total, top, false, Some(snapshot))
             } else {
                 // Reaching the end of the frozen transcript resumes following the
                 // live one in the same frame rather than a frame later.
-                (live_blocks, live_total, live_bottom, true, None)
+                (live_total, live_bottom, true, None)
             }
         }
-        _ if view.follow => (live_blocks, live_total, follow_top, true, None),
+        _ if view.follow => (live_total, follow_top, true, None),
         _ => {
             let top = anchor
-                .and_then(|anchor| resolve_live_anchor(&layout, live_starts, live_blocks, anchor))
+                .and_then(|anchor| {
+                    resolve_live_anchor(&layout, &rendered.starts, &rendered.blocks, anchor)
+                })
                 .unwrap_or(view.scroll)
                 .min(live_bottom);
             if top >= live_bottom {
-                (live_blocks, live_total, live_bottom, true, None)
+                (live_total, live_bottom, true, None)
             } else {
-                freeze = Some(Snapshot::new(
-                    live_blocks,
-                    &layout,
-                    &expandable,
-                    width,
-                    live_arrived,
-                ));
+                freeze = true;
                 high = live_arrived;
                 unseen = view.unseen;
-                (live_blocks, live_total, top, false, None)
+                (live_total, top, false, None)
             }
         }
     };
@@ -1356,19 +1298,28 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     }
     let offsets: &[usize] = match kept {
         Some(snapshot) => snapshot.offsets.as_slice(),
-        None => live_starts,
+        None => &rendered.starts,
     };
     let first = offsets
         .partition_point(|&start| start <= top)
         .saturating_sub(1);
+    let shown = offsets.partition_point(|&start| start < end).max(first);
     let mut at = offsets.get(first).copied().unwrap_or(0);
+    // Only the units the window holds are coloured, which is what keeps the
+    // cost of a draw to the rows it shows.
+    let window: Vec<Arc<[Line<'static>]>> = (first..shown)
+        .map(|index| match kept {
+            Some(snapshot) => rendered.thawed(snapshot, view.blocks, index),
+            None => rendered.shown(view.blocks, index),
+        })
+        .collect();
     let mut running = None;
     let mut command = None;
     // A frozen snapshot is the transcript as the reader left it: the live turn's
     // mark turning inside those old rows would be the one thing moving while the
     // rest of the view holds still.
     let animates = kept.is_none();
-    for (index, block) in blocks.iter().enumerate().skip(first) {
+    for (index, block) in (first..).zip(&window) {
         if animates
             && layout.get(index).is_some_and(|unit| {
                 view.blocks[unit.start()..unit.end()]
@@ -1440,9 +1391,12 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     } else {
         match kept {
             Some(snapshot) => capture_snapshot_anchor(top, snapshot),
-            None => capture_live_anchor(top, &layout, live_starts, live_blocks),
+            None => capture_live_anchor(top, &layout, &rendered.starts, &rendered.blocks),
         }
     };
+    let freeze = freeze
+        .then(|| rendered.freeze(view.blocks, &expandable, width, live_arrived))
+        .flatten();
     rendered.anchor = captured;
     rendered.top = top;
     drop(rendered);
@@ -1745,76 +1699,12 @@ struct Anchor {
     row: usize,
 }
 
-#[derive(Default)]
-pub(crate) struct Rendered {
-    width: usize,
-    ink: Option<Ink>,
-    commands: CommandLevel,
-    live: usize,
-    expanded: Option<usize>,
-    transcript: TranscriptVerbosity,
-    expanded_group: Option<usize>,
-    busy: bool,
-    turn_start: usize,
-    /// Whether turn and duration clocks were withheld for the visible question.
-    hide_timers: bool,
-    /// The units the cached rows were built for, in order.
-    layout: Vec<Unit>,
-    /// The rows of each unit, shared with any frozen snapshot rather than cloned.
-    blocks: Vec<Arc<[Line<'static>]>>,
-    /// The summary row each unit draws, parallel to `blocks`.
-    ///
-    /// A trailing prose reply's closed thought folds into the group before it
-    /// without changing the layout, so the cached summary is compared when that
-    /// reply is marked dirty.
-    summaries: Vec<Option<String>>,
-    /// The rows each unit has arrived in, parallel to `blocks`.
-    ///
-    /// A block can keep arriving after its drawn rows stop growing: a thought
-    /// folds when the answer starts, and a capped command or output replaces its
-    /// oldest row with the newest one. Counting these rather than the rows on
-    /// screen is what keeps the unseen count moving in both cases.
-    arrived: Vec<usize>,
-    /// The bounded tail of each streaming thought, parallel to the transcript's
-    /// blocks rather than to the units that draw them.
-    ///
-    /// A live thought grows append-only until it stops, so its body layout can
-    /// keep the source window it last laid out instead of re-reading and
-    /// re-parsing everything the model has thought since the turn began.
-    streams: Vec<ThoughtStream>,
-    /// The stable-prefix markdown cache for each block's prose, parallel to the
-    /// transcript's blocks.
-    ///
-    /// A streaming reply appends to the same source, so only the growing tail is
-    /// parsed again; a block whose text is replaced starts over.
-    caches: Vec<MarkdownCache>,
-    /// How many rows each folded group member has arrived in, parallel to the
-    /// transcript's blocks.
-    ///
-    /// Folded members draw no rows, but their arrival count still keeps the
-    /// unseen marker honest. Caching it keeps a live update in the trailing group
-    /// from re-rendering the settled history hidden above it.
-    folded: Vec<Option<usize>>,
-    /// The first row of each unit in `blocks`, parallel to `blocks`.
-    ///
-    /// Keeping the row offsets turns a draw into a lookup of the window instead
-    /// of a walk over every unit in the transcript.
-    starts: Vec<usize>,
-    /// Total rows across every unit, without the trailing blank row.
-    rows: usize,
-    /// The anchored row of the last draw, when the reader had scrolled away.
-    anchor: Option<Anchor>,
-    /// The first row the last draw settled on, to tell an explicit scroll from
-    /// rows moving under the reader.
-    top: usize,
-}
-
 /// The tones a transcript block is drawn in.
 ///
 /// A block is cheap to build but not free — a reply is parsed and highlighted —
 /// so the cache is keyed on what would change every line of one, and the tones
 /// are set once when the surface opens.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Ink {
     /// The roles a reply's own chrome is drawn in.
     chrome: crate::markdown::Chrome,
@@ -1853,410 +1743,6 @@ impl Ink {
             },
         }
     }
-}
-
-impl Rendered {
-    /// The lines for `blocks` at `width`, with everything from `dirty` on built.
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    fn lines(
-        &mut self,
-        blocks: &[Block],
-        width: usize,
-        dirty: usize,
-        ink: Ink,
-        commands: CommandLevel,
-        live: usize,
-        expanded: Option<usize>,
-    ) -> &[Arc<[Line<'static>]>] {
-        let layout = units(blocks, TranscriptVerbosity::Full);
-        self.frame(
-            blocks,
-            &layout,
-            width,
-            dirty,
-            ink,
-            commands,
-            live,
-            expanded,
-            TranscriptVerbosity::Full,
-            None,
-            false,
-            0,
-            false,
-        )
-        .0
-    }
-
-    /// The lines for `blocks` and the rows they have arrived in.
-    #[allow(clippy::too_many_arguments)]
-    fn frame(
-        &mut self,
-        blocks: &[Block],
-        layout: &[Unit],
-        width: usize,
-        dirty: usize,
-        ink: Ink,
-        commands: CommandLevel,
-        live: usize,
-        expanded: Option<usize>,
-        transcript: TranscriptVerbosity,
-        expanded_group: Option<usize>,
-        busy: bool,
-        turn_start: usize,
-        hide_timers: bool,
-    ) -> (&[Arc<[Line<'static>]>], usize, usize, &[usize]) {
-        // A new width, palette, or verbosity changes every row. The other flags
-        // decide individually which units their change reaches, so a reply opened
-        // or a terminal resized keeps the history above it rather than throwing
-        // every parsed block away.
-        let reset = self.width != width || self.ink != Some(ink) || self.transcript != transcript;
-        let mut from = 0;
-        if reset {
-            self.blocks.clear();
-            self.arrived.clear();
-            self.summaries.clear();
-            self.streams.clear();
-            self.caches.clear();
-            self.folded.clear();
-            self.layout.clear();
-            self.starts.clear();
-            self.rows = 0;
-            self.anchor = None;
-            self.top = 0;
-        } else {
-            // A grouped layout that gained, lost, or moved a member invalidates
-            // from the first unit that differs. A layout whose units are all in
-            // place still changes the tail when the turn starts or stops, and the
-            // opened group when `Ctrl+O` opens or closes it.
-            from = first_layout_diff(&self.layout, layout);
-            if self.commands != commands {
-                from = from.min(first_unit(layout, |unit| {
-                    range(unit, blocks).any(|block| matches!(block, Block::Tool(_)))
-                }));
-            }
-            if self.live != live {
-                from = from.min(first_unit(layout, |unit| {
-                    range(unit, blocks).any(|block| {
-                        matches!(
-                            block,
-                            Block::Tool(_)
-                                | Block::Reply {
-                                    running: true,
-                                    thinking: true,
-                                    ..
-                                }
-                        )
-                    })
-                }));
-            }
-            if self.expanded != expanded {
-                for at in [self.expanded, expanded].into_iter().flatten() {
-                    if let Some(unit) = layout
-                        .iter()
-                        .position(|unit| unit.start() <= at && at < unit.end())
-                    {
-                        from = from.min(unit);
-                    }
-                }
-            }
-            if self.hide_timers != hide_timers {
-                from = from.min(first_unit(layout, |unit| {
-                    range(unit, blocks).any(|block| {
-                        matches!(
-                            block,
-                            Block::Tool(_)
-                                | Block::Reply {
-                                    thought: Some(_),
-                                    ..
-                                }
-                                | Block::Reply {
-                                    running: true,
-                                    thinking: true,
-                                    ..
-                                }
-                        )
-                    }) || (matches!(unit, Unit::Group { .. })
-                        && group_summary_text(blocks, busy, turn_start, unit, hide_timers)
-                            .is_some())
-                }));
-            }
-            if self.expanded_group != expanded_group {
-                from = from.min(
-                    [self.expanded_group, expanded_group]
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|start| {
-                            self.layout.iter().position(|unit| unit.start() == start)
-                        })
-                        .min()
-                        .unwrap_or(from),
-                );
-            } else if (self.busy != busy || self.turn_start != turn_start)
-                && matches!(self.layout.last(), Some(Unit::Group { .. }))
-            {
-                from = from.min(self.layout.len().saturating_sub(1));
-            }
-            if dirty <= blocks.len() {
-                let dirty_unit = layout
-                    .iter()
-                    .position(|unit| unit.end() > dirty)
-                    .unwrap_or(layout.len());
-                from = from.min(dirty_unit);
-                if let Some(previous) = dirty_unit.checked_sub(1)
-                    && let Some(&unit @ Unit::Group { .. }) = layout.get(previous)
-                {
-                    let next = group_summary_text(blocks, busy, turn_start, unit, hide_timers);
-                    if self.summaries.get(previous) != Some(&next) {
-                        from = from.min(previous);
-                    }
-                }
-            }
-        }
-        self.width = width;
-        self.ink = Some(ink);
-        self.commands = commands;
-        self.live = live;
-        self.expanded = expanded;
-        self.transcript = transcript;
-        self.hide_timers = hide_timers;
-        self.expanded_group = expanded_group;
-        self.busy = busy;
-        self.turn_start = turn_start;
-        from = from.min(self.blocks.len()).min(layout.len());
-        // A transcript that lost a unit cannot be kept: every row after the one
-        // that went moved.
-        self.blocks.truncate(from);
-        self.arrived.truncate(from);
-        self.summaries.truncate(from);
-        self.starts.truncate(from);
-        self.rows = match (self.starts.last(), self.blocks.last()) {
-            (Some(start), Some(block)) => start + block.len(),
-            _ => 0,
-        };
-        if self.streams.len() < blocks.len() {
-            self.streams
-                .resize_with(blocks.len(), ThoughtStream::default);
-        } else {
-            self.streams.truncate(blocks.len());
-        }
-        if self.caches.len() < blocks.len() {
-            self.caches
-                .resize_with(blocks.len(), MarkdownCache::default);
-        } else {
-            self.caches.truncate(blocks.len());
-        }
-        if self.folded.len() < blocks.len() {
-            self.folded.resize(blocks.len(), None);
-        } else {
-            self.folded.truncate(blocks.len());
-        }
-        self.layout = layout.to_vec();
-        let last_shown = |unit: Unit, nonempty: bool| -> Option<&Block> {
-            match unit {
-                Unit::Block(at) => nonempty.then(|| &blocks[at]),
-                Unit::Group { start, end } => {
-                    let normal = group_normal_start(blocks, busy, turn_start, unit);
-                    let expanded = expanded_group == Some(start);
-                    let shows_member = expanded || normal < end;
-                    (shows_member && nonempty).then(|| &blocks[end - 1])
-                }
-            }
-        };
-        let mut previous = (0..from)
-            .rev()
-            .find(|&index| !self.blocks[index].is_empty())
-            .and_then(|index| last_shown(layout[index], true));
-        for (unit_index, &unit) in layout.iter().enumerate().skip(from) {
-            let mut lines = Vec::new();
-            let summary = match unit {
-                Unit::Group { start, .. } => {
-                    let normal = group_normal_start(blocks, busy, turn_start, unit);
-                    (normal > start)
-                        .then(|| group_summary_text(blocks, busy, turn_start, unit, hide_timers))
-                        .flatten()
-                }
-                Unit::Block(_) => None,
-            };
-            let arrived = match unit {
-                Unit::Block(at) => {
-                    // A closed thought on the prose that answers a work group
-                    // folds into that group's summary, so the reply does not
-                    // repeat the same `Thought for` line beneath it.
-                    let suppress_thought = transcript == TranscriptVerbosity::Condensed
-                        && matches!(
-                            unit_index
-                                .checked_sub(1)
-                                .and_then(|previous| layout.get(previous)),
-                            Some(Unit::Group { start, end })
-                                if *end == at && expanded_group != Some(*start)
-                        )
-                        && carried_thought(&blocks[at]).is_some();
-                    let arrived = spaced(
-                        &mut lines,
-                        &blocks[at],
-                        previous,
-                        width,
-                        ink,
-                        commands,
-                        live,
-                        expanded == Some(at),
-                        suppress_thought,
-                        hide_timers,
-                        &mut self.streams[at],
-                        &mut self.caches[at],
-                    )
-                    .0;
-                    self.folded[at] = None;
-                    arrived
-                }
-                Unit::Group { start, end } => {
-                    let normal = group_normal_start(blocks, busy, turn_start, unit);
-                    let expanded = expanded_group == Some(start);
-                    let has_summary = summary.is_some();
-                    if let Some(text) = &summary {
-                        lines.push(Line::default());
-                        lines.push(heading(text, None, width, ink));
-                    }
-                    let render_start = if expanded { start } else { normal };
-                    let mut arrived = 0;
-                    for at in start..end {
-                        if at < render_start {
-                            let cached = if at < dirty {
-                                self.folded.get(at).copied().flatten()
-                            } else {
-                                None
-                            };
-                            arrived += match cached {
-                                Some(rows) => rows,
-                                None => {
-                                    let mut hidden = Vec::new();
-                                    let rows = block_lines_stream(
-                                        &mut hidden,
-                                        &blocks[at],
-                                        width,
-                                        ink,
-                                        commands,
-                                        live,
-                                        false,
-                                        false,
-                                        hide_timers,
-                                        &mut self.streams[at],
-                                        &mut self.caches[at],
-                                    );
-                                    self.folded[at] = Some(rows);
-                                    rows
-                                }
-                            };
-                        } else {
-                            let after_summary = has_summary && at == render_start;
-                            let prev = if after_summary {
-                                None
-                            } else if at == start {
-                                previous
-                            } else {
-                                Some(&blocks[at - 1])
-                            };
-                            let rows = spaced(
-                                &mut lines,
-                                &blocks[at],
-                                prev,
-                                width,
-                                ink,
-                                commands,
-                                live,
-                                false,
-                                false,
-                                hide_timers,
-                                &mut self.streams[at],
-                                &mut self.caches[at],
-                            )
-                            .0;
-                            self.folded[at] = None;
-                            arrived += rows;
-                        }
-                    }
-                    arrived
-                }
-            };
-            if arrived > 0 {
-                previous = last_shown(unit, !lines.is_empty());
-            }
-            self.starts.push(self.rows);
-            self.rows += lines.len();
-            self.blocks.push(Arc::from(lines));
-            self.arrived.push(arrived);
-            self.summaries.push(summary);
-        }
-        // A clock moving is not a reason to rebuild its unit. The heading is one
-        // row the view already has, so the number on it is patched in place.
-        for (unit_index, &unit) in layout.iter().enumerate() {
-            if hide_timers {
-                continue;
-            }
-            let running: Vec<(usize, Duration)> = (unit.start()..unit.end())
-                .filter_map(|at| match blocks.get(at) {
-                    Some(Block::Reply {
-                        running: true,
-                        thinking: true,
-                        thought,
-                        ..
-                    }) => Some((at, thought.unwrap_or_default())),
-                    _ => None,
-                })
-                .collect();
-            if running.is_empty() {
-                continue;
-            }
-            let Some(rows) = self.blocks.get_mut(unit_index) else {
-                continue;
-            };
-            let mut headings = Arc::make_mut(rows).iter_mut().filter(|row| {
-                row.spans
-                    .iter()
-                    .any(|span| span.content.contains("Thinking…"))
-            });
-            for (_, thought) in running {
-                if let Some(row) = headings.next() {
-                    *row = heading(
-                        "Thinking…",
-                        Some(elapsed(thought.as_millis() as u64)),
-                        width,
-                        ink,
-                    );
-                }
-            }
-        }
-        let arrived = self.arrived.iter().sum::<usize>() + 1;
-        (&self.blocks, arrived, self.rows + 1, &self.starts)
-    }
-}
-
-/// The blocks one unit draws, in order.
-fn range(unit: Unit, blocks: &[Block]) -> impl Iterator<Item = &Block> {
-    let (start, end) = (unit.start(), unit.end());
-    blocks[..end.min(blocks.len())]
-        .iter()
-        .skip(start)
-        .take(end.saturating_sub(start))
-}
-
-/// The first unit that matches, or the end of the layout when none does.
-fn first_unit(layout: &[Unit], matches: impl Fn(Unit) -> bool) -> usize {
-    layout
-        .iter()
-        .position(|&unit| matches(unit))
-        .unwrap_or(layout.len())
-}
-
-/// The first unit index where two layouts disagree.
-fn first_layout_diff(old: &[Unit], new: &[Unit]) -> usize {
-    let common = old.len().min(new.len());
-    old[..common]
-        .iter()
-        .zip(new)
-        .position(|(left, right)| left != right)
-        .unwrap_or(common)
 }
 
 /// The summary row a group draws, if it draws one.

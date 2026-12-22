@@ -124,6 +124,16 @@ in `spec/ROADMAP.md`.
 - `View` is a pure function of `App`: hints and the picker edge take the keymap
   through `View.keys`, so a snapshot depends on keys the test gives it
   (`Keymap::standard()` in tests).
+- **Every unit is measured; only the window is coloured** (`view/cache.rs`).
+  Syntax highlighting is what a transcript costs (about 99% of a cold draw), so a
+  settled unit is laid out unhighlighted and coloured when a window first shows
+  it. The two layouts must be the same rows of the same words, or scroll
+  positions drift (`code_takes_the_same_rows_with_and_without_its_colours`). A
+  frozen view colours from live blocks only while their words are unchanged.
+- **`mark(from)` is for blocks that come, go or move; `touch(at)` for one that
+  changed in place.** `mark` rebuilds every unit from there on. Anything a unit's
+  rows depend on besides its blocks must be in its `Key`, or the cache serves
+  stale rows; `view/journey.rs` holds the cache to a fresh render.
 - **Paste is remembered as ranges.** `Input` keeps `pastes`, ordered byte ranges
   of `text` that arrived as a paste. Every edit goes through `splice`, which
   shifts, clips or splits them (typing inside a paste splits it in two; a delete

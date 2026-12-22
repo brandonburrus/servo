@@ -58,6 +58,13 @@ impl Lang {
     }
 }
 
+// How many source lines this thread has highlighted, which a test holds to the
+// rows a draw shows.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static HIGHLIGHTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A parser that can keep going where the last line left off.
 ///
 /// A live code block grows a line at a time, so re-reading it from the first
@@ -96,6 +103,8 @@ impl Highlighter {
     /// Highlights one line from the current state. `None` marks a line the
     /// parser refused, which the caller draws plain rather than guessing at.
     pub(crate) fn line(&mut self, line: &str, syntaxes: &SyntaxSet) -> Option<Vec<Styled>> {
+        #[cfg(test)]
+        HIGHLIGHTED.with(|lines| lines.set(lines.get() + 1));
         let ops = match self.state.parse_line(line, syntaxes) {
             Ok(ops) => ops,
             Err(_) => return None,

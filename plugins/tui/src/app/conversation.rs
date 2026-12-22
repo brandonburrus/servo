@@ -34,6 +34,8 @@ pub(crate) struct Conversation {
     pub(crate) turn_start: usize,
     pub(crate) last: Option<TurnReason>,
     pub(crate) dirty: usize,
+    /// Blocks before `dirty` whose own rows changed since the last draw.
+    pub(crate) touched: Vec<usize>,
     pub(crate) reply: Option<usize>,
     pub(crate) composing: Vec<ComposingCall>,
     pub(crate) turn_since: Option<Instant>,
@@ -71,6 +73,7 @@ impl Conversation {
             turn_start: 0,
             last: None,
             dirty: 0,
+            touched: Vec::new(),
             reply: None,
             composing: Vec::new(),
             turn_since: None,
@@ -146,7 +149,7 @@ impl Conversation {
     /// which is the longest silence in a turn. A settled call has neither a clock
     /// nor a mark to turn, and is left to the cache.
     pub(crate) fn tick_calls(&mut self, now: Instant, turn: bool) {
-        let mut from: Option<usize> = None;
+        let mut turned = Vec::new();
         for (at, block) in self.blocks.iter_mut().enumerate() {
             let Block::Tool(tool) = block else {
                 continue;
@@ -163,14 +166,14 @@ impl Conversation {
                 }
             }
             if moved {
-                from.get_or_insert(at);
+                turned.push(at);
                 if turn {
                     tool.phase = tool.phase.wrapping_add(1);
                 }
             }
         }
-        if let Some(at) = from {
-            self.mark(at);
+        for at in turned {
+            self.touch(at);
         }
     }
 
@@ -221,6 +224,13 @@ impl Conversation {
     /// Say that the transcript changed from `from` on.
     pub(crate) fn mark(&mut self, from: usize) {
         self.dirty = self.dirty.min(from);
+    }
+
+    /// Say that the block at `at` changed where it stands, and no other did.
+    pub(crate) fn touch(&mut self, at: usize) {
+        if at < self.dirty && !self.touched.contains(&at) {
+            self.touched.push(at);
+        }
     }
 
     /// Keep `block` at the end of the transcript.
@@ -1272,8 +1282,7 @@ impl Conversation {
             return false;
         };
         tool.questions += 1;
-        let from = group_start_at(&self.blocks, self.transcript, at);
-        self.mark(from);
+        self.touch(at);
         true
     }
 
@@ -1317,8 +1326,7 @@ impl Conversation {
             return false;
         };
         tool.background_jobs += 1;
-        let from = group_start_at(&self.blocks, self.transcript, at);
-        self.mark(from);
+        self.touch(at);
         true
     }
 

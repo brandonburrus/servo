@@ -1451,6 +1451,7 @@ impl App {
         }
         self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         self.dirty = self.blocks.len();
+        self.touched.clear();
     }
 
     /// Follow the newest row again, dropping the frozen transcript and the count
@@ -2502,7 +2503,7 @@ impl App {
         if let Unit::Group { start, .. } = unit {
             if self.expanded_group == Some(start) {
                 self.expanded_group = None;
-                self.mark(start);
+                self.touch(start);
                 self.refresh_frozen();
                 return;
             }
@@ -2517,7 +2518,7 @@ impl App {
                 return;
             }
             self.collapse_expanded();
-            self.mark(start);
+            self.touch(start);
             self.expanded_group = Some(start);
             self.refresh_frozen();
             return;
@@ -2539,12 +2540,12 @@ impl App {
                 Some(Block::Reply { .. }) => self.expanded_reply = None,
                 _ => {}
             }
-            self.mark(at);
+            self.touch(at);
             self.refresh_frozen();
             return;
         }
         self.collapse_expanded();
-        self.mark(at);
+        self.touch(at);
         match self.blocks.get_mut(at) {
             Some(Block::Tool(tool)) => {
                 tool.expanded = true;
@@ -2565,23 +2566,21 @@ impl App {
     /// Close every expanded block, which is what escape does before a new one
     /// opens.
     fn collapse_expanded(&mut self) {
-        let mut from = None;
+        let mut closed = Vec::new();
         for (at, block) in self.blocks.iter_mut().enumerate() {
             if let Block::Tool(tool) = block
                 && tool.expanded
             {
                 tool.expanded = false;
-                from.get_or_insert(at);
+                closed.push(at);
             }
         }
-        if let Some(at) = self.expanded_reply.take() {
-            from.get_or_insert(at);
-        }
-        if let Some(at) = self.expanded_group.take() {
-            from.get_or_insert(at);
-        }
-        if let Some(at) = from {
-            self.mark(at);
+        closed.extend(self.expanded_reply.take());
+        closed.extend(self.expanded_group.take());
+        if !closed.is_empty() {
+            for at in closed {
+                self.touch(at);
+            }
             self.refresh_frozen();
         }
     }

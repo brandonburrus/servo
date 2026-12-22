@@ -45,6 +45,10 @@ pub(crate) struct Chrome {
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
     pub code: [Style; 14],
+    /// Lay code out without reading its syntax. The rows are the same ones,
+    /// which is what lets a transcript be measured without paying for the
+    /// colours of rows nobody is looking at.
+    pub unhighlighted: bool,
 }
 
 impl Chrome {
@@ -60,6 +64,7 @@ impl Chrome {
             key: palette.style(Role::Key),
             shell: palette.style(Role::Shell),
             code: Code::ALL.map(|group| palette.code_style(group)),
+            unhighlighted: false,
         }
     }
 
@@ -79,6 +84,7 @@ impl Chrome {
             key: Style::new(),
             shell: Style::new(),
             code: [Style::new(); 14],
+            unhighlighted: self.unhighlighted,
         }
     }
 }
@@ -1159,7 +1165,9 @@ fn render_code(
     ctx: RenderContext,
 ) -> Vec<Logical> {
     let source_lines = split_code_lines(text);
-    let highlighted: Vec<Vec<Span<'static>>> =
+    let highlighted: Vec<Vec<Span<'static>>> = if chrome.unhighlighted {
+        source_lines.iter().map(|line| plain_code(line)).collect()
+    } else {
         crate::highlight::lines(syntaxes(), lang, &source_lines)
             .into_iter()
             .enumerate()
@@ -1167,7 +1175,8 @@ fn render_code(
                 Some(tokens) => styled_spans(&tokens, chrome),
                 None => vec![Span::styled(source_lines[index].clone(), Style::new())],
             })
-            .collect();
+            .collect()
+    };
 
     let Some(frame) = CodeBox::new(width, chrome, ctx) else {
         let base = clamp_indent(ctx.indent);
@@ -1306,6 +1315,31 @@ impl CodeBox {
             .into_iter()
             .map(|chunk| self.row(chunk))
             .collect()
+    }
+}
+
+/// One line of code as it is drawn without its syntax: the text it holds, and
+/// nothing at all for a line that holds none, which is what the highlighter
+/// gives for one.
+fn plain_code(line: &str) -> Vec<Span<'static>> {
+    if line.is_empty() {
+        return Vec::new();
+    }
+    vec![Span::styled(line.to_owned(), Style::new())]
+}
+
+/// The next line of a fence that is still open.
+fn code_line(
+    highlighter: &mut crate::highlight::Highlighter,
+    line: &str,
+    chrome: Chrome,
+) -> Vec<Span<'static>> {
+    if chrome.unhighlighted {
+        return plain_code(line);
+    }
+    match highlighter.line(line, syntaxes()) {
+        Some(tokens) => styled_spans(&tokens, chrome),
+        None => vec![Span::styled(line.to_owned(), Style::new())],
     }
 }
 
@@ -2289,10 +2323,7 @@ impl MarkdownState {
 
 impl OpenFence {
     fn push_line(&mut self, line: &str, _marker: char, _len: usize) {
-        let spans = match self.highlighter.line(line, syntaxes()) {
-            Some(tokens) => styled_spans(&tokens, self.chrome),
-            None => vec![Span::styled(line.to_owned(), Style::new())],
-        };
+        let spans = code_line(&mut self.highlighter, line, self.chrome);
         #[cfg(test)]
         {
             self.highlighted += 1;
@@ -2310,11 +2341,7 @@ impl OpenFence {
         if line.len() <= 3 && line.chars().all(|ch| ch == ' ' || ch == '\t') {
             return;
         }
-        let mut highlighter = self.highlighter.clone();
-        let spans = match highlighter.line(line, syntaxes()) {
-            Some(tokens) => styled_spans(&tokens, self.chrome),
-            None => vec![Span::styled(line.to_owned(), Style::new())],
-        };
+        let spans = code_line(&mut self.highlighter.clone(), line, self.chrome);
         for row in self.frame.rows(&spans) {
             out.push(to_line(row, self.base));
         }

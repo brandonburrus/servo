@@ -199,6 +199,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         palette: palette(),
         cache: None,
         dirty: 0,
+        touched: &[],
     }
 }
 
@@ -718,21 +719,7 @@ fn a_live_height_change_keeps_the_quiet_history_above_it() {
     let mut rendered = Rendered::default();
     rendered.lines(&blocks, 60, 0, ink(), level(), 8, None);
     let quiet = Arc::clone(&rendered.blocks[0]);
-    rendered.frame(
-        &blocks,
-        &units(&blocks, TranscriptVerbosity::Full),
-        60,
-        blocks.len(),
-        ink(),
-        level(),
-        24,
-        None,
-        TranscriptVerbosity::Full,
-        None,
-        false,
-        0,
-        false,
-    );
+    rendered.lines(&blocks, 60, blocks.len(), ink(), level(), 24, None);
     assert!(
         Arc::ptr_eq(&rendered.blocks[0], &quiet),
         "the earlier reply did not change with the live height"
@@ -7184,4 +7171,200 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(restored.contains("Thought for 1.2s"), "{restored}");
     assert!(restored.contains("(exit 101) 1.4s"), "{restored}");
     assert!(restored.contains("2.0s"), "{restored}");
+}
+
+/// A reply holding one fenced block, so a draw has code to highlight.
+fn fenced_reply(index: usize) -> Block {
+    Block::Reply {
+        reasoning: String::new(),
+        text: format!("answer {index}\n\n```rust\nfn main_{index}() {{\n    let x = 1;\n}}\n```"),
+        running: false,
+        thought: None,
+        thinking: false,
+        reasoning_tokens: None,
+    }
+}
+
+/// A surface holding `blocks`, drawn the way the loop draws it: through its own
+/// transcript cache, settling what each frame reports.
+fn surface_of(blocks: Vec<Block>) -> crate::app::App {
+    let mut app = crate::app::App::new("a/model".to_owned(), crate::history::History::at(None));
+    app.palette = palette().clone();
+    app.transcript = TranscriptVerbosity::Full;
+    app.blocks = blocks;
+    app
+}
+
+fn shown(app: &mut crate::app::App) -> Probe {
+    let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("a buffer");
+    let mut settled = Settled::default();
+    terminal
+        .draw(|frame| settled = draw(frame, &View::from(&*app)))
+        .expect("the frame renders");
+    app.settle(settled);
+    let buffer = terminal.backend().buffer();
+    let mut probe = Probe {
+        symbols: Vec::new(),
+        styles: Vec::new(),
+        width: 60,
+    };
+    for y in 0..buffer.area.height {
+        let mut line = String::new();
+        for x in 0..buffer.area.width {
+            line.push_str(buffer[(x, y)].symbol());
+            probe.styles.push(buffer[(x, y)].style());
+        }
+        probe.symbols.push(line);
+    }
+    probe
+}
+
+fn highlighted() -> usize {
+    crate::highlight::HIGHLIGHTED.with(std::cell::Cell::get)
+}
+
+/// Whether the `fn` of the first code row on screen is drawn in a hue.
+fn code_is_coloured(probe: &Probe) -> bool {
+    let (x, y) = probe.find("fn main_");
+    probe.hue(x, y) != Color::Reset
+}
+
+/// Highlighting is what a transcript costs, so a draw pays it for the rows it
+/// shows and not for the history above them.
+#[test]
+fn only_the_code_a_window_shows_is_highlighted() {
+    let mut app = surface_of((0..200).map(fenced_reply).collect());
+    let before = highlighted();
+
+    let probe = shown(&mut app);
+
+    assert!(code_is_coloured(&probe), "{}", probe.symbols.join("\n"));
+    let lines = highlighted() - before;
+    assert!(
+        lines <= 30,
+        "a 20-row window highlighted {lines} lines of 600"
+    );
+}
+
+/// A reader who scrolled away keeps rows that froze before they were ever on
+/// screen, and they are coloured when the reader reaches them.
+#[test]
+fn a_frozen_view_colours_the_code_a_reader_scrolls_to() {
+    let mut app = surface_of((0..60).map(fenced_reply).collect());
+    shown(&mut app);
+    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    shown(&mut app);
+    assert!(app.frozen.is_some(), "scrolling away freezes");
+    app.blocks.push(turn("a later question"));
+    app.dirty = app.blocks.len() - 1;
+
+    for _ in 0..8 {
+        app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        shown(&mut app);
+    }
+    let probe = shown(&mut app);
+
+    assert!(code_is_coloured(&probe), "{}", probe.symbols.join("\n"));
+    let after = highlighted();
+    shown(&mut app);
+    assert_eq!(
+        highlighted(),
+        after,
+        "a frozen row is coloured once, not on every frame"
+    );
+}
+
+/// `Ctrl+O` on a block far back changes that block's rows and nobody else's.
+#[test]
+fn opening_a_block_far_above_the_tail_rebuilds_only_its_unit() {
+    let mut blocks = vec![Block::Tool(finished("one\ntwo\nthree\nfour\nfive\n"))];
+    blocks.extend((0..20).map(fenced_reply));
+    let mut app = surface_of(blocks);
+    shown(&mut app);
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    shown(&mut app);
+    let kept: Vec<_> = app.rendered.borrow().blocks.clone();
+    app.command = Some(0);
+
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    shown(&mut app);
+
+    let rendered = app.rendered.borrow();
+    assert!(!Arc::ptr_eq(&rendered.blocks[0], &kept[0]), "it opened");
+    for (index, kept) in kept.iter().enumerate().skip(1).take(10) {
+        assert!(
+            Arc::ptr_eq(&rendered.blocks[index], kept),
+            "unit {index} was rebuilt"
+        );
+    }
+}
+
+/// The live cap follows the terminal's height, and only commands and streaming
+/// thoughts read it.
+#[test]
+fn a_height_change_rebuilds_only_the_units_that_read_it() {
+    let blocks = vec![
+        Block::Tool(finished("tail\n")),
+        fenced_reply(1),
+        fenced_reply(2),
+    ];
+    let mut rendered = Rendered::default();
+    rendered.lines(&blocks, 60, 0, ink(), level(), 8, None);
+    let kept = rendered.blocks.clone();
+
+    rendered.lines(&blocks, 60, blocks.len(), ink(), level(), 24, None);
+
+    assert!(Arc::ptr_eq(&rendered.blocks[1], &kept[1]));
+    assert!(Arc::ptr_eq(&rendered.blocks[2], &kept[2]));
+}
+
+/// A transcript is measured uncoloured and coloured as it is read, so the two
+/// layouts have to be the same rows of the same words at every width, both for
+/// a finished reply and for one still arriving.
+#[test]
+fn code_takes_the_same_rows_with_and_without_its_colours() {
+    let replies = [
+        "```rust\nfn main() {\n\n\tlet 名前 = \"こんにちは世界、長い行は折り返す\"; // tail\n}\n```",
+        "- item\n\n  ```python\n  def a_function_with_a_name_too_long_to_fit(one, two):\n      return one\n  ```\n\n> ```toml\n> [package]\n>\n> name = \"x\"\n> ```",
+        "text\n\n    indented code block that is much longer than the row it sits on\n\nafter",
+        "```json\n{\"open\": \"fence that never closes\",\n\n   \n",
+        "```\n\n\n```\n\n```nosuchlanguage\nplain words here\n```",
+    ];
+    let coloured = ink().chrome;
+    let mut plain = coloured;
+    plain.unhighlighted = true;
+    let words = |rows: &[Line<'static>]| rows.iter().map(ToString::to_string).collect::<Vec<_>>();
+    for reply in replies {
+        for width in [1, 4, 6, 9, 13, 24, 60] {
+            let mut streaming = [MarkdownCache::default(), MarkdownCache::default()];
+            let ends = reply.char_indices().map(|(at, _)| at).chain([reply.len()]);
+            for end in ends {
+                let [with, without] = &mut streaming;
+                let with = words(with.render(&reply[..end], width, coloured, Style::new(), 2));
+                let without = words(without.render(&reply[..end], width, plain, Style::new(), 2));
+                assert_eq!(with, without, "{reply:?} to {end} at {width}");
+            }
+            let whole = crate::markdown::render(reply, width, coloured);
+            let bare = crate::markdown::render(reply, width, plain);
+            assert_eq!(words(&whole), words(&bare), "{reply:?} at {width}");
+        }
+    }
+}
+
+/// Rows are coloured from the live blocks only while those still hold the words
+/// that froze: a frozen view never shows what was written after it.
+#[test]
+fn a_frozen_view_keeps_the_words_it_froze_where_they_changed_since() {
+    let mut app = surface_of((0..60).map(fenced_reply).collect());
+    shown(&mut app);
+    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    shown(&mut app);
+    app.blocks[0] = fenced_reply(999);
+    app.touch(0);
+
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    let screen = shown(&mut app).symbols.join("\n");
+
+    assert!(screen.contains("main_0"), "{screen}");
+    assert!(!screen.contains("main_999"), "{screen}");
 }
