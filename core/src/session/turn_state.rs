@@ -13,9 +13,6 @@ pub(super) struct TurnState {
     /// The calls the reply whose record is being committed announced, from just
     /// before that commit until the transcript holds the reply.
     pub(super) announcing: Option<Vec<ToolCall>>,
-    /// Whether those calls were announced by a commit that may not have reached
-    /// the transcript yet.
-    pub(super) just_announcing: bool,
     /// Whether the attachment-degradation warning was already committed this
     /// turn, so a later round does not repeat it.
     pub(super) degrade_noted: AtomicBool,
@@ -33,7 +30,6 @@ impl TurnState {
         Self {
             open: None,
             announcing: None,
-            just_announcing: false,
             degrade_noted: AtomicBool::new(false),
             last_reply_truncated: false,
             last_reply_refused: false,

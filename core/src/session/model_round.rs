@@ -637,7 +637,6 @@ impl Session {
         // answer for.
         let blocks = reply.blocks();
         self.turn.announcing = Some(calls.clone());
-        self.turn.just_announcing = true;
         let payload = CommittedPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id,
@@ -658,12 +657,10 @@ impl Session {
         // A reply that reports no usage (zero, or an interrupted one) says nothing
         // about the context's size, so the last reading stands.
         if reply.usage.input_tokens > 0 {
-            self.last_input_tokens = Some(reply.usage.input_tokens);
             self.last_usage = Some(reply.usage);
         }
         self.transcript.apply(&applied);
         self.turn.announcing = None;
-        self.turn.just_announcing = false;
         Ok(original_calls)
     }
 }

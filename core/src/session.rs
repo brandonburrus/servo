@@ -688,15 +688,14 @@ pub struct Session {
     /// Where this session publishes its context for the handle a command runs
     /// with, when the host shared one.
     context_share: Option<SharedContext>,
-    /// The input tokens the last reply reported for its request. Not read back
-    /// from the log on a resume: it is unknown until the first reply lands.
-    last_input_tokens: Option<u64>,
-    /// The usage the last reply reported, for hooks that need more than its input count.
+    /// The usage the last reply that counted its input reported: the size of the
+    /// context, and what hooks read. Unknown until the first reply lands, unless
+    /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
     /// Whether the endpoint's last answer refused a request for being longer
     /// than the model's window. Set when that failure ends a turn, replaced by
-    /// the next answer from the endpoint, and, like `last_input_tokens`, not read
-    /// back from the log on a resume. See [`Session::set_rejected_for_length`].
+    /// the next answer from the endpoint, and not read back from the log on a
+    /// resume. See [`Session::set_rejected_for_length`].
     rejected_for_length: bool,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
@@ -834,7 +833,6 @@ impl Session {
             turn: TurnState::new(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
-            last_input_tokens: None,
             last_usage: None,
             rejected_for_length: false,
             tools_disabled: false,
@@ -960,7 +958,6 @@ impl Session {
         session.announce_source = "resume";
         session.reasoning = reasoning;
         session.ids = Ids::starting(recovery.last_counter + 1);
-        session.last_input_tokens = measured.map(|usage| usage.input_tokens);
         session.last_usage = measured;
         session.transcript = transcript;
         session.publish_aside();
@@ -1453,7 +1450,7 @@ impl Session {
             shared.sync_transcript(self.transcript.entries());
             shared.set(ContextInfo {
                 entries: self.context_entries(),
-                last_input_tokens: self.last_input_tokens,
+                last_input_tokens: self.last_usage.map(|usage| usage.input_tokens),
                 limit: self.settings.reasoning.context_window,
                 summarizer_limit: self
                     .settings
@@ -2578,12 +2575,13 @@ impl Session {
         // the log announces its calls, so they are the ones that need results even
         // though nothing in memory holds them yet.
         let announcing = self.turn.announcing.take();
-        let just_announcing = std::mem::take(&mut self.turn.just_announcing);
+        // Still held means the transcript never took the reply.
+        let unapplied = announcing.is_some();
         let calls = announcing.unwrap_or_else(|| self.transcript.last_reply_calls());
         // Both a call that never ran and one that was running when the provider
         // panicked produce nothing the log can vouch for, which is what the
         // synthesized result says.
-        self.answer_unrun_calls(&calls, just_announcing);
+        self.answer_unrun_calls(&calls, unapplied);
         self.turn_finished(&turn_id, TurnReason::Error, None).await;
     }
 
@@ -3313,9 +3311,6 @@ impl Session {
         // A command this call runs reads the context from here, and the reply that
         // made the call is in the transcript by now.
         self.sync_context();
-        // A session that was offered no tool answers a call it makes anyway with a
-        // refusal, the way it answers one it cannot parse: nothing runs. One that
-        // was offered the tool and told to refuse it says the same.
         let args = match self.parse_call(call) {
             Ok(args) => args,
             Err(note) => {
