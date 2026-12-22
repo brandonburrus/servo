@@ -2,7 +2,7 @@
 
 ## 2026-12-22
 
-- Designed `auto` permissions (`F124`): the planned [auto permissions](tech/auto-permissions.md)
+- The owner approved the `auto` permissions design (`F124`): the planned [auto permissions](tech/auto-permissions.md)
   spec and [ADR-0058](adr/0058-auto-refuses-first.md), which amends ADR-0034, ADR-0054, and ADR-0057:
   a flagged command is refused before the owner is asked. Added `S560` to `S562`, and moved the
   measurement (`S521`) to the new `F133` in the harness evals.

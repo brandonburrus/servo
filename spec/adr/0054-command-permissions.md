@@ -243,11 +243,6 @@ default changes.
 - **Order**: rules, `manual`, and a child's questions land with subagents (`F54`). `auto`
   and Jev (`F124`) land after the provider work.
 
-## Open question for the owner
-
-- The names that `auto` adds are contracts and need review before they are built. The owner
-  approved the rest with the [permissions](../tech/permissions.md) spec.
-
 ## Revisit When
 
 - A disagreement between the parser and `bash` lets a denied command run.

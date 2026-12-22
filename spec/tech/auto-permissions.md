@@ -9,15 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0058](../adr/0058-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
 the risky ones. This spec adds to [Permissions](permissions.md), whose rules, answers, and
 questions stay as they are.
 
-The owner approved the config keys below. The other names are a proposal until the owner
-approves this spec.
+The owner approved the config keys, events, and SDK names below. A change to one goes back to the
+owner before it is built.
 
 ## Configuration
 
