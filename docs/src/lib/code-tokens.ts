@@ -51,7 +51,7 @@ const RELATIVE_PATH = String.raw`(?:@?${SEG}(?:(?:\/${SEG})+\/?|\/))(?![A-Za-z0-
 const SCAN_PATTERN = String.raw`
   (?<url>https?:\/\/[^\s\`"')\]]+)
   |(?<pasted>\[Pasted\s+\d+\s+(?:lines?|characters?)\])
-  |(?<quotedFile>@"[^"\r\n]+\.[A-Za-z0-9]+")
+  |(?<quotedFile>@"[^"\r\n]+")
   |(?<command>(?<![A-Za-z0-9_./\\<-])\/(?!(?:${NON_COMMAND_SLASHES.join('|')})(?![A-Za-z0-9_-]))(?:[a-z][a-z0-9-]*|<[^>\r\n]+>)(?![A-Za-z0-9_/-]))
   |(?<standaloneSlash>(?<![A-Za-z0-9_./\\<-])\/(?![A-Za-z0-9_./\\<-]))
   |(?<standaloneAt>(?<![A-Za-z0-9_.])@(?![A-Za-z0-9_@]))

@@ -18,6 +18,8 @@ test('inline code colors prompt syntax symbols and pasted placeholders', () => {
   assert.deepEqual(kinds('/'), [['command', '/']]);
   assert.deepEqual(kinds('@'), [['file', '@']]);
   assert.deepEqual(kinds('@"my notes.txt"'), [['file', '@"my notes.txt"']]);
+  assert.deepEqual(kinds('@"my notes"'), [['file', '@"my notes"']]);
+  assert.deepEqual(kinds('@"notes/"'), [['file', '@"notes/"']]);
   assert.deepEqual(kinds('[Pasted 42 lines]'), [['pasted', '[Pasted 42 lines]']]);
   assert.deepEqual(kinds('[Pasted 1001 characters]'), [['pasted', '[Pasted 1001 characters]']]);
   assert.deepEqual(kinds('!git status'), [['shell', '!'], ['plain', 'git status']]);
