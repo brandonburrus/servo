@@ -1,16 +1,33 @@
 //! The transcript's rows, cached unit by unit.
 //!
-//! Every unit is laid out, because the view says how many rows are above it and
-//! scrolls by rows. Reading the syntax of the code in them is what costs, so a
-//! unit is laid out without it and coloured when a window first shows it. Only
-//! a unit that is still arriving is coloured as it is built.
+//! A unit is laid out when a draw first reads its rows, so a first frame, a new
+//! width, and a new verbosity cost what a window costs, not what the transcript
+//! does. A small transcript is laid out whole, and a unit still arriving is laid
+//! out as it arrives. Reading the syntax of its code is what costs most, so a
+//! unit is coloured only when a window shows it.
 //!
 //! A unit's rows are kept until its blocks change, or something it reads does.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use super::scroll::UNLAID;
 use super::*;
+
+/// A transcript of up to this many units is laid out whole, which keeps its row
+/// numbers exact and costs about a millisecond.
+#[derive(Clone, Copy)]
+struct Whole(usize);
+
+impl Default for Whole {
+    fn default() -> Self {
+        Self(128)
+    }
+}
+
+/// Where the count of arrived rows starts, high enough that taking units away
+/// never reaches zero. Only differences in it are read.
+const ARRIVED_FROM: usize = 1 << 40;
 
 /// Everything but the blocks themselves that rows are drawn from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,13 +103,7 @@ struct Group {
 }
 
 impl Key {
-    fn new(
-        blocks: &[Block],
-        layout: &[Unit],
-        index: usize,
-        settings: &Settings,
-        previous: Option<usize>,
-    ) -> Self {
+    fn new(blocks: &[Block], layout: &[Unit], index: usize, settings: &Settings) -> Self {
         let unit = layout[index];
         let thinks = |block: &Block| {
             matches!(
@@ -149,7 +160,8 @@ impl Key {
                 .filter(|&at| unit.start() <= at && at < unit.end()),
             hide_timers: clock && settings.hide_timers,
             after_tool: settings.commands == CommandLevel::Description
-                && matches!(previous.and_then(|at| blocks.get(at)), Some(Block::Tool(_))),
+                && matches!(blocks.get(unit.start()), Some(Block::Tool(_)))
+                && after_tool(blocks, layout, index, settings),
             suppress_thought,
             group,
         }
@@ -170,7 +182,6 @@ struct States<'a> {
 struct Job {
     key: Key,
     settings: Settings,
-    previous: Option<usize>,
     coloured: bool,
 }
 
@@ -185,7 +196,6 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
     let Job {
         key,
         settings,
-        previous,
         coloured,
     } = job;
     let mut ink = settings.ink;
@@ -197,7 +207,6 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
     } = state;
     let unit = key.unit;
     let first = unit.start();
-    let previous = previous.and_then(|at| blocks.get(at));
     let mut lines = Vec::new();
     let summary = key
         .group
@@ -213,7 +222,7 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
         });
     let mut draw = |lines: &mut Vec<Line<'static>>,
                     at: usize,
-                    after: Option<&Block>,
+                    after_tool: bool,
                     expanded: bool,
                     suppress: bool| {
         let mut scratch = MarkdownCache::default();
@@ -224,7 +233,7 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
         spaced(
             lines,
             &blocks[at],
-            after,
+            after_tool,
             settings.width,
             ink,
             settings.commands,
@@ -252,18 +261,18 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
                     let cached = (!changed.block(at)).then(|| folded[at - first]).flatten();
                     arrived += cached.unwrap_or_else(|| {
                         let mut hidden = Vec::new();
-                        let rows = draw(&mut hidden, at, None, false, false).0;
+                        let rows = draw(&mut hidden, at, false, false, false).0;
                         folded[at - first] = Some(rows);
                         rows
                     });
                     continue;
                 }
                 let after = if has_summary && at == render_start {
-                    None
+                    false
                 } else if at == start {
-                    previous
+                    key.after_tool
                 } else {
-                    Some(&blocks[at - 1])
+                    matches!(blocks[at - 1], Block::Tool(_))
                 };
                 arrived += draw(&mut lines, at, after, false, false).0;
                 folded[at - first] = None;
@@ -272,7 +281,14 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
         }
         _ => {
             let expanded = key.expanded == Some(first);
-            let arrived = draw(&mut lines, first, previous, expanded, key.suppress_thought).0;
+            let arrived = draw(
+                &mut lines,
+                first,
+                key.after_tool,
+                expanded,
+                key.suppress_thought,
+            )
+            .0;
             folded[0] = None;
             arrived
         }
@@ -343,12 +359,44 @@ fn last_shown(blocks: &[Block], settings: &Settings, unit: Unit) -> Option<usize
     }
 }
 
-/// What a frozen unit is coloured from, should the reader reach it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Pending {
-    key: Key,
-    previous: Option<usize>,
-    fingerprint: u64,
+/// Whether the block at `at` draws any rows of its own, told without laying it
+/// out: this is asked on every frame.
+pub(super) fn draws(blocks: &[Block], at: usize, expanded: bool) -> bool {
+    match blocks.get(at) {
+        None => false,
+        // The words, the thought row, or the reasoning opened under it.
+        Some(Block::Reply {
+            text,
+            reasoning,
+            running,
+            thought,
+            thinking,
+            ..
+        }) => {
+            !text.trim().is_empty()
+                || (*running && *thinking)
+                || thought.is_some_and(|wait| wait >= THOUGHT_FLOOR)
+                || (expanded && !reasoning.trim().is_empty())
+        }
+        Some(Block::Output(text)) => !text.trim().is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// Whether the nearest unit above `index` that draws anything ends on a command,
+/// which closes the gap between two.
+fn after_tool(blocks: &[Block], layout: &[Unit], index: usize, settings: &Settings) -> bool {
+    for &unit in layout[..index].iter().rev() {
+        let shown = match unit {
+            Unit::Block(at) => draws(blocks, at, settings.expanded == Some(at)),
+            Unit::Group { start, end } => (start..end).any(|at| draws(blocks, at, false)),
+        };
+        if shown {
+            let last = last_shown(blocks, settings, unit).and_then(|at| blocks.get(at));
+            return matches!(last, Some(Block::Tool(_)));
+        }
+    }
+    false
 }
 
 /// The transcript's rendered rows, kept while the reader scrolls away from them.
@@ -358,30 +406,76 @@ struct Pending {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub(super) width: usize,
-    pub(super) blocks: Vec<Arc<[Line<'static>]>>,
+    /// The rows of each unit, none for one not laid out when it froze.
+    blocks: Vec<Arc<[Line<'static>]>>,
+    laid: Vec<bool>,
+    /// What each unit is built from, should the reader reach it.
+    keys: Vec<Key>,
     expandable: Vec<bool>,
-    /// The block index each drawn unit starts at, so `Ctrl+O` opens the unit the
-    /// reader is looking at even after the live transcript has moved on.
-    pub(super) starts: Vec<usize>,
-    /// The first row of each unit in `blocks`, parallel to `blocks`.
-    pub(super) offsets: Vec<usize>,
-    /// Total rows across every unit, without the trailing blank row.
-    rows: usize,
     /// The rows the transcript had arrived in when it was frozen.
     pub(super) arrived: usize,
     settings: Settings,
-    /// The units that froze uncoloured, parallel to `blocks`.
-    pending: Vec<Option<Pending>>,
+    /// For a unit that froze uncoloured, what it was laid out from.
+    pending: Vec<Option<u64>>,
 }
 
 impl Snapshot {
-    pub(super) fn total(&self) -> usize {
-        self.rows + 1
+    pub(super) fn units(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// The block the unit starts at, so `Ctrl+O` opens the unit the reader is
+    /// looking at even after the live transcript has moved on.
+    pub(super) fn start(&self, unit: usize) -> Option<usize> {
+        self.keys.get(unit).map(|key| key.unit.start())
     }
 
     pub(super) fn opens(&self, at: usize) -> bool {
         self.expandable.get(at).copied().unwrap_or(false)
     }
+
+    /// Lay out the frozen rows of the block at `at`, which is about to change. A
+    /// frozen unit is laid out only when the reader reaches it, and has to show
+    /// what it held when the view froze.
+    pub(crate) fn preserve(&mut self, blocks: &[Block], at: usize) {
+        let index = self.keys.partition_point(|key| key.unit.end() <= at);
+        let Some(&key) = self.keys.get(index).filter(|key| key.unit.start() <= at) else {
+            return;
+        };
+        if !self.laid[index] || self.pending[index].is_some() {
+            self.blocks[index] = frozen_rows(blocks, key, self.settings, true);
+            self.laid[index] = true;
+            self.pending[index] = None;
+        }
+    }
+}
+
+/// The rows of one frozen unit, built from the blocks under what was frozen.
+fn frozen_rows(
+    blocks: &[Block],
+    key: Key,
+    settings: Settings,
+    coloured: bool,
+) -> Arc<[Line<'static>]> {
+    let len = key.unit.end() - key.unit.start();
+    let mut streams = Vec::new();
+    streams.resize_with(len, ThoughtStream::default);
+    let mut folded = vec![None; len];
+    let built = build(
+        blocks,
+        Job {
+            key,
+            settings,
+            coloured,
+        },
+        Changed::NOTHING,
+        States {
+            streams: &mut streams,
+            caches: None,
+            folded: &mut folded,
+        },
+    );
+    Arc::from(built.rows)
 }
 
 #[derive(Default)]
@@ -392,8 +486,8 @@ pub(crate) struct Rendered {
     keys: Vec<Key>,
     /// The rows of each unit, shared with any frozen snapshot rather than cloned.
     pub(super) blocks: Vec<Arc<[Line<'static>]>>,
-    /// The block each unit was laid out under, parallel to `blocks`.
-    previous: Vec<Option<usize>>,
+    /// Whether each unit has been laid out, parallel to `blocks`.
+    laid: Vec<bool>,
     /// Whether each unit's code has its colours, parallel to `blocks`.
     coloured: Vec<bool>,
     /// The rows each unit has arrived in, parallel to `blocks`.
@@ -423,15 +517,14 @@ pub(crate) struct Rendered {
     /// unseen marker honest. Caching it keeps a live update in the trailing group
     /// from re-rendering the settled history hidden above it.
     pub(super) folded: Vec<Option<usize>>,
-    /// The first row of each unit in `blocks`, parallel to `blocks`.
-    ///
-    /// Keeping the row offsets turns a draw into a lookup of the window instead
-    /// of a walk over every unit in the transcript.
-    pub(super) starts: Vec<usize>,
-    /// Total rows across every unit, without the trailing blank row.
-    rows: usize,
-    /// Frozen units coloured since the snapshot was taken.
-    thawed: HashMap<usize, Arc<[Line<'static>]>>,
+    /// The rows that have arrived, from [`ARRIVED_FROM`]: what changed or was
+    /// appended counts, what was only laid out late does not.
+    tally: usize,
+    /// Frozen units laid out or coloured since the snapshot was taken, and
+    /// whether each has its colours.
+    thawed: HashMap<usize, (Arc<[Line<'static>]>, bool)>,
+    /// The limit under which every unit is laid out.
+    whole: Whole,
     /// The anchored row of the last draw, when the reader had scrolled away.
     pub(super) anchor: Option<Anchor>,
     /// The first row the last draw settled on, to tell an explicit scroll from
@@ -440,9 +533,28 @@ pub(crate) struct Rendered {
 }
 
 impl Rendered {
+    /// How many units have been laid out.
+    #[cfg(test)]
+    pub(super) fn laid_units(&self) -> usize {
+        self.laid.iter().filter(|&&laid| laid).count()
+    }
+
+    /// Lay out every unit of every transcript, as a reference to compare with.
+    #[cfg(test)]
+    pub(super) fn lay_out_whole(&mut self) {
+        self.whole = Whole(usize::MAX);
+    }
+
     /// The width the rows were laid out at.
     pub(super) fn width(&self) -> usize {
         self.settings.map_or(0, |settings| settings.width)
+    }
+
+    /// Whether `settings` wrap or fold the rows kept differently, so that they
+    /// sit at other row numbers.
+    pub(super) fn reflows(&self, settings: &Settings) -> bool {
+        self.settings
+            .is_some_and(|old| old.width != settings.width || old.transcript != settings.transcript)
     }
 
     /// Whether rows drawn with `settings` share nothing with the ones kept.
@@ -484,23 +596,32 @@ impl Rendered {
             from: dirty,
             touched: &[],
         };
-        self.frame(blocks, &layout, settings, changed);
+        self.lay_out_whole();
+        self.frame(blocks, &layout, settings, changed, false);
         &self.blocks
     }
 
-    /// Lay out every unit that changed, and say how many rows the transcript
-    /// has arrived in and takes.
+    /// Bring the laid out units up to date, and say how many rows have arrived.
+    ///
+    /// `counting` is set while a reader is away from the newest row, which is
+    /// when a unit appended below has to be laid out to be counted. Rows laid
+    /// out afresh start a new count.
     pub(super) fn frame(
         &mut self,
         blocks: &[Block],
         layout: &[Unit],
         settings: Settings,
         changed: Changed<'_>,
-    ) -> (usize, usize) {
+        counting: bool,
+    ) -> usize {
         // A new width, palette, or verbosity changes every row. Everything else
         // reaches only the units that read it.
-        if self.stale(&settings) {
-            *self = Self::default();
+        let afresh = self.stale(&settings);
+        if afresh {
+            *self = Self {
+                whole: self.whole,
+                ..Self::default()
+            };
         }
         self.settings = Some(settings);
         self.streams
@@ -511,51 +632,73 @@ impl Rendered {
         let newest_reply = blocks
             .iter()
             .rposition(|block| matches!(block, Block::Reply { .. }));
-        let mut previous = None;
-        self.starts.clear();
-        self.rows = 0;
-        for (index, &unit) in layout.iter().enumerate() {
-            let key = Key::new(blocks, layout, index, &settings, previous);
-            if self.keys.get(index) != Some(&key) || changed.unit(unit) {
-                let coloured = arriving(blocks, unit, newest_reply) || !colourable(blocks, unit);
-                let job = Job {
-                    key,
-                    settings,
-                    previous,
-                    coloured,
-                };
-                self.place(blocks, index, job, changed);
-            }
-            if self.arrived[index] > 0 {
-                previous =
-                    last_shown(blocks, &settings, unit).filter(|_| !self.blocks[index].is_empty());
-            }
-            self.starts.push(self.rows);
-            self.rows += self.blocks[index].len();
-        }
         // A transcript that lost a unit keeps nothing past the new end.
-        self.keys.truncate(layout.len());
-        self.blocks.truncate(layout.len());
-        self.previous.truncate(layout.len());
-        self.coloured.truncate(layout.len());
-        self.arrived.truncate(layout.len());
+        for &gone in self.arrived.iter().skip(layout.len()) {
+            self.tally = self.tally.wrapping_sub(gone);
+        }
+        let kept = self.keys.len().min(layout.len());
+        self.keys.truncate(kept);
+        self.blocks.truncate(kept);
+        self.laid.truncate(kept);
+        self.coloured.truncate(kept);
+        self.arrived.truncate(kept);
+        // Nothing above the reader's row is laid out ahead of being read, or the
+        // rows between would be numbered differently than at the last draw.
+        let floor = self.anchor.map_or(0, |anchor| {
+            layout.partition_point(|unit| unit.start() < anchor.block)
+        });
+        for (index, &unit) in layout.iter().enumerate() {
+            let key = Key::new(blocks, layout, index, &settings);
+            let new = index >= kept;
+            let dirty = new || self.keys[index] != key || changed.unit(unit);
+            if new {
+                self.keys.push(key);
+                self.blocks.push(Arc::default());
+                self.laid.push(false);
+                self.coloured.push(false);
+                self.arrived.push(0);
+            } else if dirty {
+                self.keys[index] = key;
+            }
+            // Units rebuilt from nothing have not just arrived.
+            // A unit still arriving is counted against what it held, so while
+            // counting it is laid out wherever it is.
+            let eager = (new && counting && !afresh)
+                || ((counting || index >= floor) && arriving(blocks, unit, newest_reply))
+                || (index >= floor && (layout.len() <= self.whole.0 || index + 1 == layout.len()));
+            if (dirty && self.laid[index]) || (!self.laid[index] && eager) {
+                let coloured = arriving(blocks, unit, newest_reply) || !colourable(blocks, unit);
+                // A unit that was there and never laid out has no earlier count
+                // to take the new one against.
+                let counted = new || self.laid[index];
+                let before = self.arrived[index];
+                self.place(blocks, index, coloured, changed);
+                if counted {
+                    self.tally = self
+                        .tally
+                        .wrapping_add(self.arrived[index])
+                        .wrapping_sub(before);
+                }
+            }
+        }
         self.move_clocks(blocks, layout);
-        let arrived = self.arrived.iter().sum::<usize>() + 1;
-        (arrived, self.rows + 1)
+        ARRIVED_FROM.wrapping_add(self.tally)
     }
 
     /// Build the unit at `index` of the layout and keep it.
-    fn place(&mut self, blocks: &[Block], index: usize, job: Job, changed: Changed<'_>) {
-        let Job {
-            key,
-            previous,
-            coloured,
-            ..
-        } = job;
+    fn place(&mut self, blocks: &[Block], index: usize, coloured: bool, changed: Changed<'_>) {
+        let Some(settings) = self.settings else {
+            return;
+        };
+        let key = self.keys[index];
         let of = key.unit.start()..key.unit.end();
         let built = build(
             blocks,
-            job,
+            Job {
+                key,
+                settings,
+                coloured,
+            },
             changed,
             States {
                 streams: &mut self.streams[of.clone()],
@@ -565,20 +708,27 @@ impl Rendered {
                 folded: &mut self.folded[of],
             },
         );
-        let rows: Arc<[Line<'static>]> = Arc::from(built.rows);
-        if index < self.keys.len() {
-            self.keys[index] = key;
-            self.blocks[index] = rows;
-            self.previous[index] = previous;
-            self.coloured[index] = coloured;
-            self.arrived[index] = built.arrived;
-        } else {
-            self.keys.push(key);
-            self.blocks.push(rows);
-            self.previous.push(previous);
-            self.coloured.push(coloured);
-            self.arrived.push(built.arrived);
+        self.blocks[index] = Arc::from(built.rows);
+        self.laid[index] = true;
+        self.coloured[index] = coloured;
+        self.arrived[index] = built.arrived;
+    }
+
+    /// The rows the unit at `index` is numbered as.
+    pub(super) fn height(&self, index: usize) -> usize {
+        match self.laid[index] {
+            true => self.blocks[index].len(),
+            false => UNLAID,
         }
+    }
+
+    /// The rows the unit at `index` takes, laying it out if it has not been.
+    pub(super) fn measure(&mut self, blocks: &[Block], index: usize) -> usize {
+        if !self.laid[index] {
+            let coloured = !colourable(blocks, self.keys[index].unit);
+            self.place(blocks, index, coloured, Changed::NOTHING);
+        }
+        self.blocks[index].len()
     }
 
     /// Put the time on every streaming thought's heading.
@@ -625,16 +775,8 @@ impl Rendered {
 
     /// The rows of a live unit a window shows, coloured if they were not yet.
     pub(super) fn shown(&mut self, blocks: &[Block], index: usize) -> Arc<[Line<'static>]> {
-        if !self.coloured[index]
-            && let Some(settings) = self.settings
-        {
-            let job = Job {
-                key: self.keys[index],
-                settings,
-                previous: self.previous[index],
-                coloured: true,
-            };
-            self.place(blocks, index, job, Changed::NOTHING);
+        if !self.laid[index] || !self.coloured[index] {
+            self.place(blocks, index, true, Changed::NOTHING);
         }
         Arc::clone(&self.blocks[index])
     }
@@ -652,71 +794,64 @@ impl Rendered {
         let pending = self
             .keys
             .iter()
-            .zip(&self.previous)
-            .zip(&self.coloured)
-            .map(|((&key, &previous), &coloured)| {
-                let fingerprint = fingerprint(blocks, key.unit).filter(|_| !coloured)?;
-                Some(Pending {
-                    key,
-                    previous,
-                    fingerprint,
-                })
+            .enumerate()
+            .map(|(index, key)| {
+                (self.laid[index] && !self.coloured[index])
+                    .then(|| fingerprint(blocks, key.unit))
+                    .flatten()
             })
             .collect();
         Some(Snapshot {
             width,
             blocks: self.blocks.clone(),
+            laid: self.laid.clone(),
+            keys: self.keys.clone(),
             expandable: expandable.to_vec(),
-            starts: self.keys.iter().map(|key| key.unit.start()).collect(),
-            offsets: self.starts.clone(),
-            rows: self.rows,
             arrived,
             settings,
             pending,
         })
     }
 
-    /// The rows of a frozen unit a window shows, coloured if the words they were
-    /// laid out from are still the ones the blocks hold.
+    /// The rows a frozen unit is numbered as.
+    pub(super) fn frozen_height(&self, snapshot: &Snapshot, index: usize) -> usize {
+        match self.thawed.get(&index) {
+            Some((rows, _)) => rows.len(),
+            None if snapshot.laid[index] => snapshot.blocks[index].len(),
+            None => UNLAID,
+        }
+    }
+
+    /// The rows of a frozen unit, with their colours when a window shows them.
+    ///
+    /// Rows laid out before the freeze are coloured from the live blocks only if
+    /// those still hold the words they held then. A unit not laid out then is
+    /// laid out from the live blocks, which [`Snapshot::preserve`] keeps honest.
     pub(super) fn thawed(
         &mut self,
         snapshot: &Snapshot,
         blocks: &[Block],
         index: usize,
+        colour: bool,
     ) -> Arc<[Line<'static>]> {
-        let frozen = Arc::clone(&snapshot.blocks[index]);
-        let Some(pending) = snapshot.pending[index] else {
-            return frozen;
-        };
-        if let Some(rows) = self.thawed.get(&index) {
+        if let Some((rows, coloured)) = self.thawed.get(&index)
+            && (*coloured || !colour)
+        {
             return Arc::clone(rows);
         }
-        let unit = pending.key.unit;
-        if fingerprint(blocks, unit) != Some(pending.fingerprint) {
-            return frozen;
-        }
-        let len = unit.end() - unit.start();
-        let mut streams = Vec::new();
-        streams.resize_with(len, ThoughtStream::default);
-        let mut folded = vec![None; len];
-        let job = Job {
-            key: pending.key,
-            settings: snapshot.settings,
-            previous: pending.previous,
-            coloured: true,
+        let key = snapshot.keys[index];
+        let unit = key.unit;
+        let coloured = if snapshot.laid[index] {
+            let changed = |frozen| fingerprint(blocks, unit) != Some(frozen);
+            if !colour || snapshot.pending[index].is_none_or(changed) {
+                return Arc::clone(&snapshot.blocks[index]);
+            }
+            true
+        } else {
+            colour || !colourable(blocks, unit)
         };
-        let built = build(
-            blocks,
-            job,
-            Changed::NOTHING,
-            States {
-                streams: &mut streams,
-                caches: None,
-                folded: &mut folded,
-            },
-        );
-        let rows: Arc<[Line<'static>]> = Arc::from(built.rows);
-        self.thawed.insert(index, Arc::clone(&rows));
+        let rows = frozen_rows(blocks, key, snapshot.settings, coloured);
+        self.thawed.insert(index, (Arc::clone(&rows), coloured));
         rows
     }
 }

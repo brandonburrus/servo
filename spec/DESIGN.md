@@ -450,7 +450,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   it, and when it settles or folds those rows stay where they rose rather than
   dropping back down. A shrink leaves blank rows below the anchored view unless
   the transcript no longer reaches the anchor, in which case the top is clamped
-  so the newest row stays visible. Because a live block is clamped to the lower
+  so the newest row stays visible. A new width or verbosity has reached no row
+  yet, so a following view shows the newest ones. Because a live block is clamped to the lower
   half, the anchor normally leaves room for the compact result.
 - **New rows are counted, not shown.** While frozen, rows that arrive below the
   snapshot are counted on the transcript's bottom edge over the row already

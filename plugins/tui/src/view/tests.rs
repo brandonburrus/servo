@@ -7390,22 +7390,8 @@ fn reply_height(blocks: &[Block], width: usize) -> usize {
 
 /// The rows of a frame `width` columns wide, drawn the way the loop draws it.
 fn screen_rows(app: &mut crate::app::App, width: u16) -> Vec<String> {
-    let mut terminal = Terminal::new(TestBackend::new(width, 20)).expect("a buffer");
-    let mut settled = Settled::default();
-    terminal
-        .draw(|frame| settled = draw(frame, &View::from(&*app)))
-        .expect("the frame renders");
-    app.settle(settled);
-    let buffer = terminal.backend().buffer();
-    (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-                .trim_end()
-                .to_owned()
-        })
-        .collect()
+    let (rows, _, _) = framed(app, (width, 20));
+    rows.iter().map(|row| row.trim_end().to_owned()).collect()
 }
 
 /// Counting the rows above the window means laying out all of them, so the
@@ -7434,16 +7420,24 @@ fn a_width_change_keeps_a_scrolled_reader_on_the_same_message_and_row() {
     assert!(reply_height(&blocks, 40) > wide, "the width has to matter");
     let mut app = surface_of(blocks);
     screen_rows(&mut app, 60);
-    // A reply's words start on its second row, under its gap.
-    app.follow = false;
-    app.scroll = 50 * wide + 1;
-    let before = screen_rows(&mut app, 60);
-    assert!(before[2].contains("answer 050"), "{before:#?}");
+    // A page up, then a row at a time until a reply's first words are at the top.
+    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    let mut before = screen_rows(&mut app, 60);
+    let line_up = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    for _ in 0..wide {
+        if before[2].contains("answer ") {
+            break;
+        }
+        app.key(KeyEvent::new(KeyCode::Up, line_up));
+        before = screen_rows(&mut app, 60);
+    }
+    let head = before[2].split(" and").next().expect("a reply").to_owned();
+    assert!(head.contains("answer 19"), "{before:#?}");
 
     let narrowed = screen_rows(&mut app, 40);
     let restored = screen_rows(&mut app, 60);
 
-    assert!(narrowed[2].contains("answer 050"), "{narrowed:#?}");
+    assert!(narrowed[2].starts_with(&head), "{narrowed:#?}");
     assert_eq!(restored, before);
 }
 
@@ -7474,4 +7468,371 @@ fn a_verbosity_change_keeps_a_scrolled_reader_on_the_same_message() {
     let after = screen_rows(&mut app, 60);
 
     assert!(after[2].contains("answer 030"), "{after:#?}");
+}
+
+/// The cost of a first frame, a new width, and a new verbosity follows the
+/// window, not the transcript.
+#[test]
+fn only_the_units_a_window_needs_are_laid_out() {
+    let mut app = surface_of(wrapped_replies(2_000));
+    let laid = |app: &crate::app::App| app.rendered.borrow().laid_units();
+
+    screen_rows(&mut app, 60);
+    assert!(laid(&app) <= 30, "first frame laid out {}", laid(&app));
+
+    screen_rows(&mut app, 40);
+    assert!(laid(&app) <= 30, "a new width laid out {}", laid(&app));
+
+    app.transcript = TranscriptVerbosity::Condensed;
+    screen_rows(&mut app, 40);
+    assert!(laid(&app) <= 30, "a new verbosity laid out {}", laid(&app));
+
+    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    screen_rows(&mut app, 40);
+    assert!(laid(&app) <= 40, "a page up laid out {}", laid(&app));
+
+    screen_rows(&mut app, 60);
+    assert!(
+        laid(&app) <= 40,
+        "a new width while scrolled laid out {}",
+        laid(&app)
+    );
+
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    let top = screen_rows(&mut app, 40);
+    assert!(top[2].contains("answer 000"), "{top:#?}");
+    assert!(
+        laid(&app) <= 60,
+        "a jump to the top laid out {}",
+        laid(&app)
+    );
+}
+
+/// An empty transcript has no unit to lay out and nothing above it.
+#[test]
+fn an_empty_transcript_scrolls_nowhere() {
+    let mut app = surface_of(Vec::new());
+    screen_rows(&mut app, 60);
+    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+
+    let rows = screen_rows(&mut app, 60);
+
+    assert!(!rows.iter().any(|row| row.contains('⋯')), "{rows:#?}");
+    assert!(app.follow);
+}
+
+/// Turns of every shape a transcript holds, far more than one window of them.
+fn long_transcript(turns: usize) -> Vec<Block> {
+    let reply = |text: &str, reasoning: &str, thought: Option<u64>| Block::Reply {
+        text: text.to_owned(),
+        reasoning: reasoning.to_owned(),
+        running: false,
+        thought: thought.map(Duration::from_millis),
+        thinking: false,
+        reasoning_tokens: None,
+    };
+    (0..turns)
+        .flat_map(|n| {
+            let printed: String = (0..n % 7 * 4)
+                .map(|line| format!("turn {n} output line {line}\n"))
+                .collect();
+            [
+                turn(&format!("question {n}")),
+                reply("", "look before leaping", Some(2_000)),
+                Block::Tool(finished(&format!("first {n}\n"))),
+                // A reply that draws nothing sits between two commands.
+                reply("", "", None),
+                Block::Tool(finished(&printed)),
+                reply(
+                    &format!(
+                        "answer {n} {}\n\n- item\n\n```rust\nfn f_{n}() {{}}\n```",
+                        "and more words ".repeat(n % 5)
+                    ),
+                    "then say so",
+                    Some(1_000 + n as u64),
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// One frame of `app`: what is on the screen, its styles, and where it settled.
+fn framed(
+    app: &mut crate::app::App,
+    (width, height): (u16, u16),
+) -> (Vec<String>, Vec<Style>, Settled) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+    let mut settled = Settled::default();
+    terminal
+        .draw(|frame| settled = draw(frame, &View::from(&*app)))
+        .expect("the frame renders");
+    app.settle(settled.clone());
+    let buffer = terminal.backend().buffer();
+    let mut rows = vec![String::new(); usize::from(height)];
+    let mut styles = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            rows[usize::from(y)].push_str(buffer[(x, y)].symbol());
+            styles.push(buffer[(x, y)].style());
+        }
+    }
+    (rows, styles, settled)
+}
+
+/// Laying out a window at a time draws what laying out the whole transcript
+/// draws, through every way of moving about in it.
+#[test]
+fn a_windowed_transcript_draws_what_a_whole_one_would() {
+    use KeyCode::{Char, Down, End, Home, PageDown, PageUp, Up};
+    let (none, ctrl, shift) = (
+        KeyModifiers::NONE,
+        KeyModifiers::CONTROL,
+        KeyModifiers::SHIFT,
+    );
+    enum Step {
+        Key(KeyCode, KeyModifiers),
+        Size(u16, u16),
+        Arrive(&'static str),
+        Fold(TranscriptVerbosity),
+    }
+    use Step::{Arrive, Fold, Key, Size};
+    let steps = [
+        Key(PageUp, none),
+        Key(PageUp, none),
+        Key(Char('o'), ctrl),
+        Key(Up, shift),
+        Key(Up, ctrl | shift),
+        Key(PageDown, none),
+        Key(Char('o'), ctrl),
+        Arrive("arrived while away"),
+        Key(PageUp, none),
+        Size(44, 20),
+        Key(PageUp, none),
+        Arrive("arrived after the new width"),
+        Size(44, 30),
+        Key(Down, shift),
+        Size(72, 20),
+        Key(Home, ctrl),
+        Key(PageDown, none),
+        Key(PageDown, none),
+        Key(Char('o'), ctrl),
+        Key(PageUp, none),
+        Key(PageUp, none),
+        Key(PageUp, none),
+        Key(End, ctrl),
+        Key(Char('o'), ctrl),
+        Arrive("arrived while following"),
+        Key(Char('o'), ctrl),
+        Size(100, 20),
+        Size(36, 20),
+        Key(PageUp, none),
+        Fold(TranscriptVerbosity::Condensed),
+        Key(PageUp, none),
+        Fold(TranscriptVerbosity::Full),
+        Key(PageDown, none),
+        Size(36, 4),
+        Key(PageUp, none),
+        Key(Down, ctrl | shift),
+    ];
+    for verbosity in [TranscriptVerbosity::Full, TranscriptVerbosity::Condensed] {
+        for commands in [CommandLevel::Command, CommandLevel::Description] {
+            let mut windowed = surface_of(long_transcript(60));
+            windowed.transcript = verbosity;
+            windowed.commands = commands;
+            let mut whole = surface_of(long_transcript(60));
+            whole.transcript = verbosity;
+            whole.commands = commands;
+            whole.rendered.borrow_mut().lay_out_whole();
+            let mut size = (72, 20);
+            let resumed = framed(&mut windowed, size);
+            let reference = framed(&mut whole, size);
+            assert_eq!(resumed.0, reference.0, "{verbosity:?} {commands:?}");
+
+            for (count, step) in steps.iter().enumerate() {
+                for app in [&mut windowed, &mut whole] {
+                    match step {
+                        Key(code, held) => {
+                            app.key(KeyEvent::new(*code, *held));
+                        }
+                        Size(..) => {}
+                        Arrive(said) => {
+                            app.push_block(turn(said));
+                            app.push_block(Block::Tool(finished("late\noutput\n")));
+                        }
+                        Fold(other) => {
+                            app.transcript = *other;
+                            app.refresh_frozen();
+                        }
+                    }
+                }
+                if let Size(width, height) = step {
+                    size = (*width, *height);
+                }
+                let (rows, styles, settled) = framed(&mut windowed, size);
+                let (all, plain, expected) = framed(&mut whole, size);
+                let at = format!("{verbosity:?} {commands:?} step {count}");
+                assert_eq!(rows, all, "{at}");
+                assert_eq!(styles, plain, "{at}");
+                assert_eq!(
+                    (
+                        settled.follow,
+                        settled.command,
+                        settled.unseen,
+                        settled.height
+                    ),
+                    (
+                        expected.follow,
+                        expected.command,
+                        expected.unseen,
+                        expected.height
+                    ),
+                    "{at}"
+                );
+            }
+        }
+    }
+}
+
+/// A unit the reader has not reached is laid out when they do, and still shows
+/// what it held when the view froze.
+#[test]
+fn a_frozen_view_keeps_the_mark_a_later_failure_takes_from_an_unreached_turn() {
+    let mut blocks = wrapped_replies(300);
+    blocks.insert(1, turn("an early question"));
+    let mut app = surface_of(blocks);
+    screen_rows(&mut app, 60);
+    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    screen_rows(&mut app, 60);
+
+    app.failed("that did not run", None);
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    let (rows, styles, _) = framed(&mut app, (60, 20));
+
+    let row = rows
+        .iter()
+        .position(|row| row.contains("an early question"))
+        .unwrap_or_else(|| panic!("the early turn is on screen:\n{rows:#?}"));
+    let column = rows[row].chars().position(|c| c == '◆').expect("its mark");
+    assert_eq!(styles[row * 60 + column].fg, Some(hue(Role::User)));
+}
+
+/// Keeping an unreached turn's frozen rows lays it out, which renumbers every
+/// row under it; a page key still moves a page from where the reader is.
+#[test]
+fn a_page_key_still_moves_a_page_after_an_unreached_turn_is_kept() {
+    let scrolled = || {
+        let mut blocks = wrapped_replies(300);
+        blocks.insert(1, turn("an early question"));
+        let mut app = surface_of(blocks);
+        screen_rows(&mut app, 60);
+        app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        screen_rows(&mut app, 60);
+        app
+    };
+    let (mut kept, mut control) = (scrolled(), scrolled());
+
+    kept.failed("that did not run", None);
+    kept.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    control.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    let after = screen_rows(&mut kept, 60);
+    let expected = screen_rows(&mut control, 60);
+
+    assert!(!kept.follow, "{after:#?}");
+    assert_eq!(after[..6], expected[..6]);
+}
+
+/// A transcript that loses a unit and becomes small enough to be laid out whole
+/// renumbers its rows, and a following view stays on the newest ones.
+#[test]
+fn losing_a_unit_at_the_whole_layout_limit_leaves_a_following_view_at_the_end() {
+    let mut app = surface_of(wrapped_replies(129));
+    screen_rows(&mut app, 60);
+
+    app.remove_block(128);
+    let rows = screen_rows(&mut app, 60);
+
+    let screen = rows.join("\n");
+    assert!(screen.contains("answer 127"), "{screen}");
+    assert!(screen.contains("answer 126"), "{screen}");
+}
+
+/// The gap between two commands is decided by what draws between them, asked
+/// without laying it out, so it has to agree with what laying it out draws.
+#[test]
+fn only_what_draws_rows_counts_as_between_two_commands() {
+    let mut shapes = Vec::new();
+    for (text, reasoning) in [("", ""), ("  ", "why"), ("words", ""), ("words", "why")] {
+        for thought in [None, Some(Duration::ZERO), Some(THOUGHT_FLOOR)] {
+            for (running, thinking) in [(false, false), (true, false), (true, true)] {
+                shapes.push(Block::Reply {
+                    text: text.to_owned(),
+                    reasoning: reasoning.to_owned(),
+                    running,
+                    thought,
+                    thinking,
+                    reasoning_tokens: None,
+                });
+            }
+        }
+    }
+    shapes.extend(["", "  ", "printed"].map(|text| Block::Output(text.to_owned())));
+    shapes.push(turn("a question"));
+    shapes.push(Block::Tool(finished("")));
+    shapes.push(Block::Skill {
+        name: "a".to_owned(),
+    });
+    for (at, shape) in shapes.iter().enumerate() {
+        for expanded in [false, true] {
+            let mut rows = Vec::new();
+            block_lines(&mut rows, shape, 40, ink(), level(), 8, expanded);
+            assert_eq!(
+                super::cache::draws(&shapes, at, expanded),
+                !rows.is_empty(),
+                "shape {at}, expanded {expanded}"
+            );
+        }
+    }
+    assert!(!super::cache::draws(&shapes, shapes.len(), false));
+}
+
+/// A new width while following shows the newest rows, not the row number the
+/// old width happened to leave the view on.
+#[test]
+fn widening_while_following_stays_on_the_newest_rows() {
+    let mut app = surface_of(wrapped_replies(200));
+    screen_rows(&mut app, 40);
+
+    let wider = screen_rows(&mut app, 100);
+
+    assert!(app.follow);
+    let screen = wider.join("\n");
+    assert!(screen.contains("answer 199"), "{screen}");
+    assert!(screen.contains("answer 196"), "{screen}");
+}
+
+/// A call above the window can grow while a unit between it and the window has
+/// not been laid out, which moves the row numbers under it.
+#[test]
+fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
+    let call = |lines: usize| {
+        let output: String = (0..lines).map(|line| format!("line {line}\n")).collect();
+        Block::Tool(Tool {
+            state: ToolState::Running,
+            expanded: true,
+            ..finished(&output)
+        })
+    };
+    let mut blocks = wrapped_replies(200);
+    blocks.push(call(1));
+    blocks.extend(wrapped_replies(12));
+    let at = 200;
+    let mut app = surface_of(blocks);
+    screen_rows(&mut app, 60);
+    let before = screen_rows(&mut app, 61);
+
+    app.blocks[at] = call(20);
+    app.touch(at);
+    let after = screen_rows(&mut app, 61);
+
+    assert_eq!(after, before);
 }

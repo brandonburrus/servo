@@ -1351,6 +1351,7 @@ impl Conversation {
         }) else {
             return false;
         };
+        self.preserve(at);
         let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
             return false;
         };
@@ -1795,6 +1796,7 @@ impl Conversation {
             .iter()
             .rposition(|block| matches!(block, Block::User { .. }))
         {
+            self.preserve(at);
             if let Some(Block::User { ran, .. }) = self.blocks.get_mut(at) {
                 *ran = false;
             }
@@ -1814,6 +1816,15 @@ impl Conversation {
             problem: problem.into(),
             hint,
         });
+    }
+
+    /// Keep the frozen rows of the block at `at` as they were, before it changes.
+    /// Every change to a settled block that leaves the view frozen goes through
+    /// here first.
+    fn preserve(&mut self, at: usize) {
+        if let Some(snapshot) = &mut self.frozen {
+            snapshot.preserve(&self.blocks, at);
+        }
     }
 
     /// Drop the frozen transcript so the next frame rebuilds it from the blocks

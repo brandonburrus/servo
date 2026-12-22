@@ -124,12 +124,27 @@ in `spec/ROADMAP.md`.
 - `View` is a pure function of `App`: hints and the picker edge take the keymap
   through `View.keys`, so a snapshot depends on keys the test gives it
   (`Keymap::standard()` in tests).
-- **Every unit is measured; only the window is coloured** (`view/cache.rs`).
-  Syntax highlighting is what a transcript costs (about 99% of a cold draw), so a
-  settled unit is laid out unhighlighted and coloured when a window first shows
-  it. The two layouts must be the same rows of the same words, or scroll
-  positions drift (`code_takes_the_same_rows_with_and_without_its_colours`). A
-  frozen view colours from live blocks only while their words are unchanged.
+- **Only what a window reads is laid out** (`view/cache.rs`, `view/scroll.rs`).
+  A position is a unit and a row in it, and every move walks from one; nothing
+  may need the total number of rows, or a long session pays for all of it on its
+  first frame. `Settled::top` and `bottom` number each unit not laid out as
+  `UNLAID` rows, so they are for counting page keys from and are never shown.
+  Laying a unit out renumbers the rows under it: find a position before laying
+  out anything above it. Transcripts of up to 128 units are laid out whole, so a
+  test of the windowed path needs more than that.
+- **Only the window is coloured.** Syntax highlighting is what a transcript costs
+  (about 99% of a cold draw), so a settled unit is laid out unhighlighted and
+  coloured when a window first shows it. The two layouts must be the same rows of
+  the same words, or scroll positions drift
+  (`code_takes_the_same_rows_with_and_without_its_colours`). A frozen view
+  colours from live blocks only while their words are unchanged.
+- **Call `preserve(at)` before changing a settled block** that leaves the view
+  frozen. A frozen unit the reader has not reached is laid out from the live
+  blocks when they do.
+- **`draws` in `view/cache.rs` mirrors `reply_lines`** (which replies draw any
+  row), because the gap between two commands is asked on every frame without
+  laying anything out. `only_what_draws_rows_counts_as_between_two_commands`
+  holds the two together.
 - **`mark(from)` is for blocks that come, go or move; `touch(at)` for one that
   changed in place.** `mark` rebuilds every unit from there on. Anything a unit's
   rows depend on besides its blocks must be in its `Key`, or the cache serves

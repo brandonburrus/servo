@@ -15,6 +15,7 @@
 //! block happened to be drawn last.
 
 mod cache;
+mod scroll;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -53,6 +54,7 @@ use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
 use cache::{Changed, Settings};
 pub(crate) use cache::{Rendered, Snapshot};
+use scroll::{Pos, Sheet};
 
 /// How many rows of transcript the field may never take.
 ///
@@ -1093,83 +1095,11 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
     })
 }
 
-/// The live row an anchor resolves to, clamped to the unit's current rows.
-fn resolve_live_anchor(
-    layout: &[Unit],
-    offsets: &[usize],
-    blocks: &[Arc<[Line<'static>]>],
-    anchor: Anchor,
-) -> Option<usize> {
-    let exact = layout.iter().position(|unit| unit.start() == anchor.block);
-    let index = exact.or_else(|| {
-        let before = layout.partition_point(|unit| unit.start() <= anchor.block);
-        before.checked_sub(1)
-    })?;
-    let start = *offsets.get(index)?;
-    let rows = blocks.get(index).map_or(0, |block| block.len());
-    Some(start + anchor.row.min(rows.saturating_sub(1)))
-}
-
-/// The snapshot row an anchor resolves to, clamped to the unit's frozen rows.
-fn resolve_snapshot_anchor(snapshot: &Snapshot, anchor: Anchor) -> Option<usize> {
-    let exact = snapshot
-        .starts
-        .iter()
-        .position(|&block| block == anchor.block);
-    let index = exact.or_else(|| {
-        let before = snapshot
-            .starts
-            .partition_point(|&block| block <= anchor.block);
-        before.checked_sub(1)
-    })?;
-    let start = *snapshot.offsets.get(index)?;
-    let rows = snapshot.blocks.get(index).map_or(0, |block| block.len());
-    Some(start + anchor.row.min(rows.saturating_sub(1)))
-}
-
-/// The unit and row offset a first visible row falls in.
-fn anchor_in_rows(
-    top: usize,
-    offsets: &[usize],
-    blocks: &[Arc<[Line<'static>]>],
-) -> Option<(usize, usize)> {
-    let index = offsets
-        .partition_point(|&start| start <= top)
-        .checked_sub(1)?;
-    let start = *offsets.get(index)?;
-    let rows = blocks.get(index).map_or(0, |block| block.len());
-    (top >= start && top < start + rows).then_some((index, top - start))
-}
-
-/// Keep the first visible row on its live unit across draws.
-fn capture_live_anchor(
-    top: usize,
-    layout: &[Unit],
-    offsets: &[usize],
-    blocks: &[Arc<[Line<'static>]>],
-) -> Option<Anchor> {
-    let (index, row) = anchor_in_rows(top, offsets, blocks)?;
-    Some(Anchor {
-        block: layout.get(index)?.start(),
-        row,
-    })
-}
-
-/// Keep the first visible row on its frozen unit across draws.
-fn capture_snapshot_anchor(top: usize, snapshot: &Snapshot) -> Option<Anchor> {
-    let (index, row) = anchor_in_rows(top, &snapshot.offsets, &snapshot.blocks)?;
-    Some(Anchor {
-        block: *snapshot.starts.get(index)?,
-        row,
-    })
-}
-
 /// Which rows the view shows, and whether they are live or frozen ones.
 struct Placement<'a> {
-    /// The live bottom row.
-    live_bottom: usize,
-    total: usize,
-    top: usize,
+    /// The first row of the window that ends where the live transcript does.
+    live_bottom: Pos,
+    top: Pos,
     follow: bool,
     /// The snapshot the rows come from, when the view holds a frozen one.
     kept: Option<&'a Snapshot>,
@@ -1179,79 +1109,102 @@ struct Placement<'a> {
     high: usize,
 }
 
+/// What the last draw left behind for this one to place itself by.
+#[derive(Clone, Copy)]
+struct Last {
+    /// The number of the row it settled on.
+    top: usize,
+    anchor: Option<Anchor>,
+    /// Whether the rows have since been laid out afresh, at a new width, palette,
+    /// or verbosity, so that row numbers from before mean nothing.
+    rebuilt: bool,
+    /// Whether that was a new width or verbosity, which moves rows too.
+    reflowed: bool,
+}
+
 /// Settle the first row: following, anchored on a frozen row, or on a live one.
 fn place<'a>(
     view: &View<'a>,
-    rendered: &Rendered,
+    rendered: &mut Rendered,
     layout: &[Unit],
     height: usize,
-    (live_arrived, live_total): (usize, usize),
-    anchor: Option<Anchor>,
+    live_arrived: usize,
+    last: Last,
 ) -> Placement<'a> {
     let width = rendered.width();
-    let bottom_of = |total: usize| match (total > height, height > 1) {
-        (true, true) => total - height + 1,
-        (true, false) => total - height,
-        (false, _) => 0,
+    let mut live = Sheet {
+        rendered,
+        blocks: view.blocks,
+        layout,
+        kept: None,
     };
-    let live_bottom = bottom_of(live_total);
-
-    // Following keeps the highest row the transcript has reached, so a live
-    // block that grows and then folds leaves the rows above it where they rose,
-    // without letting the anchor land past the last real row. A viewport change
-    // rebases it because the old height's row no longer sits at the bottom.
-    let last_content = live_total.saturating_sub(2);
-    let follow_top = if view.window != 0 && view.window != height {
-        live_bottom
-    } else {
-        live_bottom.max(view.scroll.min(last_content))
-    };
-
     let mut freeze = false;
     let mut unseen = 0usize;
     let mut high = 0usize;
-    let (total, top, follow, kept) = match view.frozen {
-        Some(snapshot) if !view.follow && snapshot.width == width => {
-            let total = snapshot.total();
-            let bottom = bottom_of(total);
-            let top = anchor
-                .and_then(|anchor| resolve_snapshot_anchor(snapshot, anchor))
-                .unwrap_or(view.scroll)
-                .min(bottom);
-            if top < bottom {
-                let seen = view.frozen_high.max(snapshot.arrived);
-                high = seen.max(live_arrived);
-                unseen = view
-                    .unseen
-                    .saturating_add(live_arrived.saturating_sub(seen));
-                (total, top, false, Some(snapshot))
-            } else {
-                // Reaching the end of the frozen transcript resumes following the
-                // live one in the same frame rather than a frame later.
-                (live_total, live_bottom, true, None)
-            }
+    let frozen = view
+        .frozen
+        .filter(|snapshot| !view.follow && snapshot.width == width);
+    // Each way finds where the reader is before it lays out the bottom, which
+    // would renumber the rows.
+    let (live_bottom, top, follow, kept) = if let Some(snapshot) = frozen {
+        let live_bottom = live.bottom(height);
+        let mut sheet = Sheet {
+            kept: Some(snapshot),
+            ..live
+        };
+        let at = sheet.scrolled(view.scroll, last.top, last.anchor, true);
+        let bottom = sheet.bottom(height);
+        if at.min(bottom) < bottom {
+            let seen = view.frozen_high.max(snapshot.arrived);
+            high = seen.max(live_arrived);
+            unseen = view
+                .unseen
+                .saturating_add(live_arrived.saturating_sub(seen));
+            (live_bottom, at.min(bottom), false, Some(snapshot))
+        } else {
+            // Reaching the end of the frozen transcript resumes following the
+            // live one in the same frame rather than a frame later.
+            (live_bottom, live_bottom, true, None)
         }
-        _ if view.follow => (live_total, follow_top, true, None),
-        _ => {
-            let top = anchor
-                .and_then(|anchor| {
-                    resolve_live_anchor(layout, &rendered.starts, &rendered.blocks, anchor)
-                })
-                .unwrap_or(view.scroll)
-                .min(live_bottom);
-            if top >= live_bottom {
-                (live_total, live_bottom, true, None)
-            } else {
-                freeze = true;
-                high = live_arrived;
-                unseen = view.unseen;
-                (live_total, top, false, None)
-            }
+    } else if view.follow {
+        // Following keeps the highest row the transcript has reached, so a live
+        // block that grows and then folds leaves the rows above it where they
+        // rose, without letting the anchor land past the last real row. A new
+        // width or verbosity has reached no row yet.
+        let held = match last
+            .anchor
+            .filter(|_| last.rebuilt)
+            .and_then(|anchor| live.resolve(anchor))
+        {
+            // A follow begun afresh holds no row, and finding the first one
+            // would lay it out.
+            _ if last.reflowed || (!last.rebuilt && view.scroll == 0) => Pos { unit: 0, row: 0 },
+            Some(at) => at,
+            None => live.at_row(view.scroll),
+        };
+        let live_bottom = live.bottom(height);
+        // A viewport change rebases it because the old height's row no longer
+        // sits at the bottom.
+        let top = if view.window != 0 && view.window != height {
+            live_bottom
+        } else {
+            live_bottom.max(held.min(live.back(live.end(), 1)))
+        };
+        (live_bottom, top, true, None)
+    } else {
+        let at = live.scrolled(view.scroll, last.top, last.anchor, last.rebuilt);
+        let live_bottom = live.bottom(height);
+        if at < live_bottom {
+            freeze = true;
+            high = live_arrived;
+            unseen = view.unseen;
+            (live_bottom, at, false, None)
+        } else {
+            (live_bottom, live_bottom, true, None)
         }
     };
     Placement {
         live_bottom,
-        total,
         top,
         follow,
         kept,
@@ -1264,125 +1217,98 @@ fn place<'a>(
 /// The part of the transcript a draw fills its rows from.
 struct Window<'a> {
     view: &'a View<'a>,
-    layout: &'a [Unit],
     expandable: &'a [bool],
-    kept: Option<&'a Snapshot>,
-    top: usize,
-    end: usize,
+    top: Pos,
+    /// How many rows of transcript there is room for.
+    content: usize,
 }
 
 /// What the rows drawn hold besides themselves.
 struct Drawn {
     /// The unit `Ctrl+O` would open.
     command: Option<usize>,
-    /// The first row and height of the unit whose reply is running.
+    /// The first row in the window and the height of the unit whose reply is
+    /// running, when the window holds where it starts.
     running: Option<(usize, usize)>,
 }
 
-/// Add the rows between `top` and `end` to `visible`, colouring the units that
-/// hold them.
+/// Add the rows from `top` that fit to `visible`, colouring the units that hold
+/// them.
 fn window_rows(
     visible: &mut Vec<Line<'static>>,
-    rendered: &mut Rendered,
+    sheet: &mut Sheet<'_>,
     window: &Window<'_>,
 ) -> Drawn {
     let &Window {
         view,
-        layout,
         expandable,
-        kept,
         top,
-        end,
+        content,
     } = window;
-    let offsets: &[usize] = match kept {
-        Some(snapshot) => snapshot.offsets.as_slice(),
-        None => &rendered.starts,
-    };
-    let first = offsets
-        .partition_point(|&start| start <= top)
-        .saturating_sub(1);
-    let shown = offsets.partition_point(|&start| start < end).max(first);
-    let mut at = offsets.get(first).copied().unwrap_or(0);
-    // Only the units the window holds are coloured, which is what keeps the
-    // cost of a draw to the rows it shows.
-    let rows: Vec<Arc<[Line<'static>]>> = (first..shown)
-        .map(|index| match kept {
-            Some(snapshot) => rendered.thawed(snapshot, view.blocks, index),
-            None => rendered.shown(view.blocks, index),
-        })
-        .collect();
     let mut running = None;
     let mut command = None;
     // A frozen snapshot is the transcript as the reader left it: the live turn's
     // mark turning inside those old rows would be the one thing moving while the
     // rest of the view holds still.
-    let animates = kept.is_none();
-    for (index, block) in (first..).zip(&rows) {
+    let animates = sheet.kept.is_none();
+    let (mut index, mut skip, mut used) = (top.unit, top.row, 0);
+    while index < sheet.len() && used < content {
+        // Only the units the window holds are coloured, which is what keeps the
+        // cost of a draw to the rows it shows.
+        let block = sheet.shown(index);
         if animates
-            && layout.get(index).is_some_and(|unit| {
+            && skip == 0
+            && sheet.layout.get(index).is_some_and(|unit| {
                 view.blocks[unit.start()..unit.end()]
                     .iter()
                     .any(|block| matches!(block, Block::Reply { running: true, .. }))
             })
         {
-            running = Some((at, block.len()));
+            running = Some((used, block.len()));
         }
-        let block_end = at + block.len();
         // The newest expandable unit the window holds, found while the rows are
         // counted: nothing else knows where a unit sits on the screen. A window
         // that ends inside the gap above a unit holds none of it, and the unit it
         // would toggle is off screen while an older one is not.
-        let opens = at + gap(block) < end;
-        let can_open = match kept {
+        let opens = used + gap(&block) < content + skip;
+        let can_open = match sheet.kept {
             Some(snapshot) => snapshot.opens(index),
             None => expandable.get(index).copied().unwrap_or(false),
         };
-        let target = match kept {
-            Some(snapshot) => snapshot.starts.get(index).copied(),
-            None => layout.get(index).map(|unit| unit.start()),
-        };
         if can_open
-            && block_end > top
+            && used + block.len() > skip
             && opens
-            && let Some(target) = target
+            && let Some(target) = sheet.start(index)
         {
             command = Some(target);
         }
-        if block_end <= top {
-            at = block_end;
-            continue;
-        }
-        if at >= end {
-            break;
-        }
-        let from = top.saturating_sub(at);
-        let to = block.len().min(end - at);
+        let from = skip.min(block.len());
+        let to = block.len().min(skip + content - used);
         visible.extend(block[from..to].iter().cloned());
-        at = block_end;
+        used += to - from;
+        skip = 0;
+        index += 1;
     }
-    if at < end && at >= top {
+    if index == sheet.len() && used < content {
         visible.push(Line::default());
     }
     Drawn { command, running }
 }
 
 /// Turn the running reply's mark, which is patched into the row it already has.
+/// `lead` is how many rows of `visible` come before the transcript's own.
 fn turn_spinner(
     visible: &mut [Line<'static>],
     running: Option<(usize, usize)>,
-    top: usize,
-    end: usize,
+    lead: usize,
     ticks: u64,
 ) {
     // The one mark on the transcript that moves is the running turn's, and it is
     // patched into the row it already has rather than re-rendered: a spinner is not
     // a reason to parse and highlight a reply the reader is already looking at.
-    if let Some((start, len)) = running
-        && start >= top
-    {
-        let lead = visible.len() - (end - top);
-        let from = start - top + lead;
-        let end = (start + len - top + lead).min(visible.len());
+    if let Some((start, len)) = running {
+        let from = start + lead;
+        let end = (start + len + lead).min(visible.len());
         // The mark is not always the block's first row — a thought row can sit above
         // it — so the row is found by the mark it already carries rather than by its
         // position in the block.
@@ -1443,80 +1369,79 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         turn_start: view.turn_start,
         hide_timers: view.hide_timers,
     };
+    // Read before the frame, which drops them with the rows when it starts over.
     // The anchor names a message and a row in it, so it outlives a new width or
-    // verbosity; an explicit scroll since the last draw overrides it.
-    let anchor = rendered.anchor.filter(|_| rendered.top == view.scroll);
+    // verbosity.
+    let last = Last {
+        top: rendered.top,
+        anchor: rendered.anchor,
+        // A cache that has drawn nothing has had nothing rebuilt.
+        rebuilt: rendered.width() != 0 && rendered.stale(&settings),
+        reflowed: rendered.reflows(&settings),
+    };
     let changed = Changed {
         from: view.dirty,
         touched: view.touched,
     };
-    let (live_arrived, live_total) = rendered.frame(view.blocks, &layout, settings, changed);
-    let placed = place(
-        view,
-        &rendered,
-        &layout,
-        height,
-        (live_arrived, live_total),
-        anchor,
-    );
+    let counting = view.frozen.is_some();
+    let live_arrived = rendered.frame(view.blocks, &layout, settings, changed, counting);
     let Placement {
         live_bottom,
-        total,
         top,
         follow,
         kept,
         freeze,
         unseen,
         high,
-    } = placed;
+    } = place(view, &mut rendered, &layout, height, live_arrived, last);
+    let mut sheet = Sheet {
+        rendered: &mut rendered,
+        blocks: view.blocks,
+        layout: &layout,
+        kept,
+    };
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
-    let marker = top > 0;
+    let marker = sheet.has_above(top);
     let content = if marker {
         height.saturating_sub(1)
     } else {
         height
     };
-    let end = (top + content).min(total);
-    let mut visible: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(top) + 1);
+    let mut visible: Vec<Line<'static>> = Vec::with_capacity(height + 1);
     if marker {
         visible.push(Line::from(Span::styled(
             "  ⋯",
             view.palette.style(Role::Dim),
         )));
     }
-    let layer = Window {
+    let window = Window {
         view,
-        layout: &layout,
         expandable: &expandable,
-        kept,
         top,
-        end,
+        content,
     };
-    let Drawn { command, running } = window_rows(&mut visible, &mut rendered, &layer);
-    turn_spinner(&mut visible, running, top, end, view.ticks);
-    let captured = if follow {
-        None
-    } else {
-        match kept {
-            Some(snapshot) => capture_snapshot_anchor(top, snapshot),
-            None => capture_live_anchor(top, &layout, &rendered.starts, &rendered.blocks),
-        }
-    };
+    let Drawn { command, running } = window_rows(&mut visible, &mut sheet, &window);
+    turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
+    let captured = sheet.anchor(top);
+    // Numbered last, when everything this draw lays out has been.
+    let top_row = sheet.row_of(top);
+    sheet.kept = None;
+    let bottom_row = sheet.row_of(live_bottom);
     let freeze = freeze
         .then(|| rendered.freeze(view.blocks, &expandable, width, live_arrived))
         .flatten();
     rendered.anchor = captured;
-    rendered.top = top;
+    rendered.top = top_row;
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
     if unseen > 0 && height > 0 {
         draw_unseen(frame, area, unseen, view.palette, view.keys);
     }
     Settled {
-        top,
-        bottom: live_bottom,
+        top: top_row,
+        bottom: bottom_row,
         window: height,
         follow,
         // The rows the transcript gave up to the marker are not a page: paging by
@@ -3371,7 +3296,7 @@ fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
-    previous: Option<&Block>,
+    after_tool: bool,
     width: usize,
     ink: Ink,
     commands: CommandLevel,
@@ -3403,9 +3328,8 @@ fn spaced(
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent = commands == CommandLevel::Description
-        && matches!(block, Block::Tool(_))
-        && matches!(previous, Some(Block::Tool(_)));
+    let adjacent =
+        commands == CommandLevel::Description && matches!(block, Block::Tool(_)) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
