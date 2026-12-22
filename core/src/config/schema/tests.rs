@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use servo_agent_sdk::ConfigApply;
 use std::path::Path;
 
 fn check(value: Value) -> Result<(), ConfigError> {
@@ -909,4 +910,271 @@ fn a_value_of_the_wrong_kind_is_named_as_the_kind_it_is() {
             error.problem()
         );
     }
+}
+
+/// What a project file may do with one key.
+enum Expected {
+    /// Refused, trusted or not; the refusal names this key.
+    UserOnly(&'static str),
+    /// Taken as written.
+    Project,
+    /// Taken only where it narrows this user config.
+    Narrow(&'static str),
+    /// Waits for trust, listed under this key.
+    Trust(&'static str),
+}
+
+/// Every key this build reads: a value of its type, what a project file may do
+/// with it, and when a change to it reaches a running `servo`. `any` stands for a
+/// provider, model, header, or plugin name.
+#[rustfmt::skip]
+fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
+    use ConfigApply::{NextSession, Reload, Restart};
+    use Expected::{Narrow, Project, Trust, UserOnly};
+
+    let rate = || json!(1.5);
+    let mut keys = vec![
+        ("model", json!({}), Project, NextSession),
+        ("model.default", json!("p/m"), Project, NextSession),
+        ("model.summarizer", json!("p/m"), Project, Reload),
+        ("model.decision", json!("p/m"), Project, Reload),
+        ("providers", json!({}), Project, Reload),
+        ("providers.any", json!({}), Project, Reload),
+        ("providers.any.api", json!("x"), UserOnly("providers.any.api"), Reload),
+        ("providers.any.base_url", json!("x"), UserOnly("providers.any.base_url"), Reload),
+        ("providers.any.api_key_env", json!("x"), UserOnly("providers.any.api_key_env"), Reload),
+        ("providers.any.api_key_secret", json!("x"), UserOnly("providers.any.api_key_secret"), Reload),
+        ("providers.any.extra_body", json!({}), Trust("providers.any.extra_body"), Reload),
+        ("providers.any.headers", json!({}), UserOnly("providers.any.headers"), Reload),
+        ("providers.any.headers.any", json!("x"), UserOnly("providers.any.headers"), Reload),
+        ("providers.any.models", json!({}), Project, Reload),
+        ("providers.any.models.any", json!({}), Project, Reload),
+        ("budgets", json!({}), Project, Reload),
+        ("budgets.system_prompt_warn_limit", json!(1), Project, Reload),
+        ("bash", json!({}), Project, Reload),
+        ("bash.default_timeout_s", json!(u32::MAX), Narrow("{}"), Reload),
+        ("bash.max_timeout_s", json!(u32::MAX), Narrow("{}"), Reload),
+        ("bash.inline_output_bytes", json!(u32::MAX), Narrow("{}"), Reload),
+        ("bash.inline_output_lines", json!(u32::MAX), Narrow("{}"), Reload),
+        ("bash.max_output_bytes", json!(u32::MAX), Narrow("{}"), Reload),
+        ("bash.env_strip", json!([]), UserOnly("bash.env_strip"), Reload),
+        ("sandbox", json!({}), Project, Reload),
+        ("sandbox.disabled", json!(true), UserOnly("sandbox.disabled"), Reload),
+        ("sandbox.hook_timeout_s", json!(1), UserOnly("sandbox.hook_timeout_s"), Reload),
+        ("sandbox.mode", json!("none"), Narrow(r#"{"sandbox":{"mode":"macos"}}"#), Reload),
+        ("sandbox.read_deny", json!(["/b"]), Narrow(r#"{"sandbox":{"read_deny":["/a"]}}"#), Reload),
+        ("sandbox.env_allow", json!(["NOT_ALLOWED"]), Narrow("{}"), Reload),
+        ("sandbox.network", json!({}), Project, Reload),
+        ("sandbox.network.mode", json!("open"), Narrow(r#"{"sandbox":{"network":{"mode":"off"}}}"#), Reload),
+        ("sandbox.network.allow", json!(["b.example"]), Narrow(r#"{"sandbox":{"network":{"mode":"allowlist","allow":["a.example"]}}}"#), Reload),
+        ("sandbox.network.deny", json!(["b.example"]), Narrow(r#"{"sandbox":{"network":{"deny":["a.example"]}}}"#), Reload),
+        ("tui", json!({}), Project, NextSession),
+        ("tui.bash_verbosity", json!("x"), Project, NextSession),
+        ("tui.transcript_verbosity", json!("x"), Project, NextSession),
+        ("tui.submit_while_running", json!("x"), UserOnly("tui.submit_while_running"), NextSession),
+        ("tui.disabled", json!(true), UserOnly("tui.disabled"), NextSession),
+        ("tui.hook_timeout_s", json!(1), UserOnly("tui.hook_timeout_s"), Reload),
+        ("experimental", json!({}), UserOnly("experimental"), Restart),
+        ("telemetry", json!({}), UserOnly("telemetry"), Restart),
+        ("telemetry.otlp", json!({}), UserOnly("telemetry.otlp"), Restart),
+        ("telemetry.otlp.endpoint", json!("x"), UserOnly("telemetry.otlp"), Restart),
+        ("telemetry.otlp.protocol", json!("x"), UserOnly("telemetry.otlp"), Restart),
+        ("telemetry.otlp.include_content", json!(true), UserOnly("telemetry.otlp"), NextSession),
+        ("logging", json!({}), UserOnly("logging"), NextSession),
+        ("logging.level", json!("x"), UserOnly("logging.level"), NextSession),
+        ("logging.include_content", json!(true), UserOnly("logging.include_content"), NextSession),
+        ("trust", json!({}), UserOnly("trust"), Restart),
+        ("trust.deny_behavior", json!("x"), UserOnly("trust"), Restart),
+        ("permissions", json!({}), UserOnly("permissions"), Reload),
+        ("permissions.approval", json!({}), UserOnly("permissions"), Reload),
+        ("permissions.approval.headless", json!("x"), UserOnly("permissions"), Reload),
+        ("permissions.approval.roots", json!([]), UserOnly("permissions"), Reload),
+        ("permissions.approval.hosts", json!([]), UserOnly("permissions"), Reload),
+        ("session", json!({}), Project, NextSession),
+        ("session.auto_title", json!(true), Project, NextSession),
+        ("theme", json!("x"), UserOnly("theme"), Restart),
+        ("any", json!({}), Trust("any"), Reload),
+        ("any.disabled", json!(true), UserOnly("any.disabled"), Reload),
+        ("any.hook_timeout_s", json!(1), UserOnly("any.hook_timeout_s"), Reload),
+    ];
+
+    // A price, a cache rate, or a capability is the user's at both levels.
+    macro_rules! profile {
+        ($at:literal) => {
+            for (key, value) in [
+                (concat!($at, ".capabilities"), json!({})),
+                (concat!($at, ".capabilities.reasoning"), json!({})),
+                (concat!($at, ".capabilities.reasoning.efforts"), json!([])),
+                (concat!($at, ".capabilities.parts"), json!([])),
+                (concat!($at, ".pricing"), json!({})),
+                (concat!($at, ".pricing.input_per_mtok"), rate()),
+                (concat!($at, ".pricing.output_per_mtok"), rate()),
+                (concat!($at, ".caching"), json!({})),
+                (concat!($at, ".caching.mode"), json!("x")),
+                (concat!($at, ".caching.read_per_mtok"), rate()),
+                (concat!($at, ".caching.write_per_mtok"), rate()),
+            ] {
+                let named = if key.contains(".capabilities") {
+                    concat!($at, ".capabilities")
+                } else if key.contains(".pricing") {
+                    concat!($at, ".pricing")
+                } else {
+                    concat!($at, ".caching")
+                };
+                keys.push((key, value, UserOnly(named), Reload));
+            }
+        };
+    }
+    profile!("providers.any");
+    profile!("providers.any.models.any");
+    for (key, value) in [
+        ("providers.any.models.any.default_reasoning_effort", json!("x")),
+        ("providers.any.models.any.context_window", json!(1)),
+    ] {
+        keys.push((key, value, UserOnly(key), Reload));
+    }
+    keys
+}
+
+fn path_of(key: &str) -> Vec<String> {
+    super::super::keys::parse(key).expect("a well-formed key")
+}
+
+fn nested(key: &str, value: Value) -> Value {
+    path_of(key)
+        .into_iter()
+        .rev()
+        .fold(value, |value, segment| {
+            Value::Object([(segment, value)].into_iter().collect())
+        })
+}
+
+/// Whether the project layer's narrowing refuses or rewrites `document` over `user`.
+fn narrows(user: &str, document: &Value) -> bool {
+    let user: Value = serde_json::from_str(user).expect("test JSON");
+    let source = Path::new("/repo/.servo.json");
+    let mut layer = document.clone();
+    let checked =
+        super::super::narrow_project_sandbox(&mut layer, &user, &Default::default(), source)
+            .and_then(|()| super::super::narrow_project_bash(&mut layer, &user, source));
+    checked.is_err() || layer != *document
+}
+
+#[test]
+fn every_key_keeps_its_project_scope_and_apply_timing() {
+    for (key, value, expected, apply) in pinned_keys() {
+        assert_eq!(crate::config::applies(&path_of(key)), apply, "{key}");
+
+        let document = nested(key, value);
+        let scanned = scan_project(&document, Path::new("/repo/.servo.json"));
+        match expected {
+            Expected::UserOnly(named) => {
+                let error = scanned.expect_err(key);
+                let wanted = format!("sets {named}, which only user config may set");
+                assert!(
+                    error.problem().contains(&wanted),
+                    "{key}: {}",
+                    error.problem()
+                );
+            }
+            Expected::Trust(named) => {
+                assert_eq!(scanned.expect(key), vec![path_of(named)], "{key}");
+            }
+            Expected::Project => {
+                assert!(scanned.expect(key).is_empty(), "{key}");
+                assert!(!narrows("{}", &document), "{key}");
+            }
+            Expected::Narrow(user) => {
+                assert!(scanned.expect(key).is_empty(), "{key}");
+                assert!(narrows(user, &document), "{key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn gated_plugin_keys_are_listed_before_gated_provider_keys() {
+    let document = json!({
+        "zed": { "auto": true },
+        "providers": { "p": { "extra_body": {} } },
+        "alpha": {},
+    });
+    let gated = scan_project(&document, Path::new("/repo/.servo.json")).unwrap();
+    assert_eq!(
+        gated,
+        ["alpha", "zed.auto", "providers.p.extra_body"].map(path_of)
+    );
+}
+
+/// Every entry under `node`, as a path with `any` for each name the tree leaves
+/// open.
+fn entries_under(at: &str, node: &'static Node, found: &mut Vec<(String, &'static Entry)>) {
+    match node {
+        Node::Object(fields) | Node::OpenObject(fields) => {
+            for field in *fields {
+                let key = join(at, field.name);
+                entries_under(&key, &field.node, found);
+                found.push((key, field));
+            }
+        }
+        Node::Map(inner) => entries_under(&join(at, "any"), inner, found),
+        _ => {}
+    }
+}
+
+#[test]
+fn every_entry_of_the_tree_is_pinned_with_the_scope_and_timing_it_declares() {
+    let mut entries = vec![("any".to_owned(), &PLUGIN)];
+    entries_under("any", &PLUGIN.node, &mut entries);
+    for root in ROOTS {
+        entries.push((root.name.to_owned(), root));
+        entries_under(root.name, &root.node, &mut entries);
+    }
+
+    let pinned = pinned_keys();
+    for (key, entry) in entries {
+        let (.., expected, apply) = pinned
+            .iter()
+            .find(|(pinned, ..)| *pinned == key)
+            .unwrap_or_else(|| panic!("{key} is not pinned"));
+        let scope = match expected {
+            Expected::UserOnly(_) => Scope::UserOnly,
+            Expected::Project => Scope::Project,
+            Expected::Narrow(_) => Scope::NarrowOnly,
+            Expected::Trust(_) => Scope::TrustGated,
+        };
+        assert_eq!((entry.scope, entry.applies), (scope, *apply), "{key}");
+    }
+}
+
+#[test]
+fn an_object_where_a_project_value_belongs_is_left_for_the_shape_check() {
+    let error = check(json!({ "tui": { "bash_verbosity": { "a": 1 } } })).unwrap_err();
+    assert!(
+        error
+            .problem()
+            .contains("sets tui.bash_verbosity to an object, where a string is expected"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[test]
+fn the_core_roots_are_listed_from_the_tree_in_its_order() {
+    let tree = [
+        entry("b", Scope::Project, ConfigApply::Reload, Node::Bool),
+        entry("a", Scope::UserOnly, ConfigApply::Restart, Node::Bool),
+    ];
+    assert_eq!(names::<2>(&tree), ["b", "a"]);
+    assert_eq!(CORE_ROOTS.first(), Some(&"model"));
+}
+
+#[test]
+fn a_removed_root_is_not_taken_for_a_plugin_when_a_key_is_located() {
+    let error = locate(&path_of("log.level")).unwrap_err();
+    assert!(
+        error.problem().contains("`log.level` is not a key"),
+        "{}",
+        error.problem()
+    );
 }

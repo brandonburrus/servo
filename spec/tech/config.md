@@ -795,14 +795,17 @@ Future domains, owned by existing roadmap slices, are:
   quoted form only where a segment needs it. A value is JSON when it parses as
   JSON and the text itself otherwise. A key the schema does not place, or one
   under a plugin this build does not install, is refused before anything is read
-  or written. Each write reports when a running servo applies it, from one table
-  (`core/src/config/apply.rs`): `after /reload` for what the reload refresher
+  or written. Each write reports when a running servo applies it, from the key
+  tree (`core/src/config/schema.rs`), where every key states that timing and what a
+  project file may do with it (user-only, project, narrow-only, or
+  trust-gated): `after /reload` for what the reload refresher
   rebuilds (`providers`, `sandbox`, `bash`, `budgets`, `permissions`,
   `model.summarizer`/`model.decision`, plugin settings and hook timeouts),
   `next session` for what a session reads when it opens (`model.default`, `tui`
   presentation, `logging`, `telemetry.otlp.include_content`), and `restart` for
   what a process reads once (`telemetry` exporter settings, `theme`, `trust`,
-  `experimental`, and any key the table does not name). Plugin enable/disable writes only `<id>.disabled` in the
+  `experimental`, and a root nothing reads; a key the tree does not name takes its
+  block's timing). Plugin enable/disable writes only `<id>.disabled` in the
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The
   edit is a JSONC-aware targeted scan (not a parse-and-reserialize), writes through

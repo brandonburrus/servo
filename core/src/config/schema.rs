@@ -8,27 +8,26 @@
 //! person needs to see to fix the file.
 
 use serde_json::Value;
+use servo_agent_sdk::ConfigApply;
 
 use super::error::ConfigError;
+use ConfigApply::{NextSession, Reload, Restart};
+use Scope::{NarrowOnly, Project, TrustGated, UserOnly};
 
-/// The top-level core domains. Anything else at the root is a plugin/built-in
-/// entry keyed by plugin id, except the documented legacy roots, which get their
-/// own hints before plugin lookup.
-pub(crate) const CORE_ROOTS: &[&str] = &[
-    "model",
-    "providers",
-    "budgets",
-    "bash",
-    "sandbox",
-    "tui",
-    "experimental",
-    "telemetry",
-    "logging",
-    "trust",
-    "permissions",
-    "session",
-    "theme",
-];
+/// The top-level core domains, as [`ROOTS`] lists them. Anything else at the root
+/// is a plugin/built-in entry keyed by plugin id, except the documented legacy
+/// roots, which get their own hints before plugin lookup.
+pub(crate) const CORE_ROOTS: &[&str] = &names::<{ ROOTS.len() }>(ROOTS);
+
+const fn names<const N: usize>(entries: &[Entry]) -> [&'static str; N] {
+    let mut names = [""; N];
+    let mut index = 0;
+    while index < N {
+        names[index] = entries[index].name;
+        index += 1;
+    }
+    names
+}
 
 /// Removed or renamed roots that get their relocation hint instead of a plugin
 /// lookup.
@@ -44,6 +43,41 @@ const WRAPPER_ROOTS: &[&str] = &["plugin", "plugins"];
 /// claim while core keeps the settings each owns.
 pub(crate) fn is_reserved_root(key: &str) -> bool {
     CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) || WRAPPER_ROOTS.contains(&key)
+}
+
+/// One key of the tree: its name, the shape of its value, what a project file may
+/// do with it, and when a change to it reaches a running `servo`. A new key has
+/// to state all of them.
+pub(super) struct Entry {
+    pub(super) name: &'static str,
+    pub(super) node: Node,
+    pub(super) scope: Scope,
+    pub(super) applies: ConfigApply,
+}
+
+const fn entry(name: &'static str, scope: Scope, applies: ConfigApply, node: Node) -> Entry {
+    Entry {
+        name,
+        node,
+        scope,
+        applies,
+    }
+}
+
+/// What a project file may do with a key. User config may set every key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    /// Refused, trusted or not, along with everything under it.
+    UserOnly,
+    /// Taken as written; inside a block, each field decides for itself.
+    Project,
+    /// Taken only where it narrows the user's value. The rule for each such key
+    /// is written in `narrow_project_bash` or `narrow_project_sandbox`;
+    /// declaring this alone enforces nothing.
+    NarrowOnly,
+    /// Taken once the project is trusted. `files::strip_gated` knows how to drop
+    /// one under a provider or a plugin root, not under another core root.
+    TrustGated,
 }
 
 /// The allowed shape of one key's value.
@@ -62,135 +96,197 @@ pub(super) enum Node {
     /// An array of strings.
     Strings,
     /// An object with exactly these keys.
-    Object(&'static [(&'static str, Node)]),
+    Object(&'static [Entry]),
     /// An object with any keys; these ones, when present, must match.
-    OpenObject(&'static [(&'static str, Node)]),
-    /// An object whose every value must match the inner node.
+    OpenObject(&'static [Entry]),
+    /// An object whose every value must match the inner node, and shares the
+    /// scope and timing of the entry that holds the map.
     Map(&'static Node),
 }
 
 /// What a provider or one of its models charges, in USD per million tokens.
 const PRICING: Node = Node::Object(&[
-    ("input_per_mtok", Node::Number),
-    ("output_per_mtok", Node::Number),
+    entry("input_per_mtok", UserOnly, Reload, Node::Number),
+    entry("output_per_mtok", UserOnly, Reload, Node::Number),
 ]);
 
-/// How a provider's or one of its models' prompt cache is fed, and what its cache
-/// reads and writes charge, in USD per million tokens.
+/// Whether to cache a prefix, and what a cache read and write cost in USD per
+/// million tokens.
 const CACHING: Node = Node::Object(&[
-    ("mode", Node::String),
-    ("read_per_mtok", Node::Number),
-    ("write_per_mtok", Node::Number),
+    entry("mode", UserOnly, Reload, Node::String),
+    entry("read_per_mtok", UserOnly, Reload, Node::Number),
+    entry("write_per_mtok", UserOnly, Reload, Node::Number),
 ]);
 
-static PROVIDER: Node = Node::Object(&[
-    ("api", Node::String),
-    ("base_url", Node::String),
-    ("api_key_env", Node::String),
-    ("api_key_secret", Node::String),
-    ("extra_body", Node::OpenObject(&[])),
-    ("headers", Node::Map(&Node::String)),
-    ("pricing", PRICING),
-    (
-        "capabilities",
-        Node::Object(&[
-            ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
-            ("parts", Node::Strings),
-        ]),
+const CAPABILITIES: Node = Node::Object(&[
+    entry(
+        "reasoning",
+        UserOnly,
+        Reload,
+        Node::Object(&[entry("efforts", UserOnly, Reload, Node::Strings)]),
     ),
-    ("caching", CACHING),
-    (
-        "models",
-        Node::Map(&Node::Object(&[
-            (
-                "capabilities",
-                Node::Object(&[
-                    ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
-                    ("parts", Node::Strings),
-                ]),
-            ),
-            ("default_reasoning_effort", Node::String),
-            ("context_window", Node::Integer),
-            ("pricing", PRICING),
-            ("caching", CACHING),
-        ])),
-    ),
+    entry("parts", UserOnly, Reload, Node::Strings),
+]);
+
+const MODEL_PROFILE: Node = Node::Object(&[
+    entry("capabilities", UserOnly, Reload, CAPABILITIES),
+    entry("default_reasoning_effort", UserOnly, Reload, Node::String),
+    entry("context_window", UserOnly, Reload, Node::Integer),
+    entry("pricing", UserOnly, Reload, PRICING),
+    entry("caching", UserOnly, Reload, CACHING),
+]);
+
+const PROVIDER: Node = Node::Object(&[
+    entry("api", UserOnly, Reload, Node::String),
+    entry("base_url", UserOnly, Reload, Node::String),
+    entry("api_key_env", UserOnly, Reload, Node::String),
+    entry("api_key_secret", UserOnly, Reload, Node::String),
+    entry("extra_body", TrustGated, Reload, Node::OpenObject(&[])),
+    entry("headers", UserOnly, Reload, Node::Map(&Node::String)),
+    entry("pricing", UserOnly, Reload, PRICING),
+    entry("capabilities", UserOnly, Reload, CAPABILITIES),
+    entry("caching", UserOnly, Reload, CACHING),
+    entry("models", Project, Reload, Node::Map(&MODEL_PROFILE)),
 ]);
 
 /// Top-level plugin/built-in entry: host-reserved keys are typed here, the rest
-/// of the block belongs to the plugin.
-static PLUGIN: Node =
-    Node::OpenObject(&[("disabled", Node::Bool), ("hook_timeout_s", Node::Integer)]);
+/// of the block belongs to the plugin and waits for trust.
+static PLUGIN: Entry = entry(
+    "<id>",
+    TrustGated,
+    Reload,
+    Node::OpenObject(&[
+        entry("disabled", UserOnly, Reload, Node::Bool),
+        entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
+    ]),
+);
 
-static TUI: Node = Node::Object(&[
-    ("bash_verbosity", Node::String),
-    ("transcript_verbosity", Node::String),
-    ("submit_while_running", Node::String),
-    ("disabled", Node::Bool),
-    ("hook_timeout_s", Node::Integer),
+const TUI: Node = Node::Object(&[
+    entry("bash_verbosity", Project, NextSession, Node::String),
+    entry("transcript_verbosity", Project, NextSession, Node::String),
+    entry("submit_while_running", UserOnly, NextSession, Node::String),
+    entry("disabled", UserOnly, NextSession, Node::Bool),
+    entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
 ]);
 
-static MODEL: Node = Node::Object(&[
-    ("default", Node::String),
-    ("summarizer", Node::String),
-    ("decision", Node::String),
+const MODEL: Node = Node::Object(&[
+    entry("default", Project, NextSession, Node::String),
+    entry("summarizer", Project, Reload, Node::String),
+    entry("decision", Project, Reload, Node::String),
 ]);
 
-static BUDGETS: Node = Node::Object(&[("system_prompt_warn_limit", Node::Integer)]);
+const BUDGETS: Node = Node::Object(&[entry(
+    "system_prompt_warn_limit",
+    Project,
+    Reload,
+    Node::Integer,
+)]);
 
-static SANDBOX: Node = Node::Object(&[
-    ("disabled", Node::Bool),
-    ("hook_timeout_s", Node::Integer),
-    ("mode", Node::String),
-    ("read_deny", Node::Strings),
-    ("env_allow", Node::Strings),
-    (
+const SANDBOX: Node = Node::Object(&[
+    entry("disabled", UserOnly, Reload, Node::Bool),
+    entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
+    entry("mode", NarrowOnly, Reload, Node::String),
+    entry("read_deny", NarrowOnly, Reload, Node::Strings),
+    entry("env_allow", NarrowOnly, Reload, Node::Strings),
+    entry(
         "network",
+        Project,
+        Reload,
         Node::Object(&[
-            ("mode", Node::String),
-            ("allow", Node::Strings),
-            ("deny", Node::Strings),
+            entry("mode", NarrowOnly, Reload, Node::String),
+            entry("allow", NarrowOnly, Reload, Node::Strings),
+            entry("deny", NarrowOnly, Reload, Node::Strings),
         ]),
     ),
 ]);
 
-static BASH: Node = Node::Object(&[
-    ("default_timeout_s", Node::Integer),
-    ("max_timeout_s", Node::Integer),
-    ("inline_output_bytes", Node::Integer),
-    ("inline_output_lines", Node::Integer),
-    ("max_output_bytes", Node::Integer),
-    ("env_strip", Node::Strings),
+const BASH: Node = Node::Object(&[
+    entry("default_timeout_s", NarrowOnly, Reload, Node::Integer),
+    entry("max_timeout_s", NarrowOnly, Reload, Node::Integer),
+    entry("inline_output_bytes", NarrowOnly, Reload, Node::Integer),
+    entry("inline_output_lines", NarrowOnly, Reload, Node::Integer),
+    entry("max_output_bytes", NarrowOnly, Reload, Node::Integer),
+    entry("env_strip", UserOnly, Reload, Node::Strings),
 ]);
 
-static TELEMETRY: Node = Node::Object(&[(
+const TELEMETRY: Node = Node::Object(&[entry(
     "otlp",
+    UserOnly,
+    Restart,
     Node::Object(&[
-        ("endpoint", Node::String),
-        ("protocol", Node::String),
-        ("include_content", Node::Bool),
+        entry("endpoint", UserOnly, Restart, Node::String),
+        entry("protocol", UserOnly, Restart, Node::String),
+        entry("include_content", UserOnly, NextSession, Node::Bool),
     ]),
 )]);
 
-static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]);
+const LOGGING: Node = Node::Object(&[
+    entry("level", UserOnly, NextSession, Node::String),
+    entry("include_content", UserOnly, NextSession, Node::Bool),
+]);
 
-static SESSION: Node = Node::Object(&[("auto_title", Node::Bool)]);
+const SESSION: Node = Node::Object(&[entry("auto_title", Project, NextSession, Node::Bool)]);
 
-static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
-static PERMISSIONS: Node = Node::Object(&[(
+const TRUST: Node = Node::Object(&[entry("deny_behavior", UserOnly, Restart, Node::String)]);
+
+const PERMISSIONS: Node = Node::Object(&[entry(
     "approval",
+    UserOnly,
+    Reload,
     Node::Object(&[
-        ("headless", Node::String),
-        ("roots", Node::Strings),
-        ("hosts", Node::Strings),
+        entry("headless", UserOnly, Reload, Node::String),
+        entry("roots", UserOnly, Reload, Node::Strings),
+        entry("hosts", UserOnly, Reload, Node::Strings),
     ]),
 )]);
 
-/// The name of the theme to draw with; what it names is checked where it is read.
-static THEME: Node = Node::String;
+/// Every core domain.
+const ROOTS: &[Entry] = &[
+    entry("model", Project, NextSession, MODEL),
+    entry("providers", Project, Reload, Node::Map(&PROVIDER)),
+    entry("budgets", Project, Reload, BUDGETS),
+    entry("bash", Project, Reload, BASH),
+    entry("sandbox", Project, Reload, SANDBOX),
+    entry("tui", Project, NextSession, TUI),
+    // Opaque by design: nothing inside it is validated.
+    entry("experimental", UserOnly, Restart, Node::OpenObject(&[])),
+    entry("telemetry", UserOnly, Restart, TELEMETRY),
+    entry("logging", UserOnly, NextSession, LOGGING),
+    entry("trust", UserOnly, Restart, TRUST),
+    entry("permissions", UserOnly, Reload, PERMISSIONS),
+    entry("session", Project, NextSession, SESSION),
+    // The name of the theme to draw with; what it names is checked where it is read.
+    entry("theme", UserOnly, Restart, Node::String),
+];
 
-/// Every provider, keyed by name.
-static PROVIDERS: Node = Node::Map(&PROVIDER);
+fn find<'a>(entries: &'a [Entry], name: &str) -> Option<&'a Entry> {
+    entries.iter().find(|entry| entry.name == name)
+}
+
+/// The entry for a top-level key: a core domain, or else any plugin id. `None`
+/// for a root core reserves but no longer reads.
+fn root_entry(root: &str) -> Option<&'static Entry> {
+    find(ROOTS, root).or_else(|| (!is_reserved_root(root)).then_some(&PLUGIN))
+}
+
+/// The deepest entry `key` reaches: a segment the tree does not name stays with
+/// the entry above it.
+pub(super) fn deepest(key: &[String]) -> Option<&'static Entry> {
+    let (root, rest) = key.split_first()?;
+    let mut entry = root_entry(root)?;
+    let mut node = &entry.node;
+    for segment in rest {
+        match node {
+            Node::Object(fields) | Node::OpenObject(fields) => match find(fields, segment) {
+                Some(field) => (entry, node) = (field, &field.node),
+                None => break,
+            },
+            Node::Map(inner) => node = inner,
+            _ => break,
+        }
+    }
+    Some(entry)
+}
 
 /// Where a key a person typed lands: in a core block, or in the block of the
 /// plugin whose id is its first segment.
@@ -215,29 +311,15 @@ pub fn locate(key: &[String]) -> Result<KeyOwner, ConfigError> {
             "name a key such as `model.default`",
         ));
     };
-    let node = match root.as_str() {
-        "model" => &MODEL,
-        "providers" => &PROVIDERS,
-        "budgets" => &BUDGETS,
-        "bash" => &BASH,
-        "sandbox" => &SANDBOX,
-        "tui" => &TUI,
-        "telemetry" => &TELEMETRY,
-        "logging" => &LOGGING,
-        "session" => &SESSION,
-        "trust" => &TRUST,
-        "permissions" => &PERMISSIONS,
-        "theme" => &THEME,
-        // Opaque by design: nothing inside it is validated.
-        "experimental" => return Ok(KeyOwner::Core),
-        other if is_reserved_root(other) => return Err(not_a_key(key, &[])),
-        _ => {
-            locate_in(&PLUGIN, rest, key, 1)?;
-            return Ok(KeyOwner::Plugin(root.clone()));
-        }
+    let Some(entry) = root_entry(root) else {
+        return Err(not_a_key(key, &[]));
     };
-    locate_in(node, rest, key, 1)?;
-    Ok(KeyOwner::Core)
+    locate_in(&entry.node, rest, key, 1)?;
+    Ok(if CORE_ROOTS.contains(&root.as_str()) {
+        KeyOwner::Core
+    } else {
+        KeyOwner::Plugin(root.clone())
+    })
 }
 
 /// Walk `rest` down from `node`; `depth` is how much of `key` is already walked.
@@ -251,15 +333,15 @@ fn locate_in(
         return Ok(());
     };
     let child = match node {
-        Node::Object(fields) => match fields.iter().find(|(name, _)| name == segment) {
-            Some((_, child)) => child,
+        Node::Object(fields) => match find(fields, segment) {
+            Some(field) => &field.node,
             None => {
-                let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+                let names: Vec<&str> = fields.iter().map(|field| field.name).collect();
                 return Err(not_a_key(&key[..=depth], &names));
             }
         },
-        Node::OpenObject(reserved) => match reserved.iter().find(|(name, _)| name == segment) {
-            Some((_, child)) => child,
+        Node::OpenObject(reserved) => match find(reserved, segment) {
+            Some(field) => &field.node,
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
@@ -342,7 +424,7 @@ pub(super) fn scan_project(
         .as_object()
         .expect("files check the root object first");
     check_wrappers_and_model(root, source)?;
-    check_project_security(root, source)?;
+    let gated_core = check_project_security(root, source)?;
 
     for (key, value) in root {
         if is_project_plugin_root(key) {
@@ -364,20 +446,7 @@ pub(super) fn scan_project(
             _ => gated.push(vec![key.clone()]),
         }
     }
-    if let Some(providers) = root.get("providers").and_then(Value::as_object) {
-        for (name, provider) in providers {
-            if provider
-                .as_object()
-                .is_some_and(|provider| provider.contains_key("extra_body"))
-            {
-                gated.push(vec![
-                    "providers".to_owned(),
-                    name.clone(),
-                    "extra_body".to_owned(),
-                ]);
-            }
-        }
-    }
+    gated.extend(gated_core);
 
     walk_root(root, source, false)?;
     Ok(gated)
@@ -402,7 +471,7 @@ pub(super) fn check_trusted_project(
             continue;
         }
         if let Some(block) = root.get(id) {
-            walk(block, &PLUGIN, id, source)?;
+            walk(block, &PLUGIN.node, id, source)?;
         }
     }
     Ok(())
@@ -432,121 +501,87 @@ fn check_wrappers_and_model(
     Ok(())
 }
 
-/// Reject keys a project may never set, trusted or not, in document order.
+/// Reject keys a project may never set, trusted or not, in document order, and
+/// return the core key paths that need trust.
 fn check_project_security(
     root: &serde_json::Map<String, Value>,
     source: &std::path::Path,
-) -> Result<(), ConfigError> {
-    for (root_key, value) in root {
-        match root_key.as_str() {
-            "providers" => {
-                if let Some(providers) = value.as_object() {
-                    for (name, provider) in providers {
-                        let Some(provider) = provider.as_object() else {
-                            continue;
-                        };
-                        for key in [
-                            "base_url",
-                            "api_key_env",
-                            "api_key_secret",
-                            "api",
-                            "headers",
-                            "capabilities",
-                            "pricing",
-                            "caching",
-                        ] {
-                            if provider.contains_key(key) {
-                                return Err(user_only_error(
-                                    source,
-                                    &format!("providers.{name}.{key}"),
-                                    false,
-                                ));
-                            }
-                        }
-                        if let Some(models) = provider.get("models").and_then(Value::as_object) {
-                            for (id, profile) in models {
-                                if let Some(profile) = profile.as_object() {
-                                    for key in [
-                                        "capabilities",
-                                        "default_reasoning_effort",
-                                        "context_window",
-                                        "pricing",
-                                        "caching",
-                                    ] {
-                                        if profile.contains_key(key) {
-                                            return Err(user_only_error(
-                                                source,
-                                                &format!("providers.{name}.models.{id}.{key}"),
-                                                false,
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "sandbox" => {
-                if let Some(sandbox) = value.as_object() {
-                    for key in sandbox.keys() {
-                        if matches!(key.as_str(), "disabled" | "hook_timeout_s") {
-                            return Err(user_only_error(source, &format!("sandbox.{key}"), false));
-                        }
-                    }
-                }
-            }
-            "bash" => {
-                if value
-                    .as_object()
-                    .is_some_and(|bash| bash.contains_key("env_strip"))
-                {
-                    return Err(user_only_error(source, "bash.env_strip", false));
-                }
-            }
-            "tui" => {
-                if let Some(tui) = value.as_object() {
-                    for key in tui.keys() {
-                        if matches!(
-                            key.as_str(),
-                            "disabled" | "hook_timeout_s" | "submit_while_running"
-                        ) {
-                            return Err(user_only_error(source, &format!("tui.{key}"), false));
-                        }
-                    }
-                }
-            }
-            "logging" | "telemetry" => {
-                let key = value
-                    .as_object()
-                    .and_then(|map| map.keys().next())
-                    .map(|key| format!("{root_key}.{key}"))
-                    .unwrap_or_else(|| root_key.clone());
-                return Err(user_only_error(source, &key, false));
-            }
-            "experimental" | "trust" | "permissions" | "theme" => {
-                return Err(user_only_error(source, root_key, false));
-            }
-            key if is_project_plugin_root(key) => {
-                if let Some(block) = value.as_object() {
-                    for field in ["disabled", "hook_timeout_s"] {
-                        if block.contains_key(field) {
-                            return Err(user_only_error(source, &format!("{key}.{field}"), false));
-                        }
-                    }
-                }
-            }
-            _ => {}
+) -> Result<Vec<Vec<String>>, ConfigError> {
+    let mut gated = Vec::new();
+    for (key, value) in root {
+        let mut path = vec![key.clone()];
+        if let Some(entry) = find(ROOTS, key) {
+            check_project_entry(entry, value, &mut path, source, &mut gated)?;
+        } else if is_project_plugin_root(key) {
+            // `scan_project` gates the block; only its host-owned fields are
+            // refused here.
+            check_project_fields(&PLUGIN.node, value, &mut path, source, &mut gated)?;
         }
     }
+    Ok(gated)
+}
+
+fn check_project_entry(
+    entry: &Entry,
+    value: &Value,
+    path: &mut Vec<String>,
+    source: &std::path::Path,
+    gated: &mut Vec<Vec<String>>,
+) -> Result<(), ConfigError> {
+    match entry.scope {
+        Scope::UserOnly => Err(user_only_error(source, &refused_key(path, value))),
+        Scope::TrustGated => {
+            gated.push(path.clone());
+            Ok(())
+        }
+        Scope::Project | Scope::NarrowOnly => {
+            check_project_fields(&entry.node, value, path, source, gated)
+        }
+    }
+}
+
+fn check_project_fields(
+    node: &Node,
+    value: &Value,
+    path: &mut Vec<String>,
+    source: &std::path::Path,
+    gated: &mut Vec<Vec<String>>,
+) -> Result<(), ConfigError> {
+    // A value of the wrong type is `walk`'s to report.
+    let Some(map) = value.as_object() else {
+        return Ok(());
+    };
+    for (name, child) in map {
+        path.push(name.clone());
+        match node {
+            Node::Object(fields) | Node::OpenObject(fields) => {
+                if let Some(field) = find(fields, name) {
+                    check_project_entry(field, child, path, source, gated)?;
+                }
+            }
+            Node::Map(inner) => check_project_fields(inner, child, path, source, gated)?,
+            _ => {}
+        }
+        path.pop();
+    }
     Ok(())
+}
+
+/// The key a refusal names: the entry that is the user's, except that `logging`
+/// and `telemetry` name the setting a file reached for inside them.
+fn refused_key(path: &[String], value: &Value) -> String {
+    let key = path.join(".");
+    match value.as_object().and_then(|map| map.keys().next()) {
+        Some(field) if matches!(key.as_str(), "logging" | "telemetry") => join(&key, field),
+        _ => key,
+    }
 }
 
 fn is_project_plugin_root(key: &str) -> bool {
     !CORE_ROOTS.contains(&key) && !LEGACY_ROOTS.contains(&key) && !WRAPPER_ROOTS.contains(&key)
 }
 
-fn user_only_error(source: &std::path::Path, key: &str, _user_only: bool) -> ConfigError {
+fn user_only_error(source: &std::path::Path, key: &str) -> ConfigError {
     ConfigError::file(
         source,
         format!("sets {key}, which only user config may set"),
@@ -564,34 +599,16 @@ fn walk_root(
     include_plugins: bool,
 ) -> Result<(), ConfigError> {
     for (key, value) in root {
-        let node = match key.as_str() {
-            "model" => &MODEL,
-            "providers" => {
-                walk_map(value, &PROVIDER, "providers", source)?;
-                continue;
-            }
-            "budgets" => &BUDGETS,
-            "bash" => &BASH,
-            "sandbox" => &SANDBOX,
-            "tui" => &TUI,
-            "telemetry" => &TELEMETRY,
-            "logging" => &LOGGING,
-            "session" => &SESSION,
-            "trust" => &TRUST,
-            "permissions" => &PERMISSIONS,
-            "theme" => &THEME,
-            "experimental" => {
-                object(value, "experimental", source)?;
-                continue;
-            }
+        let node = match find(ROOTS, key) {
+            Some(entry) => &entry.node,
             // Keybinds and a relocated reasoning root are rejected with hints,
             // never treated as plugin ids.
-            key if LEGACY_ROOTS.contains(&key) => {
+            None if LEGACY_ROOTS.contains(&key.as_str()) => {
                 return Err(unknown_key("", key, &[], source));
             }
             // Every other root is a plugin/built-in entry keyed by id.
-            _ if include_plugins => &PLUGIN,
-            _ => continue,
+            None if include_plugins => &PLUGIN.node,
+            None => continue,
         };
         walk(value, node, key, source)?;
     }
@@ -620,21 +637,6 @@ fn reject_subprocess_fields(
                  F53 / S142; remove the field until the subprocess host exists",
             ));
         }
-    }
-    Ok(())
-}
-
-fn walk_map(
-    value: &Value,
-    inner: &Node,
-    path: &str,
-    source: &std::path::Path,
-) -> Result<(), ConfigError> {
-    let Some(map) = object(value, path, source)? else {
-        return Ok(());
-    };
-    for (key, child) in map {
-        walk(child, inner, &join(path, key), source)?;
     }
     Ok(())
 }
@@ -668,15 +670,15 @@ fn walk(
                 return Ok(());
             };
             for (key, child) in map {
-                match fields.iter().find(|(name, _)| name == key) {
-                    Some((_, child_node)) => {
-                        walk(child, child_node, &join(path, key), source)?;
+                match find(fields, key) {
+                    Some(field) => {
+                        walk(child, &field.node, &join(path, key), source)?;
                     }
                     None => {
                         return Err(unknown_key(
                             path,
                             key,
-                            &fields.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                            &fields.iter().map(|field| field.name).collect::<Vec<_>>(),
                             source,
                         ));
                     }
@@ -689,8 +691,8 @@ fn walk(
                 return Ok(());
             };
             for (key, child) in map {
-                if let Some((_, child_node)) = reserved.iter().find(|(name, _)| name == key) {
-                    walk(child, child_node, &join(path, key), source)?;
+                if let Some(field) = find(reserved, key) {
+                    walk(child, &field.node, &join(path, key), source)?;
                 }
             }
             Ok(())

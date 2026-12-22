@@ -298,7 +298,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] **F89 — Configuration commands** (M5) (after `F17`) ([CLI](../cli/src/config.rs), [writes](../core/src/config/write.rs), [keys](../core/src/config/keys.rs), [timing](../core/src/config/apply.rs), [ADR-0023](adr/0023-config-commands-and-overrides.md))
     - [x] **S285** — Add `servo config get|set|ls|unset` preserving JSONC, comments, order, and validating complete files. ([E2E](../testing/e2e/scenarios/config-admin.yaml))
     - [x] **S286** — Add repeatable `-c <key>=<value>` overrides below dedicated flags and refuse them under `SERVO_BASH`. ([E2E](../testing/e2e/scenarios/config-override.yaml))
-    - [x] **S287** — Report whether each changed config key applies after `/reload`, next session, or restart. ([table](../core/src/config/apply.rs))
+    - [x] **S287** — Report whether each changed config key applies after `/reload`, next session, or restart. ([table](../core/src/config/schema.rs))
     - [x] **S325** — Add `servo config edit` opening an editor, validating JSONC, preserving failed drafts, and reporting apply timing. ([E2E](../testing/e2e/scenarios/config-edit.yaml))
     - [x] **S352** — Add `/config get|set|list|unset` over the same user file without applying changes to the running session. ([slash command](../plugins/tui/src/commands.rs), [E2E](../testing/e2e/tests/tui.rs))
   - [x] **F105 — Command surface conventions** (M5) (P2) (after `F89`) ([verb table and inventory test](../cli/src/verbs.rs), [E2E](../testing/e2e/scenarios/command-aliases.yaml), [TUI E2E](../testing/e2e/tests/tui.rs), `list_is_ls_on_the_slash_commands_that_list`)

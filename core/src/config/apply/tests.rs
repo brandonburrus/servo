@@ -64,3 +64,19 @@ fn what_a_process_reads_once_needs_a_restart() {
     }
     assert_eq!(applies(&[]), ConfigApply::Restart);
 }
+
+#[test]
+fn a_key_nothing_reads_takes_the_timing_of_the_block_above_it() {
+    for (key, apply) in [
+        ("model.nope", ConfigApply::NextSession),
+        ("tui.nope", ConfigApply::NextSession),
+        ("tui.hook_timeout_s.below", ConfigApply::Reload),
+        ("providers.p.nope", ConfigApply::Reload),
+        ("sandbox.nope", ConfigApply::Reload),
+        ("telemetry.otlp.nope", ConfigApply::Restart),
+        ("log.level", ConfigApply::Restart),
+        ("plugins.jobs", ConfigApply::Restart),
+    ] {
+        assert_eq!(at(key), apply, "{key}");
+    }
+}

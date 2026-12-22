@@ -1,5 +1,14 @@
 # Log
 
+## 2026-12-22
+
+- Every config key states its project scope and its apply timing on its entry in
+  the key tree (`ARCH-32`, reduced scope): the top-level roots, the project-file
+  refusal and trust list, and `applies` are read from the tree, so a new key
+  cannot be project-settable by omission. No key changed scope or timing. A
+  project file that sets several user-only keys in one provider block is now told
+  about the first in key order.
+
 ## 2026-12-21
 
 - Split the session manager contract (`ARCH-26`): `Sessions` is the required
