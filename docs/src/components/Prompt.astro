@@ -1,0 +1,117 @@
+---
+import Icon from './Icon.astro';
+import { tokenizePromptText, type TokenKind } from '../lib/code-tokens.ts';
+import { splitShortcutKeys } from '../lib/kbd.ts';
+
+interface Props {
+  /** Accessible name for the prompt example. */
+  label?: string;
+  class?: string;
+}
+
+const { label = 'Prompt', class: className } = Astro.props;
+const rendered = (await Astro.slots.render('default')).trim();
+const copyText = rendered
+  .replace(/<\/p>\s*<p>/g, '\n\n')
+  .replace(/<br\s*\/?>/gi, '\n')
+  .replace(/<[^>]*>/g, '')
+  .replace(/&nbsp;/g, ' ')
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"')
+  .replace(/&#39;/g, "'")
+  .replace(/&amp;/g, '&')
+  .trim();
+
+function decodeHtml(text: string): string {
+  return text
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderKbd(keys: string[]): string {
+  if (keys.length === 1) {
+    return `<kbd class="kbd-key">${escapeHtml(keys[0])}</kbd>`;
+  }
+  return `<span class="kbd-chord">${keys
+    .map((key, index) =>
+      `${index > 0 ? '<span class="kbd-plus">+</span>' : ''}<kbd class="kbd-key">${escapeHtml(key)}</kbd>`,
+    )
+    .join('')}</span>`;
+}
+
+function renderToken(text: string, kind: TokenKind): string {
+  if (kind === 'plain') return escapeHtml(text);
+  if (kind === 'shortcut') {
+    const keys = splitShortcutKeys(text);
+    return keys ? renderKbd(keys) : escapeHtml(text);
+  }
+  return `<span class="code-token code-token--${kind}">${escapeHtml(text)}</span>`;
+}
+
+function enhancePromptText(text: string): string {
+  const decoded = decodeHtml(text);
+  const tokens = tokenizePromptText(decoded);
+  if (tokens.length === 1 && tokens[0].kind === 'plain') return text;
+  return tokens.map((token) => renderToken(token.text, token.kind)).join('');
+}
+
+function enhancePromptHtml(html: string): string {
+  let output = '';
+  let index = 0;
+  let codeDepth = 0;
+  while (index < html.length) {
+    if (html[index] === '<') {
+      const close = html.indexOf('>', index);
+      if (close === -1) {
+        output += html.slice(index);
+        break;
+      }
+      const tag = html.slice(index, close + 1);
+      if (/^<code(?:\s|>)/i.test(tag)) codeDepth++;
+      else if (/^<\/code\s*>/i.test(tag)) codeDepth = Math.max(0, codeDepth - 1);
+      output += tag;
+      index = close + 1;
+      continue;
+    }
+    const next = html.indexOf('<', index);
+    const text = next === -1 ? html.slice(index) : html.slice(index, next);
+    output += codeDepth > 0 ? text : enhancePromptText(text);
+    index = next === -1 ? html.length : next;
+  }
+  return output;
+}
+
+const enhanced = enhancePromptHtml(rendered);
+const isShell = /^\s*!/.test(copyText);
+---
+
+<figure class:list={['prompt-block', className]}>
+  <figcaption class="sr-only">{label}</figcaption>
+  <div class="prompt-block-field" data-mode={isShell ? 'shell' : undefined}>
+    <div class="prompt-block-body"><Fragment set:html={enhanced} /><span class="prompt-block-caret" aria-hidden="true"></span></div>
+    <button
+      type="button"
+      class="copy-button prompt-block-copy"
+      data-copy-text={copyText}
+      aria-label={`Copy ${label.toLowerCase()}`}
+    >
+      <Icon name="copy" size={14} class="copy-icon" />
+      <Icon name="check" size={14} class="check-icon" />
+      <span class="copy-label sr-only">Copy</span>
+    </button>
+    <span class="prompt-block-arrow" aria-hidden="true">→</span>
+  </div>
+</figure>

@@ -1,0 +1,168 @@
+---
+title: Context and Compaction
+description: "See how full the context window is, edit what the model receives, and summarize older work."
+order: 27
+---
+
+Every request carries the conversation so far. A long session fills the model's
+context window and each turn costs more to send. Compaction replaces the older
+part of the conversation with a summary and leaves recent work word for word.
+
+## What changes and what stays
+
+A session keeps every message, reply, and command result in its history.
+Compaction changes what Servo sends with the next request. It does not delete
+anything from the history, and resuming the session rebuilds the same view.
+
+A compaction summarizes everything before the last turn, with these exceptions:
+
+- The last turn stays as it was, including anything you steered into it. The
+  model keeps the output of the command it just ran.
+- A message the model pinned with `context pin` is never replaced.
+- The system prompt is not part of the conversation and is left alone.
+
+A message the model dropped is not summarized, and a message an earlier
+compaction summarized is not read again. A second compaction builds on the
+first summary, so a long session carries one summary of everything before the
+last turn.
+
+## Compact on request
+
+Run `/compact` between phases of a task, such as when a long investigation ends
+and the next step does not need its transcript. Servo reports how many messages
+it replaced, a rough count of tokens freed, and the tokens the last request
+used.
+
+The report also notes when the replaced messages invalidate the provider's
+prompt cache. That sentence is left out for a model whose `caching.mode` is
+`none`.
+
+When nothing older than the last turn is left to replace, `/compact` says so and
+asks no model. While compaction runs, press `Esc` or `Ctrl+C` to cancel. Nothing
+changes and you continue.
+
+## Compact automatically
+
+Turn automatic compaction on in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "compaction": { "auto": true, "auto_threshold_percent": 80 }
+}
+```
+
+Servo checks at the start of a turn and compacts when the last reply used at
+least `compaction.auto_threshold_percent` of the model's context window. The
+default is 80 percent.
+
+Automatic compaction needs two numbers and skips the turn if either is missing:
+
+- The last reply's token count. A new session has none yet, so compaction waits
+  for the first reply.
+- The model's context window. Set `providers.<name>.models.<id>.context_window`
+  in your config, or use a model the [models.dev](https://models.dev) catalog
+  lists.
+
+If the summarizer fails, answers with nothing, refuses, is stopped by the
+endpoint's content filter, is interrupted, hits its output limit, or runs out of
+time, nothing changes and Servo tells you why. During automatic compaction the
+turn still runs on the context it had. Automatic compaction does not run
+in a helper session, and headless `servo run` is a single turn, so in practice
+it is for the interactive terminal.
+
+## What compaction costs
+
+Compaction gives up two things in exchange for room:
+
+- Detail. The model reads a summary instead of the original messages, and a
+  detail left out of the summary is no longer in front of it. The full text
+  stays in the session history. Ask the model to pin anything it must keep
+  verbatim before you compact.
+- The prompt cache. Providers that cache a request prefix bill the unchanged
+  start of a conversation at a lower rate. Compaction changes the conversation
+  from the first replaced message onward, so the next request is a cache miss
+  from that point. Compact once the window is close to full rather than often.
+  Switching models has the same effect.
+
+The `summarizer` model role writes the summary, or the default model when you
+have not set one. Point `summarizer` at a cheaper model if you compact often.
+
+The summarizer runs without tools, so a command that appears in the
+conversation text cannot be run through it.
+
+## Read the context meter
+
+Servo shows the model a short line such as `[context 63%]` when the window was
+that full at the last reply. The meter first appears at 50 percent and speaks
+again at each 10 percent step above that. From 90 percent the line becomes a
+warning that tells the model to use the `context` command to drop or summarize
+old messages.
+
+A new session shows no meter until its first reply, and neither does the first
+turn after a resume. If the window shrinks, the meter speaks again as it climbs
+back.
+
+Run `context usage` to see exact numbers. The command prints the tokens used
+against the window, then one row per message with its ID, role, size in bytes,
+and whether an edit pinned it or took it out of view. It ends with the committed
+edits and the text of each summary. After a compaction, this is where you read
+the summary that replaced older messages.
+
+If the model's context window is unknown, the meter has no percentage to show
+and stays silent, and `context usage` says the window is not set.
+
+## Edit what the model receives
+
+The `context` command changes the model's view without deleting history:
+
+- `context drop` leaves messages out of what the model is sent.
+- `context summarize` leaves messages out and shows the model one message with a
+  summary the model wrote itself, in the place where the first of them stood.
+- `context pin` protects messages from a later drop or summarize.
+- `context unpin` removes that protection.
+
+Edits apply in the order they were made. A pin does not bring back a message an
+earlier edit removed, and `drop` or `summarize` on a pinned message is refused
+until you unpin it. A tool result is edited with the assistant message that
+made the call.
+
+You steer the model in plain language, and the model uses `context` to apply
+the edit. Ask it to pin a file listing it needs, or to drop a noisy test log. A
+resumed session sends the model the same edited view.
+
+Compaction is the automatic form of the same work. Use compaction for one step
+and a summary written for you. Use `context` when you or the model know exactly
+which messages to keep or discard.
+
+## Turn it off
+
+Set `context.disabled: true` or `compaction.disabled: true` in your user config,
+or run:
+
+```sh
+servo plugin disable context
+servo plugin disable compaction
+```
+
+Disabling `context` removes the `context` command and the meter. Disabling
+`compaction` removes `/compact` and automatic compaction.
+
+Edits already recorded are still applied by whichever of the two plugins stays
+enabled. To send the model the unedited history, disable both. Compaction still
+works without `context`, but then the model cannot pin messages or check the
+window, and automatic compaction still needs a known window.
+
+## Recap
+
+- `/compact` summarizes older messages and keeps the last turn and pinned
+  messages.
+- `compaction.auto` runs at the threshold when both the token count and context
+  window are known.
+- `context drop`, `summarize`, `pin`, and `unpin` change the model's view only.
+- The session history is never rewritten, so a resume rebuilds the same view.
+
+## Next
+
+- [Budgets](/docs/use/budgets/)
+- [Managing Sessions](/docs/use/sessions/)
+- [Compaction reference](/reference/built-in-plugins/compaction/)

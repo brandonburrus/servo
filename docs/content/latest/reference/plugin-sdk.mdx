@@ -1,10 +1,12 @@
 ---
 title: Plugin SDK
 description: "The servo-agent-sdk contract: manifest, registration, commands, prompts, hooks, frontends, providers, and errors."
-order: 80
+order: 60
 ---
 
-`servo-agent-sdk` is the MIT-licensed crate plugins depend on. It declares the seams the host calls and re-exports the protocol types those seams carry. The source is in `sdk/src/` of the Servo repository.
+`servo-agent-sdk` is the MIT-licensed crate plugins depend on. It declares the
+seams the host calls and re-exports the protocol types those seams carry. The
+source is in `sdk/src/` of the Servo repository.
 
 Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
 
@@ -12,9 +14,50 @@ Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
 
 The crate root re-exports three areas:
 
-- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`, `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, `Hook`, `PromptContribution`, `Frontend`, `FrontendServices`, `SlashCommand`, `SessionManager`, `SessionHandle`, `ReasoningInfo`, `ReloadReport`, `Provider`, `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`, `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`, `ProcessExecutor`, the admin listing/toggle types (including `ThemeEntry` and `ThemeList`), the plugin setting edit types (`SettingEdit`, `SettingChange`, `SettingEditReport`), the per-file settings types (`ConfigScope`, `SettingsLayer`), the background process types (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), the process executor types (`ExecChild`, `ExecutorInfo`, `ExitStatus`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`), `SecretsHandle`, the sandbox policy types (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`, `NetworkDenial`, `AuditSink`), the price types (`PriceTable`, `PriceCatalog`, `Pricing`, `Rates`, `Tier`, `CacheRates`, `PricingError`), `ModelRef`, `TurnOutcome`, and all protocol types. `BoxStream` and `CancellationToken` are re-exported so a plugin needs only this crate.
-- **`servo_agent_sdk::protocol`**: serializable event, message, session, snapshot, hook, prompt, and usage types.
-- **`servo_agent_sdk::palette`**: the role-based colours both terminal surfaces share. `Theme` carries the five built-in themes (`Theme::BUILTIN`, `Theme::builtin(name)`, and `Default`, which is `dark`) and the builders `named`, `with_role`, `with_code`, and `without_page` that a user theme is made with. `Role` (sixteen, with `Page`) and `Code` (fourteen groups) name what a theme colours. `Palette::for_terminal(theme)` resolves a theme for the terminal this process talks to, from `COLORTERM` and `NO_COLOR`, and `Palette::new(theme, truecolor, plain)` takes both answers as arguments. `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn into a drawing library's style, and `Palette::ansi(role)` the escape for a written stream. `is_theme_name`, `parse_hex`, and `hex` check and spell the names and `#rrggbb` colours a theme file uses. The palette reads no environment variable except `COLORTERM` and `NO_COLOR`; the theme comes from the host.
+- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`,
+  `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, `Hook`,
+  `PromptContribution`, `Frontend`, `FrontendServices`, `SlashCommand`,
+  `SessionManager`, `SessionHandle`, `ReasoningInfo`, `ReloadReport`,
+  `Provider`, `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`,
+  `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`,
+  `ProcessExecutor`.
+
+  The same root exports the admin listing and toggle types (`ThemeEntry`,
+  `ThemeList`), the plugin setting edit types (`SettingEdit`, `SettingChange`,
+  `SettingEditReport`), the per-file settings types (`ConfigScope`,
+  `SettingsLayer`), the background process types (`BackgroundProcesses`,
+  `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`,
+  `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`,
+  `DEFAULT_BACKGROUND_LOG_CAP`), the process executor types (`ExecChild`,
+  `ExecutorInfo`, `ExitStatus`, `ProcessSignal`, `Reaped`, `Signal`,
+  `SpawnSpec`, `Stdin`), `SecretsHandle`, the sandbox policy types
+  (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`,
+  `NetworkDenial`, `AuditSink`), the price types (`PriceTable`, `PriceCatalog`,
+  `Pricing`, `Rates`, `Tier`, `CacheRates`, `PricingError`), `ModelRef`,
+  `TurnOutcome`, and all protocol types.
+
+  `BoxStream` and `CancellationToken` are re-exported so a plugin needs only
+  this crate.
+
+- **`servo_agent_sdk::protocol`**: serializable event, message, session,
+  snapshot, hook, prompt, and usage types.
+- **`servo_agent_sdk::palette`**: the role-based colours both terminal surfaces
+  share. `Theme` carries the five built-in themes (`Theme::BUILTIN`,
+  `Theme::builtin(name)`, and `Default`, which is `dark`) and the builders
+  `named`, `with_role`, `with_code`, and `without_page` that a user theme is
+  made with. `Role` (sixteen, with `Page`) and `Code` (fourteen groups) name
+  what a theme colours.
+
+  `Palette::for_terminal(theme)` resolves a theme for the terminal this process
+  talks to, from `COLORTERM` and `NO_COLOR`, and
+  `Palette::new(theme, truecolor, plain)` takes both answers as arguments.
+  `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn
+  into a drawing library's style, and `Palette::ansi(role)` the escape for a
+  written stream. `is_theme_name`, `parse_hex`, and `hex` check and spell the
+  names and `#rrggbb` colours a theme file uses.
+
+  The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
+  the theme comes from the host.
 
 ## SDK pages
 

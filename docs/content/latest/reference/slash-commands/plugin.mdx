@@ -15,15 +15,19 @@ order: 37
 /plugin disable <name>
 ```
 
-With no argument, `ls`, or `list`, it prints a table of installed plugins with their state,
-every contribution kind (including prompt adornments), and when a change would apply. `enable` and `disable`
-update `<name>.disabled` in user config with the same surgical JSONC writer,
-candidate validation, and refusals as the CLI. The running session supplies the
-active frontend, selected provider `api`, executor id, and any
-provider key read from the secret store, so the refusal names what the session
-depends on. These are what the session started with or last reloaded: editing the
-config releases none of them until `/reload`. The candidate is checked against the project config of the directory
-the session runs in, which after `/resume` need not be where Servo was started.
+With no argument, `ls`, or `list`, it prints a table of installed plugins with
+their state, every contribution kind (including prompt adornments), and when a
+change would apply. `enable` and `disable` update `<name>.disabled` in user
+config with the same surgical JSONC writer, candidate validation, and refusals
+as the CLI.
+
+The running session supplies the active frontend, selected provider `api`,
+executor id, and any provider key read from the secret store, so the refusal
+names what the session depends on. These are what the session started with or
+last reloaded: editing the config releases none of them until `/reload`.
+
+The candidate is checked against the project config of the directory the session
+runs in, which after `/resume` need not be where Servo was started.
 
 A plugin without a frontend applies to the running session after `/reload`. A
 plugin that owns a frontend takes effect in the next session; `/reload` rebuilds
@@ -33,4 +37,4 @@ the rest of the plugin set without replacing the active surface.
 
 - [Slash commands](/reference/slash-commands/)
 - [servo plugin](/reference/commands/plugin/)
-- [Plugins](/docs/concepts/plugins/)
+- [Plugins](/docs/customize/plugins/)

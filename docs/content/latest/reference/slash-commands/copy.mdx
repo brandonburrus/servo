@@ -6,25 +6,32 @@ order: 14
 
 `/copy` puts the last reply on your clipboard. `/copy 2` copies the one before
 it, `/copy 3` the one before that. The text is the Markdown the model wrote, not
-the way the terminal draws it, so a code fence arrives as a code fence. Anything
-a terminal or an editor would act on is left out, as the screen already leaves it
-out of the reply: escape sequences, control characters other than line breaks and
-tabs, and bidirectional override characters. The words and the Markdown are
-copied as written.
+the way the terminal draws it, so a code fence arrives as a code fence.
+
+Anything a terminal or an editor would act on is left out, as the screen already
+leaves it out of the reply: escape sequences, control characters other than line
+breaks and tabs, and bidirectional override characters. The words and the
+Markdown are copied as written.
 
 A reply is what the model said last in a turn, so a turn that wrote a few words
 before running a command and gave its answer after it has one reply, the answer.
-A line you steered into a turn is part of that turn, so what the model said before
-it does not count as a reply of its own. The newest reply is the newest turn that
-said something, which skips a turn that only ran commands.
+A line you steered into a turn is part of that turn, so what the model said
+before it does not count as a reply of its own. The newest reply is the newest
+turn that said something, which skips a turn that only ran commands.
+
+<Prompt>
+  /copy
+</Prompt>
+
+Servo confirms what it copied:
 
 ```text
-/copy
 Copied the reply, 1204 characters, with `pbcopy`.
 ```
 
 The count is what was copied. When anything was left out, the line ends with how
-much: `One control character was left out.` or `3 control characters were left out.`
+much: `One control character was left out.` or
+`3 control characters were left out.`
 
 ## How it reaches the clipboard
 
@@ -59,4 +66,4 @@ than sent, since a terminal drops a longer sequence whole.
 ## See also
 
 - [Slash commands](/reference/slash-commands/)
-- [Interactive Sessions](/docs/interactive-sessions/)
+- [Interactive Sessions](/docs/use/steering-and-questions/)

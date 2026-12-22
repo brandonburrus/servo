@@ -1,0 +1,59 @@
+---
+title: How to Customize
+description: "Pick the right place in Servo for project rules, repeatable skills, tools, policy, and settings."
+order: 5
+---
+
+Servo has several ways to change how it works. Each one fits a different need,
+and most custom setups use only two or three. Start with the smallest one that
+solves the problem.
+
+## Pick by what you want
+
+| If you want... | Use | Where it lives |
+|---|---|---|
+| The model to know your project's conventions every time | [Context Files](/docs/customize/instructions/) | `AGENTS.md` and rule files in the repository |
+| A repeatable task the model can do on request | [Skills](/docs/customize/skills/) | A skill directory with `SKILL.md` |
+| The model to call an external service's tools | [MCP Servers](/docs/customize/mcp/) | `mcp.servers` or `servo mcp add` |
+| To watch, log, or block actions at a point in a session | [Hooks](/docs/customize/hooks/) | `hooks.handlers` in config |
+| To keep a key out of config and out of model-visible text | [Secrets](/docs/customize/secrets/) | The OS keychain, through `servo secret` |
+| To turn a built-in feature off or on | [Plugins](/docs/customize/plugins/) | Each plugin's settings block |
+| To change which settings a repository may set | [Configuration and Trust](/docs/customize/configuration-and-trust/) | `~/.servo/config.json` and `.servo.json` |
+
+## Rules of thumb
+
+- Context files are for what is always true of the repository. Skills are
+  for a job you do sometimes. A rule that matters only during code review
+  belongs in a review skill.
+- A skill changes what the model is told to do. A hook checks a decision after
+  it is made. To stop a prompt or a tool call from going ahead, you need a hook.
+- An MCP server is a program that already exists. A skill that calls a script
+  you wrote is simpler when nothing else needs the server.
+- Secrets hold values you might type into config otherwise. Provider keys, MCP
+  tokens, and header values all read from the same store, so storing one also
+  lets Servo redact it from model-visible text.
+- Context files load from the repository whether or not you trust it,
+  because they are files the model could read anyway. Project skills, MCP
+  servers, hooks, and plugin settings wait for a
+  [trust grant](/docs/customize/configuration-and-trust/#trust-a-project).
+
+## A first setup
+
+If you are starting from nothing, do this in order:
+
+1. Write an `AGENTS.md` with the commands you use to build, test, and run the
+   project. One page is enough.
+2. Store your provider key with `servo secret set provider/<name>` instead of
+   leaving it in config or the environment.
+3. Add a skill the next time you explain the same task for the second time.
+4. Add a server with `servo mcp add` when you want the model to reach an
+   external tool.
+5. Add a hook when you need a policy or an audit trail.
+
+Each step takes effect on its own. Nothing here requires the next step.
+
+## Next
+
+- [Context Files](/docs/customize/instructions/)
+- [Skills](/docs/customize/skills/)
+- [Configuration and Trust](/docs/customize/configuration-and-trust/)

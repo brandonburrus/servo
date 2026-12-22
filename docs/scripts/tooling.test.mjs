@@ -28,10 +28,10 @@ function tagRelease(root, version) {
 function fixture() {
   const repo = mkdtempSync(join(tmpdir(), 'servo-docs-'));
   const root = join(repo, 'docs');
-  mkdirSync(join(root, 'content', 'latest', 'concepts'), { recursive: true });
+  mkdirSync(join(root, 'content', 'latest', 'use'), { recursive: true });
   mkdirSync(join(root, 'content', 'changelog'), { recursive: true });
   writeFileSync(join(root, 'content', 'latest', 'home.mdx'), '---\ntitle: Home\n---\nHome\n');
-  writeFileSync(join(root, 'content', 'latest', 'concepts', 'plugins.mdx'), 'Plugins\n');
+  writeFileSync(join(root, 'content', 'latest', 'use', 'sessions.mdx'), 'Sessions\n');
   writeFileSync(join(root, 'content', 'changelog', '0-1-0.md'), '0.1.0\n');
   writeFileSync(join(root, 'content', 'changelog', '0-2-0.md'), '0.2.0\n');
   writeFileSync(
@@ -60,7 +60,7 @@ test('archive then release freezes the previous docs and advances current', (t) 
 
   const archived = archiveVersion(root, '0.1.0');
   assert.equal(archived.version, '0.1.0');
-  assert.ok(existsSync(join(root, 'content', 'versions', '0.1.0', 'concepts', 'plugins.mdx')));
+  assert.ok(existsSync(join(root, 'content', 'versions', '0.1.0', 'use', 'sessions.mdx')));
   const afterArchive = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));
   assert.equal(afterArchive.releases[0].archived, true);
   assert.equal(validateManifest(afterArchive), afterArchive);
@@ -127,14 +127,14 @@ test('archive snapshots the docs at the release tag, not the newer working tree'
   const latest = join(root, 'content', 'latest');
   writeFileSync(join(latest, 'home.mdx'), 'Next release\n');
   writeFileSync(join(latest, 'unreleased.mdx'), 'Unreleased\n');
-  rmSync(join(latest, 'concepts', 'plugins.mdx'));
+  rmSync(join(latest, 'use', 'sessions.mdx'));
   git(root, 'add', '-A', 'content');
   git(root, 'commit', '-m', 'next');
 
   const { archiveDir } = archiveVersion(root, '0.1.0');
 
   assert.equal(readFileSync(join(archiveDir, 'home.mdx'), 'utf8'), '---\ntitle: Home\n---\nHome\n');
-  assert.equal(readFileSync(join(archiveDir, 'concepts', 'plugins.mdx'), 'utf8'), 'Plugins\n');
+  assert.equal(readFileSync(join(archiveDir, 'use', 'sessions.mdx'), 'utf8'), 'Sessions\n');
   assert.ok(!existsSync(join(archiveDir, 'unreleased.mdx')));
 });
 

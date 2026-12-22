@@ -4,18 +4,26 @@ description: "Show or change the reasoning effort the session asks for."
 order: 21
 ---
 
-With no argument, `/effort` reports the reasoning effort the next turn will carry — the session's stored override, or the model's configured `default_reasoning_effort`, or that no effort is set — and lists the levels the model declares. `/thinking` is an alias and returns the same readout.
+With no argument, `/effort` reports the reasoning effort the next turn will
+carry: the session's stored override, the model's configured
+`default_reasoning_effort`, or that no effort is set. It then lists the levels
+the model declares. `/thinking` is an alias and returns the same readout.
 
 Pass a level to set the override for the next turns:
 
-```text
-/effort high
-```
+<Prompt>
+  /effort high
+</Prompt>
 
-The level must be one the resolved model declares in `providers.<name>.capabilities.reasoning.efforts` or `providers.<name>.models.<id>.capabilities.reasoning.efforts`. An undeclared level is refused with the supported levels named, and the session is left unchanged. The readout works while a turn is running; changing the effort applies between turns, so interrupt with `Esc` first.
+The level must be one the resolved model declares in
+`providers.<name>.capabilities.reasoning.efforts` or
+`providers.<name>.models.<id>.capabilities.reasoning.efforts`. An undeclared
+level is refused with the supported levels named, and the session is left
+unchanged. The readout works while a turn is running; changing the effort
+applies between turns, so interrupt with `Esc` first.
 
 ## See also
 
 - [Slash commands](/reference/slash-commands/)
-- [Providers and models](/docs/concepts/providers-and-models/)
+- [Providers and models](/docs/use/models/)
 - [Configuration](/reference/configuration/)

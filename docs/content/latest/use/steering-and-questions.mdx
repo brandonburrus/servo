@@ -1,0 +1,103 @@
+---
+title: Steering and Answering Questions
+description: "Guide a running turn, interrupt it, approve a command, or answer the model."
+order: 6
+---
+
+While Servo works, you can still type, stop the turn, or answer the model. This
+page shows the controls for changing direction without starting over.
+
+## Send a steering message
+
+Type in the prompt while a turn runs and press `Enter`. The message waits for
+the turn's next step, and the model reads it after the command or reply in
+progress.
+
+## Queue a message instead
+
+Press `Ctrl+Enter` to queue a message instead of steering. On a terminal that
+cannot send `Ctrl+Enter`, use `Alt+Enter`, or `Option+Enter` on macOS.
+
+Queued messages wait until the turn ends, then each runs as a turn of its own.
+
+Set `tui.submit_while_running` to `"queue"` to swap the two keys.
+
+## Interrupt or scroll
+
+Press `Esc` or `Ctrl+C` to stop a running turn.
+
+On an idle session with background jobs running, `Esc` asks
+`Stop background jobs?`. Press `Enter` to force-stop them. Press `Esc`,
+`Ctrl+C`, or any other key to close the question without stopping them. See
+[Background Jobs](/docs/use/background-jobs/).
+
+The transcript follows the newest output while you work. Scroll up to freeze
+earlier output, and press `Ctrl+End` or scroll back to the bottom to follow
+again.
+
+## Use slash commands
+
+Lines that start with `/` control the terminal interface instead of reaching the
+model. Common ones include:
+
+- `/new` or `/resume` to change sessions.
+- `/model` and `/effort` to change the model or reasoning effort between turns.
+- `/permissions` to see access granted beyond the sandbox.
+- `/sandbox` to see what confines the session's commands.
+- `/theme` and `/keybinds` to change colors or keys.
+- `/system-prompt` to see the prompt the model reads.
+- `/inspect` to see the session's stored messages and the records behind them.
+- `/help` to list every command.
+
+The [slash commands reference](/reference/slash-commands/) covers every built-in
+command.
+
+## Approve a refused command
+
+When the sandbox refuses a command, a question replaces the prompt and lists
+what was refused. Nothing runs again until you choose.
+
+Move with the arrow keys and choose with `Enter`. You can allow the named access
+for one more run, run the command once without the sandbox, or deny it. If you
+approve, Servo runs the whole command again.
+
+The question ignores `Enter` briefly after it opens, so a stray keystroke cannot
+approve anything by accident. `Esc` denies, and `Ctrl+C` interrupts the turn.
+Transcript keys still scroll while the question is up.
+
+See [Sandbox and Permissions](/docs/use/sandbox-and-permissions/) for what each
+choice allows.
+
+## Answer a model question
+
+When the model asks you something, a question box replaces the prompt.
+
+A free-form question takes a non-blank multiline answer. Press `Enter` to submit
+and `Shift+Enter` for a newline.
+
+A choice question lists one-line choices. Move with `j` / `k` or the arrow keys.
+Press `Enter` to choose a single option, or `Space` to toggle options and
+`Enter` to submit a multi-select answer.
+
+Every choice question also offers an optional context field below the choices.
+Press `Tab` or `Shift+Tab` to focus it, type with `Shift+Enter` for newlines,
+and press `Enter` to submit.
+
+`Esc` declines, and `Ctrl+C` interrupts the turn and cancels the question.
+
+An approval or startup question takes precedence. It hides the model's question
+while keeping your draft, chosen options, and context.
+
+## Recap
+
+- Press `Enter` while a turn runs to steer it at the next step.
+- Press `Ctrl+Enter` to queue a message for the next turn.
+- Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also denies a refused command.
+- Use `Tab` to add optional context to a choice question.
+- Slash commands such as `/model` and `/sandbox` change the session itself.
+
+## Next
+
+- [Managing Sessions](/docs/use/sessions/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Background Jobs](/docs/use/background-jobs/)

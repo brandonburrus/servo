@@ -22,8 +22,8 @@ Aliases: `list`. By default only sessions started in the current directory,
 including the ones a plugin spawned. `--all` includes every directory.
 
 The table's `BRANCH` column shows the git branch each session's directory is on
-now. It is read from git when you list, not recorded with the session, so a branch switched
-since the session ran shows the new branch, and a session in a
+now. It is read from git when you list, not recorded with the session, so a
+branch switched since the session ran shows the new branch, and a session in a
 [worktree](/reference/built-in-plugins/worktree/) shows that worktree's branch.
 
 `--json` prints one JSON object per line, not an array:
@@ -52,11 +52,13 @@ from.
 
 Resumes a session in the terminal, keeping its transcript. Without an id, the
 most recent session a person started in this directory; a session a plugin
-spawned (one with a `parent_id`) is never chosen, and resumes by its id while the
-session that started it is still stored. The
-terminal surface and configuration layers come from the session's stored
-working directory, not the current one. A session started in a worktree
-resumes in that worktree, and a resume never creates another one.
+spawned (one with a `parent_id`) is never chosen, and resumes by its id while
+the session that started it is still stored. The terminal surface and
+configuration layers come from the session's stored working directory, not the
+current one.
+
+A session started in a worktree resumes in that worktree, and a resume never
+creates another one.
 
 ## `servo session fork <id> [--at <turn>]`
 
@@ -70,24 +72,24 @@ Resume with: servo session resume 01K3TA...
 ```
 
 - `<id>` is a session id, or enough of one to name a single session.
-- `--at <turn>` counts the session's turns from 1, in the order they ran. Without
-  it, the fork ends on the latest turn that finished. A turn that was
+- `--at <turn>` counts the session's turns from 1, in the order they ran.
+  Without it, the fork ends on the latest turn that finished. A turn that was
   interrupted, failed, or was stopped by a plugin is a branch point too, and the
   output says how it ended.
 - The fork keeps everything the session recorded through that turn, including a
-  model, effort, or context change made after it and before the next message. The
-  turns after it are not part of the fork.
+  model, effort, or context change made after it and before the next message.
+  The turns after it are not part of the fork.
 - The source session is not changed, and it may be running in another terminal:
   the fork reads it without waiting for it, and takes its own lock.
 - The fork holds its own copy of the files its log cites (the system prompt,
-  stored replies, and saved command output), so it keeps working if the source is
-  deleted. It does not inherit the source's background jobs.
+  stored replies, and saved command output), so it keeps working if the source
+  is deleted. It does not inherit the source's background jobs.
 
-`servo session fork` refuses, with exit 2, a session with no finished turn, a turn
-the session does not have (naming how many it has), a turn that has not finished,
-a session another session started, a session missing a file its log cites, and a
-session from before saved outputs were named through `$SESSION`, which can be
-resumed but not forked.
+`servo session fork` refuses, with exit 2, a session with no finished turn, a
+turn the session does not have (naming how many it has), a turn that has not
+finished, a session another session started, a session missing a file its log
+cites, and a session from before saved outputs were named through `$SESSION`,
+which can be resumed but not forked.
 
 ## `servo session rename <id> <name>`
 
@@ -104,7 +106,8 @@ Renamed 01J8Q2... to parser rewrite.
   quotes. A name that starts with a dash follows `--`.
 - The name is trimmed and cut to 60 characters, with a trailing `…` when it is
   cut; the line printed is the name as it is stored. Naming a session again
-  replaces the name, and a fork made after it starts with the name its source had.
+  replaces the name, and a fork made after it starts with the name its source
+  had.
 - Renaming is not activity. The session keeps the date of its last turn, so it
   does not become the session `servo session resume` opens.
 - A session another Servo process is running is refused, as for any command that
@@ -169,12 +172,13 @@ reads. `schema_version` is `1`.
 
 `reasoning_tokens` is a part of `output_tokens` and is `null` when the endpoint reported none, which is not the same as zero. A failed hash check reports a failure rather than a warning. `inspect request`
 covers only the built-in `chat_completions` encoder, so it refuses a request a
-plugin's provider encoded. `servo session inspect` loads
-configuration without requiring a configured model or key, so it can report what
-the build would assemble.
+plugin's provider encoded. `servo session inspect` loads configuration without
+requiring a configured model or key, so it can report what the build would
+assemble.
 
 ## Related
 
 - [servo command](/reference/commands/)
 - [servo run](/reference/commands/run/)
-- [Session Files](/reference/session-files/) and [Servo Protocol](/reference/servo-protocol/) references
+- [Session Files](/reference/session-files/) and
+  [Servo Protocol](/reference/servo-protocol/) references

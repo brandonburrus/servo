@@ -1,0 +1,241 @@
+---
+title: Plugin Architecture
+description: "The plugin contract, load order, startup checks, crate boundaries, and the dependency rules that keep the core frontend-free."
+order: 40
+---
+
+Servo is a Cargo workspace with a small core, a public SDK, a CLI, and plugins.
+The boundaries are part of the design: a surface can be left out of a build and
+a plugin can depend on the contract without pulling in the host.
+
+## The crates
+
+<Blocks>
+  <Block title="servo-agent-core" mono>
+Loop, sessions, command runtime, prompt, built-in provider and executor.
+  </Block>
+  <Block title="servo-agent-sdk" mono>
+Wire types, plugin contract, and palette.
+  </Block>
+  <Block title="servo-agent" mono>
+The `servo` binary and composition root; carries the `tui` feature.
+  </Block>
+  <Block title="servo-agent-tui" mono>
+Terminal frontend and its slash commands.
+  </Block>
+  <Block title="servo-agent-plugin-secrets" mono>
+Keychain-backed secret store, redactor, and redaction hooks.
+  </Block>
+  <Block title="servo-agent-plugin-sandbox" mono>
+Base sandbox plugin: the `macos` executor, Seatbelt profile generation, loopback
+egress broker, and denial audit.
+  </Block>
+  <Block title="servo-agent-plugin-context-files" mono>
+Repository context files: `AGENTS.md` and relatives in the prompt, Cursor and
+Copilot rule files, and nested files attached to command output.
+  </Block>
+  <Block title="servo-agent-plugin-skills" mono>
+Agent skills: the `skill` command, one slash command per skill, and the prompt
+index.
+  </Block>
+  <Block title="servo-agent-plugin-mcp" mono>
+MCP client: one `mcp-<server>` command per configured server, OAuth login, and
+the `/mcp` slash command.
+  </Block>
+  <Block title="servo-agent-plugin-worktree" mono>
+Git worktrees for sessions: `/worktree`, `/branch`, `servo run --worktree`,
+and the `worktree` settings.
+  </Block>
+  <Block title="servo-agent-plugin-budgeting" mono>
+Session budgets: turns, requests, tokens, and cost limits that stop a session,
+and the usage report.
+  </Block>
+  <Block title="servo-agent-plugin-checkpoints" mono>
+Checkpoints: a restore point for each change a session makes to your git
+checkout, and `/undo`.
+  </Block>
+  <Block title="servo-agent-plugin-jobs" mono>
+Background jobs: the `job` command, `/jobs`, job lifecycle hooks, and per-job
+metadata.
+  </Block>
+  <Block title="servo-agent-plugin-hooks" mono>
+User-configured command and HTTP handlers at lifecycle events and their
+completion records.
+  </Block>
+  <Block title="servo-agent-fixture-plugin" mono>
+Test-only plugin installed by the E2E `servo-fixture` binary.
+  </Block>
+  <Block title="servo-agent-testkit" mono>
+In-process test fakes.
+  </Block>
+  <Block title="servo-agent-e2e" mono>
+End-to-end tests against the real binary.
+  </Block>
+</Blocks>
+
+Only seventeen crates set `publish = true`: `servo-agent-sdk` (MIT),
+`servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`,
+`servo-agent-plugin-sandbox`, `servo-agent-plugin-context`,
+`servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`,
+`servo-agent-plugin-skills`, `servo-agent-plugin-mcp`,
+`servo-agent-plugin-worktree`, `servo-agent-plugin-budgeting`,
+`servo-agent-plugin-btw`, `servo-agent-plugin-checkpoints`,
+`servo-agent-plugin-jobs`, `servo-agent-plugin-hooks`, and `servo-agent`
+(FSL-1.1-MIT). The fixture plugin, testkit, and E2E crates stay
+`publish = false`.
+
+## Directions of dependency
+
+`servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
+contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
+fails a plugin that reaches into core or another crate. The CLI links core, the
+secrets, sandbox, context-files, skills, mcp, worktree, budgeting, btw,
+checkpoints, jobs, and hooks plugins, and the TUI frontend, plus any plugin its
+caller adds, which is why it is the composition root.
+
+Two compile checks hold the separation:
+
+<Blocks>
+  <Block title="Core with no frontend linked" icon="check">
+`servo-agent-core` compiles and passes its tests with no frontend linked, so a
+surface links only the frontend it needs.
+  </Block>
+  <Block title="CLI without the TUI" icon="terminal">
+`cargo check -p servo-agent --no-default-features` checks the CLI without the
+default `tui` feature. What it loses is the terminal surface; `servo run` and
+the session commands remain.
+  </Block>
+</Blocks>
+
+## How plugins load
+
+Plugins are compiled into the binary, and the composition root lists them in
+load order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`,
+`checkpoints`, `jobs`, `btw`, `tui` when its feature is on, `sandbox`,
+`context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
+happens in that order. An error registering one plugin stops startup naming that
+plugin and its settings key.
+
+`Manifest::priority` orders contributions among themselves within their kind,
+for example prompt blocks with equal `order()` or hooks at the same point; it
+never reorders the plugin list.
+
+A plugin contributes through one registry. The host freezes the registry after
+registration, so all contributions are known before any session starts. An
+explicit `/reload` builds a fresh set and calls `Plugin::register` again, then
+swaps the frozen set into the session only after the whole refresh succeeds;
+contributions are never registered per turn.
+
+<Blocks>
+  <Block title="Command" icon="square-terminal">
+A program reachable through the model's `bash` tool, with a spec, help, and an
+optional owner requirement.
+  </Block>
+  <Block title="Hook" icon="plug">
+A callback at a session, turn, model, tool, permission, worktree, or elicitation
+point.
+  </Block>
+  <Block title="Prompt contribution" icon="scroll-text">
+A named block in the system prompt with an ordering weight.
+  </Block>
+  <Block title="Frontend" icon="layers">
+A way to start and drive a session, such as the TUI or headless run.
+  </Block>
+  <Block title="Slash command" icon="message-square-code" wide>
+A command a person types at a frontend, such as `/model`. Slash command names
+and aliases share another namespace across the build.
+  </Block>
+  <Block title="Executor" icon="cog">
+A factory for one `sandbox.mode` executor id, selected per session.
+  </Block>
+  <Block title="Provider factory" icon="route-arrow-right">
+A factory for one `providers.*.api` encoding dialect, selected by config.
+  </Block>
+  <Block title="Context policy" icon="book-open">
+A transcript view selected internally by the host, by plugin priority; no config
+key.
+  </Block>
+  <Block title="Live status" icon="activity">
+A cheap in-process label a frontend polls while drawing, such as a keychain
+wait.
+  </Block>
+  <Block title="External command" icon="terminal" wide>
+An absolute executable registered on the command path, run directly through the
+selected executor with no shell and a filtered environment.
+  </Block>
+</Blocks>
+
+Each contribution is tagged with the registering plugin's id. That tag appears
+in the prompt budget breakdown and in `servo plugin ls`. Two plugins cannot
+register the same command, slash command, frontend id, executor id, provider
+`api`, context-policy id, secret store, redactor, or external command name; that
+is a startup error naming both plugins. Live status ids are unique within one
+plugin but may repeat across plugins, where plugin priority and registration
+order pick the first non-empty one.
+
+### Startup checks
+
+Before a contribution runs, Servo validates the installed set:
+
+<Steps>
+
+1. Manifest ids match the plugin id rule, are unique, and declare the host's
+   `api_version`.
+2. Every top-level config block names an installed plugin or a core setting.
+3. Required plugins are present, and any plugin configured as `disabled: true`
+   is dropped before it registers.
+4. Each enabled plugin registers in load order; the first error stops startup.
+5. Configured `providers.*.api` ids and `sandbox.mode` are validated against the
+   enabled provider and executor factories; an unknown id names the configured
+   key and registered ids.
+
+</Steps>
+
+The enabled plugin ids and versions are written into `session.created`, so a
+stored session names the build that produced it. After a successful `/reload`,
+`session.reloaded` records the new prompt blob, enabled plugins, provider API,
+and executor.
+
+The `core` and `headless` plugins are required; disabling one fails startup
+because the build could not start a session or run headlessly without it. The
+`tui` plugin is on by default and user config can turn it off with
+`tui.disabled`. The `sandbox` plugin supplies the default executor on macOS, and
+disabling it while `sandbox.mode` is `macos` fails startup.
+
+A plugin id may not collide with a core config root except the documented shared
+roots `tui` and `sandbox`, and an id that is not compiled into the build is
+refused with the installed plugin list.
+
+A plugin does not run its own loop and does not mutate the transcript directly.
+It contributes to the fixed loop through hooks and prompt blocks, or adds a
+command, external command, frontend, slash command, executor factory, provider
+factory, context policy, or live status. The SDK registry exposes all of those
+contributions. The agent loop, the single `bash` tool, and the canonical
+transcript stay in core.
+
+## Where a new capability goes
+
+<Blocks>
+  <Block title="Model-facing capability" icon="square-terminal">
+A command in a plugin, reachable through the single `bash` tool.
+  </Block>
+  <Block title="Frontend" icon="layers">
+A plugin that registers a `Frontend` and runs sessions through `SessionManager`
+; it can live outside the core and be left out of a build.
+  </Block>
+  <Block title="Provider or executor" icon="cog">
+Both are plugin contributions. A `ProviderFactory` registers one
+`providers.*.api` id and builds the encoder/transport for an endpoint; an
+`ExecutorFactory` registers one `sandbox.mode` id and builds the `Executor` for
+a session. A different sandbox is still a different `Executor`.
+  </Block>
+  <Block title="Shared type" icon="package">
+A type used across the boundary belongs in `servo-agent-sdk` rather than the
+host.
+  </Block>
+</Blocks>
+
+## Next
+
+The [SDK reference](/reference/plugin-sdk/) covers the traits and types each
+seam uses, from crate layout to registration.

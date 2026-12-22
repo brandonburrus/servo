@@ -1,0 +1,254 @@
+---
+title: Session Storage
+description: "How Servo lays out a session directory, keeps the log authoritative, and recovers a locked session."
+order: 20
+---
+
+Servo stores each session as a directory under `$SERVO_HOME/sessions/<ulid>/`.
+The event log is the source of truth, and every other file in that directory is
+either a cache, a payload the log points at, or bookkeeping for a process that
+might still be running. This page explains what lives there, how Servo resumes
+it safely, and what happens when a process dies mid-turn.
+
+For the event vocabulary, see
+[Session Events](/reference/architecture/session-events/). For the full field
+list, see the [Servo Events](/reference/servo-events/) and
+[Session Files](/reference/session-files/) references.
+
+## One directory per session
+
+| Path | Role |
+|---|---|
+| `events.jsonl` | Append-only authoritative event log. |
+| `meta.json` | Listing and open cache, rebuilt from the log when missing or stale. |
+| `blobs/<sha256>` | Content-addressed system prompts, parsed replies, and the files attached to messages. |
+| `outputs/bash-<n>.txt` | Full output for a shell result the log truncated inline, whether the model ran the command or a person did with `!`. |
+| `lock` | Exclusive `flock` held by the one process allowed to write the session. |
+| `run/<pid>-<n>.guard` | Process group of a running command, so a later resume can reconcile it. |
+| `dropped` | Byte count and offset of a torn log tail until a resume records it. |
+| `reaped` | Stop verdicts reached by resume until `command.reaped` records them. A child session has its own. |
+| `bin/` | Command shims rebuilt at each process start. |
+
+The session ID is a 26-character Crockford base32 ULID. ULIDs sort by creation
+time, so directory order roughly follows session age. Directories are mode
+`0700` and files are mode `0600`, so another account sharing a `SERVO_HOME`
+cannot read prompts, commands, or output.
+
+A session is dated by the `ts` of the last readable event in its log, not by
+`meta.json`. The cache changes on title or model edits as well as on events, so
+ordering by the cache could rank an old session ahead of a newer answer. When
+the log holds no readable record, the cache's `updated_at` is the fallback.
+
+## The log outranks the cache
+
+Think of `meta.json` as a library card catalog and `events.jsonl` as the books.
+The catalog makes browsing fast, and the books are what answer a question when
+the catalog is wrong.
+
+`meta.json` holds the id, working directory, title, creation and update times,
+model, provider, API, parent and depth, status, and Servo version. Servo
+rewrites it atomically (write a temporary file, then rename) when a session is
+created and when its title, status, or model changes.
+
+Opening a session compares the cache with the log and rebuilds the cache when
+they disagree, including when the cache is missing. A rebuilt cache treats a
+turn that started and never finished as `Active`, so a crash-lost cache reports
+the same state the log does. Listing commands read `meta.json` without taking
+the writer lock and never write the cache.
+
+A directory without a `session.created` event is not a session, is omitted from
+listings, and fails to resume. A directory whose log cannot be read is left out
+with one warning instead of failing the whole listing, so one corrupt session
+does not hide the others.
+
+## Locks and readers
+
+A session has one writer. Resume and creation take an exclusive `flock` on
+`lock` before reading or repairing anything. A second writer learns the holder's
+PID from `SessionLocked` and leaves the directory alone.
+
+Readers are separate from writers. `servo session ls` reads caches without a
+lock. `servo session inspect` reads committed events and blobs without a lock
+and does not repair a torn tail, because repairing would write to a session
+another process owns. That choice lets you inspect the session that is running
+right now.
+
+The working directory recorded at creation is the session's key. Servo requires
+valid UTF-8 and an existing directory, resolves symlinks before recording, and
+compares resolved paths separately from stored strings so a removed directory
+still matches the path it was created under. Resuming uses the stored working
+directory to load project config and choose the terminal surface, not the
+directory you typed the resume command in.
+
+## Payloads the log points at
+
+Some records are too large or too opaque to repeat in every event. Servo stores
+those payloads separately and cites them by address.
+
+- System prompts are stored once per session start, resume, or reload in
+  `blobs/<sha256>` and cited by hash and path in `session.created`,
+  `session.resumed`, or `session.reloaded`.
+- Parsed model replies are serialized and written to `blobs/<sha256>` before
+  `model.response` commits. The event carries the reference.
+- A file attached to a message is checked and written to `blobs/<sha256>` before
+  the `user.message` that cites it commits, so a refused file leaves the log as
+  it was. A resumed session reads each file back by its hash the first time a
+  request cites it and refuses one that no longer matches. A fork copies the
+  files its kept messages cite.
+- A shell result larger than the inline limits is written to
+  `outputs/bash-<n>.txt`. Each spill is created with `create_new` and mode
+  `0600`, and the next number continues past the highest existing file, so a
+  resumed session never overwrites a file an earlier result points at.
+
+Blob file names must be 64 lowercase hexadecimal characters. Servo checks that
+shape before joining a reference to the blob directory, which prevents a
+hand-edited record from reading a traversal path, an absolute path, or a
+blocking device. Deleting `blobs/` or `outputs/` loses data the session cannot
+reconstruct, while deleting `meta.json` only costs a cache rebuild.
+
+A blob write that fails stops the operation before the event that would cite it
+commits. A record never points at a payload that was not written.
+
+## Resume and recovery
+
+Resume is ordered so a command left running by a dead process is settled before
+anything that can fail early. The sequence is:
+
+<Steps>
+
+1. Take the lock and read nothing else. A missing cache or corrupt log is
+   reported after orphaned commands are handled, so a resume that fails on
+   either one does not leave an old command running beside the next session.
+2. Reconcile `run/`. Each guard file names a command's process group. If the
+   group still has live members and its leader matches the recorded start time,
+   Servo stops it and reports `Stopped` only after confirming the group is
+   empty. Records the executor cannot confirm, cannot signal, or cannot read are
+   `Unverified` and left running.
+
+   A record from a different executor is reaped like any other, because it names
+   the same process group. An unreadable record produces one warning and is
+   kept, because it still names a process to inspect. A record that does not
+   parse is deleted after one warning, because nothing in it names a group.
+
+   Each verdict is written to `reaped` with a temporary file and rename before
+   the next record is touched, so a crash mid-pass preserves verdicts for groups
+   already settled. Records unresolved for a day are dropped as `Unverified`.
+
+   The same pass then walks the sessions this one started, found from its
+   `child.spawned` records (forks are independent sessions and are skipped, and
+   so are the records a fork copied from its source), down to 255 levels.
+
+   Each is locked without waiting, reconciled the same way with its verdicts
+   kept in its own `reaped` file, and read to see whether its last turn was left
+   open. A session another process holds is left to that process, and Servo says
+   so. A session whose log cannot be read still has its commands stopped and
+   reported.
+
+3. Read `meta.json` and scan `events.jsonl`. A missing or mismatched cache is
+   rebuilt from the log. A log without `session.created` fails the resume. A
+   final record with no trailing newline is a torn tail: Servo records the
+   dropped offset, length, and running total in `dropped` before truncating to
+   the last good line, then clears the offset and length while keeping the
+   total. A complete record that fails to parse is corruption, and Servo fails
+   without modifying the file.
+4. Fold the committed events. If the last turn has no `turn.finished`, deny any
+   unanswered approval request, then append synthetic tool endings and
+   `turn.finished{reason:"interrupted"}` as described in
+   [Session Events](/reference/architecture/session-events/). The ending of a
+   call that was waiting on a child session says what became of that session's
+   work.
+5. Rebuild the system prompt, write it as a blob, and append `session.resumed`
+   with the recovered event count, dropped bytes, version, and prompt reference.
+   When this run changes the model or overrides the stored reasoning effort, the
+   event also carries those fields. If the resolved model does not declare the
+   stored effort, Servo appends `reasoning.changed` with no `reasoning_effort`
+   to clear it.
+
+   When `-m` resumes on another model, Servo restores that model's remembered
+   effort when it declares the level, recorded with `reasoning.changed` when it
+   differs from the stored override.
+
+6. Append `command.reaped` for each group the reconciliation stopped or could
+   not confirm stopped, then one for each group a session below left, naming it
+   in `session_id`. A group that had already ended, or had no record, produces
+   no event.
+7. Remove the `dropped` and `reaped` sidecars once their facts are in the log.
+   Then close each session below, ancestor first: finish its open turn, record
+   its own groups, and remove its `reaped` sidecar.
+
+   A session whose log could not be written keeps its turn open and its sidecar,
+   and nothing below it is touched, so the next resume repeats a line rather
+   than losing one. Servo rebuilds `bin/` and the session's dispatcher socket
+   while it builds the session, before step 4 appends anything.
+
+</Steps>
+
+The sidecars exist because truncation and process deletion destroy their own
+evidence. `dropped` is written before truncation so a crash between the two
+still records how many bytes were lost. `reaped` is written as each verdict is
+reached, before the guard file is removed, so a crash mid-pass does not lose a
+confirmed stop. Both sidecars are removed only after the appended event that
+carries their facts is synced.
+
+Recovery also rebuilds the session's current model and stored reasoning-effort
+override from the log, not from the cache or current config. A resume without a
+model flag keeps the model the last run used. An explicit `-m` on
+`servo run --resume` records the new model and provider on `session.resumed`.
+
+A resume without `--effort` keeps the stored override when the model still
+declares that level; an explicit `--effort` replaces it, and an unsupported
+stored override is cleared so the model's configured default applies. Resuming
+on another model applies that model's remembered effort when it declares the
+level, and otherwise its configured default. Switching models does the same
+per-model restoration or fallback.
+
+## Startup validation and failure behavior
+
+Session creation validates its inputs before writing an identity: the working
+directory must be a valid UTF-8 path to a directory, and the id must be a usable
+ULID. A log that lacks `session.created` is not a session. A corrupt complete
+record stops open rather than silently discarding the rest of the history. A
+torn tail is the one case Servo repairs, because an incomplete final line is
+exactly what a crash during append leaves behind.
+
+The dispatcher socket for plugin commands lives in `$XDG_RUNTIME_DIR` when set,
+falling back to `$TMPDIR`, and further to `/tmp` when the path would exceed the
+macOS Unix socket limit of 100 bytes. The runtime directory is `0700` and the
+socket is `0600`.
+
+## Common assumptions
+
+A common assumption is that deleting `meta.json` deletes the session. It only
+removes the cache. The next open rebuilds it from `events.jsonl`. Deleting
+`events.jsonl`, `blobs/`, or `outputs/` does lose conversation data.
+
+Another assumption is that resuming reads the current directory's settings.
+Resume uses the stored session working directory for project config and the
+terminal surface, so a session started in one repository keeps that context even
+when you resume it from somewhere else.
+
+A third is that a crashed process leaves the log unusable. The single-record
+append and newline framing make a partial trailing line detectable. Recovery
+truncates that tail, records the dropped bytes, and closes any open turn with
+synthetic events so the next model request remains valid.
+
+## Recap
+
+| Area | Behavior |
+|---|---|
+| Authority | `events.jsonl` is the source of truth; `meta.json` is a rebuildable cache. |
+| Isolation | One directory per ULID, mode `0700`; files mode `0600`; one writer via `lock`. |
+| Readers | Listings read caches and inspect reads committed records without the writer lock. |
+| Payloads | `blobs/` stores content-addressed prompts and replies; `outputs/` stores spilled shell output. |
+| Torn tail | Incomplete final record is truncated and counted; complete unparseable record fails open. |
+| Orphans | `run/` guards name process groups; resume stops confirmed groups and records verdicts. |
+| Resume order | Lock, reconcile orphans, read and repair log, fold and close turn, rebuild prompt and append `session.resumed`. |
+| Model on resume | Kept from the log unless an explicit `-m` overrides it. |
+| Reasoning effort on resume | Kept while the model declares the level; `--effort` replaces it, a model change applies that model's remembered level, and an unsupported override is cleared. |
+
+## Next
+
+Read [Session Events](/reference/architecture/session-events/) for the event log
+and fold, or the [Session Files](/reference/session-files/) and
+[Servo Protocol](/reference/servo-protocol/) references for directory fields,
+resume details, and the dispatcher protocol.

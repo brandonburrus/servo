@@ -5,11 +5,13 @@ order: 34
 ---
 
 `/btw` asks the model one question about the conversation so far and shows the
-answer in a box over the terminal. The question and the answer are never added to
-the conversation: the model does not see them on its next turn, the session log
-does not hold them, and closing the box leaves the screen as it was. It comes from
-the [btw plugin](/reference/built-in-plugins/btw/) and exists only while that plugin
-is enabled. With `btw.disabled: true`, `/btw` is an unknown command.
+answer in a box over the terminal. The question and the answer are never added
+to the conversation: the model does not see them on its next turn, the session
+log does not hold them, and closing the box leaves the screen as it was.
+
+It comes from the [btw plugin](/reference/built-in-plugins/btw/) and exists only
+while that plugin is enabled. With `btw.disabled: true`, `/btw` is an unknown
+command.
 
 ```text
 /btw <question>
@@ -22,11 +24,12 @@ history like any line, so `Up` brings it back.
 
 ## While a turn is running
 
-`/btw` works while the model is answering, which is when a question usually comes
-up. The turn keeps running and keeps drawing behind the box, and it is not
+`/btw` works while the model is answering, which is when a question usually
+comes up. The turn keeps running and keeps drawing behind the box, and it is not
 disturbed: its next request is the same one it would have sent. The question is
 answered from what the session has committed so far, so a command that is still
-running, and the reply that asked for it, are not part of what the model is shown.
+running, and the reply that asked for it, are not part of what the model is
+shown.
 
 ## The box
 
@@ -42,38 +45,41 @@ answer taller than the box scrolls. While the box is open it takes every key.
 | `Home` / `End` | Jump to the top or the bottom of the answer. |
 
 `Ctrl+C` closes the box and nothing else: it does not interrupt the turn running
-behind it. Closing the box before the answer arrives cancels the question. These are
-the defaults of the `aside` context, so you can move them with
-[`/keybinds`](/reference/keybinds/#answer-box), except `Esc` and `Ctrl+C`, which
-always close it.
+behind it. Closing the box before the answer arrives cancels the question. These
+are the defaults of the `aside` context, so you can move them with
+[`/keybinds`](/reference/configuration/keybinds/#answer-box), except `Esc` and
+`Ctrl+C`, which always close it.
 
 ## What the model can do
 
 The question is asked of a copy of the session that lives only in memory. It is
 sent the same system prompt, tool definition, model, and reasoning effort as the
-session's next request, plus the question, so a provider that caches the start of a
-conversation reads the conversation from its cache. The model is told it is
-answering a side question and cannot run commands. If it tries anyway, the call is
-refused without running and it is asked to answer in text.
+session's next request, plus the question, so a provider that caches the start
+of a conversation reads the conversation from its cache.
+
+The model is told it is answering a side question and cannot run commands. If it
+tries anyway, the call is refused without running and it is asked to answer in
+text.
 
 ## What is not recorded
 
-- The question and the answer are not in the transcript or the session log, and a
-  resumed session does not show them.
+- The question and the answer are not in the transcript or the session log, and
+  a resumed session does not show them.
 - The copy writes nothing to the session directory and starts no child session.
-- Its requests are not replayable and are not counted in the session's usage, and a
-  [budget](/docs/concepts/budgets/#limits-of-the-guardrail) neither counts them nor
-  stops them.
+- Its requests are not replayable and are not counted in the session's usage,
+  and a [budget](/docs/use/budgets/#limits-of-the-guardrail) neither counts
+  them nor stops them.
 - It runs no hooks, but the session's secret redaction applies to what it sends.
 
 ## Errors
 
 A session that has not sent a message or finished a command you ran with `!` has
-nothing to ask about, and `/btw` says so: send the question as a message instead. A model or network error is shown in the
-box where the answer would have been.
+nothing to ask about, and `/btw` says so: send the question as a message
+instead. A model or network error is shown in the box where the answer would
+have been.
 
 ## Related
 
 - [Slash commands](/reference/slash-commands/)
-- [Keybinds](/reference/keybinds/)
+- [Keybinds](/reference/configuration/keybinds/)
 - [Built-in plugins: btw](/reference/built-in-plugins/btw/)

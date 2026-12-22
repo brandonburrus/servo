@@ -26,29 +26,39 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 
 | Collection | Source | Routes |
 |---|---|---|
-| `latest` | `docs/content/latest/` | `/docs/<slug>/` for `start/`, `/docs/<group>/<slug>/` for `concepts/` and `architecture/`, and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
+| `latest` | `docs/content/latest/` | `/docs/<slug>/` for `start/`, `/docs/<group>/<slug>/` for `use/`, `customize/`, `understand/`, and archived `concepts/` and `architecture/`, and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
 | `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/#<anchor>` |
 
 The current content has two content sections plus the changelog area:
 
-- **Documentation** (`start/`, `concepts/`, `architecture/`): install and
-  first-session tutorials, the conceptual model, and architecture notes, served
-  at `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for
-  Concepts and Architecture. The first page in order is
-  `start/what-is-servo`. Group labels are Getting Started, Concepts, and
-  Architecture. The landing page and topbar also expose it as `Documentation`.
-- **Reference** (`reference/`): manual pages served flat at
-  `/reference/<slug>/`. The first page in order is `reference/commands`.
+- **Documentation** (`start/`, `use/`, `customize/`, `understand/`): gradual
+  guides served at `/docs/<slug>/` for Get started and
+  `/docs/<group>/<slug>/` for the other groups. The reading order is Get
+  started (`start/`), Use Servo (`use/`), Customize Servo (`customize/`), and
+  Understand Servo (`understand/`). The first page in order is
+  `start/what-is-servo`. Archived editions that predate the split keep their
+  `concepts/` and `architecture/` group labels. The landing page and topbar also
+  expose the section as `Documentation`.
+- **Reference** (`reference/`): manual pages served at
+  `/reference/<slug>/`, with nested pages under `reference/architecture/` and
+  `reference/configuration/`. The first page in order is
+  `reference/architecture`.
 - **Changelog** (`/changelog/`): release notes, linked alongside Documentation
   and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
-(default `100`) and `updated` (ISO date). In `latest`, `order` follows the
-cross-surface editorial sequence in `spec/tech/surfaces.md` (Sessions, Models
-and providers, Daily driver tools, Security, Configuration and updates) inside
-each collection; frozen editions under `docs/content/versions/` are never
-edited after archiving. Changelog entries carry the release
+(default `100`) and `hidden` (default `false`). In `latest`, `order` follows the
+reading path inside each group: Get started moves from what Servo is through
+installation, provider setup, and a first session; Use Servo covers prompting,
+steering, sessions, models, worktrees, checkpoints, context management,
+background jobs, budgets, and the sandbox; Customize Servo covers choosing an
+approach, skills, MCP servers, instructions, hooks, plugins, secrets, and
+configuration and trust; Understand Servo covers turns, session memory,
+sandboxing and trust, and plugins. Reference orders Architecture, Configuration,
+Built-in Plugins, CLI Commands, Slash Commands, Plugin SDK, Help, Session
+Files, Servo Protocol, and Servo Events. Frozen editions under
+`docs/content/versions/` are never edited after archiving. Changelog entries carry the release
 version and date. The inventory is whatever `docs/content/` holds, and the
 changelog has one entry per release. The repository root
 `CHANGELOG.md` mirrors release notes in
@@ -56,13 +66,19 @@ changelog has one entry per release. The repository root
 crates.io readers; each changelog entry here uses the same categories behind
 its frontmatter.
 
-The reference pages (`commands`, `configuration`, `help`, `keybinds`, `themes`,
-`plugin-sdk`, `built-in-plugins`, `servo-events`, `servo-protocol`,
-`session-files`, `slash-commands`) are manual truth and must
-move in the same change as the code they describe, the same rule the spec
-bundle follows. The site has no
-backend: search, the footer version menu, and the theme toggle are static
-client scripts.
+The reference pages (`architecture`, `configuration`, `built-in-plugins`,
+`commands`, `slash-commands`, `plugin-sdk`, `help`, `session-files`,
+`servo-protocol`, `servo-events`, and the nested command, configuration, and
+slash-command pages) are manual truth and must move in the same change as the
+code they describe, the same rule the spec bundle follows. Documentation pages
+teach behavior without internals, while Reference pages keep exact commands,
+defaults, limits, and fields.
+
+`docs/PROSE.md` records the prose profile for both registers, and
+`.claude/skills/docs-prose/` packages it as a skill with a copy of the
+`humanize` reference. Moving a page keeps old routes working through the
+redirects in `docs/astro.config.mjs`. The site has no backend: search, the
+footer version menu, and the theme toggle are static client scripts.
 
 Internal links are root-relative and point at `/docs/...` or `/reference/...`. A remark plugin in `docs/src/lib/markdown.ts` rewrites those
 prefixes to `/v/<version>/...` inside a frozen archive, so an archived page

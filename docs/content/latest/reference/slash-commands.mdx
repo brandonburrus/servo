@@ -1,10 +1,13 @@
 ---
 title: Slash Commands
 description: "Reference the slash commands available in the Servo terminal interface."
-order: 20
+order: 50
 ---
 
-Lines you type that start with `/` are handled by the terminal interface and are not sent to the model. Text you paste is never a command: a pasted `/Users/me/notes.md` goes to the model as text. Run `/help` to list every command available in your build, including commands added by plugins.
+Lines you type that start with `/` are handled by the terminal interface and are
+not sent to the model. Text you paste is never a command: a pasted
+`/Users/me/notes.md` goes to the model as text. Run `/help` to list every
+command available in your build, including commands added by plugins.
 
 ## Built-in commands
 
@@ -39,19 +42,45 @@ Lines you type that start with `/` are handled by the terminal interface and are
 
 ## `/help` and `/quit`
 
-With no argument, `/help` lists every command registered in the current build, along with the arguments each one takes and any aliases. Ordinary commands sit under **Slash Commands**, and a **Shortcuts** section between the commands and **Skills** shows common prompt gestures and default keys in compact columns, such as `@` for file mentions, `!` for shell commands, and `Ctrl+E` to edit the prompt in your editor; each shortcut is coloured by what it does, with `@` in blue, `!` in orange, `/` in cyan, and key chords in green with plain separators. `/keybinds` shows the current keys and lets you change them. Each command is one line: a description that does not fit the terminal is cut with `…`, and a long argument hint is shown as `[cmd]`. Pass a command name, an alias, or a subcommand path to read only that command's help, for example `/help q` explains `/quit` and `/help jobs list` (or `/help /jobs list`) explains the `list` subcommand; that view spells the command's full usage. A command with subcommands lists them in a **Subcommands** table with each full spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
+With no argument, `/help` lists every command registered in the current build,
+along with the arguments each one takes and any aliases. Ordinary commands sit
+under **Slash Commands**, followed by a **Shortcuts** section before **Skills**.
+Shortcuts show common prompt gestures and default keys in compact columns, such
+as `@` for file mentions, `!` for shell commands, and `Ctrl+E` to edit the
+prompt in your editor. Each shortcut is coloured by what it does, with `@` in
+blue, `!` in orange, `/` in cyan, and key chords in green with plain separators.
+`/keybinds` shows the current keys and lets you change them.
 
-`/quit` exits the terminal interface and closes the session the same way a finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
+Each command is one line: a description that does not fit the terminal is cut
+with `…`, and a long argument hint is shown as `[cmd]`. Pass a command name, an
+alias, or a subcommand path to read only that command's help, for example
+`/help q` explains `/quit` and `/help jobs list` (or `/help /jobs list`)
+explains the `list` subcommand; that view spells the command's full usage. A
+command with subcommands lists them in a **Subcommands** table with each full
+spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
+
+`/quit` exits the terminal interface and closes the session the same way a
+finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
 
 ## `/reload` and `/plugin`
 
-`/reload` is explicit and idle-only. It rebuilds the plugin set from the current config and re-renders the system prompt, then swaps hooks, commands, provider, executor, context policy, and slash commands for subsequent turns. A turn or plugin command still running is refused rather than interrupted. A failed reload reports the error and leaves the previous wiring in place; a successful one commits `session.reloaded`.
+`/reload` is explicit and idle-only. It rebuilds the plugin set from the current
+config and re-renders the system prompt, then swaps hooks, commands, provider,
+executor, context policy, and slash commands for subsequent turns. A turn or
+plugin command still running is refused rather than interrupted. A failed reload
+reports the error and leaves the previous wiring in place; a successful one
+commits `session.reloaded`.
 
-`/new`, `/resume`, and `/fork` route to the slash commands of the plugins the session they
-open loaded, so a plugin turned off or on since the previous session was opened
-is off or on there.
+`/new`, `/resume`, and `/fork` route to the slash commands of the plugins the
+session they open loaded, so a plugin turned off or on since the previous
+session was opened is off or on there.
 
-`/plugin` lists installed plugins and turns them on or off in your user config with the same validation and refusals as [`servo plugin`](/reference/commands/plugin/). A change to a plugin's own contributions applies after `/reload`; a plugin that owns a frontend takes effect in the next session. `/reload` does not rebuild changes that require a new surface.
+`/plugin` lists installed plugins and turns them on or off in your user config
+with the same validation and refusals as
+[`servo plugin`](/reference/commands/plugin/). A change to a plugin's own
+contributions applies after `/reload`; a plugin that owns a frontend takes
+effect in the next session. `/reload` does not rebuild changes that require a
+new surface.
 
 ## Command pages
 
@@ -82,14 +111,36 @@ is off or on there.
 
 ## Skills
 
-Each [skill](/reference/built-in-plugins/skills/) is a slash command named for it, `/<name>`. It sends the skill's instructions, followed by `ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts with the skill loaded. The transcript shows your line and a `Loaded 1 skill` row, not the skill's text. `/help` shows the skill's `argument-hint` after its name when it has one, and nothing when it does not. `/help <skill>` explains the skill itself: its scope, path, full argument hint, who may invoke it, and the reference files it carries, instead of repeating its description. `/help` lists skills in a table of their own under **Skills**, last at the bottom of the listing, and the list that opens as you type `/` marks each one with `[Skill]`. A skill also completes after a `/` that begins a later word in the prompt, where the list shows only skills and taking one replaces just that word. Submitting a prompt that names a skill that way runs it too: every named skill loads, and your whole line becomes its `ARGUMENTS` alongside any `@` file mentions. A skill never replaces a built-in or plugin command of the same name; the other command wins and a warning at startup says so.
+Each [skill](/reference/built-in-plugins/skills/) is a slash command named for
+it, `/<name>`. It sends the skill's instructions, followed by
+`ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts
+with the skill loaded. The transcript shows your line and a `Loaded 1 skill`
+row, not the skill's text.
+
+`/help` shows the skill's `argument-hint` after its name when it has one, and
+nothing when it does not. `/help <skill>` explains the skill itself: its scope,
+path, full argument hint, who may invoke it, and the reference files it
+carries, instead of repeating its description. `/help` lists skills in a table
+of their own under **Skills**, last at the bottom of the listing, and the list
+that opens as you type `/` marks each one with `[Skill]`.
+
+A skill also completes after a `/` that begins a later word in the prompt,
+where the list shows only skills and taking one replaces just that word.
+Submitting a prompt that names a skill that way runs it too: every named skill
+loads, and your whole line becomes its `ARGUMENTS` alongside any `@` file
+mentions.
+
+A skill never replaces a built-in or plugin command of the same name; the other
+command wins and a warning at startup says so.
 
 ## Plugin commands
 
-Plugins can register slash commands of their own. They appear in `/help`, complete from the prompt, and work the same way as built-in commands. Available commands depend on the plugins loaded in your build.
+Plugins can register slash commands of their own. They appear in `/help`,
+complete from the prompt, and work the same way as built-in commands. Available
+commands depend on the plugins loaded in your build.
 
 ## Related
 
-- [Interactive Sessions](/docs/interactive-sessions/)
+- [Interactive Sessions](/docs/use/steering-and-questions/)
 - [servo session](/reference/commands/session/)
-- [Keybinds](/reference/keybinds/)
+- [Keybinds](/reference/configuration/keybinds/)
