@@ -11,13 +11,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F103 — Provider management** (M10) (P2) (after `F13`, `F89`)
-  - [ ] **S360** — `servo provider [ls|show|add|remove|test]` lists the providers the config resolves, shows one provider's API, endpoint, key source, and models without printing a secret, and adds or removes one by writing `providers.<name>`.
-  - [ ] **S361** — `/provider [ls|show|add|remove|test]` gives the surface the same operations as `servo provider`, including which provider and model the current session is running and whether a change needs `/reload` or a new session.
-  - [ ] **S362** — An added provider's API key is stored by the secrets plugin (`F13`/`S273`) under `provider/<name>` and never in config, which holds at most a key-source reference (`api_key_env` or `api_key_secret`); the provider reports its key source (keychain or environment) and `test` reaches the endpoint once, reporting a bad key, a bad URL, and an unreachable host as distinct results.
+- [ ] **F103 — Provider management** (M10) (P2) (after `F13`, `F89`) ([spec](../../tech/provider-setup.md))
+  - [ ] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
+  - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
+  - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
+  - [ ] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
+  - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
+  - [ ] **S361** — Give the surface the same operations with `/provider`, applying a change to the open session.
+  - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
   - [ ] **S363** — Refuse a provider the running build has no implementation for, or a name that collides with a configured one, rather than storing a definition nothing can load.
-  - [ ] **S364** — `/model` lists models grouped by the configured providers and marks the one in use; a model belonging to a provider added this session is refused with the `/reload` or new-session step that would make it selectable, rather than failing to resolve.
-  - [ ] **S528** — Offer presets for known providers, so adding one needs only a key.
+  - [ ] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
 - [ ] **F23 — Session library** (M11) (P2) (after `F19`, `F37`)
   - [ ] **S60** — `servo session export <id> [--out FILE]` writes a read-only transcript without changing its source session, and `servo session search <query>` searches within a workspace; both ship as `/session export [--out FILE]` and `/session search <query>` in the TUI.
   - [ ] **S61** — `servo session archive|unarchive` ships with `/session archive|unarchive`; archived sessions stay on disk and are hidden from default listings, and both surfaces report where the session went and how to bring it back. Renaming is `S470`.

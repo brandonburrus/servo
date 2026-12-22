@@ -811,7 +811,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `btw` | servo-agent-plugin-btw | `/btw` slash command: a question asked of an ephemeral fork and shown in an aside |
 | `budgeting` | servo-agent-plugin-budgeting | `TurnStart`/`ModelRequest`/`ModelResponse` hooks only: none touches a tool result or the transcript, so the model is never told its budget; registers none when no `budgeting.limits` key is set. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, and the `Report` it returns, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
-| `anthropic`, `openai-responses` | own crates | Providers |
+| `anthropic`, `openai`, `google` | servo-agent-plugin-anthropic, -openai, -google | The `messages`, `responses`, and `interactions` with `generate_content` APIs ([provider APIs](provider-apis.md)) |
 | `external` | servo-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

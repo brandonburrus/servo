@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0054](0054-command-permissions.md)
+**Amended by**: [ADR-0054](0054-command-permissions.md) · [ADR-0057](0057-provider-apis-and-thinking.md)
 
 ## Context
 

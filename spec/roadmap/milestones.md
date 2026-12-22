@@ -78,10 +78,11 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
   - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
-- [ ] **M10 — Providers.** Set up any provider with little typing, over four APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
-  The APIs are `chat_completions`, `messages`, `responses`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass in the review remediation should land before the new encoders.
+- [ ] **M10 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
+  The designs are [provider setup](../tech/provider-setup.md) and [provider APIs](../tech/provider-apis.md). Their end-to-end tests are the acceptance test. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass in the review remediation should land before the new encoders.
   **Exit gate:**
-  - [ ] Run a session through each of the four APIs, with per-session preferences.
+  - [ ] Run a session through each of the five APIs, with per-session preferences.
+  - [ ] Edit the context and switch APIs in a session that holds thinking, with no request rejected.
   - [ ] Add a known provider with only a key, then pick from the models it offers.
   - [ ] Set an effort level on a model with no capabilities in config.
   - [ ] Continue a session on a backup model when a provider is down.

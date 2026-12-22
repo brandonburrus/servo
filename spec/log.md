@@ -2,6 +2,11 @@
 
 ## 2026-12-22
 
+- Designed providers (`F9`, `F103`, `F127`): the planned [provider setup](tech/provider-setup.md)
+  and [provider APIs](tech/provider-apis.md) specs and
+  [ADR-0057](adr/0057-provider-apis-and-thinking.md), which amends ADR-0004 and ADR-0011. Google
+  gets two APIs, `interactions` and `generate_content`. Rewrote the slices and the `M10` gate,
+  adding `S553` to `S559`.
 - The owner approved the agent visibility design (`F125`, `F91`): the planned [agent visibility](tech/visibility.md)
   spec. Rewrote both features' slices and the `M9` gate, adding `S551` and `S552`. The planned
   `--max-turns` is `--max-requests`, as on `agent start`.
