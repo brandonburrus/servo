@@ -22,7 +22,7 @@ use servo_agent_sdk::{
     CallId, Capabilities, Denial, Error, Executor, ExitStatus, Grant, Reaped, Signal, SpawnSpec,
     Stdin,
 };
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -1348,29 +1348,34 @@ async fn open_new_file(dir: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)
     ))
 }
 
-/// A private temporary path beside a spill, used until the redacted copy is
-/// known to be the one to keep.
-async fn open_spill_temp(dir: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+/// A private file with no name, for bytes no redactor has passed yet.
+///
+/// What is written here goes when the last handle does, however the process
+/// ends, so a killed run leaves none of it in the session.
+async fn open_unnamed_file(dir: &Path) -> std::io::Result<tokio::fs::File> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     for attempt in 0..64u32 {
         let path = dir.join(format!(
-            ".bash-redacted-{}-{serial}-{attempt}.tmp",
+            ".bash-raw-{}-{serial}-{attempt}.tmp",
             std::process::id()
         ));
         let mut options = tokio::fs::OpenOptions::new();
-        options.write(true).create_new(true);
+        options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
         match options.open(&path).await {
-            Ok(handle) => return Ok((path, handle)),
+            Ok(handle) => {
+                tokio::fs::remove_file(&path).await?;
+                return Ok(handle);
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        "no free redacted spill temporary file",
+        "no free spill temporary file",
     ))
 }
 
@@ -1399,11 +1404,15 @@ async fn write_capped(
     Ok(())
 }
 
-/// The raw file a spill is streaming into, plus the redacted copy when a
-/// redaction pass is active.
+/// A spilled output, saved as it arrives.
+///
+/// With a redaction pass active the named file only ever holds what the pass
+/// released, and the raw bytes wait in an unnamed one until the pass has seen
+/// the whole output and found nothing.
 struct Spill {
     path: PathBuf,
-    file: Option<tokio::fs::File>,
+    /// Where the raw bytes go: the named file when nothing redacts them.
+    raw: Option<tokio::fs::File>,
     raw_written: u64,
     raw_capped: bool,
     redacted: Option<RedactedSpill>,
@@ -1412,8 +1421,7 @@ struct Spill {
 }
 
 struct RedactedSpill {
-    path: PathBuf,
-    file: Option<tokio::fs::File>,
+    file: tokio::fs::File,
     stream: Box<dyn servo_agent_sdk::RedactionStream>,
     written: u64,
     capped: bool,
@@ -1429,68 +1437,42 @@ impl Spill {
         pre_text: &str,
     ) -> std::io::Result<Self> {
         tokio::fs::create_dir_all(dir).await?;
-        let (path, mut file) = open_new_file(dir).await?;
-        let mut raw_written = 0;
-        let mut raw_capped = false;
-        if let Err(error) = write_capped(
-            &mut file,
-            raw_prefix,
-            &mut raw_written,
-            cap,
-            &mut raw_capped,
-        )
-        .await
-        {
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err(error);
-        }
-        let redacted = if let Some(pass) = pass {
-            let (red_path, mut red_file) = match open_spill_temp(dir).await {
-                Ok(file) => file,
-                Err(error) => {
-                    let _ = tokio::fs::remove_file(&path).await;
-                    return Err(error);
-                }
+        let (path, named) = open_new_file(dir).await?;
+        let opened = async {
+            let (raw, redacted) = match pass {
+                None => (named, None),
+                Some(pass) => (
+                    open_unnamed_file(dir).await?,
+                    Some(RedactedSpill {
+                        file: named,
+                        stream: pass.bounded_stream(),
+                        written: 0,
+                        capped: false,
+                        changed: false,
+                    }),
+                ),
             };
-            let mut stream = pass.bounded_stream();
-            let mut written = 0;
-            let mut capped = false;
-            let mut changed = false;
-            let output = stream.push(pre_text);
-            if let Err(error) = write_capped(
-                &mut red_file,
-                output.as_bytes(),
-                &mut written,
+            let mut spill = Self {
+                path: path.clone(),
+                raw: Some(raw),
+                raw_written: 0,
+                raw_capped: false,
+                redacted,
+                failed: None,
                 cap,
-                &mut capped,
-            )
-            .await
-            {
-                let _ = tokio::fs::remove_file(&path).await;
-                let _ = tokio::fs::remove_file(&red_path).await;
-                return Err(error);
+            };
+            spill.push_raw(raw_prefix).await;
+            spill.push_text(pre_text).await;
+            match spill.failed.take() {
+                Some(error) => Err(std::io::Error::other(error)),
+                None => Ok(spill),
             }
-            changed |= stream.changed();
-            Some(RedactedSpill {
-                path: red_path,
-                file: Some(red_file),
-                stream,
-                written,
-                capped,
-                changed,
-            })
-        } else {
-            None
-        };
-        Ok(Self {
-            path,
-            file: Some(file),
-            raw_written,
-            raw_capped,
-            redacted,
-            failed: None,
-            cap,
-        })
+        }
+        .await;
+        if opened.is_err() {
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+        opened
     }
 
     async fn push_raw(&mut self, raw: &[u8]) {
@@ -1500,7 +1482,7 @@ impl Spill {
         if self.redacted.as_ref().is_some_and(|red| red.changed) {
             return;
         }
-        let result = match self.file.as_mut() {
+        let result = match self.raw.as_mut() {
             Some(file) => {
                 write_capped(
                     file,
@@ -1527,9 +1509,8 @@ impl Spill {
         };
         let output = red.stream.push(text);
         if !red.capped
-            && let Some(file) = red.file.as_mut()
             && let Err(error) = write_capped(
-                file,
+                &mut red.file,
                 output.as_bytes(),
                 &mut red.written,
                 self.cap,
@@ -1547,12 +1528,9 @@ impl Spill {
         if self.failed.is_none() {
             self.failed = Some(error.to_string());
         }
-        self.file = None;
+        self.raw = None;
+        self.redacted = None;
         let _ = tokio::fs::remove_file(&self.path).await;
-        if let Some(red) = self.redacted.as_mut() {
-            red.file = None;
-            let _ = tokio::fs::remove_file(&red.path).await;
-        }
     }
 
     async fn finish(mut self) -> Result<(PathBuf, bool), std::io::Error> {
@@ -1562,62 +1540,52 @@ impl Spill {
         let result = self.finish_inner().await;
         if result.is_err() {
             let _ = tokio::fs::remove_file(&self.path).await;
-            if let Some(red) = self.redacted.as_ref() {
-                let _ = tokio::fs::remove_file(&red.path).await;
-            }
         }
         result
     }
 
     async fn finish_inner(&mut self) -> Result<(PathBuf, bool), std::io::Error> {
-        if let Some(red) = self.redacted.as_mut() {
-            if !red.capped && red.file.is_some() {
-                let output = red.stream.finish();
-                if let Some(file) = red.file.as_mut() {
-                    write_capped(
-                        file,
-                        output.as_bytes(),
-                        &mut red.written,
-                        self.cap,
-                        &mut red.capped,
-                    )
-                    .await?;
-                }
-            }
-            red.changed |= red.stream.changed();
-            if let Some(file) = red.file.as_mut() {
-                file.flush().await?;
-                file.sync_all().await?;
-            }
-        }
-        if let Some(file) = self.file.as_mut() {
-            file.flush().await?;
-            file.sync_all().await?;
-        }
         let dir = self
             .path
             .parent()
             .unwrap_or_else(|| std::path::Path::new("."));
-        if let Some(red) = self.redacted.as_mut() {
-            if red.changed {
-                red.file = None;
-                self.file = None;
-                let _ = tokio::fs::remove_file(&self.path).await;
-                if let Err(error) = tokio::fs::rename(&red.path, &self.path).await {
-                    let _ = tokio::fs::remove_file(&red.path).await;
-                    return Err(error);
-                }
-                let _ = tokio::fs::remove_file(&red.path).await;
-                crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
-                return Ok((self.path.clone(), red.capped));
-            }
-            red.file = None;
-            let _ = tokio::fs::remove_file(&red.path).await;
-            self.redacted = None;
-        }
-        self.file = None;
+        let Some(mut raw) = self.raw.take() else {
+            return Err(std::io::Error::other("the spill file is closed"));
+        };
+        raw.flush().await?;
+        let Some(mut red) = self.redacted.take() else {
+            raw.sync_all().await?;
+            crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
+            return Ok((self.path.clone(), self.raw_capped));
+        };
+        // Asked even past the cap: whether anything was redacted has to cover
+        // the whole output before the raw bytes may take the file's place.
+        let output = red.stream.finish();
+        write_capped(
+            &mut red.file,
+            output.as_bytes(),
+            &mut red.written,
+            self.cap,
+            &mut red.capped,
+        )
+        .await?;
+        let changed = red.changed || red.stream.changed();
+        let capped = if changed {
+            red.capped
+        } else {
+            // Nothing to redact, so the file holds the command's own bytes:
+            // the redacted text stands in for bytes that are not UTF-8.
+            red.file.flush().await?;
+            raw.rewind().await?;
+            red.file.set_len(0).await?;
+            red.file.rewind().await?;
+            tokio::io::copy(&mut raw, &mut red.file).await?;
+            self.raw_capped
+        };
+        red.file.flush().await?;
+        red.file.sync_all().await?;
         crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
-        Ok((self.path.clone(), self.raw_capped))
+        Ok((self.path.clone(), capped))
     }
 }
 
@@ -1698,29 +1666,15 @@ impl Capture {
                 self.junk += 1;
             }
         }
-        let active_before = matches!(self.spill, SpillState::Active(_));
-        if !active_before && matches!(self.spill, SpillState::Inactive) {
+        if matches!(self.spill, SpillState::Inactive) {
             self.pending_redact.push_str(text);
         }
         let triggered = self.view.push_str(text);
-        if matches!(self.spill, SpillState::Active(_)) {
-            let spill = match &mut self.spill {
-                SpillState::Active(spill) => spill,
-                _ => unreachable!(),
-            };
-            if active_before {
-                spill.push_text(text).await;
-            } else {
-                let pending = std::mem::take(&mut self.pending_redact);
-                let raw = std::mem::take(&mut self.raw_prefix);
-                spill.push_raw(&raw).await;
-                spill.push_text(&pending).await;
-            }
-        } else if triggered && matches!(self.spill, SpillState::Inactive) {
-            self.start_spill().await;
-            if let SpillState::Active(spill) = &mut self.spill {
-                spill.push_text(text).await;
-            }
+        match &mut self.spill {
+            SpillState::Active(spill) => spill.push_text(text).await,
+            // Starting the spill feeds it everything pending, this text included.
+            SpillState::Inactive if triggered => self.start_spill().await,
+            SpillState::Inactive | SpillState::Disabled => {}
         }
     }
 

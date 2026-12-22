@@ -1511,6 +1511,119 @@ async fn a_redacted_spill_past_its_cap_stays_capped_redacted_and_clean() {
     assert_eq!(entries, [std::ffi::OsString::from("bash-1.txt")]);
 }
 
+/// A value the boundary is told about, so no test needs a key-shaped literal.
+const PLANTED: &str = "planted-fixture-value";
+
+fn redacting_shell(root: &Path, outputs: &Path) -> (Shell, Option<crate::plugins::RedactionPass>) {
+    let mut settings = ShellSettings::new(root);
+    settings.outputs_dir = Some(outputs.to_path_buf());
+    settings.inline_output_lines = 1;
+    let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+    let boundary = crate::plugins::RedactionBoundary::new(
+        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        None,
+    );
+    boundary.add_seeds([PLANTED]);
+    (shell, boundary.pass())
+}
+
+/// What is on disk mid-run is what a `kill -9` would leave there.
+#[tokio::test]
+async fn a_spill_holds_no_secret_while_the_command_is_still_running() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let outputs = dir.path().join("outputs");
+    let (shell, pass) = redacting_shell(dir.path(), &outputs);
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+
+    let run = tokio::spawn(async move {
+        let command = format!("for i in $(seq 1 2000); do echo {PLANTED} $i; done; sleep 30");
+        shell
+            .run_with_redaction(call(&command, 60), &stop, None, pass.as_ref())
+            .await
+            .map(|outcome| outcome.output_lines)
+    });
+
+    let written = || -> u64 {
+        std::fs::read_dir(&outputs).map_or(0, |entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.metadata().ok())
+                .map(|metadata| metadata.len())
+                .sum()
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while written() < 4096 {
+        assert!(std::time::Instant::now() < deadline, "nothing was spilled");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for entry in std::fs::read_dir(&outputs).expect("the outputs directory reads") {
+        let path = entry.expect("an entry").path();
+        let saved = std::fs::read(&path).expect("the file reads");
+        assert!(
+            !String::from_utf8_lossy(&saved).contains(PLANTED),
+            "{} holds a secret mid-run",
+            path.display()
+        );
+    }
+
+    cancel.cancel();
+    run.await
+        .expect("the task joins")
+        .expect("the command runs");
+}
+
+#[tokio::test]
+async fn a_redacted_spill_holds_each_line_once() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (shell, pass) = redacting_shell(dir.path(), &dir.path().join("outputs"));
+    let command = format!("for i in $(seq 1 30); do echo {PLANTED} $i; done");
+
+    let outcome = shell
+        .run_with_redaction(
+            call(&command, 30),
+            &CancellationToken::new(),
+            None,
+            pass.as_ref(),
+        )
+        .await
+        .expect("the command runs");
+
+    let saved = std::fs::read_to_string(outcome.output_path.expect("the output spilled"))
+        .expect("the spill reads");
+    let expected: String = (1..=30).map(|i| format!("[redacted] {i}\n")).collect();
+    assert_eq!(saved, expected);
+}
+
+#[tokio::test]
+async fn a_redacted_spill_with_nothing_to_redact_keeps_its_bytes() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let outputs = dir.path().join("outputs");
+    let (shell, pass) = redacting_shell(dir.path(), &outputs);
+
+    let outcome = shell
+        .run_with_redaction(
+            call("for i in $(seq 1 30); do printf '\\377\\376\\n'; done", 30),
+            &CancellationToken::new(),
+            None,
+            pass.as_ref(),
+        )
+        .await
+        .expect("the command runs");
+
+    let path = outcome.output_path.expect("the output spilled");
+    assert_eq!(
+        std::fs::read(path).expect("the spill reads"),
+        b"\xff\xfe\n".repeat(30)
+    );
+    let entries: Vec<_> = std::fs::read_dir(&outputs)
+        .expect("the outputs directory reads")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(entries, [std::ffi::OsString::from("bash-1.txt")]);
+}
+
 #[tokio::test]
 async fn a_nonzero_exit_is_a_result() {
     let root = std::env::temp_dir();
