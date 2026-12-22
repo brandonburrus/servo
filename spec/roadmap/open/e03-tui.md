@@ -43,4 +43,4 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
   - [ ] **S189** — Transcribe voice into editable input without silently sending it.
   - [ ] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
-  - [ ] **S532** — Download the model on first use after the owner agrees, and check it against a hash fixed in the build.
+  - [ ] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.

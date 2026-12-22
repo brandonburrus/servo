@@ -13,28 +13,35 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F128`) · **Decisions**: [ADR-0055](../adr/0055-local-voice-input.md)
 
 The `voice` plugin turns speech into text in the prompt field. It runs on the owner's
-machine and never sends a message. The names below are proposals: the config keys, the key
-binding, and the SDK contribution need the owner's review before they are built.
+machine and never sends a message.
+
+The config keys, the key binding, `/voice`, and the SDK contribution below are proposals until the
+owner approves this spec.
 
 ## Using it
 
-1. The owner presses the voice key or types `/voice`.
+1. The owner presses `Ctrl+T` or types `/voice`. Without the plugin the key does nothing.
 2. The status row shows that the microphone is on, for as long as it is on.
 3. Text appears at the cursor as it is recognized. Words still being recognized are drawn
    apart from settled ones, and only settled text stays.
-4. The same key stops recording and keeps the text. `Esc` stops and removes what this
-   recording added. Text that was already in the field is never touched.
+4. The same key stops recording. Words still being recognized settle first, and the text stays. `Esc`
+   stops and removes what this recording added, and does not interrupt a running turn. Text that was
+   already in the field is never touched. `Enter` stops and settles too, and does not send, so the last
+   words can be read first. Typing also stops it.
 5. The owner edits and sends as usual.
 
-Recording also stops when the surface loses its session, opens the editor, or reaches the
-time limit. It works while a turn runs, since it only fills the prompt field.
+Recording also stops when the surface leaves its session, opens the editor, shows a question, or
+reaches the time limit. It works while a turn runs, since it only fills the prompt field.
+
+The key starts and stops. Holding it down to talk is not offered, because most terminals do not
+report when a key is let go.
 
 ## Configuration
 
 ```jsonc
 "voice": {
   // "en" (default): the English model. A locale such as "de-DE", or "auto" to detect
-  // the language: the multilingual model.
+  // the language: the multilingual model, which transcribes 32 locales.
   "language": "en",
   // The longest one recording runs, in seconds.
   "max_recording_s": 300
@@ -47,12 +54,21 @@ is changed in the keybinds file like any other.
 
 ## The model
 
+- **Its size and needs depend on the runtime**, which the
+  [trial](../adr/0055-local-voice-input.md#the-trial) chooses. The owner approves those numbers
+  when it is done.
 - Nothing is downloaded until the first use. Servo then names the model, its size, its
   source, and its license, and asks. Declining leaves voice off and asks again next time.
-- The file goes to `<servo home>/models/voice/`, is written to a temporary name, checked
-  against a SHA-256 fixed in the build, and only then renamed. A failed check deletes it.
+- The files go to `<servo home>/models/voice/`. Each comes from a revision fixed in the build, is
+  written under a temporary name, checked against a SHA-256 also fixed in the build, and only then
+  renamed. A failed check deletes it. One terminal downloads at a time, and another waits for it.
 - An interrupted download resumes or restarts and never leaves a file that looks complete.
-- The model loads on first use and is unloaded after it sits idle.
+- **Recording and recognition run in a helper process**, which sends the terminal only text. It ends
+  after 5 minutes without a recording, which gives all of its memory back, and at once when the
+  terminal goes away. One that stops answering for 5 seconds is killed. One runs at a time on a
+  machine, and a second terminal is told that voice is in use.
+- `servo storage` lists the files, and [trimming](storage.md) never removes them. `servo voice rm`
+  does. It and the helper are refused from a `bash` call.
 
 ## Privacy
 
@@ -60,8 +76,10 @@ is changed in the keybinds file like any other.
   written to disk, logged, traced, or sent.
 - The transcript is ordinary prompt text. It reaches the session log only when the owner
   sends it, through the same redaction as typed text.
-- The microphone opens only on the owner's key or command. A model, a hook, and a command
-  the agent runs cannot open it, and `/voice` is hidden from the agent.
+- Servo opens the microphone only on the owner's key or command. `/voice` is hidden from the agent.
+- **On macOS, access is given to the terminal app**, and so to everything that runs in it. The sandbox
+  gives commands no way to audio, but a command that runs without it, a hook, or an MCP server could
+  probably record as well. Servo says this before the first recording.
 
 ## When it cannot work
 
@@ -69,25 +87,31 @@ Each case says what happened and what to do, and leaves the prompt field as it w
 
 | Case | What the owner is told |
 |---|---|
-| No microphone, as over SSH | Voice needs a microphone on the machine Servo runs on |
-| macOS refused access | Which terminal app needs the permission, and where to grant it |
+| No microphone, as in a terminal over SSH | Voice needs a microphone on the machine the terminal runs on |
+| macOS refused access, which records only silence | After 3 seconds of complete silence: which terminal app may need the permission, and where to grant it |
 | No network for the first download | The model is not installed, and how to retry |
 | Recognition falls behind speech | A warning; recording continues and the text catches up |
-| Recognition fails | The settled text is kept and recording stops |
+| Recognition fails, or its process ends | The settled text is kept and recording stops |
 
 `servo run` has no voice input.
+
+**With [detached sessions](detached-sessions.md)** the plugin is loaded by the terminal, not by the
+session's host. The host sees only text the owner sent. A terminal that attaches to a session on another
+machine later keeps its own microphone.
 
 ## What the SDK needs
 
 A plugin cannot write into the prompt field today. The plugin needs a contribution that
 offers a frontend a source of text: start, partial text, settled text, stop, and error. The
 frontend owns the field, the key, and the drawing, so the desktop app can use the same
-source. Capture and recognition run off the session and drawing tasks.
+source. In `auto`, a language tag that the model adds after a sentence is removed.
 
 ## Tests
 
 - **Unit**: partial and settled text, `Esc`, the time limit, locale checks, and the
   download's hash and resume behavior, with a fake source of audio and a fake recognizer.
 - **End to end**: a recorded clip in place of the microphone produces text in the prompt
-  field, nothing is sent until Enter, and no audio is left on disk.
+  field, nothing is sent until Enter, and no audio is left on disk. The helper ends when it is
+  idle and when its terminal is killed, and one that hangs or crashes leaves the settled text. `Enter`
+  while recording sends nothing.
 - **By hand**: a real microphone on macOS, including the first refusal of permission.

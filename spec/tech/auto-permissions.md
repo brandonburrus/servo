@@ -89,7 +89,7 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
   else uses `model.decision` later gets both kinds without knowing which it has.
 - **A decision model cannot hold a conversation**, so naming one as `model.default`,
   `model.summarizer`, or a backup of either is a config error. `/model` does not list them.
-- **An ordinary model** gets no tools, its lowest effort level unless the config sets one for
+- **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config sets one for
   it, and a structured answer where it supports one. Elsewhere it is told the format, and an
   answer that does not fit counts as a failed review.
 - **A `backup` list works as [elsewhere](provider-setup.md#backup-models)**, and may mix both

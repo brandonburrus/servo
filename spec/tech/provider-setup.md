@@ -187,7 +187,9 @@ Models                                                  type to search
  Enter use   Left/Right effort   Ctrl+S use and make default   Ctrl+R refresh
 ```
 
-- It lists the models each configured provider offers, from the listings ADR-0053 caches. A
+- It lists the models each configured provider offers, from the listings
+  [ADR-0053](../adr/0053-discover-models-and-capabilities.md#decision) caches. Opening it refreshes a list
+  that is over a day old, where the key was already read. A
   provider that cannot list shows the catalog's models for it, marked as not confirmed.
 - Models that the catalog says cannot call tools are left out, since Servo cannot work with
   them. Searching for one by name still finds it, with that reason.

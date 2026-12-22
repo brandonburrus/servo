@@ -22,7 +22,7 @@ the default and multilingual as a choice.
 | | English | Multilingual |
 |---|---|---|
 | Model | `nemotron-speech-streaming-en-0.6b` | `nemotron-3.5-asr-streaming-0.6b` |
-| Languages | English | 40 locales, 19 of them ready to transcribe, or detected |
+| Languages | English | 32 locales that transcribe, or detected |
 | License | NVIDIA Open Model License | OpenMDW-1.1 |
 | Commercial use | Yes, per its card | Yes, per its card |
 | NVIDIA's 8-bit GGUF file | 700 MB | 742 MB |
@@ -44,10 +44,19 @@ Both stream, and both write punctuation and capitals.
 5. **The model is downloaded on first use, after the owner agrees.** Servo shows the size,
    the source, and the license, checks the file against a hash fixed in the build, and
    keeps it under the servo home.
-6. **The terminal comes first.** Capture and transcription are written so the desktop app
-   can use them.
-7. **The agent cannot reach it.** Its commands are hidden from the agent and refused under
-   `SERVO_BASH`, because a microphone is sensitive.
+6. **It runs where the owner is.** The microphone belongs to the surface, so the plugin works
+   in the terminal and not in the [session's host](../tech/detached-sessions.md). The terminal
+   comes first, and the desktop app can use the same parts.
+7. **Recording and recognition run in a helper process**, started when it is needed and ended when it
+   sits idle. A model of this size takes about as much memory as its file, and ending the
+   process is the only sure way to give all of it back. A crash in native code then costs one
+   recording and not the terminal. It sends only text, so audio never leaves it.
+8. **The agent is not given it.** Its commands are hidden from the agent and refused under
+   `SERVO_BASH`, because a microphone is sensitive. What runs outside the sandbox may still be able to
+   record, since macOS gives access to the whole terminal app, and Servo says so.
+9. **The owner approves how it works now, and its size and speed after the trial.**
+
+<a id="the-trial"></a>
 
 ### The runtime is not chosen yet
 
@@ -58,12 +67,20 @@ Two candidates, and a trial decides:
 | Form | Rust crate, on ONNX Runtime or `burn` | C++ program |
 | Model files | Converted by the crate's author | Published by NVIDIA |
 | Download | about 2.5 GB | about 0.7 GB |
-| Fit | Links in; needs a native library with the default backend | Would run as a separate process |
+| Fit | Links in, so the helper is `servo` itself; needs a native library with the default backend | A second program to ship |
 
-The trial measures, on the owner's Mac: delay from speech to text, memory, download size,
-and accuracy on dictated coding prompts, which are full of names and symbols. It also
-checks the static Linux build, and whether the multilingual model is as good at English. If
-it is, one model serves every language.
+The trial runs on the owner's Mac, on 50 dictated coding prompts, which are full of names and
+symbols. A runtime passes when it meets all of these:
+
+| Measure | Limit |
+|---|---|
+| From the end of a word to its text | p95 at most 1 s |
+| Memory of the helper | At most 1 GB |
+| Download | At most 1 GB |
+| Words wrong, names and symbols left out | At most 10% |
+
+The owner decides if none passes. It also checks the static Linux build, and whether the multilingual
+model is as good at English. If it is, one model serves every language.
 
 ## Alternatives Considered
 
@@ -85,8 +102,9 @@ it is, one model serves every language.
 ## Consequences
 
 - **Easier**: long prompts can be spoken in any supported language, offline.
-- **Harder**: a large download, a native audio dependency, and a new kind of contribution,
-  since a plugin cannot put text in the prompt field today.
+- **Harder**: a large download, up to 1 GB of memory while it is in use, a native audio
+  dependency, and a new kind of contribution, since a plugin cannot put text in the prompt field
+  today.
 - On macOS the microphone permission belongs to the terminal app, not to Servo, so the
   first use can fail until the owner grants it there.
 

@@ -38,9 +38,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
   - [ ] **S555** — Check each API against its real provider with `task test:live`, on request and never in CI.
 - [ ] **F126 — Model and capability discovery** (M11) (P2) (after `F112`) ([ADR-0053](../../adr/0053-discover-models-and-capabilities.md))
-  - [ ] **S524** — Read undeclared effort levels and image and PDF input from the models.dev catalog, and send an effort level that no source lists with a warning instead of refusing it.
-  - [ ] **S525** — List the models an endpoint publishes when the owner adds, tests, or lists a provider, and at most daily after a session has used it (after `F103`).
-  - [ ] **S526** — Rank a declaration, then what the endpoint publishes, then the catalog, then the default, and name the source wherever a value is shown.
+  - [ ] **S524** — Read undeclared effort levels and image and PDF input from the models.dev catalog. Refuse a level that a source rules out, and send one with a warning when no source lists any.
+  - [ ] **S525** — List the models an endpoint publishes when the owner adds or tests a provider, refreshes the picker, or opens it with a list over a day old (after `F103`).
+  - [ ] **S526** — Settle each value by its own rule when a declaration, the endpoint, and the catalog disagree, and name the source wherever a value is shown.
   - [ ] **S527** — Probe an endpoint with paid requests only on an explicit owner command, and record only what a rejection proves.
 - [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
   - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.

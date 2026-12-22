@@ -290,7 +290,8 @@ and live in the terminal's crate today. A host that serves the desktop app must 
 terminal, so they move to a plugin of their own, `servo-agent-plugin-commands`. The terminal keeps
 those that act on it alone: `/detach`, `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
 `/keybinds`, and `/changelog`. A command says which side it is for when it registers, and the host is
-the default.
+the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
+terminal instead of the host.
 
 ### Finding and starting a host
 

@@ -24,14 +24,14 @@ every level.
 
 ADR-0041 named the event that reopens it: an endpoint family that advertises its
 capabilities in a stable, standard place. That has happened. What each source publishes,
-read from its documentation on 2026-12-22:
+read from its documentation, and for OpenRouter from its live list, on 2026-12-22:
 
 | Source | Model list | Token limits | Input kinds | Effort levels |
 |---|---|---|---|---|
 | Anthropic `GET /v1/models` | yes | input, output | image, PDF | yes, per level |
 | Google `models.list` | yes | input, output | no | no, only a `thinking` boolean |
 | OpenAI `GET /v1/models` | yes | no | no | no |
-| OpenRouter `GET /api/v1/models` | yes | context, output | yes | no, only that `reasoning` is accepted |
+| OpenRouter `GET /api/v1/models` | yes | context, output | yes | yes, in `reasoning.supported_efforts`, for 277 of 488 models |
 | Ollama `POST /api/show` | one model per call | context | vision | yes, in `thinking.values` |
 | models.dev catalog | yes, but not what a key can use | yes | yes | yes, in `reasoning_options` |
 
@@ -51,42 +51,60 @@ resolved values are recorded on `model.request`, and the encoder reads only thos
 defaulted. A trial request is sent only when the owner asks for one.** A declaration
 always wins, and unknown still means sent.
 
-1. **The catalog supplies effort levels and every input kind.** An undeclared
-   `capabilities.reasoning.efforts` takes the levels in `reasoning_options`, and an
-   undeclared `capabilities.parts` takes image and PDF input as it takes audio today.
-   This needs no new network call and works for `chat_completions` now.
-2. **A provider can list its endpoint's models.** `ProviderFactory` gains a defaulted
-   method that returns the models an endpoint publishes, each with whatever facts it
-   states: limits, input kinds, effort levels, structured output. A factory that does not
-   implement it, and an endpoint that answers 404, are "cannot list", not an error. A
-   fact the endpoint does not state stays unknown; the encoder never fills it in.
-3. **Listing happens when asked, or after the endpoint is already in use.** The owner
-   triggers it by adding, testing, or listing a provider. Otherwise it runs at most once
-   a day, in the background, after a session's first successful request to that endpoint.
-   So starting Servo contacts nothing new and never unlocks the keychain, and a listing
-   never delays or fails a turn.
-4. **The result is cached under the servo home**, keyed by provider name, `api`,
-   `base_url`, and the name of the key's source, never the key. A session reads the cache
-   when it starts, so a refresh cannot change a running session. The response is
-   untrusted: it is size-capped, stripped of control characters, and redacted.
-5. **A probe is an explicit owner command.** It says how many requests it will send
+1. **The catalog supplies effort levels and every input kind**, where nothing is declared. This needs
+   no new network call and works for `chat_completions` now.
+2. **A provider can list its endpoint's models.** `ProviderFactory::list_models` takes the endpoint and
+   the list format its preset names, and returns each model with the facts the endpoint states. The
+   formats differ even between gateways that speak the same API, so the format belongs to the
+   [preset](../tech/provider-setup.md#presets), and a custom endpoint uses the plain format of its API.
+   An endpoint that has no list is "cannot list", not an error. A fact it does not state stays unknown.
+3. **Listing happens only when the owner does something that needs it**: adding or testing a provider,
+   `Ctrl+R` in the model picker, and opening the picker when a list is over a day old. The last one is
+   only for a provider whose key this process has already read, so it never unlocks the keychain.
+   Starting Servo, running a turn, and `servo provider ls` and `show` contact nothing.
+4. **The result is cached under the servo home**, one file for each endpoint and key source, never
+   the key. It is written whole, so two sessions that list at once do no harm. The picker reads it
+   each time it opens. The facts of the model in use change only on a switch or `/reload`. The
+   response is untrusted: it is at most 16 MiB, stripped of control characters, and redacted.
+5. **A probe is an explicit owner command**, `servo provider test --probe`
+   ([provider setup](../tech/provider-setup.md#from-a-script)). It says how many requests it will send
    before it sends them, uses the smallest output limit, and records only what a request
    can prove. A rejection that names the field or level records it as unsupported. A
    success is reported as "accepted" and recorded as nothing, because the endpoint may
    have ignored it. A probe result ranks just below what the endpoint publishes.
 6. **Every resolved value names its source** (declared, endpoint, probe, catalog, or
-   default) wherever Servo shows it, and an error that refuses a level names the source
+   default) wherever Servo shows it, and an error that refuses something names the source
    and the key that overrides it.
 
-7. **An effort level that no source lists for the model is sent, with a warning.** Today
-   it is refused. "Unknown means sent" now covers effort levels too, so an unlisted model
-   works without configuration and the endpoint decides.
+### When sources disagree
 
-## Open question for the owner
+A declaration always wins. Otherwise:
 
-- **Names.** The factory method, the opt-out key for background listing, and the probe
-  command are contracts and need review before they are built. The `provider test`
-  command (`S360`) is the natural home for the probe.
+| Value | Rule |
+|---|---|
+| Context window | The smaller of what the endpoint and the catalog say. On OpenRouter 9 models list a window larger than the one they are served with, which is read instead. Ollama states what a model can do and not what the server gives it, so it counts as unknown unless the server says what is loaded |
+| Output limit | The smaller of the two |
+| Effort levels | The first source that lists any |
+| Image, PDF, and audio input | Sent unless every source that lists input kinds leaves it out. A preset can say that its list is incomplete: OpenRouter converts PDFs for any model, but 291 of its 488 models do not list them |
+| Structured output | `--output-schema` needs one source that says yes. A `response_format` from config is refused only when one says no, as today |
+| Price | Never from a model list |
+| Whether it is a [decision model](../tech/auto-permissions.md#two-kinds-of-model) | By a rule in the preset, since each gateway marks them in its own way and some leave them out of the usual list |
+
+### Effort levels
+
+| What the sources say | What happens to a level |
+|---|---|
+| Levels, and this is one | Sent |
+| Levels, and this is not one | Refused, naming the levels, their source, and the key that overrides it |
+| Only an on/off switch or a token budget, as for 1,203 catalog entries | Refused: the model has no levels |
+| Nothing, or an empty list | Sent, with a warning once |
+
+- **A level that the endpoint rejects** fails that request with a message that names the level, where it
+  came from, and `/effort`. The session goes back to the level it had before, so the next turn does not
+  fail the same way.
+- **`default_reasoning_effort` in config** is checked for its form when the config loads, and against
+  the levels once the model is known. Today it must be declared in config, so a level chosen in the
+  picker could not be saved.
 
 ## Alternatives Considered
 
@@ -103,6 +121,11 @@ always wins, and unknown still means sent.
   inconclusive "accepted".
 - **Why rejected**: published facts answer more, for free.
 
+### List every endpoint daily in the background
+- **Pros**: the picker is always fresh.
+- **Why rejected**: the catalog already refreshes daily, and many running sessions would need to agree
+  on who asks. Opening the picker is early enough.
+
 ### Adapt when a request is rejected
 - **Why rejected**: unchanged from ADR-0041. It changes bytes mid-session and breaks the
   cached prefix.
@@ -118,12 +141,12 @@ always wins, and unknown still means sent.
   turns effort off.
 - **Unchanged**: listing never grants anything. It does not add a provider, choose a
   model, or set a price.
-- **Order**: rules 1 and 7 stand alone and can ship first. Rules 2 to 4 land with provider
-  management (`F103`), and rule 5 after them. The slices are in `F126`.
+- **Order**: rule 1 and the effort levels stand alone and can ship first. Rules 2 to 4 land with
+  provider management (`F103`), and rule 5 after them. The slices are in `F126`.
 
 ## Revisit When
 
-- OpenAI's or Google's model list publishes effort levels.
+- OpenAI's or Google's own model list publishes effort levels.
 - A gateway's published facts are often wrong, which would move the catalog above them.
 
 ## Related
