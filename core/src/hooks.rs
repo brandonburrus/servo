@@ -26,8 +26,9 @@ use servo_agent_sdk::{
     CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HookOutcome,
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndInput, SessionId,
-    SessionStartAnswer, SessionStartInput, ToolAfterAnswer, ToolAfterInput, ToolBeforeAnswer,
-    ToolBeforeInput, TurnStartAnswer, TurnStartInput, UserMessageAnswer, UserMessageInput,
+    SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer, ToolAfterInput,
+    ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput, UserMessageAnswer,
+    UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -49,8 +50,14 @@ pub enum Verdict {
     /// Nobody ended anything. Every hook that ran let the loop go on, and whatever
     /// they changed is in the event.
     Continue,
-    /// A plugin ended the turn or the session.
-    Stop { plugin: String, reason: String },
+    /// A plugin ended the turn or the session, with what the stop was for and how
+    /// to go on when whoever made it said.
+    Stop {
+        plugin: String,
+        reason: String,
+        kind: Option<StopKind>,
+        hint: Option<String>,
+    },
     /// A plugin refused the call, so the command does not run.
     Deny { plugin: String, reason: String },
     /// A handler granted a narrow permission request.
@@ -554,7 +561,12 @@ impl HookChain {
                     "stopped",
                     "stop",
                     Some(reason.clone()),
-                    Some(Verdict::Stop { plugin, reason }),
+                    Some(Verdict::Stop {
+                        plugin,
+                        reason,
+                        kind: None,
+                        hint: None,
+                    }),
                 ),
                 HookOutcome::Deny { reason }
                     if matches!(
@@ -724,7 +736,7 @@ impl HookChain {
             },
             |_, answer| match answer {
                 TurnStartAnswer::Continue => Step::Continue,
-                TurnStartAnswer::Stop { reason } => Step::Stop(reason),
+                TurnStartAnswer::Stop { reason, kind, hint } => Step::Stop { reason, kind, hint },
                 _ => Step::Continue,
             },
         )
@@ -755,7 +767,11 @@ impl HookChain {
                 }
                 UserMessageAnswer::Stop { reason, patch } => {
                     apply_user_patch(input, patch);
-                    Step::Stop(reason)
+                    Step::Stop {
+                        reason,
+                        kind: None,
+                        hint: None,
+                    }
                 }
                 _ => Step::Continue,
             },
@@ -784,9 +800,14 @@ impl HookChain {
                     apply_request_patch(input, patch);
                     Step::Continue
                 }
-                ModelRequestAnswer::Stop { reason, patch } => {
+                ModelRequestAnswer::Stop {
+                    reason,
+                    patch,
+                    kind,
+                    hint,
+                } => {
                     apply_request_patch(input, patch);
-                    Step::Stop(reason)
+                    Step::Stop { reason, kind, hint }
                 }
                 _ => Step::Continue,
             },
@@ -957,13 +978,15 @@ impl HookChain {
             };
             match decide(&mut input, answer) {
                 Step::Continue => hook_span.finish("continue", false, None),
-                Step::Stop(reason) => {
+                Step::Stop { reason, kind, hint } => {
                     hook_span.finish("stop", false, Some(&reason));
                     return (
                         input,
                         Verdict::Stop {
                             plugin: entry.plugin.clone(),
                             reason,
+                            kind,
+                            hint,
                         },
                     );
                 }
@@ -1002,6 +1025,8 @@ impl HookChain {
                 return Some(Verdict::Stop {
                     plugin: entry.plugin.clone(),
                     reason: format!("the hook faulted: {message}"),
+                    kind: Some(StopKind::new(StopKind::HOOK_FAULT)),
+                    hint: None,
                 });
             }
             if point == HookPoint::ToolBefore {
@@ -1074,7 +1099,11 @@ fn ordered(registered: &[RegisteredHook]) -> BTreeMap<HookPoint, Vec<Entry>> {
 
 enum Step {
     Continue,
-    Stop(String),
+    Stop {
+        reason: String,
+        kind: Option<StopKind>,
+        hint: Option<String>,
+    },
     Deny(String),
 }
 

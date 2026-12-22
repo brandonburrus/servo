@@ -110,6 +110,16 @@ fn a_request_limit_stops_a_model_that_keeps_calling_tools_and_exits_four() {
 }
 
 #[test]
+fn any_plugins_limit_stops_a_run_with_exit_four_and_its_own_advice() {
+    servo_agent_e2e::common::run("stop-limit");
+}
+
+#[test]
+fn a_faulted_fail_closed_hook_stops_a_run_with_exit_one() {
+    servo_agent_e2e::common::run("stop-fault");
+}
+
+#[test]
 fn a_turn_limit_holds_across_a_resume_which_exits_four_without_asking_the_model() {
     servo_agent_e2e::common::run("budget-resume");
 }

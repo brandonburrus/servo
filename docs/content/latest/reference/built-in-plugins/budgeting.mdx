@@ -33,10 +33,11 @@ name.
 | `ModelResponse` (always) | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
-reason `stopped` and the plugin and reason in `stopped_by`:
+reason `stopped` and the plugin, the reason, and what the stop was for in
+`stopped_by`:
 
 ```json
-{"seq":9,"ts":"2026-12-18T10:03:41.120Z","type":"turn.finished","turn_id":"turn_1","reason":"stopped","stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}}
+{"seq":9,"ts":"2026-12-18T10:03:41.120Z","type":"turn.finished","turn_id":"turn_1","reason":"stopped","stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests","kind":"limit","hint":"raise or remove the limit under `budgeting.limits` in your config, then resume the session with `servo run -r`"}}
 ```
 
 The hook timeout is the host default, which `budgeting.hook_timeout_s` changes.
@@ -56,7 +57,7 @@ can stop being recorded while `turns` and `requests` remain enforced.
 
 `servo run` prints `warning: plugin budgeting failed at <point>: <message>` on
 stderr, and the terminal interface warns in the transcript. A fail-closed stop
-ends a headless run with exit `4`; the terminal interface shows the stop and
+ends a headless run with exit `1`; the terminal interface shows the stop and
 stays open.
 
 ## Settings
@@ -247,10 +248,10 @@ what the budget does not cover.
 
 ## Exit code
 
-`servo run` exits `4` when a turn ended `stopped` and `stopped_by.plugin` is
-`budgeting`. The code is keyed on the plugin id, not on the reason's text, and
-another plugin's stop exits `0`. It prints the reason and a hint on stderr
-first.
+`servo run` exits `4` when a turn ended `stopped` and `stopped_by.kind` is
+`limit`. The budgeting plugin tags every stop it makes that way. The code is
+keyed on the kind, not on the plugin id or the reason's text, so another plugin's
+limit exits `4` too. It prints the reason and the plugin's hint on stderr first.
 
 For a reached limit the hint says to raise or remove it under `budgeting.limits`
 and resume with `servo run -r`; for an unreadable log it says to check that the
@@ -261,7 +262,9 @@ The terminal interface shows the stop and exits `0` when you quit. See
 
 ## Plugin SDK pieces it uses
 
-- `Hook`, `HookEvent`, and `HookOutcome::Stop` for the three hook points.
+- `TurnStartHook`, `ModelRequestHook`, and `ModelResponseHook`, stopping with
+  `TurnStartAnswer::stop_for` and `ModelRequestAnswer::stop_for` under
+  `StopKind::LIMIT`.
 - `SessionCtx::with_state` for the totals, `SessionCtx::model()` for the
   provider and model the next request goes to, and `SessionCtx::warn` for the
   no-usage warning.

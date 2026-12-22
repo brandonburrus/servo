@@ -66,7 +66,7 @@ expect:
   processes:
     - exit: 4
       stdout_contains:
-        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: $2.16 of $2.00"}'
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: $2.16 of $2.00","kind":"limit",'
       stderr_contains:
         - "Error: budget reached: $2.16 of $2.00"
     - exit: 0

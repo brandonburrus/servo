@@ -1093,3 +1093,37 @@ fn quota_and_context_length_are_error_kinds_of_their_own() {
         serde_json::json!("quota")
     );
 }
+
+#[test]
+fn a_stop_kind_is_a_bare_string_and_open_to_new_values() {
+    assert_eq!(
+        serde_json::to_value(StopKind::new(StopKind::LIMIT)).unwrap(),
+        serde_json::json!("limit")
+    );
+    assert_eq!(StopKind::new(StopKind::HOOK_FAULT).as_str(), "hook_fault");
+    let unknown: StopKind = serde_json::from_value(serde_json::json!("curfew")).unwrap();
+    assert_eq!(unknown.as_str(), "curfew");
+}
+
+#[test]
+fn a_stop_writes_its_kind_and_hint_only_when_it_has_them() {
+    let mut stop = StoppedBy::new("guard".to_owned(), "no".to_owned());
+    let bare = serde_json::json!({ "plugin": "guard", "reason": "no" });
+    assert_eq!(serde_json::to_value(&stop).unwrap(), bare);
+    // A log written before the fields existed reads them as absent.
+    assert_eq!(serde_json::from_value::<StoppedBy>(bare).unwrap(), stop);
+
+    stop.kind = Some(StopKind::new(StopKind::LIMIT));
+    stop.hint = Some("raise it".to_owned());
+    let line = serde_json::json!({
+        "plugin": "guard", "reason": "no", "kind": "limit", "hint": "raise it"
+    });
+    assert_eq!(serde_json::to_value(&stop).unwrap(), line);
+    assert_eq!(serde_json::from_value::<StoppedBy>(line).unwrap(), stop);
+}
+
+#[test]
+fn a_stop_kind_that_is_not_a_string_is_refused() {
+    let line = serde_json::json!({ "plugin": "guard", "reason": "no", "kind": 4 });
+    assert!(serde_json::from_value::<StoppedBy>(line).is_err());
+}

@@ -72,6 +72,8 @@ struct Probe {
 enum Answer {
     Continue,
     Stop(String),
+    /// A stop that says it was for a limit, at the points that can say so.
+    Capped,
     Deny(String),
     Raise,
     Panic,
@@ -169,6 +171,7 @@ impl TurnStartHook for Probe {
         self.before(ctx).await?;
         Ok(match &self.answer {
             Answer::Stop(reason) => TurnStartAnswer::stop(reason.clone()),
+            Answer::Capped => TurnStartAnswer::stop_for(limit(), "capped", "raise the cap"),
             _ => TurnStartAnswer::Continue,
         })
     }
@@ -211,6 +214,7 @@ impl ModelRequestHook for Probe {
         self.before(ctx).await?;
         Ok(match &self.answer {
             Answer::Stop(reason) => ModelRequestAnswer::stop(reason.clone()),
+            Answer::Capped => ModelRequestAnswer::stop_for(limit(), "capped", "raise the cap"),
             _ => ModelRequestAnswer::unchanged(),
         })
     }
@@ -637,6 +641,8 @@ async fn a_stop_ends_the_point_and_names_its_plugin() {
         Verdict::Stop {
             plugin: "stopper".to_owned(),
             reason: "not now".to_owned(),
+            kind: None,
+            hint: None,
         }
     );
     assert_eq!(after.asked(), 0, "a hook after the stop does not run");
@@ -727,7 +733,7 @@ async fn a_fault_at_a_gating_point_fails_closed_and_stays_active() {
                 }
             } else {
                 match verdict {
-                    Verdict::Stop { plugin, reason } => {
+                    Verdict::Stop { plugin, reason, .. } => {
                         assert_eq!(plugin, "guarded");
                         reason
                     }
@@ -754,7 +760,7 @@ async fn a_panicking_guard_fails_closed_and_stays_active() {
 
     for _ in 0..2 {
         let verdict = at(&chain, HookPoint::UserMessage).await;
-        let Verdict::Stop { plugin, reason } = verdict else {
+        let Verdict::Stop { plugin, reason, .. } = verdict else {
             panic!("expected a stop, got {verdict:?}");
         };
         assert_eq!(plugin, "guarded");
@@ -778,7 +784,7 @@ async fn a_slow_guard_times_out_and_fails_closed() {
 
     for _ in 0..2 {
         let verdict = at(&chain, HookPoint::UserMessage).await;
-        let Verdict::Stop { plugin, reason } = verdict else {
+        let Verdict::Stop { plugin, reason, .. } = verdict else {
             panic!("expected a stop, got {verdict:?}");
         };
         assert_eq!(plugin, "sleepy");
@@ -873,6 +879,8 @@ async fn a_verdict_commits_the_changes_that_came_with_it() {
         Verdict::Stop {
             plugin: "editor".to_owned(),
             reason: "edited stop".to_owned(),
+            kind: None,
+            hint: None,
         }
     );
     assert_eq!(input.input, "stopped");
@@ -913,7 +921,7 @@ async fn a_fault_discards_the_changes_made_before_it() {
         let (input, verdict) = chain
             .run_user_message(UserMessageInput::new("before"), None)
             .await;
-        let Verdict::Stop { plugin, reason } = verdict else {
+        let Verdict::Stop { plugin, reason, .. } = verdict else {
             panic!("{name}: expected a stop, got {verdict:?}");
         };
         assert_eq!(plugin, "editor", "{name}");
@@ -1571,4 +1579,47 @@ async fn configured_handler_timeout_is_capped_by_the_plugin_timeout() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(completed(&log)[0].2, "timeout");
     assert!(chain.faults().is_off("command#0"));
+}
+
+fn limit() -> StopKind {
+    StopKind::new(StopKind::LIMIT)
+}
+
+#[tokio::test]
+async fn a_tagged_stop_keeps_its_kind_and_hint_at_each_point_that_takes_one() {
+    for point in [HookPoint::TurnStart, HookPoint::ModelRequest] {
+        let capped = Probe::new(point, 0, Answer::Capped);
+        let (chain, _) = chain(vec![("capper", capped)], BTreeMap::new());
+
+        assert_eq!(
+            at(&chain, point).await,
+            Verdict::Stop {
+                plugin: "capper".to_owned(),
+                reason: "capped".to_owned(),
+                kind: Some(limit()),
+                hint: Some("raise the cap".to_owned()),
+            },
+            "{point:?}"
+        );
+    }
+}
+
+/// The host is the one that stops a turn for a faulted fail-closed hook, so it is
+/// the one that says so: without the kind, a fault reads as a clean finish.
+#[tokio::test]
+async fn a_stop_made_for_a_fault_is_tagged_hook_fault() {
+    for point in [
+        HookPoint::TurnStart,
+        HookPoint::UserMessage,
+        HookPoint::ModelRequest,
+    ] {
+        let broken = Probe::new(point, 0, Answer::Raise);
+        let (chain, _) = chain(vec![("guarded", broken)], BTreeMap::new());
+
+        let Verdict::Stop { kind, hint, .. } = at(&chain, point).await else {
+            panic!("{point:?}: expected a stop");
+        };
+        assert_eq!(kind, Some(StopKind::new(StopKind::HOOK_FAULT)), "{point:?}");
+        assert_eq!(hint, None, "{point:?}: the surface words its own advice");
+    }
 }

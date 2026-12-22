@@ -173,18 +173,54 @@ pub enum ReapOutcome {
     Unverified,
 }
 
+/// What a stop was for, which is what a host decides by: `servo run` maps it to an
+/// exit code. An open string like [`ErrorKind`], so a new kind does not break a
+/// stored log or a host that has not heard of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct StopKind(String);
+
+impl StopKind {
+    /// A limit the owner set was reached, or could not be checked.
+    pub const LIMIT: &'static str = "limit";
+    /// A fail-closed hook faulted, so the host stopped the turn for it.
+    pub const HOOK_FAULT: &'static str = "hook_fault";
+
+    #[must_use]
+    pub fn new(kind: impl Into<String>) -> Self {
+        Self(kind.into())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct StoppedBy {
     pub plugin: String,
     pub reason: String,
+    /// What the stop was for, when whoever made it said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StopKind>,
+    /// How a person can go on, in the plugin's own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 impl StoppedBy {
     #[must_use]
     pub fn new(plugin: String, reason: String) -> Self {
-        Self { plugin, reason }
+        Self {
+            plugin,
+            reason,
+            kind: None,
+            hint: None,
+        }
     }
 }
 

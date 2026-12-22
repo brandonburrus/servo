@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::protocol::TurnId;
 use servo_agent_sdk::{
     ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
-    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx,
+    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx, StopKind,
     TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
@@ -171,6 +171,27 @@ fn uncheckable_cost(config: &Config, ctx: &SessionCtx) -> Option<String> {
     })
 }
 
+/// How a person goes on after a limit that was reached.
+const RAISE: &str = "raise or remove the limit under `budgeting.limits` in your config, then \
+                     resume the session with `servo run -r`";
+/// Raising a cost cap does nothing for a model with no price.
+const PRICE: &str = "set a price for the model under `providers.<id>.models.<model>.pricing` or \
+                     remove `budgeting.limits.cost`, then resume the session with `servo run -r`";
+/// Nor for a log that could not be read.
+const CHECK_LOG: &str = "check that the session log is readable, or remove the limits under \
+                         `budgeting.limits`, then resume the session with `servo run -r`";
+
+/// Every stop here is a limit, whether reached or impossible to check: the owner
+/// set it and nothing runs past it.
+fn stop_turn(reason: String, hint: &str) -> TurnStartAnswer {
+    TurnStartAnswer::stop_for(StopKind::new(StopKind::LIMIT), reason, hint)
+}
+
+/// [`stop_turn`] before a request.
+fn stop_request(reason: String, hint: &str) -> ModelRequestAnswer {
+    ModelRequestAnswer::stop_for(StopKind::new(StopKind::LIMIT), reason, hint)
+}
+
 /// Refuses a turn once a limit is used up.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckTurn(pub(crate) Arc<Config>);
@@ -179,17 +200,17 @@ pub(crate) struct CheckTurn(pub(crate) Arc<Config>);
 impl TurnStartHook for CheckTurn {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         if let Err(reason) = seed(&self.0, ctx).await {
-            return Ok(TurnStartAnswer::stop(reason));
+            return Ok(stop_turn(reason, CHECK_LOG));
         }
         let totals = ctx.with_state(|budget: &mut Budget| {
             budget.turn = Some(input.turn);
             budget.totals.clone()
         });
         if let Some(reason) = totals.reached(&self.0.limits, true) {
-            return Ok(TurnStartAnswer::stop(reason));
+            return Ok(stop_turn(reason, RAISE));
         }
         if let Some(reason) = uncheckable_cost(&self.0, ctx) {
-            return Ok(TurnStartAnswer::stop(reason));
+            return Ok(stop_turn(reason, PRICE));
         }
         Ok(TurnStartAnswer::Continue)
     }
@@ -212,7 +233,7 @@ impl ModelRequestHook for GateRequest {
         let request = input.request;
         let config = &self.0;
         if let Err(reason) = seed(config, ctx).await {
-            return Ok(ModelRequestAnswer::stop(reason));
+            return Ok(stop_request(reason, CHECK_LOG));
         }
         let (totals, opens_turn) = ctx.with_state(|budget: &mut Budget| {
             // With no `TurnStart` seen there is no way to say the turn was counted,
@@ -223,10 +244,10 @@ impl ModelRequestHook for GateRequest {
         // Turns are judged where a turn starts. Here the turn is under way, and a
         // used-up turn limit means it is the last one allowed.
         if let Some(reason) = totals.reached(&config.limits, false) {
-            return Ok(ModelRequestAnswer::stop(reason));
+            return Ok(stop_request(reason, RAISE));
         }
         if let Some(reason) = uncheckable_cost(config, ctx) {
-            return Ok(ModelRequestAnswer::stop(reason));
+            return Ok(stop_request(reason, PRICE));
         }
         let price = price_of(config, ctx);
         let predicts = config.predictive_stopping
@@ -239,7 +260,7 @@ impl ModelRequestHook for GateRequest {
             // and the check after that reply is what stops the one after it.
             let input = totals::scaled(estimate, ratio);
             if let Some(reason) = totals.would_exceed(&config.limits, input, price.as_ref()) {
-                return Ok(ModelRequestAnswer::stop(reason));
+                return Ok(stop_request(reason, RAISE));
             }
         }
         ctx.with_state(|budget: &mut Budget| {

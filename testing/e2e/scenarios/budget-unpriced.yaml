@@ -29,7 +29,7 @@ expect:
   processes:
     - exit: 4
       stdout_contains:
-        - '"stopped_by":{"plugin":"budgeting","reason":"budget cannot be checked: mock/scenario has no known price for budgeting.limits.cost"}'
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget cannot be checked: mock/scenario has no known price for budgeting.limits.cost","kind":"limit",'
       stderr_contains:
         - "Error: budget cannot be checked: mock/scenario has no known price for budgeting.limits.cost"
         - "Hint: set a price for the model under providers.<id>.models.<model>.pricing or remove budgeting.limits.cost, then resume the session with servo run -r"

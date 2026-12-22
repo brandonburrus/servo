@@ -14,13 +14,12 @@ use std::time::Duration;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{ConfigOverride, TuiConfig};
 use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
-use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_SUFFIX};
 use servo_agent_sdk::Reaped;
-use servo_agent_sdk::StoppedBy;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
 use servo_agent_sdk::{EndReason, Error, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
@@ -770,7 +769,7 @@ fn report_teardown_failure(
         eprintln!("{}", style::error(error));
     }
     // A failure outranks only a clean exit. `max` leaves the more specific codes
-    // alone: an interrupt (3) or a budget stop (4) still says why the run ended,
+    // alone: an interrupt (3) or a limit stop (4) still says why the run ended,
     // and the failure above is already on stderr for whoever reads it.
     if log_failure.is_some_and(|_| !named) || stopping.is_some() {
         return code.max(1);
@@ -780,52 +779,49 @@ fn report_teardown_failure(
 
 /// The exit code a turn that ended `reason` earns.
 ///
-/// A stop by the budgeting plugin is its own outcome, `4`: it is the one stop a person fixes by
-/// editing a limit and resuming, so a script has to tell it from a clean finish.
-/// Any other plugin's stop ended the turn on purpose and exits `0`.
+/// What a stop was for decides, never which plugin made it. A limit is its own
+/// outcome, `4`: it is the one stop a person fixes by raising a limit and
+/// resuming, so a script has to tell it from a clean finish. A hook fault is a
+/// failure, `1`. Any other stop ended the turn on purpose and exits `0`.
 fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
-    if budget_stop(reason, stopped_by).is_some() {
-        return 4;
-    }
     match reason {
-        TurnReason::Completed | TurnReason::Stopped => 0,
+        TurnReason::Completed => 0,
+        TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
+            Some(kind) if kind.as_str() == StopKind::LIMIT => 4,
+            Some(kind) if kind.as_str() == StopKind::HOOK_FAULT => 1,
+            _ => 0,
+        },
         TurnReason::Interrupted => 3,
         TurnReason::Error => 1,
         _ => 1,
     }
 }
 
-/// What to say when the budget ended the turn: the plugin's own reason, and how to
-/// go on.
+/// What to say when a limit or a fault ended the turn: the reason it was given,
+/// and how to go on.
 ///
 /// These are lines in words, so `-q` and `--json` do not drop them, as they do not
-/// drop a failed run's. The reason already says it is about the budget, so it is
-/// the line itself rather than something prefixed to it.
+/// drop a failed run's. A plugin words its own reason and hint, so they are the
+/// lines themselves rather than something prefixed to them.
 fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
-    let Some(stop) = budget_stop(reason, stopped_by) else {
+    let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };
-    // A limit that was reached is raised. An uncheckable budget needs what the
-    // reason names: a price for a cost cap, or a readable log.
-    let hint = if stop.reason.ends_with(UNPRICED_COST_SUFFIX) {
-        "set a price for the model under `providers.<id>.models.<model>.pricing` or \
-         remove `budgeting.limits.cost`, then resume the session with `servo run -r`"
-    } else if stop.reason.starts_with(UNCHECKABLE_PREFIX) {
-        "check that the session log is readable, or remove the limits under \
-         `budgeting.limits`, then resume the session with `servo run -r`"
-    } else {
-        "raise or remove the limit under `budgeting.limits` in your config, then resume \
-         the session with `servo run -r`"
+    let hint = match stop.kind.as_ref().map(StopKind::as_str) {
+        Some(StopKind::LIMIT) => stop.hint.clone(),
+        // The host made this stop, so there is no plugin's advice to pass on.
+        Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
+            Some(format!(
+                "check what the `{}` plugin reported, then resume the session with \
+                 `servo run -r`",
+                stop.plugin
+            ))
+        }),
+        _ => return Vec::new(),
     };
-    vec![style::error(&stop.reason), style::hint(hint)]
-}
-
-/// The stop the budgeting plugin made, when that is what ended the turn.
-///
-/// Keyed on the plugin's id and not on its prose, which is free to change. The id
-/// only counts on a stopped turn: no other ending has a plugin behind it.
-fn budget_stop(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Option<&StoppedBy> {
-    stopped_by.filter(|stop| reason == TurnReason::Stopped && stop.plugin == PLUGIN_ID)
+    std::iter::once(style::error(&stop.reason))
+        .chain(hint.map(style::hint))
+        .collect()
 }
 
 /// Clears the background wake listener when the headless run leaves, whether it

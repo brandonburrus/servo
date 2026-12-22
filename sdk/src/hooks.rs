@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::protocol::{
-    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo, TurnId,
-    Usage,
+    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo,
+    StopKind, TurnId, Usage,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -1135,6 +1135,12 @@ pub enum TurnStartAnswer {
     Stop {
         /// Why, in the plugin's own words; it is recorded on the turn.
         reason: String,
+        /// What the stop was for, which a host decides by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<StopKind>,
+        /// How a person can go on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
     },
 }
 
@@ -1144,6 +1150,17 @@ impl TurnStartAnswer {
     pub fn stop(reason: impl Into<String>) -> Self {
         Self::Stop {
             reason: reason.into(),
+            kind: None,
+            hint: None,
+        }
+    }
+    /// End the turn, saying what the stop was for and how to go on.
+    #[must_use]
+    pub fn stop_for(kind: StopKind, reason: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+            kind: Some(kind),
+            hint: Some(hint.into()),
         }
     }
 }
@@ -1202,6 +1219,12 @@ pub enum ModelRequestAnswer {
     Stop {
         reason: String,
         patch: Option<ModelRequestPatch>,
+        /// What the stop was for, which a host decides by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<StopKind>,
+        /// How a person can go on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
     },
 }
 
@@ -1224,6 +1247,18 @@ impl ModelRequestAnswer {
         Self::Stop {
             reason: reason.into(),
             patch: None,
+            kind: None,
+            hint: None,
+        }
+    }
+    /// End the turn, saying what the stop was for and how to go on.
+    #[must_use]
+    pub fn stop_for(kind: StopKind, reason: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self::Stop {
+            reason: reason.into(),
+            patch: None,
+            kind: Some(kind),
+            hint: Some(hint.into()),
         }
     }
     /// End the turn after changing the request.
@@ -1232,6 +1267,8 @@ impl ModelRequestAnswer {
         Self::Stop {
             reason: reason.into(),
             patch: Some(ModelRequestPatch::new(request)),
+            kind: None,
+            hint: None,
         }
     }
 }

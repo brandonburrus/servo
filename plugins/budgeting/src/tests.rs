@@ -6,11 +6,23 @@ use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionI
 use servo_agent_sdk::{
     Contributions, HookPoint, HostContext, ModelRef, ModelRequestAnswer, ModelRequestHook,
     ModelRequestInput, ModelResponseHook, ModelResponseInput, PriceTable, Pricing, SessionCtx,
-    TurnStartAnswer, TurnStartHook, TurnStartInput,
+    StopKind, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use super::*;
 use crate::ledger::fixtures::Log;
+
+const RAISE: &str = "raise or remove the limit under `budgeting.limits` in your config, then \
+                     resume the session with `servo run -r`";
+
+/// The stop a limit that was reached answers with.
+fn reached_turn(reason: &str) -> TurnStartAnswer {
+    TurnStartAnswer::stop_for(StopKind::new(StopKind::LIMIT), reason, RAISE)
+}
+
+fn reached_request(reason: &str) -> ModelRequestAnswer {
+    ModelRequestAnswer::stop_for(StopKind::new(StopKind::LIMIT), reason, RAISE)
+}
 
 fn registered_in(settings: serde_json::Value, host: HostContext) -> Result<Contributions> {
     let serde_json::Value::Object(map) = settings else {
@@ -205,10 +217,7 @@ async fn a_session_whose_log_already_holds_the_cap_stops_at_its_first_turn() {
 
     let outcome = run_turn_start(&contributions, &ctx(None)).await;
 
-    assert_eq!(
-        outcome,
-        TurnStartAnswer::stop("budget reached: 2 of 2 requests")
-    );
+    assert_eq!(outcome, reached_turn("budget reached: 2 of 2 requests"));
 }
 
 /// The host's price table reaches the cost totals through registration.
@@ -250,10 +259,7 @@ async fn the_hosts_prices_cost_a_reply_so_a_cost_limit_can_stop_the_next_request
         .await
         .expect("the hook answers");
 
-    assert_eq!(
-        outcome,
-        ModelRequestAnswer::stop("budget reached: $1.00 of $1.00")
-    );
+    assert_eq!(outcome, reached_request("budget reached: $1.00 of $1.00"));
 }
 
 /// The log a session has so far, `rounds` finished requests of `input` tokens
@@ -312,7 +318,7 @@ async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_l
     let after = registered_in(limited, host()).expect("registers");
     assert_eq!(
         run_turn_start(&after, &ctx).await,
-        TurnStartAnswer::stop("budget reached: 2 of 2 requests"),
+        reached_turn("budget reached: 2 of 2 requests"),
         "the two requests sent while the plugin had no hooks count"
     );
 }
@@ -346,7 +352,7 @@ async fn a_reload_with_other_prices_reprices_what_was_already_spent() {
     // At $10 per million the same request cost $1.00.
     assert_eq!(
         run_turn_start(&at(10.0), &ctx).await,
-        TurnStartAnswer::stop("budget reached: $1.00 of $1.00")
+        reached_turn("budget reached: $1.00 of $1.00")
     );
 }
 

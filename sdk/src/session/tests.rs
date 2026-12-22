@@ -216,10 +216,10 @@ fn a_turn_outcome_names_no_plugin_until_told_one_stopped_it() {
 
 #[test]
 fn a_turn_outcome_says_which_plugin_stopped_it_and_why() {
-    let stopped_by = StoppedBy {
-        plugin: "budgeting".to_owned(),
-        reason: "budget reached: 2 of 2 requests".to_owned(),
-    };
+    let stopped_by = StoppedBy::new(
+        "budgeting".to_owned(),
+        "budget reached: 2 of 2 requests".to_owned(),
+    );
     let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Stopped, "")
         .with_stopped_by(stopped_by.clone());
     assert_eq!(outcome.reason, TurnReason::Stopped);

@@ -145,6 +145,13 @@ committed only when it returns a valid answer: `Continue`, `Stop` where the poin
 allows it, or `Deny` at `ToolBefore`. An error, panic, timeout, invalid answer,
 or cancellation discards the copy.
 
+At `TurnStart` and `ModelRequest`, `stop_for(kind, reason, hint)` builds a `Stop`
+that also says what it was for and how to go on, both recorded in the
+`stopped_by` of `turn.finished`. `StopKind` is an open string: `servo run` exits
+`4` for `StopKind::LIMIT`, `1` for `StopKind::HOOK_FAULT`, which is also the kind
+of a stop made for a faulted fail-closed hook, and `0` for any other. A plain
+`stop(reason)` has no kind.
+
 A plugin hook's fault follows its `fault_policy()`: gating points (`TurnStart`,
 `UserMessage`, `ModelRequest`, `ToolBefore`) default to `FailClosed`, keeping the
 hook active and turning the fault into `Stop` or `Deny` with reason

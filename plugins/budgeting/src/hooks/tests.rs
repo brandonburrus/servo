@@ -8,8 +8,8 @@ use servo_agent_sdk::SessionView;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     HookPoint, ModelRef, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates, Tier,
-    TurnStartAnswer, TurnStartHook, TurnStartInput,
+    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates,
+    StopKind, Tier, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use super::*;
@@ -166,12 +166,26 @@ fn request_of_bytes(bytes: usize) -> ModelRequest {
     )
 }
 
+/// How a person goes on after a limit that was reached.
+const RAISE: &str = "raise or remove the limit under `budgeting.limits` in your config, then \
+                     resume the session with `servo run -r`";
+/// Raising a cost cap does nothing for a model with no price.
+const PRICE: &str = "set a price for the model under `providers.<id>.models.<model>.pricing` or \
+                     remove `budgeting.limits.cost`, then resume the session with `servo run -r`";
+/// Nor for a log that could not be read.
+const CHECK_LOG: &str = "check that the session log is readable, or remove the limits under \
+                         `budgeting.limits`, then resume the session with `servo run -r`";
+
+fn limit() -> StopKind {
+    StopKind::new(StopKind::LIMIT)
+}
+
 fn stopped_turn(reason: &str) -> TurnStartAnswer {
-    TurnStartAnswer::stop(reason)
+    TurnStartAnswer::stop_for(limit(), reason, RAISE)
 }
 
 fn stopped_request(reason: &str) -> ModelRequestAnswer {
-    ModelRequestAnswer::stop(reason)
+    ModelRequestAnswer::stop_for(limit(), reason, RAISE)
 }
 
 fn only(limits: Limits) -> Setup {
@@ -740,8 +754,14 @@ async fn an_unpriced_model_under_a_cost_limit_stops_at_turn_start_and_before_a_r
 
     let reason =
         "budget cannot be checked: openai/mystery has no known price for budgeting.limits.cost";
-    assert_eq!(rig.start_turn("turn_1").await, stopped_turn(reason));
-    assert_eq!(rig.ask_small().await, stopped_request(reason));
+    assert_eq!(
+        rig.start_turn("turn_1").await,
+        TurnStartAnswer::stop_for(limit(), reason, PRICE)
+    );
+    assert_eq!(
+        rig.ask_small().await,
+        ModelRequestAnswer::stop_for(limit(), reason, PRICE)
+    );
     assert_eq!(
         rig.totals().requests,
         0,
@@ -755,8 +775,14 @@ async fn a_cost_limit_with_no_known_model_stops_at_turn_start_and_before_a_reque
     let rig = only(cost(5.0)).build();
 
     let reason = "budget cannot be checked: no session model is known for budgeting.limits.cost";
-    assert_eq!(rig.start_turn("turn_1").await, stopped_turn(reason));
-    assert_eq!(rig.ask_small().await, stopped_request(reason));
+    assert_eq!(
+        rig.start_turn("turn_1").await,
+        TurnStartAnswer::stop_for(limit(), reason, PRICE)
+    );
+    assert_eq!(
+        rig.ask_small().await,
+        ModelRequestAnswer::stop_for(limit(), reason, PRICE)
+    );
     assert_eq!(rig.totals().requests, 0);
 }
 
@@ -800,8 +826,10 @@ async fn a_cost_limit_names_the_model_that_has_no_known_price_after_a_switch() {
     });
     assert_eq!(
         rig.ask_small().await,
-        stopped_request(
-            "budget cannot be checked: local/qwen has no known price for budgeting.limits.cost"
+        ModelRequestAnswer::stop_for(
+            limit(),
+            "budget cannot be checked: local/qwen has no known price for budgeting.limits.cost",
+            PRICE
         )
     );
     assert_eq!(
@@ -1090,9 +1118,13 @@ async fn a_corrupt_log_stops_the_turn_rather_than_letting_a_cap_lapse_and_a_repa
 
     let first = rig.start_turn("turn_1").await;
 
-    let TurnStartAnswer::Stop { reason, .. } = first else {
+    let TurnStartAnswer::Stop {
+        reason, kind, hint, ..
+    } = first
+    else {
         panic!("a log that cannot be read stops the turn: {first:?}");
     };
+    assert_eq!((kind, hint.as_deref()), (Some(limit()), Some(CHECK_LOG)));
     assert_eq!(
         reason,
         format!(
@@ -1126,9 +1158,13 @@ async fn a_malformed_complete_last_line_stops_the_turn_where_a_torn_one_does_not
 
     let outcome = rig.start_turn("turn_2").await;
 
-    let TurnStartAnswer::Stop { reason, .. } = outcome else {
+    let TurnStartAnswer::Stop {
+        reason, kind, hint, ..
+    } = outcome
+    else {
         panic!("a corrupt log stops the turn: {outcome:?}");
     };
+    assert_eq!((kind, hint.as_deref()), (Some(limit()), Some(CHECK_LOG)));
     assert!(
         reason.starts_with("budget cannot be checked: could not read "),
         "{reason}"
@@ -1149,9 +1185,13 @@ async fn a_log_that_is_a_symbolic_link_fails_closed() {
 
     let outcome = rig.start_turn("turn_1").await;
 
-    let TurnStartAnswer::Stop { reason, .. } = outcome else {
+    let TurnStartAnswer::Stop {
+        reason, kind, hint, ..
+    } = outcome
+    else {
         panic!("a linked log stops the turn: {outcome:?}");
     };
+    assert_eq!((kind, hint.as_deref()), (Some(limit()), Some(CHECK_LOG)));
     assert!(
         reason.starts_with("budget cannot be checked: could not read "),
         "{reason}"
@@ -1171,9 +1211,13 @@ async fn a_log_that_cannot_be_opened_fails_closed_at_a_request_too() {
 
     let outcome = rig.ask_small().await;
 
-    let ModelRequestAnswer::Stop { reason, .. } = outcome else {
+    let ModelRequestAnswer::Stop {
+        reason, kind, hint, ..
+    } = outcome
+    else {
         panic!("an unreadable log stops the request: {outcome:?}");
     };
+    assert_eq!((kind, hint.as_deref()), (Some(limit()), Some(CHECK_LOG)));
     assert!(
         reason.starts_with("budget cannot be checked: could not read "),
         "{reason}"

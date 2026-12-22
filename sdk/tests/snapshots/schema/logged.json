@@ -2324,9 +2324,31 @@
       "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
       "type": "string"
     },
+    "StopKind": {
+      "description": "What a stop was for, which is what a host decides by: `servo run` maps it to an\nexit code. An open string like [`ErrorKind`], so a new kind does not break a\nstored log or a host that has not heard of it.",
+      "type": "string"
+    },
     "StoppedBy": {
       "type": "object",
       "properties": {
+        "hint": {
+          "description": "How a person can go on, in the plugin's own words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "What the stop was for, when whoever made it said.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StopKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "plugin": {
           "type": "string"
         },

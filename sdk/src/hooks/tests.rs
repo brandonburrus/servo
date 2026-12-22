@@ -325,3 +325,38 @@ fn every_context_reads_whether_the_last_request_was_refused_for_its_length() {
     state.set_rejected_for_length(false);
     assert!(!first.rejected_for_length(), "the next reply clears it");
 }
+
+#[test]
+fn a_stop_made_for_a_kind_carries_the_kind_and_the_hint() {
+    let kind = StopKind::new(StopKind::LIMIT);
+    assert_eq!(
+        TurnStartAnswer::stop_for(kind.clone(), "reached", "raise it"),
+        TurnStartAnswer::Stop {
+            reason: "reached".to_owned(),
+            kind: Some(kind.clone()),
+            hint: Some("raise it".to_owned()),
+        }
+    );
+    assert_eq!(
+        ModelRequestAnswer::stop_for(kind.clone(), "reached", "raise it"),
+        ModelRequestAnswer::Stop {
+            reason: "reached".to_owned(),
+            patch: None,
+            kind: Some(kind),
+            hint: Some("raise it".to_owned()),
+        }
+    );
+}
+
+#[test]
+fn a_plain_stop_has_no_kind_or_hint_on_the_wire_and_reads_back_without_them() {
+    let wire = serde_json::json!({ "Stop": { "reason": "no" } });
+    assert_eq!(
+        serde_json::to_value(TurnStartAnswer::stop("no")).unwrap(),
+        wire
+    );
+    assert_eq!(
+        serde_json::from_value::<TurnStartAnswer>(wire).unwrap(),
+        TurnStartAnswer::stop("no")
+    );
+}

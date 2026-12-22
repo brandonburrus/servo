@@ -3,8 +3,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
-use servo_agent_plugin_budgeting::PLUGIN_ID;
-use servo_agent_sdk::{CommandLevel, Error, Reaped, StoppedBy};
+use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
 use crate::args::Task;
 use crate::assemble::store_prompt;
@@ -597,27 +596,65 @@ fn a_session_whose_index_and_log_are_both_unreadable_is_still_locked() {
     );
 }
 
-/// The budgeting plugin's stop, as it reads on a turn: the plugin id and a
-/// reason, which is what the plugin writes to the log.
+/// A plugin's stop as it reads on a turn that no one tagged.
 fn stopped_by(plugin: &str, reason: &str) -> StoppedBy {
     StoppedBy::new(plugin.to_owned(), reason.to_owned())
 }
 
-/// A turn that finished did what was asked, and a plugin that stopped one on
-/// purpose is not a failure either: it ended the turn and said why, and the
-/// reason is on the turn in the log. Only the budget is a different outcome,
-/// because a script that wants to resume after raising a limit needs to tell
-/// it apart.
+/// A stop tagged with `kind`, with the advice its maker gave.
+fn tagged(plugin: &str, kind: &str, reason: &str, hint: Option<&str>) -> StoppedBy {
+    let mut stop = stopped_by(plugin, reason);
+    stop.kind = Some(StopKind::new(kind));
+    stop.hint = hint.map(str::to_owned);
+    stop
+}
+
+/// A limit is reserved exit 4 whoever set it, so a script can tell "raise the
+/// limit and resume" from a failure and from a clean finish.
 #[test]
-fn a_turn_that_finished_or_was_stopped_by_another_plugin_exits_clean() {
+fn any_plugins_limit_stop_exits_four() {
+    for plugin in ["budgeting", "curfew"] {
+        let reached = tagged(plugin, StopKind::LIMIT, "reached", None);
+        assert_eq!(
+            exit_code(TurnReason::Stopped, Some(&reached)),
+            4,
+            "{plugin}"
+        );
+    }
+}
+
+/// A turn cut short because a fail-closed hook faulted did not do what was asked,
+/// and a script must not read it as success, or as a limit to raise.
+#[test]
+fn a_hook_fault_exits_one_whichever_plugin_faulted() {
+    for plugin in ["budgeting", "curfew"] {
+        let faulted = tagged(plugin, StopKind::HOOK_FAULT, "the hook faulted: boom", None);
+        assert_eq!(
+            exit_code(TurnReason::Stopped, Some(&faulted)),
+            1,
+            "{plugin}"
+        );
+    }
+}
+
+/// A plugin that stopped a turn on purpose without saying why in a kind this host
+/// knows ended it cleanly, whatever its name.
+#[test]
+fn an_untagged_or_unknown_stop_exits_clean() {
     assert_eq!(exit_code(TurnReason::Completed, None), 0);
-    assert_eq!(
-        exit_code(
-            TurnReason::Stopped,
-            Some(&stopped_by("curfew", "quiet hours"))
+    assert_eq!(exit_code(TurnReason::Stopped, None), 0);
+    for stop in [
+        stopped_by("budgeting", "budget reached: 2 of 2 requests"),
+        tagged(
+            "curfew",
+            "quiet_hours",
+            "quiet hours",
+            Some("come back later"),
         ),
-        0
-    );
+    ] {
+        assert_eq!(exit_code(TurnReason::Stopped, Some(&stop)), 0, "{stop:?}");
+        assert!(stop_lines(TurnReason::Stopped, Some(&stop)).is_empty());
+    }
 }
 
 /// A signal and a model error are different outcomes, and a script wrapping
@@ -628,149 +665,66 @@ fn an_interrupted_turn_exits_three_and_a_failed_one_exits_one() {
     assert_eq!(exit_code(TurnReason::Error, None), 1);
 }
 
-/// A budget that ran out is reserved exit 4, so a script can tell "raise the
-/// limit and resume" from a failure and from a clean finish.
+/// A kind left on a turn that ended another way is no stop: only a turn that ended
+/// `Stopped` is the plugin's doing.
 #[test]
-fn a_turn_the_budget_stopped_exits_four() {
-    let reached = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-    assert_eq!(exit_code(TurnReason::Stopped, Some(&reached)), 4);
+fn a_stop_kind_only_means_something_on_a_stopped_turn() {
+    let limit = tagged("budgeting", StopKind::LIMIT, "reached", Some("raise it"));
+    assert_eq!(exit_code(TurnReason::Error, Some(&limit)), 1);
+    assert_eq!(exit_code(TurnReason::Interrupted, Some(&limit)), 3);
+    assert_eq!(exit_code(TurnReason::Completed, Some(&limit)), 0);
+    assert!(stop_lines(TurnReason::Error, Some(&limit)).is_empty());
 }
 
-/// A budget that could not be read at all stops the turn the same way, and it
-/// is the same outcome to a script: nothing ran, and a person has to act.
+/// A limit stop says what was reached, which is already worded as the plugin's
+/// own, and how to go on in the plugin's own words.
 #[test]
-fn a_turn_the_budget_could_not_check_exits_four_too() {
-    let unreadable = stopped_by(
-        PLUGIN_ID,
-        "budget cannot be checked: could not read events.jsonl: denied",
+fn a_limit_stop_says_its_reason_and_the_hint_it_came_with() {
+    let reached = tagged(
+        "curfew",
+        StopKind::LIMIT,
+        "curfew reached: 22:00",
+        Some("try again after `06:00`"),
     );
-    assert_eq!(exit_code(TurnReason::Stopped, Some(&unreadable)), 4);
-}
-
-/// The plugin's name on a turn that ended another way is no stop: only a turn
-/// that ended `Stopped` is the plugin's doing.
-#[test]
-fn the_budgeting_name_only_means_something_on_a_stopped_turn() {
-    let budget = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-    assert_eq!(exit_code(TurnReason::Error, Some(&budget)), 1);
-    assert_eq!(exit_code(TurnReason::Interrupted, Some(&budget)), 3);
-    assert_eq!(exit_code(TurnReason::Completed, Some(&budget)), 0);
-    assert_eq!(
-        exit_code(TurnReason::Stopped, None),
-        0,
-        "a stop that names no plugin is nobody's budget"
-    );
-}
-
-/// A budget stop says what was reached and how to go on, in the block a failed
-/// run ends with.
-#[test]
-fn a_budget_stop_says_what_was_reached_and_how_to_resume() {
-    let reached = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
     assert_eq!(
         stop_lines(TurnReason::Stopped, Some(&reached)),
         [
-            "Error: budget reached: 2 of 2 requests",
-            "Hint: raise or remove the limit under budgeting.limits in your config, then \
-                 resume the session with servo run -r",
+            "Error: curfew reached: 22:00",
+            "Hint: try again after 06:00"
+        ]
+    );
+    let unadvised = tagged("curfew", StopKind::LIMIT, "curfew reached: 22:00", None);
+    assert_eq!(
+        stop_lines(TurnReason::Stopped, Some(&unadvised)),
+        ["Error: curfew reached: 22:00"]
+    );
+}
+
+/// The host made this stop, so the host says which plugin it was for and how to
+/// go on: the fault's own words name neither.
+#[test]
+fn a_hook_fault_says_which_plugin_faulted_and_how_to_go_on() {
+    let faulted = tagged(
+        "guard",
+        StopKind::HOOK_FAULT,
+        "the hook faulted: the hook panicked: boom",
+        None,
+    );
+    assert_eq!(
+        stop_lines(TurnReason::Stopped, Some(&faulted)),
+        [
+            "Error: the hook faulted: the hook panicked: boom",
+            "Hint: check what the guard plugin reported, then resume the session with servo run -r",
         ]
     );
 }
 
-/// The plugin's reason already says it is about the budget, so the line is the
-/// reason and not a second prefix on top of it.
+/// No stop, or a turn that ended another way, adds nothing here: each has its own
+/// account of itself.
 #[test]
-fn a_budget_that_could_not_be_checked_is_not_prefixed_twice() {
-    let unreadable = stopped_by(
-        PLUGIN_ID,
-        "budget cannot be checked: could not read events.jsonl: denied",
-    );
-    let lines = stop_lines(TurnReason::Stopped, Some(&unreadable));
-    assert_eq!(
-        lines[0],
-        "Error: budget cannot be checked: could not read events.jsonl: denied"
-    );
-    assert_eq!(lines.len(), 2, "{lines:?}");
-}
-
-/// Raising a limit does nothing for a budget that could not be read at all, so
-/// the hint says what does: the log, or taking the limits off.
-#[test]
-fn a_budget_that_could_not_be_checked_says_to_check_the_log_not_to_raise_a_limit() {
-    let unreadable = stopped_by(
-        PLUGIN_ID,
-        "budget cannot be checked: could not read events.jsonl: denied",
-    );
-    let lines = stop_lines(TurnReason::Stopped, Some(&unreadable));
-    assert_eq!(
-        lines[1],
-        "Hint: check that the session log is readable, or remove the limits under \
-             budgeting.limits, then resume the session with servo run -r"
-    );
-    assert!(!lines[1].contains("raise"), "{}", lines[1]);
-    assert_eq!(lines.len(), 2, "{lines:?}");
-}
-
-/// A cost cap with no known price is uncheckable too, but the way on is a
-/// price or removing the cap, not checking the log.
-#[test]
-fn an_unpriced_model_under_a_cost_limit_says_to_price_it_or_remove_the_cost_limit() {
-    let unpriced = stopped_by(
-        PLUGIN_ID,
-        "budget cannot be checked: openai/mystery has no known price for budgeting.limits.cost",
-    );
-    let lines = stop_lines(TurnReason::Stopped, Some(&unpriced));
-    assert_eq!(
-        lines[1],
-        "Hint: set a price for the model under providers.<id>.models.<model>.pricing or \
-             remove budgeting.limits.cost, then resume the session with servo run -r"
-    );
-    assert!(!lines[1].contains("log"), "{}", lines[1]);
-    assert!(!lines[1].contains("raise"), "{}", lines[1]);
-}
-
-/// A cost cap with no session model takes the same advice as a named one.
-#[test]
-fn an_unpriced_cost_cap_without_a_session_model_takes_the_same_hint() {
-    let unpriced = stopped_by(
-        PLUGIN_ID,
-        "budget cannot be checked: no session model is known for budgeting.limits.cost",
-    );
-    let lines = stop_lines(TurnReason::Stopped, Some(&unpriced));
-    assert_eq!(
-        lines[1],
-        "Hint: set a price for the model under providers.<id>.models.<model>.pricing or \
-             remove budgeting.limits.cost, then resume the session with servo run -r"
-    );
-}
-
-/// The hint follows what the plugin said and nothing else: a limit that was
-/// reached, whatever it was, is raised.
-#[test]
-fn every_budget_that_was_reached_keeps_the_raise_the_limit_hint() {
-    for reason in [
-        "budget reached: 2 of 2 turns",
-        "budget reached: $2.04 of $2.00",
-        "budget reached: the next request would bring tokens to about 2,018,000 of 2,000,000",
-    ] {
-        let lines = stop_lines(TurnReason::Stopped, Some(&stopped_by(PLUGIN_ID, reason)));
-        assert!(
-            lines[1].starts_with("Hint: raise or remove the limit"),
-            "{lines:?}"
-        );
-    }
-}
-
-/// Another plugin's stop, a finish, and a failure add nothing here: each has
-/// its own account of itself, and a line about a budget would be a false one.
-#[test]
-fn nothing_but_a_budget_stop_adds_a_line() {
-    let other = stopped_by("curfew", "quiet hours");
-    assert!(stop_lines(TurnReason::Stopped, Some(&other)).is_empty());
+fn a_turn_with_no_stop_adds_no_lines() {
     assert!(stop_lines(TurnReason::Stopped, None).is_empty());
     assert!(stop_lines(TurnReason::Completed, None).is_empty());
-    let budget = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-    assert!(stop_lines(TurnReason::Error, Some(&budget)).is_empty());
 }
 
 /// A log that could not be closed over a budget stop is still a budget stop:

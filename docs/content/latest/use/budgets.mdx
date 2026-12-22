@@ -63,8 +63,8 @@ A stopped turn ends with a reason naming the limit, such as:
 - `budget reached: the next request would bring cost to about $2.01 of $2.00`
 
 Headless `servo run` writes the reason to stderr even with `--quiet` or
-`--json`, then exits `4`. Exit `4` is reserved for budgets, so a script can tell
-a capped run from a failure (`1`) or a finished one (`0`).
+`--json`, then exits `4`. Exit `4` means a limit stopped the run, so a script can
+tell a capped run from a failure (`1`) or a finished one (`0`).
 
 In the terminal, the stop ends the turn with that reason and the session stays
 open. Work done so far is saved. Raise or remove the limit, then `/reload` or
@@ -190,7 +190,7 @@ A budget stops a model doing its job. It cannot stop one working around it.
 - A provider named like one in the catalog, such as `openai`, but pointed at
   another endpoint is priced at the catalog's rates unless you state `pricing`.
 - If the check before a turn or request fails or times out, the turn stops with
-  `the hook faulted:` and a reason, and `servo run` exits `4`. If recording a
+  `the hook faulted:` and a reason, and `servo run` exits `1`. If recording a
   reply fails, `tokens` and `cost` can be undercounted while `turns` and
   `requests` stay enforced. Both cases warn you.
 

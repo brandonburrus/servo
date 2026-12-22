@@ -1,0 +1,21 @@
+# A fail-closed hook that faults stops the turn, and a turn that did not do what
+# was asked is a failure: the run exits 1 and says which plugin to look at.
+reply:
+  - text: "never asked"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "fixture-fault"]
+expect:
+  requests: 0
+  processes:
+    - exit: 1
+      stdout_contains:
+        - '"kind":"hook_fault"'
+      stderr_contains:
+        - "Error: the hook faulted: the hook raised: "
+        - "Hint: check what the hello plugin reported, then resume the session with servo run -r"
+  events:
+    - type: session.created
+    - type: plugin.error
+    - type: turn.finished
+      reason: stopped

@@ -13638,3 +13638,49 @@ async fn a_change_an_earlier_resume_made_leaves_the_next_one_nothing_to_read() {
         assert_eq!(read_after_resume(events, set).await, (None, None));
     }
 }
+
+/// Ends the turn for a limit, which only the typed answer can say.
+struct Capped;
+
+#[async_trait]
+impl servo_agent_sdk::TurnStartHook for Capped {
+    async fn call(
+        &self,
+        _input: servo_agent_sdk::TurnStartInput,
+        _ctx: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnStartAnswer> {
+        Ok(servo_agent_sdk::TurnStartAnswer::stop_for(
+            servo_agent_sdk::StopKind::new(servo_agent_sdk::StopKind::LIMIT),
+            "capped",
+            "raise the cap",
+        ))
+    }
+}
+
+/// What a host decides an exit by has to be on the turn it is handed and in the
+/// log a resume reads.
+#[tokio::test]
+async fn the_kind_and_hint_of_a_stop_reach_the_turn_and_the_log() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
+    let hooks = vec![servo_agent_sdk::RegisteredHook::turn_start(
+        "capper",
+        Arc::new(Capped),
+    )];
+    let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+    let turn = session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a stopped turn is not a failure");
+
+    let mut expected = servo_agent_sdk::StoppedBy::new("capper".to_owned(), "capped".to_owned());
+    expected.kind = Some(servo_agent_sdk::StopKind::new("limit"));
+    expected.hint = Some("raise the cap".to_owned());
+    assert_eq!(turn.stopped_by, Some(expected.clone()));
+    let closing = committed_of(&keeps, on_closing);
+    let [servo_agent_sdk::EventPayload::TurnFinished { stopped_by, .. }] = &closing[..] else {
+        panic!("one ending: {closing:?}");
+    };
+    assert_eq!(stopped_by.as_ref(), Some(&expected));
+}

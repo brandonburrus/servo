@@ -52,7 +52,7 @@ expect:
     - exit: 0
     - exit: 4
       stdout_contains:
-        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}'
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests","kind":"limit",'
       stderr_contains:
         - "Error: budget reached: 2 of 2 requests"
     - exit: 0

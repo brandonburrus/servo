@@ -163,17 +163,21 @@ the session so `session.end` hooks run, and exits `3`. A second signal exits `3`
 at once. This covers `timeout`, CI cancellation, and `docker stop` the same way
 as Ctrl-C.
 
-A turn stopped by the [budget](/docs/use/budgets/) exits `4`, and `servo run`
-says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line
-with the limit that was reached, then a `Hint:` line saying to raise or remove
-it under `budgeting.limits` and resume the session with `servo run -r`.
+A turn a limit stopped exits `4`, whichever plugin set the limit, and
+`servo run` says why on stderr whatever `--quiet` or `--json` asks for: an
+`Error:` line with the plugin's reason, then a `Hint:` line with its advice. For
+a [budget](/docs/use/budgets/) the hint says to raise or remove the limit under
+`budgeting.limits` and resume the session with `servo run -r`.
 
-When the session's log could not be read, the `Error:` line says
+When the session's log could not be read, the budget's `Error:` line says
 `budget cannot be checked` and the hint says to check the log or remove the
 limits. When a `cost` limit is set on a model with no known price, the same
 prefix names the model and the hint says to price it or remove
-`budgeting.limits.cost`, failing closed before any request. A turn another
-plugin stopped is not a failure and exits `0`.
+`budgeting.limits.cost`, failing closed before any request.
+
+A turn stopped because a plugin hook failed is a failure and exits `1`, with the
+`Error:` line saying `the hook faulted` and the `Hint:` line naming the plugin.
+A turn a plugin stopped for any other purpose is not a failure and exits `0`.
 
 A plugin hook that fails follows its fault policy. Gating hooks fail closed:
 they stay active and the call ends the turn or denies the tool with reason
@@ -186,10 +190,10 @@ line on stderr, which `-q` keeps and `--json` keeps off stdout.
 | Exit | Meaning |
 |---|---|
 | `0` | The turn completed. |
-| `1` | A model or tool failure. |
+| `1` | A model or tool failure, or a turn stopped because a plugin hook failed. |
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C` or a termination signal). |
-| `4` | A budget limit stopped the turn. |
+| `4` | A limit stopped the turn. |
 
 ## Event JSON lines
 

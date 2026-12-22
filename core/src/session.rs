@@ -4376,7 +4376,17 @@ enum Round {
 /// Who ended the turn, when a plugin did.
 fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     match verdict {
-        Verdict::Stop { plugin, reason } => Some(StoppedBy::new(plugin.clone(), reason.clone())),
+        Verdict::Stop {
+            plugin,
+            reason,
+            kind,
+            hint,
+        } => {
+            let mut stopped_by = StoppedBy::new(plugin.clone(), reason.clone());
+            stopped_by.kind.clone_from(kind);
+            stopped_by.hint.clone_from(hint);
+            Some(stopped_by)
+        }
         Verdict::Continue
         | Verdict::Deny { .. }
         | Verdict::Allow { .. }

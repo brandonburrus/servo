@@ -16,10 +16,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
-    ChildSpec, Command, CommandIo, CommandSpec, ContextPolicy, Error, Executor, ExecutorContext,
-    ExecutorFactory, ExecutorInfo, FrontendServices, Invocation, Manifest, ModelDelta,
-    ModelRequest, Plugin, PluginConfig, PromptContribution, Provider, ProviderEndpoint,
-    ProviderFactory, Registry, Result, SessionHandle, SessionSnapshot, SlashCommand, WireRequest,
+    ChildSpec, Command, CommandIo, CommandSpec, ContentPart, ContextPolicy, Error, Executor,
+    ExecutorContext, ExecutorFactory, ExecutorInfo, FrontendServices, Invocation, Manifest,
+    Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
+    Plugin, PluginConfig, PromptContribution, Provider, ProviderEndpoint, ProviderFactory,
+    Registry, Result, SessionCtx, SessionHandle, SessionSnapshot, SlashCommand, StopKind,
+    WireRequest,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -106,6 +108,7 @@ impl Plugin for Fixture {
         registry.provider(Arc::new(FixtureProviderFactory));
         registry.executor(Arc::new(FixtureExecutorFactory));
         registry.context_policy(Arc::new(FixturePolicy));
+        registry.hook_model_request(Arc::new(Gate));
         if let Some(program) = external_program() {
             registry.external_command(
                 CommandSpec::new(EXTERNAL_NAME, EXTERNAL_SUMMARY, "usage: fixture-ext <args>")
@@ -219,6 +222,41 @@ impl ContextPolicy for FixturePolicy {
 }
 
 /// `hello`, as the registry sees it.
+/// A task holding this makes the fixture stop the turn for a limit of its own.
+const LIMIT_TASK: &str = "fixture-limit";
+
+/// A task holding this makes the fixture's hook fault.
+const FAULT_TASK: &str = "fixture-fault";
+
+/// A gate that stops or faults only when a task asks it to, which is how a test
+/// sees what a plugin that is not `budgeting` gets from a host.
+#[derive(Clone, Copy, Debug, Default)]
+struct Gate;
+
+#[async_trait]
+impl ModelRequestHook for Gate {
+    async fn call(&self, input: ModelRequestInput, _: &SessionCtx) -> Result<ModelRequestAnswer> {
+        let asked = |marker: &str| {
+            input.request.messages.iter().any(|message| {
+                matches!(message, Message::User { content, .. } if content.iter().any(
+                    |part| matches!(part, ContentPart::Text { text } if text.contains(marker)),
+                ))
+            })
+        };
+        if asked(FAULT_TASK) {
+            return Err(Error::Other("the fixture was asked to fault".to_owned()));
+        }
+        if asked(LIMIT_TASK) {
+            return Ok(ModelRequestAnswer::stop_for(
+                StopKind::new(StopKind::LIMIT),
+                "the fixture limit was reached",
+                "ask for less",
+            ));
+        }
+        Ok(ModelRequestAnswer::unchanged())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Hello;
 
