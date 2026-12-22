@@ -3082,7 +3082,7 @@ fn a_rename_is_the_title_a_listing_shows_and_a_resume_reads() {
     assert_eq!(last_kind(&dir), "session.renamed");
     let events = store.committed(&id).expect("the log");
     assert_eq!(events.len(), 11, "one record, numbered after the last");
-    assert_eq!(events[10].seq, Some(11));
+    assert_eq!(events[10].seq(), Some(11));
 
     let listed = store.list(None).expect("a listing");
     assert_eq!(listed.entries[0].title.as_deref(), Some("fix the parser"));
@@ -3493,7 +3493,7 @@ fn a_torn_tail_is_repaired_before_a_rename_follows_it() {
 
     let events = store.committed(&id).expect("a log that parses");
     assert_eq!(events.len(), 11);
-    assert_eq!(events[10].seq, Some(11));
+    assert_eq!(events[10].seq(), Some(11));
     assert!(matches!(
         events[10].payload,
         EventPayload::SessionRenamed { .. }
@@ -3757,7 +3757,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
             outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
         } if question_id.as_str() == "q_1"
     ));
-    assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+    assert_eq!(last.seq(), Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");
     assert_eq!(source_events.len(), 13, "the source stays as it was");
 }
@@ -3825,7 +3825,7 @@ fn a_fork_cancels_only_the_elicitations_its_source_left_pending() {
             && source == "cancel"
             && reason.as_deref() == Some("cancelled")
     ));
-    assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+    assert_eq!(last.seq(), Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");
     assert_eq!(source_events.len(), 13, "the source stays as it was");
 }
@@ -3867,8 +3867,8 @@ fn a_fork_copies_the_log_up_to_a_turn_and_leaves_the_source_alone() {
         }
         other => panic!("the fork starts with {other:?}"),
     }
-    assert_eq!(events[0].seq, source_events[0].seq);
-    assert_eq!(events[0].ts, source_events[0].ts);
+    assert_eq!(events[0].seq(), source_events[0].seq());
+    assert_eq!(events[0].ts(), source_events[0].ts());
     let spill = dir.join(OUTPUTS_DIR).join("call_1.txt");
     for (copy, original) in events.iter().zip(&source_events).skip(1) {
         match (&copy.payload, &original.payload) {

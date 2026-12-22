@@ -314,7 +314,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     let events = store.committed(session)?;
     let position = events
         .iter()
-        .position(|event| event.seq == Some(seq))
+        .position(|event| event.seq() == Some(seq))
         .ok_or_else(|| ReplayError::NoSuchEvent {
             session: session.clone(),
             seq,

@@ -318,7 +318,7 @@ fn appended(
     let last = open
         .events()
         .last()
-        .and_then(|event| event.seq)
+        .and_then(|event| event.seq())
         .unwrap_or(0);
     let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
     emitter.adopt_seq(last);

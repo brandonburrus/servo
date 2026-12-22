@@ -468,7 +468,7 @@ impl FakeSession {
         let log = Self::lock(events);
         let back = log
             .iter()
-            .filter(|event| event.seq.is_some_and(|seq| records.contains(&seq)))
+            .filter(|event| event.seq().is_some_and(|seq| records.contains(&seq)))
             .cloned()
             .map(|event| StreamItem::Event {
                 event: Box::new(event),
@@ -702,14 +702,19 @@ impl SessionDriver for FakeSession {
         // watermark would then discard it as delivered when it never was.
         let (after, replay, joined, live) = {
             let events = Self::lock(&self.events);
-            let after = since
-                .unwrap_or_else(|| events.iter().rev().find_map(|event| event.seq).unwrap_or(0));
+            let after = since.unwrap_or_else(|| {
+                events
+                    .iter()
+                    .rev()
+                    .find_map(|event| event.seq())
+                    .unwrap_or(0)
+            });
             // No `since` is a frontend that wants the stream from now on; what
             // came before it is `snapshot`'s to tell it.
             let replay: Vec<StreamItem> = if since.is_some() {
                 events
                     .iter()
-                    .filter(|event| event.seq.is_some_and(|seq| seq > after))
+                    .filter(|event| event.seq().is_some_and(|seq| seq > after))
                     .cloned()
                     .map(|event| StreamItem::Event {
                         event: Box::new(event),
@@ -1117,7 +1122,7 @@ impl SessionSurfaces for FakeManager {}
 /// The sequence number an item carries, if it is a committed event.
 fn sequence(item: &StreamItem) -> Option<u64> {
     match item {
-        StreamItem::Event { event, .. } => event.seq,
+        StreamItem::Event { event, .. } => event.seq(),
         StreamItem::Lagged { .. } => None,
     }
 }

@@ -307,7 +307,7 @@ pub fn response(
     let events = store.committed(session)?;
     let event = events
         .iter()
-        .find(|event| event.seq == Some(seq))
+        .find(|event| event.seq() == Some(seq))
         .ok_or_else(|| ResponseError::NoSuchEvent {
             session: session.clone(),
             seq,

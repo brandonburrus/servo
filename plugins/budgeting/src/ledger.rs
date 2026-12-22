@@ -208,9 +208,9 @@ impl Parser {
     }
 
     fn accept(&mut self, line_no: usize, line: &[u8]) -> Result<(), LedgerError> {
-        /// The envelope every line has, parsed for types this reader ignores. Everything
-        /// else is ignored without allocating it, so a tool result's payload is not
-        /// retained just to be dropped.
+        /// The envelope every line has, parsed for types this reader ignores and for a
+        /// used record with no time. Everything else is ignored without allocating it,
+        /// so a tool result's payload is not retained just to be dropped.
         #[derive(serde::Deserialize)]
         struct Header {
             #[serde(rename = "type")]
@@ -262,12 +262,22 @@ impl Parser {
         // One parse reads both the envelope and the payload of a record this reader
         // uses.
         let event: Event = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
-        if let Some(seq) = event.seq
+        if let Some(seq) = event.seq()
             && seq <= self.copied_through
         {
             return Ok(());
         }
-        let header_day = event.ts.as_deref().and_then(day_of);
+        // Owned because the match below takes the payload out of the event.
+        let ts = match event.ts() {
+            Some(ts) => Some(ts.to_owned()),
+            // `Event::ts` reads `"ts": ""` as no time, but only a line with no
+            // `ts` at all is undated: a time that was written must name a day.
+            None => serde_json::from_slice::<Header>(line)
+                .map_err(|error| bad(error.to_string()))?
+                .ts
+                .map(|_| String::new()),
+        };
+        let header_day = ts.as_deref().and_then(day_of);
         match event.payload {
             EventPayload::SessionCreated { forked_from, .. } => {
                 self.copied_through = forked_from.map_or(0, |from| from.seq);
@@ -292,13 +302,13 @@ impl Parser {
                 if retry {
                     self.rounds.insert(req_id, self.ledger.requests.len() - 1);
                 } else {
-                    let day = match event.ts.as_deref() {
+                    let day = match ts.as_deref() {
                         Some(ts) => day_of(ts)
                             .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?,
                         None => self.last_day.clone().unwrap_or_default(),
                     };
                     let round = self.ledger.requests.len();
-                    if event.ts.is_none() {
+                    if ts.is_none() {
                         self.missing_ts.push(true);
                         if day.is_empty() {
                             self.undated.push((round, line_no));

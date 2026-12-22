@@ -200,7 +200,7 @@ impl RecordingSink {
     pub fn committed(&self) -> Vec<Event> {
         self.events()
             .into_iter()
-            .filter(|event| event.seq.is_some())
+            .filter(|event| event.seq().is_some())
             .collect()
     }
 
@@ -293,7 +293,7 @@ impl DyingSink {
             .lock()
             .expect("the event record is only locked here")
             .iter()
-            .filter(|event| event.seq.is_some())
+            .filter(|event| event.seq().is_some())
             .cloned()
             .collect()
     }

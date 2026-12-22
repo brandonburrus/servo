@@ -1762,7 +1762,7 @@ fn request_seqs(store: &SessionStore, open: &crate::OpenSession) -> Vec<u64> {
         .expect("the committed log")
         .iter()
         .filter_map(|event| match event.payload {
-            EventPayload::ModelRequest { .. } => event.seq,
+            EventPayload::ModelRequest { .. } => event.seq(),
             _ => None,
         })
         .collect()
@@ -1971,7 +1971,7 @@ async fn a_hook_that_rewrites_messages_and_tools_replays_as_sent() {
                 messages_blob,
                 tools_blob,
                 ..
-            } => Some((event.seq?, messages_blob.is_some(), tools_blob.is_some())),
+            } => Some((event.seq()?, messages_blob.is_some(), tools_blob.is_some())),
             _ => None,
         })
         .collect();

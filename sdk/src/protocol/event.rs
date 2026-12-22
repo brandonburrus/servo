@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::de::Error as _;
@@ -256,6 +257,55 @@ impl ErrorKind {
     }
 }
 
+/// Where a committed event sits in its log, and when it was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stamp {
+    /// The committed sequence number.
+    pub seq: u64,
+    /// RFC 3339 UTC with millisecond precision, or empty when the log line
+    /// carried no time.
+    pub ts: String,
+}
+
+impl Stamp {
+    fn time(&self) -> Option<&str> {
+        (!self.ts.is_empty()).then_some(self.ts.as_str())
+    }
+}
+
+/// The stamp as it sits on a line: two keys beside the payload's.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+struct StampFields<'a> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seq: Option<u64>,
+    /// RFC 3339 UTC with millisecond precision. The core stamps it, so this
+    /// crate stays clock-free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ts: Option<Cow<'a, str>>,
+}
+
+fn serialize_stamp<S: Serializer>(stamp: &Option<Stamp>, serializer: S) -> Result<S::Ok, S::Error> {
+    StampFields {
+        seq: stamp.as_ref().map(|stamp| stamp.seq),
+        ts: stamp.as_ref().and_then(Stamp::time).map(Cow::Borrowed),
+    }
+    .serialize(serializer)
+}
+
+/// Reading the two keys as a struct, rather than flattening an `Option<Stamp>`,
+/// keeps a malformed one an error instead of an absent stamp.
+fn deserialize_stamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Stamp>, D::Error> {
+    let fields = StampFields::deserialize(deserializer)?;
+    Ok(fields.seq.map(|seq| Stamp {
+        seq,
+        ts: fields.ts.map(Cow::into_owned).unwrap_or_default(),
+    }))
+}
+
 /// One line of `events.jsonl` and of the live broadcast.
 ///
 /// `seq` is present exactly when the event was committed to the log, so a
@@ -264,12 +314,13 @@ impl ErrorKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Event {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seq: Option<u64>,
-    /// RFC 3339 UTC with millisecond precision. The core stamps it, so this
-    /// crate stays clock-free.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ts: Option<String>,
+    #[serde(
+        flatten,
+        serialize_with = "serialize_stamp",
+        deserialize_with = "deserialize_stamp"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "StampFields<'static>"))]
+    pub stamp: Option<Stamp>,
     #[serde(flatten)]
     pub payload: EventPayload,
 }
@@ -279,8 +330,7 @@ impl Event {
     #[must_use]
     pub fn committed(seq: u64, ts: impl Into<String>, payload: CommittedPayload) -> Self {
         Self {
-            seq: Some(seq),
-            ts: Some(ts.into()),
+            stamp: Some(Stamp { seq, ts: ts.into() }),
             payload: payload.into(),
         }
     }
@@ -290,15 +340,26 @@ impl Event {
     #[must_use]
     pub fn transient(payload: TransientPayload) -> Self {
         Self {
-            seq: None,
-            ts: None,
+            stamp: None,
             payload: EventPayload::Transient(payload),
         }
     }
 
     #[must_use]
     pub fn is_committed(&self) -> bool {
-        self.seq.is_some()
+        self.stamp.is_some()
+    }
+
+    /// The committed sequence number, when the event has one.
+    #[must_use]
+    pub fn seq(&self) -> Option<u64> {
+        self.stamp.as_ref().map(|stamp| stamp.seq)
+    }
+
+    /// The timestamp, when the event has one.
+    #[must_use]
+    pub fn ts(&self) -> Option<&str> {
+        self.stamp.as_ref().and_then(Stamp::time)
     }
 }
 
@@ -401,7 +462,7 @@ impl Logged {
     #[must_use]
     pub fn seq(&self) -> Option<u64> {
         match self {
-            Self::Known(event) => event.seq,
+            Self::Known(event) => event.seq(),
             Self::Unknown { seq, .. } => *seq,
         }
     }
@@ -410,7 +471,7 @@ impl Logged {
     #[must_use]
     pub fn ts(&self) -> Option<&str> {
         match self {
-            Self::Known(event) => event.ts.as_deref(),
+            Self::Known(event) => event.ts(),
             Self::Unknown { ts, .. } => ts.as_deref(),
         }
     }
@@ -436,8 +497,10 @@ impl Logged {
                 r#type,
                 raw,
             } => Event {
-                seq,
-                ts,
+                stamp: seq.map(|seq| Stamp {
+                    seq,
+                    ts: ts.unwrap_or_default(),
+                }),
                 payload: EventPayload::Unknown { r#type, raw },
             },
         }

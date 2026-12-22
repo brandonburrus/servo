@@ -1044,7 +1044,12 @@ async fn alpha_at_high() -> Vec<servo_agent_sdk::Event> {
 }
 
 fn push_log(events: &mut Vec<Event>, payload: CommittedPayload) {
-    let seq = events.iter().rev().find_map(|event| event.seq).unwrap_or(0) + 1;
+    let seq = events
+        .iter()
+        .rev()
+        .find_map(|event| event.seq())
+        .unwrap_or(0)
+        + 1;
     events.push(Event::committed(seq, "2026-12-09T10:00:00.000Z", payload));
 }
 
@@ -3361,7 +3366,7 @@ fn committed(keeps: &Keeps) -> Vec<servo_agent_sdk::Event> {
     keeps
         .events()
         .into_iter()
-        .filter(|event| event.seq.is_some())
+        .filter(|event| event.seq().is_some())
         .collect()
 }
 
@@ -7656,7 +7661,7 @@ fn a_session_below_is_repaired_and_records_only_what_it_left_running_itself() {
     node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
 
     let written: Vec<servo_agent_sdk::Event> = committed(&keeps);
-    let seqs: Vec<u64> = written.iter().filter_map(|event| event.seq).collect();
+    let seqs: Vec<u64> = written.iter().filter_map(|event| event.seq()).collect();
     assert_eq!(seqs, [5, 6, 7, 8], "numbered on from the log, not from one");
     let payloads: Vec<&EventPayload> = written.iter().map(|event| &event.payload).collect();
     assert!(matches!(payloads[0], EventPayload::CommandFinished { .. }));

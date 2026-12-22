@@ -162,7 +162,7 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     // The repair went into the log, numbered after it, and the resume is recorded.
     let written = second.committed();
     assert_eq!(
-        written[0].seq,
+        written[0].seq(),
         Some(log.len() as u64 + 1),
         "numbering continues after the log"
     );
@@ -650,7 +650,7 @@ async fn a_fork_resumes_on_the_transcript_up_to_its_turn() {
     // The fork's log numbers on from what it kept, and mints no id it already
     // holds, so a context edit naming a message still names one message.
     let log = store.committed(&forked.id).expect("the fork's log");
-    let seqs: Vec<u64> = log.iter().filter_map(|event| event.seq).collect();
+    let seqs: Vec<u64> = log.iter().filter_map(|event| event.seq()).collect();
     assert_eq!(seqs, (1..=log.len() as u64).collect::<Vec<_>>());
     let mut ids: Vec<String> = log
         .iter()

@@ -144,7 +144,7 @@ async fn a_subscriber_sees_what_was_committed_before_it_subscribed() {
     let StreamItem::Event { event, .. } = stream.next().await.expect("replayed") else {
         panic!("a replay is an event");
     };
-    assert_eq!(event.seq, Some(1));
+    assert_eq!(event.seq(), Some(1));
 }
 
 #[tokio::test]
@@ -187,7 +187,7 @@ async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
     let mut seqs = Vec::new();
     while seqs.len() < 2 {
         match stream.next().await.expect("still subscribed") {
-            StreamItem::Event { event, .. } => seqs.extend(event.seq),
+            StreamItem::Event { event, .. } => seqs.extend(event.seq()),
             StreamItem::Lagged { .. } => {}
         }
     }
@@ -206,7 +206,7 @@ async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
     let mut seqs = Vec::new();
     while seqs.len() < 100 {
         match stream.next().await.expect("still subscribed") {
-            StreamItem::Event { event, .. } => seqs.extend(event.seq),
+            StreamItem::Event { event, .. } => seqs.extend(event.seq()),
             StreamItem::Lagged { dropped } => assert!(dropped > 0, "a lag reports a gap"),
         }
     }
@@ -225,7 +225,7 @@ async fn a_subscriber_can_resume_after_the_last_sequence_number_it_saw() {
     let StreamItem::Event { event, .. } = stream.next().await.expect("one after 1") else {
         panic!("a replay is an event");
     };
-    assert_eq!(event.seq, Some(2));
+    assert_eq!(event.seq(), Some(2));
 }
 
 #[tokio::test]
@@ -453,8 +453,8 @@ async fn a_live_only_subscriber_that_lags_is_not_given_the_history() {
     }
     while let Some(item) = stream.next().await {
         if let StreamItem::Event { event, .. } = &item {
-            assert!(event.seq.is_some_and(|seq| seq > 3), "{event:?}");
-            if event.seq == Some(99) {
+            assert!(event.seq().is_some_and(|seq| seq > 3), "{event:?}");
+            if event.seq() == Some(99) {
                 break;
             }
         }

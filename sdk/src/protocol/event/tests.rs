@@ -290,6 +290,49 @@ fn transient_events_omit_seq_and_ts() {
     assert!(!read.is_committed());
 }
 
+/// A committed event's number and time travel together, and a transient one has
+/// neither.
+#[test]
+fn a_committed_event_carries_one_stamp() {
+    let event = Event::committed(7, "2026-12-09T10:00:00.000Z", warning());
+    let stamp = event.stamp.as_ref().unwrap();
+    assert_eq!(
+        (stamp.seq, stamp.ts.as_str()),
+        (7, "2026-12-09T10:00:00.000Z")
+    );
+    assert_eq!(event.seq(), Some(7));
+    assert_eq!(event.ts(), Some("2026-12-09T10:00:00.000Z"));
+    assert_eq!(
+        serde_json::to_string(&event).unwrap(),
+        r#"{"seq":7,"ts":"2026-12-09T10:00:00.000Z","type":"session.warning","code":"truncated","message":"reply hit the token limit"}"#
+    );
+
+    let transient = Event::transient(TransientPayload::ToolOutput {
+        call_id: CallId::from("call_1"),
+        data: "out".to_owned(),
+    });
+    assert_eq!(transient.stamp, None);
+    assert_eq!((transient.seq(), transient.ts()), (None, None));
+}
+
+#[test]
+fn a_line_without_a_time_loads_with_an_empty_one_and_writes_back_unchanged() {
+    let line = r#"{"seq":3,"type":"session.warning","code":"c","message":"m"}"#;
+    let event: Event = serde_json::from_str(line).unwrap();
+    assert_eq!(event.stamp.as_ref().unwrap().ts, "");
+    assert_eq!((event.seq(), event.ts()), (Some(3), None));
+    assert_eq!(serde_json::to_string(&event).unwrap(), line);
+}
+
+/// A damaged envelope is corruption to report, not an event without a stamp.
+#[test]
+fn a_line_with_a_malformed_stamp_is_refused() {
+    for envelope in [r#""seq":"3""#, r#""seq":-1"#, r#""seq":3,"ts":5"#] {
+        let line = format!(r#"{{{envelope},"type":"session.warning","code":"c","message":"m"}}"#);
+        assert!(serde_json::from_str::<Event>(&line).is_err(), "{line}");
+    }
+}
+
 /// The committed and transient vocabularies are disjoint on the wire too: a
 /// payload the log may keep never decodes as one the broadcast alone carries,
 /// and the reverse.

@@ -95,7 +95,7 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
 
     let mut ledger = Ledger::default();
     for event in events {
-        let Some(seq) = event.seq else {
+        let Some(seq) = event.seq() else {
             continue;
         };
         match &event.payload {

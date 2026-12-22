@@ -316,7 +316,7 @@ fn turn_recovery(
 ) -> Recovery {
     let last_seq = events
         .iter()
-        .filter_map(|event| event.seq)
+        .filter_map(|event| event.seq())
         .max()
         .unwrap_or(0);
     let last_counter = events.iter().map(counter_of).max().unwrap_or(0);

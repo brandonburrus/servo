@@ -277,7 +277,7 @@ fn turn_failure(event: &Event) -> Option<&str> {
 /// would disagree with the log. A transient one is output the log keeps in full
 /// anyway, which is why only this one is queued past the backlog budget.
 fn commits(event: &Event) -> bool {
-    event.seq.is_some()
+    event.seq().is_some()
 }
 
 /// Draws events, on the thread that owns the streams.

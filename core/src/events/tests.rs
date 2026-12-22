@@ -186,7 +186,7 @@ fn committed_events_are_numbered_from_one_without_gaps() {
     let seqs: Vec<_> = recorder
         .events()
         .iter()
-        .filter_map(|event| event.seq)
+        .filter_map(|event| event.seq())
         .collect();
     assert_eq!(seqs, [1, 2, 3]);
     assert_eq!(emitter.next_seq(), 4);
@@ -199,8 +199,8 @@ fn a_transient_event_has_no_sequence_and_no_time() {
     emitter.transient(transient_payload());
     let event = recorder.events().remove(0);
     assert!(!event.is_committed());
-    assert_eq!(event.seq, None);
-    assert_eq!(event.ts, None);
+    assert_eq!(event.seq(), None);
+    assert_eq!(event.ts(), None);
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn numbering_can_continue_a_resumed_log() {
     let recorder = recorder();
     let emitter = Emitter::resume_from(recorder.clone(), 41);
     emitter.commit(payload());
-    assert_eq!(recorder.events()[0].seq, Some(42));
+    assert_eq!(recorder.events()[0].seq(), Some(42));
 }
 
 /// A frontend that reads the committed events during its own write.
@@ -312,7 +312,7 @@ fn a_frontend_that_unwinds_after_the_record_cannot_hide_the_event() {
     assert_eq!(log.events().len(), 1, "the log lost the event");
     let kept = fanout.committed();
     assert_eq!(kept.len(), 1, "the record lost the event");
-    assert_eq!(kept[0].seq, Some(1));
+    assert_eq!(kept[0].seq(), Some(1));
     let replayed: Vec<Event> = fanout.committed_since(None);
     assert_eq!(replayed.len(), 1, "the replay lost the event");
 
@@ -457,7 +457,7 @@ fn concurrent_commits_are_numbered_without_gaps_in_sink_order() {
     let seqs: Vec<u64> = recorder
         .events()
         .iter()
-        .map(|event| event.seq.expect("a committed event is numbered"))
+        .map(|event| event.seq().expect("a committed event is numbered"))
         .collect();
     assert_eq!(seqs, (1..=THREADS * EACH).collect::<Vec<_>>());
     assert_eq!(emitter.next_seq(), THREADS * EACH + 1);
@@ -479,7 +479,7 @@ fn a_failure_is_latched_once_and_stops_the_record() {
     assert_eq!(
         attempts
             .iter()
-            .filter_map(|event| event.seq)
+            .filter_map(|event| event.seq())
             .collect::<Vec<_>>(),
         [1, 2, 3],
         "the third write failed and nothing followed it"
@@ -510,7 +510,7 @@ fn a_failure_under_contention_is_the_last_write() {
     assert_eq!(
         attempts
             .iter()
-            .filter_map(|event| event.seq)
+            .filter_map(|event| event.seq())
             .collect::<Vec<_>>(),
         [1, 2, 3, 4, 5, 6],
         "five accepted writes, then the failure, then nothing"
@@ -639,7 +639,7 @@ async fn a_live_subscription_that_lags_before_its_first_read_replays_nothing_it_
         .expect("the replay is already there")
         .expect("a stream with more to say");
     let seq = match first {
-        StreamItem::Event { event, .. } => event.seq.expect("a committed event"),
+        StreamItem::Event { event, .. } => event.seq().expect("a committed event"),
         StreamItem::Lagged { dropped } => panic!("a gap reported before the replay: {dropped}"),
         _ => panic!("unexpected stream item"),
     };
@@ -700,7 +700,7 @@ async fn a_replayed_event_never_waited_in_a_queue() {
             event,
             queued_at_unix_us,
         } => {
-            assert_eq!(event.seq, Some(1));
+            assert_eq!(event.seq(), Some(1));
             assert!(
                 queued_at_unix_us.is_none(),
                 "a replay has no moment of its own"
@@ -742,10 +742,10 @@ async fn a_lag_counts_the_deltas_the_log_cannot_supply() {
         _ => panic!("unexpected stream item"),
     }
     assert!(
-        matches!(&seen[1], StreamItem::Event { event, .. } if event.seq == Some(1)),
+        matches!(&seen[1], StreamItem::Event { event, .. } if event.seq() == Some(1)),
         "what the buffer kept arrives in the order it was written"
     );
-    assert!(matches!(&seen[2], StreamItem::Event { event, .. } if event.seq == Some(2)));
+    assert!(matches!(&seen[2], StreamItem::Event { event, .. } if event.seq() == Some(2)));
 }
 
 /// A subscriber that started from a cursor is not owed what the cursor
@@ -771,7 +771,7 @@ async fn a_lagged_recovery_does_not_deliver_events_before_the_cursor() {
     let seqs: Vec<_> = seen
         .iter()
         .map(|item| match item {
-            StreamItem::Event { event, .. } => event.seq.expect("a committed event"),
+            StreamItem::Event { event, .. } => event.seq().expect("a committed event"),
             StreamItem::Lagged { dropped } => {
                 panic!("a gap at or before the cursor: {dropped}")
             }
@@ -803,7 +803,7 @@ async fn a_lag_replays_only_the_slots_that_fell_out() {
     let seqs: Vec<Option<u64>> = seen
         .iter()
         .map(|item| match item {
-            StreamItem::Event { event, .. } => event.seq,
+            StreamItem::Event { event, .. } => event.seq(),
             StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
             _ => panic!("unexpected stream item"),
         })
@@ -833,11 +833,11 @@ async fn releasing_still_delivers_the_events_already_written() {
         seen.push(item);
     }
     assert!(
-        matches!(&seen[0], StreamItem::Event { event, .. } if event.seq == Some(1)),
+        matches!(&seen[0], StreamItem::Event { event, .. } if event.seq() == Some(1)),
         "the committed event written before the release is read"
     );
     assert!(
-        matches!(&seen[1], StreamItem::Event { event, .. } if event.seq.is_none()),
+        matches!(&seen[1], StreamItem::Event { event, .. } if event.seq().is_none()),
         "and the delta after it"
     );
     assert_eq!(seen.len(), 2, "then the stream ends");
@@ -862,7 +862,7 @@ async fn a_release_after_a_lag_still_delivers_the_committed_events() {
         .expect("the stream ends rather than waiting")
     {
         match item {
-            StreamItem::Event { event, .. } => seqs.extend(event.seq),
+            StreamItem::Event { event, .. } => seqs.extend(event.seq()),
             StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
             _ => panic!("unexpected stream item"),
         }

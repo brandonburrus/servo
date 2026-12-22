@@ -886,7 +886,7 @@ async fn a_model_response_records_a_hash_not_a_blob() {
         .into_iter()
         .find_map(|event| {
             matches!(event.payload, EventPayload::ModelResponse { .. })
-                .then_some(event.seq)
+                .then_some(event.seq())
                 .flatten()
         })
         .expect("a recorded response event");
@@ -966,7 +966,7 @@ async fn a_model_response_hash_covers_reasoning_and_the_effective_finish() {
         .into_iter()
         .find_map(|event| {
             matches!(event.payload, EventPayload::ModelResponse { .. })
-                .then_some(event.seq)
+                .then_some(event.seq())
                 .flatten()
         })
         .expect("a recorded response event");

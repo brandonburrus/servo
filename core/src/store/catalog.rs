@@ -181,7 +181,7 @@ impl SessionStore {
         let seq = open
             .events()
             .last()
-            .and_then(|event| event.seq)
+            .and_then(|event| event.seq())
             .map_or(1, |seq| seq + 1);
         let event = Event::committed(
             seq,
@@ -278,7 +278,7 @@ impl SessionStore {
                 return Ok(());
             };
             let event = record.into_event();
-            if event.seq.is_some_and(|seq| seq <= copied_through) {
+            if event.seq().is_some_and(|seq| seq <= copied_through) {
                 return Ok(());
             }
             if let EventPayload::ChildSpawned {

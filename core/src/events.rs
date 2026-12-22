@@ -790,10 +790,10 @@ impl Fanout {
         // by search rather than by walking a long session's history.
         let from = record
             .committed
-            .partition_point(|recorded| recorded.event.seq.is_some_and(|seq| seq <= after));
+            .partition_point(|recorded| recorded.event.seq().is_some_and(|seq| seq <= after));
         record.committed[from..]
             .iter()
-            .filter(|recorded| recorded.event.seq.is_some_and(|seq| seq > after))
+            .filter(|recorded| recorded.event.seq().is_some_and(|seq| seq > after))
             .map(|recorded| (*recorded.event).clone())
             .collect()
     }
@@ -847,22 +847,22 @@ impl Fanout {
             let backlog: Vec<Event> = match since {
                 Some(after) => {
                     let from = record.committed.partition_point(|recorded| {
-                        recorded.event.seq.is_some_and(|seq| seq <= after)
+                        recorded.event.seq().is_some_and(|seq| seq <= after)
                     });
                     record.committed[from..]
                         .iter()
-                        .filter(|recorded| recorded.event.seq.is_some_and(|seq| seq > after))
+                        .filter(|recorded| recorded.event.seq().is_some_and(|seq| seq > after))
                         .map(|recorded| (*recorded.event).clone())
                         .collect()
                 }
                 None => Vec::new(),
             };
             let watermark = match since {
-                Some(after) => backlog.last().and_then(|event| event.seq).or(Some(after)),
+                Some(after) => backlog.last().and_then(|event| event.seq()).or(Some(after)),
                 None => record
                     .committed
                     .last()
-                    .and_then(|recorded| recorded.event.seq),
+                    .and_then(|recorded| recorded.event.seq()),
             };
             drop(record);
             (live, backlog, watermark, seen)
@@ -907,7 +907,7 @@ impl EventSink for Fanout {
             .ok_or_else(|| io::Error::other("the session has ended"))?;
         // Written before it is recorded: a watcher that sees this event before
         // the log has it could be told about an event whose write then failed.
-        if event.seq.is_some() || inner.wants_transient() {
+        if event.seq().is_some() || inner.wants_transient() {
             inner.write(event.clone())?;
         }
         // The slot is assigned, the event recorded, and the broadcast made under
@@ -917,7 +917,7 @@ impl EventSink for Fanout {
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.sent += 1;
         let at = record.sent;
-        if shared.seq.is_some() {
+        if shared.seq().is_some() {
             record.transcript.apply(&shared.payload);
             record.committed.push(Recorded {
                 at,
@@ -1016,7 +1016,7 @@ impl Watching {
         };
         let count = u64::try_from(replayed.len()).unwrap_or(u64::MAX);
         for event in replayed {
-            if let Some(seq) = event.seq {
+            if let Some(seq) = event.seq() {
                 // A subscriber that started from a cursor already has these: the
                 // replay answered them, and recovering them here would hand back
                 // events it asked to start after.
@@ -1053,7 +1053,7 @@ impl Watching {
                     event,
                 }) => {
                     self.seen = at;
-                    if let Some(seq) = event.seq {
+                    if let Some(seq) = event.seq() {
                         if self.watermark.is_some_and(|seen| seq <= seen) {
                             continue;
                         }
@@ -1072,7 +1072,7 @@ impl Watching {
         }
         let missed = self.fanout.committed_since(self.watermark);
         for event in missed {
-            if let Some(seq) = event.seq {
+            if let Some(seq) = event.seq() {
                 self.watermark = Some(self.watermark.map_or(seq, |at| at.max(seq)));
             }
             self.pending.push_back(StreamItem::Event {
@@ -1106,7 +1106,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
                 event,
             }) => {
                 watching.seen = at;
-                if let Some(seq) = event.seq {
+                if let Some(seq) = event.seq() {
                     if watching.watermark.is_some_and(|seen| seq <= seen) {
                         continue;
                     }

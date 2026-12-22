@@ -117,7 +117,9 @@ impl SessionStore {
         let from = ForkedFrom::new(
             source.clone(),
             cut.turn,
-            kept.last().and_then(|event| event.seq).unwrap_or_default(),
+            kept.last()
+                .and_then(|event| event.seq())
+                .unwrap_or_default(),
         );
         let mut copied = Vec::with_capacity(kept.len());
         let mut rewritten = Vec::with_capacity(kept.len());
@@ -195,7 +197,8 @@ impl SessionStore {
         let ts = copied
             .iter()
             .rev()
-            .find_map(|event| event.ts.clone())
+            .find_map(Event::ts)
+            .map(str::to_owned)
             .unwrap_or_default();
         for question_id in pending_questions {
             seq += 1;

@@ -20,7 +20,7 @@ impl EventSink for Drawn {
         self.0
             .lock()
             .expect("the record")
-            .push(event.seq.expect("committed"));
+            .push(event.seq().expect("committed"));
         Ok(())
     }
 }

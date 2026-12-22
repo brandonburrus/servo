@@ -132,7 +132,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
         meta.updated_at = ts.to_owned();
     }
     if meta.created_at.is_empty()
-        && let Some(ts) = event.ts.as_deref()
+        && let Some(ts) = event.ts()
     {
         meta.created_at = ts.to_owned();
     }
@@ -148,7 +148,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             servo_version,
             ..
         } => {
-            if let Some(ts) = event.ts.as_deref() {
+            if let Some(ts) = event.ts() {
                 meta.created_at = ts.to_owned();
             }
             meta.cwd = safe_string(cwd.clone());
@@ -229,7 +229,7 @@ pub(super) fn activity_ts(event: &Event) -> Option<&str> {
     if matches!(event.payload, EventPayload::SessionRenamed { .. }) {
         return None;
     }
-    event.ts.as_deref()
+    event.ts()
 }
 
 /// The index entry the log implies, for a `meta.json` that is gone or wrong,
