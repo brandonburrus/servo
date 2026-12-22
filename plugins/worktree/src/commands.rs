@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     CommandDoc, CreateOpts, Error, FrontendServices, HookOutcome, HookPayload, HookPoint,
     HostContext, ListFilter, PickItem, Result, SessionControl, SessionHandle, Sessions,
-    SlashCommand,
+    SlashCommand, WorktreeRemoved,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -297,6 +297,54 @@ impl WorktreeCommand {
                 "This surface cannot remove worktrees".to_owned(),
             ));
         };
+        let Some((entry, held)) = self.choose_removal(services, entries, name).await? else {
+            return Ok(());
+        };
+        if dir.starts_with(&entry.path) {
+            services.print(&format!(
+                "This session works in `{}`, so it cannot remove it\n\nHint: switch to another session first, with `/new` or `/resume`",
+                self.shown(&entry.path)
+            ));
+            return Ok(());
+        }
+        if let Some((id, pid)) = held.first() {
+            services.print(&format!(
+                "Session `{id}` (process {pid}) is open in `{}`, so it is not removed",
+                self.shown(&entry.path)
+            ));
+            return Ok(());
+        }
+        let Some(question) = self.removal_question(services, &entry, &main).await? else {
+            return Ok(());
+        };
+        let answer = services.ask(&question).await?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            services.print("Nothing was removed");
+            return Ok(());
+        }
+        let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
+        payload.path = Some(entry.path.display().to_string());
+        payload.root = self.root.as_ref().map(|root| root.display().to_string());
+        payload.branch = entry.branch.clone();
+        payload.cwd = Some(dir.display().to_string());
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            services.print(&format!("Worktree removal was blocked: {reason}"));
+            return Ok(());
+        }
+        let removed = worktrees.remove_worktree(&entry.path).await?;
+        services.print(&removed_message(&self.shown(&removed.path), &removed));
+        Ok(())
+    }
+
+    /// The worktree `name` asks for, or the one picked when it names none, with
+    /// the sessions open in it. `None` once the person has dismissed the pick or
+    /// been told there is nothing to remove.
+    async fn choose_removal(
+        &self,
+        services: &dyn FrontendServices,
+        entries: Vec<git::Entry>,
+        name: &str,
+    ) -> Result<Option<(git::Entry, Vec<(String, u32)>)>> {
         let sessions = services.sessions();
         let control = services.control();
         let candidates: Vec<_> = entries
@@ -322,7 +370,7 @@ impl WorktreeCommand {
                 services.print(
                     "No worktree Servo created is free to remove; `/worktree ls` lists them",
                 );
-                return Ok(());
+                return Ok(None);
             }
             let items = free
                 .iter()
@@ -337,7 +385,7 @@ impl WorktreeCommand {
                 .collect();
             match services.pick("Remove which worktree?", items).await? {
                 Some(index) => free.into_iter().nth(index),
-                None => return Ok(()),
+                None => return Ok(None),
             }
         } else {
             removable.into_iter().find(|(entry, _)| {
@@ -347,32 +395,28 @@ impl WorktreeCommand {
                 entry.path.ends_with(name) || entry.path == Path::new(name)
             })
         };
-        let Some((entry, held)) = chosen else {
+        if chosen.is_none() {
             services.print(&format!(
                 "No worktree named `{name}` that Servo created; `/worktree ls` lists them"
             ));
-            return Ok(());
-        };
-        if dir.starts_with(&entry.path) {
-            services.print(&format!(
-                "This session works in `{}`, so it cannot remove it\n\nHint: switch to another session first, with `/new` or `/resume`",
-                self.shown(&entry.path)
-            ));
-            return Ok(());
         }
-        if let Some((id, pid)) = held.first() {
-            services.print(&format!(
-                "Session `{id}` (process {pid}) is open in `{}`, so it is not removed",
-                self.shown(&entry.path)
-            ));
-            return Ok(());
-        }
+        Ok(chosen)
+    }
+
+    /// What to ask before removing `entry`, from what git says it holds. `None`
+    /// once the person has been told why it cannot be removed.
+    async fn removal_question(
+        &self,
+        services: &dyn FrontendServices,
+        entry: &git::Entry,
+        main: &Path,
+    ) -> Result<Option<String>> {
         let report = blocking({
             let (path, branch, head, main) = (
                 entry.path.clone(),
                 entry.branch.clone(),
                 entry.head.clone(),
-                main.clone(),
+                main.to_path_buf(),
             );
             move || -> std::result::Result<(git::Changes, Vec<String>), Refusal> {
                 let changes = git::changes(&path)?;
@@ -392,51 +436,21 @@ impl WorktreeCommand {
             Ok(report) => report,
             Err(refusal) => {
                 say(services, &refusal);
-                return Ok(());
+                return Ok(None);
             }
         };
-        let question = match plan_removal(
+        match plan_removal(
             &self.shown(&entry.path),
             entry.branch.as_deref(),
             &changes,
             unmerged,
         ) {
-            Ok(question) => question,
+            Ok(question) => Ok(Some(question)),
             Err(message) => {
                 services.print(&message);
-                return Ok(());
+                Ok(None)
             }
-        };
-        let answer = services.ask(&question).await?;
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            services.print("Nothing was removed");
-            return Ok(());
         }
-        let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
-        payload.path = Some(entry.path.display().to_string());
-        payload.root = self.root.as_ref().map(|root| root.display().to_string());
-        payload.branch = entry.branch.clone();
-        payload.cwd = Some(dir.display().to_string());
-        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
-            services.print(&format!("Worktree removal was blocked: {reason}"));
-            return Ok(());
-        }
-        let removed = worktrees.remove_worktree(&entry.path).await?;
-        let mut said = format!("Removed `{}`", self.shown(&removed.path));
-        match (
-            &removed.branch,
-            removed.branch_deleted,
-            &removed.kept_because,
-        ) {
-            (Some(branch), true, _) => said.push_str(&format!(" and deleted branch `{branch}`")),
-            (Some(branch), false, Some(why)) => {
-                said.push_str(&format!("; branch `{branch}` is kept: {why}"));
-            }
-            (Some(branch), false, None) => said.push_str(&format!("; branch `{branch}` is kept")),
-            (None, _, _) => {}
-        }
-        services.print(&said);
-        Ok(())
     }
 
     fn manages(&self, path: &Path) -> bool {
@@ -700,6 +714,24 @@ async fn holders(
 /// `path`, resolved through symlinks when it can be, unresolved otherwise.
 fn canonicalize(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// What to tell the person once `removed` is gone, shown as `shown`.
+fn removed_message(shown: &str, removed: &WorktreeRemoved) -> String {
+    let mut said = format!("Removed `{shown}`");
+    match (
+        &removed.branch,
+        removed.branch_deleted,
+        &removed.kept_because,
+    ) {
+        (Some(branch), true, _) => said.push_str(&format!(" and deleted branch `{branch}`")),
+        (Some(branch), false, Some(why)) => {
+            said.push_str(&format!("; branch `{branch}` is kept: {why}"));
+        }
+        (Some(branch), false, None) => said.push_str(&format!("; branch `{branch}` is kept")),
+        (None, _, _) => {}
+    }
+    said
 }
 
 /// The question to put to a person before removing a worktree, or the reason it
