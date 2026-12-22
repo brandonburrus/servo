@@ -13,9 +13,9 @@ without leaving the terminal.
 Say what should change and how you will check it. Include the error you saw when
 one is part of the task.
 
-```text
-Fix the failing test in tests/todo.test.ts, then run the todo suite.
-```
+<Prompt>
+  Fix the failing test in tests/todo.test.ts, then run the todo suite.
+</Prompt>
 
 The model can inspect the project from there. Name a file or run a command when
 you want to point it at something specific.
@@ -29,9 +29,9 @@ prompt. Keep typing to narrow it, move with `Up` and `Down`, and press `Tab` or
 A directory, shown with a trailing `/`, opens its contents. A file ends the
 mention.
 
-```text
-Explain how @src/main.rs starts up
-```
+<Prompt>
+  Explain how @src/main.rs starts up
+</Prompt>
 
 When you send the line, Servo reads each named file and sends its text after
 your words. The transcript shows what you typed plus one row per file, such as
@@ -59,9 +59,9 @@ line break, is also sent as typed with a warning.
 
 Start a line with `!` to run a shell command without the model:
 
-```text
-!git status
-```
+<Prompt>
+  !git status
+</Prompt>
 
 The command runs in the project folder through the same executor as the model's
 commands, so the same sandbox applies. A refused command raises the same

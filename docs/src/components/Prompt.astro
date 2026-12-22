@@ -1,0 +1,43 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  /** Header label shown above the prompt text. */
+  label?: string;
+  class?: string;
+}
+
+const { label = 'Prompt', class: className } = Astro.props;
+const rendered = (await Astro.slots.render('default')).trim();
+const copyText = rendered
+  .replace(/<\/p>\s*<p>/g, '\n\n')
+  .replace(/<br\s*\/?>/gi, '\n')
+  .replace(/<[^>]*>/g, '')
+  .replace(/&nbsp;/g, ' ')
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"')
+  .replace(/&#39;/g, "'")
+  .replace(/&amp;/g, '&')
+  .trim();
+---
+
+<figure class:list={['prompt-block', className]}>
+  <figcaption class="prompt-block-header">
+    <span class="prompt-block-label">
+      <span class="prompt-block-glyph" aria-hidden="true">◆</span>
+      {label}
+    </span>
+    <button
+      type="button"
+      class="copy-button prompt-block-copy"
+      data-copy-text={copyText}
+      aria-label="Copy prompt"
+    >
+      <Icon name="copy" size={14} class="copy-icon" />
+      <Icon name="check" size={14} class="check-icon" />
+      <span class="copy-label">Copy</span>
+    </button>
+  </figcaption>
+  <div class="prompt-block-body"><slot /></div>
+</figure>

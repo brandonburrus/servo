@@ -53,6 +53,8 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   Pages under `start/`, `use/`, `customize/`, and `understand/` are gradual
   guides that stay out of internals; `reference/` pages are manual-like and
   keep exact commands, defaults, limits, and fields.
+- Show an example the reader types into Servo with `<Prompt>` instead of a
+  fenced `text` block. Use fenced `text` blocks for output and command results.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.
