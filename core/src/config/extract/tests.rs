@@ -466,3 +466,84 @@ fn a_sandbox_entry_that_could_widen_or_mislead_is_refused() {
         assert!(said.contains(wanted), "{sandbox}: {said}");
     }
 }
+
+#[test]
+fn an_endpoint_without_an_address_says_where_to_put_one() {
+    let cases = [
+        // (defined, role takes env overrides, problem, hint mentions the variable)
+        (true, true, "provider `acme` has no base_url", true),
+        (true, false, "provider `acme` has no base_url", false),
+        (
+            false,
+            true,
+            "provider `acme` is not defined, and SERVO_BASE_URL is not set",
+            true,
+        ),
+        (false, false, "provider `acme` is not defined", false),
+    ];
+    for (defined, overrides, problem, names_variable) in cases {
+        let mut providers = BTreeMap::new();
+        if defined {
+            providers.insert("acme".to_owned(), ProviderConfig::default());
+        }
+        let error = endpoint_for(
+            "acme",
+            &mut providers,
+            &BTreeMap::new(),
+            overrides,
+            &BTreeSet::new(),
+        )
+        .expect_err("no address to send to");
+        assert_eq!(error.problem(), problem);
+        assert_eq!(
+            error.hint().contains("SERVO_BASE_URL"),
+            names_variable,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn an_address_from_the_environment_is_not_used_over_one_pinned_on_the_command_line() {
+    let env = BTreeMap::from([
+        ("SERVO_BASE_URL".to_owned(), "https://env.test".to_owned()),
+        ("SERVO_API_KEY_ENV".to_owned(), "ENV_KEY".to_owned()),
+    ]);
+    let provider = ProviderConfig {
+        base_url: Some("https://flag.test".to_owned()),
+        api_key_secret: Some("flag-secret".to_owned()),
+        ..ProviderConfig::default()
+    };
+    let pinned = BTreeSet::from([
+        key("providers.acme.base_url"),
+        key("providers.acme.api_key_secret"),
+    ]);
+    let mut providers = BTreeMap::from([("acme".to_owned(), provider)]);
+
+    let endpoint = endpoint_for("acme", &mut providers, &env, true, &pinned).expect("an endpoint");
+
+    assert_eq!(endpoint.base_url, "https://flag.test");
+    assert_eq!(endpoint.key, KeySource::Secret("flag-secret".to_owned()));
+}
+
+#[test]
+fn a_provider_naming_two_key_sources_is_refused_rather_than_guessing() {
+    let provider = ProviderConfig {
+        base_url: Some("https://a.test".to_owned()),
+        api_key_env: Some("A".to_owned()),
+        api_key_secret: Some("b".to_owned()),
+        ..ProviderConfig::default()
+    };
+    let mut providers = BTreeMap::from([("acme".to_owned(), provider)]);
+
+    let error = endpoint_for(
+        "acme",
+        &mut providers,
+        &BTreeMap::new(),
+        false,
+        &BTreeSet::new(),
+    )
+    .expect_err("ambiguous");
+
+    assert!(error.problem().contains("ambiguous"), "{error}");
+}

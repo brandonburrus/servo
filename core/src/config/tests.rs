@@ -6576,3 +6576,28 @@ fn a_value_a_project_overrode_is_blamed_on_the_project_file_not_the_users() {
         "{said}"
     );
 }
+
+/// A host rule a project asks for is covered only when the user's rule covers
+/// both its host and its port.
+#[test]
+fn a_project_cannot_widen_a_port_the_user_pinned() {
+    let user = json!({
+        "mode": "macos",
+        "network": {"mode": "allowlist", "allow": ["[2001:db8::1]:443", "example.com:443"]},
+    });
+    for (asked, shown) in [
+        ("[2001:db8::2]:443", "`[2001:db8::2]:443`"),
+        ("[2001:db8::1]", "`[2001:db8::1]`"),
+        ("example.com:80", "`example.com:80`"),
+        ("example.com", "`example.com`"),
+    ] {
+        let error = project_sandbox(user.clone(), json!({"network": {"allow": [asked]}}))
+            .expect_err(&format!("{asked} was accepted"));
+        assert!(error.problem().contains(shown), "{}", error.problem());
+    }
+    project_sandbox(
+        user,
+        json!({"network": {"allow": ["[2001:db8::1]:443", "example.com:443"]}}),
+    )
+    .expect("the user's own rules are covered");
+}
