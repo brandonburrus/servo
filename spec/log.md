@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- Corrected roadmap drift. The MCP elicitation slice is `S510`, because `S478` had
+  been issued twice. `S474`, `S476`, and `S477` are checked, and `F33` and `F52` with
+  them: the btw, checkpoints, and jobs plugins are on crates.io as of 0.10.0.
 - Review fixes to the Chat Completions field coverage (`F112`). Entries of
   `reasoning_details` that arrive together are kept as sent, and a later delta's
   entry keeps the fields it first supplies. The refusals for a request about to be
