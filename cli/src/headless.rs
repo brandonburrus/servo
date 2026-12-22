@@ -12,12 +12,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::TurnReason;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
+    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Placed, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
 use tokio::task::JoinHandle;
 
 use crate::manager;
+use crate::run;
 use crate::style;
 
 /// The one fix every failure that left the log short carries.
@@ -60,6 +61,39 @@ impl Frontend for Headless {
             eprintln!("{}", style::resume(&id));
             return Ok(0);
         };
+        // Where the session belongs is settled before its first prompt: with
+        // `worktree.auto` set, that can be a replacement in a worktree of its own.
+        let session = match manager.before_first_send(&session).await {
+            Ok(Placed::Kept { note }) => {
+                if let Some(note) = note {
+                    eprintln!("{}", style::stderr(note));
+                }
+                session
+            }
+            Ok(Placed::Moved { opened, note }) => {
+                for warning in &opened.warnings {
+                    eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+                }
+                eprintln!("{}", style::stderr(note));
+                // The session it replaces never sent a prompt, so closing it
+                // commits nothing and leaves no log behind.
+                if let Err(error) = manager.close(session, EndReason::Completed).await {
+                    unclosed(&error);
+                }
+                opened.session
+            }
+            Err(error) => {
+                if let Err(error) = manager.close(Arc::clone(&session), EndReason::Error).await {
+                    unclosed(&error);
+                }
+                eprintln!(
+                    "{}",
+                    style::error(format_args!("the session could not be placed: {error}"))
+                );
+                return Ok(1);
+            }
+        };
+        let id = session.id();
         // What the log held before the turn: a resume can carry the failures of
         // the run that ended, and printing those again would blame this one.
         let before = failures(&session).await;
@@ -143,19 +177,28 @@ impl Frontend for Headless {
                 eprintln!("{}", style::error(&error));
             }
         }
+        // A budget stop leaves nothing in the log a caller can read as a failure,
+        // so the exit code alone would say a limit was hit and not which one. Said
+        // before the resume line too, which stays last.
+        for line in run::stop_lines(outcome.reason, outcome.stopped_by.as_ref()) {
+            eprintln!("{line}");
+        }
         for warning in warnings(&session).await.into_iter().skip(warned) {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
+        // What the build exits with is `servo run`'s answer for the same turn.
+        let code = run::exit_code(outcome.reason, outcome.stopped_by.as_ref());
         // A close that failed left the log without the `session.ended` a resume
         // reads, so this run's record is short. It is a failure of this run, not of
         // the process starting, so it is said and counted rather than raised: an
-        // error out of here reads as a run that never happened.
+        // error out of here reads as a run that never happened. It outranks only a
+        // clean exit, so an interrupt (3) or a budget stop (4) keeps its own code.
         if let Err(error) = closed {
             unclosed(&error);
-            return Ok(exit_code(outcome.reason).max(1));
+            return Ok(code.max(1));
         }
         eprintln!("{}", style::resume(&id));
-        Ok(exit_code(outcome.reason))
+        Ok(code)
     }
 }
 
@@ -195,15 +238,6 @@ fn end_reason(reason: TurnReason) -> EndReason {
         TurnReason::Completed | TurnReason::Stopped => EndReason::Completed,
         TurnReason::Interrupted => EndReason::Interrupted,
         TurnReason::Error => EndReason::Error,
-    }
-}
-
-/// What the build exits with, which is `servo run`'s answer for the same reason.
-fn exit_code(reason: TurnReason) -> u8 {
-    match reason {
-        TurnReason::Completed | TurnReason::Stopped => 0,
-        TurnReason::Interrupted => 3,
-        TurnReason::Error => 1,
     }
 }
 
@@ -401,9 +435,10 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
+    use servo_agent_plugin_budgeting::PLUGIN_ID;
     use servo_agent_sdk::{
         ChildSpec, EventStream, ListFilter, Listing, ModelInfo, SessionId, SessionSnapshot,
-        Spawned, TurnId, TurnOutcome,
+        Spawned, StoppedBy, TurnId, TurnOutcome,
     };
     use tokio::sync::Notify;
 
@@ -414,6 +449,7 @@ mod tests {
         input: String,
         reply: String,
         reason: TurnReason,
+        stopped_by: Option<StoppedBy>,
     }
 
     impl LocalTurn {
@@ -422,6 +458,19 @@ mod tests {
                 input: input.to_owned(),
                 reply: reply.to_owned(),
                 reason: TurnReason::Completed,
+                stopped_by: None,
+            }
+        }
+
+        /// A turn `plugin` ended before the model answered, for `reason`.
+        fn stopped(self, plugin: &str, reason: &str) -> Self {
+            Self {
+                reason: TurnReason::Stopped,
+                stopped_by: Some(StoppedBy {
+                    plugin: plugin.to_owned(),
+                    reason: reason.to_owned(),
+                }),
+                ..self
             }
         }
 
@@ -480,10 +529,10 @@ mod tests {
                 .plan
                 .take()
                 .expect("the session finished a turn it was never sent");
-            let outcome = TurnOutcome {
-                turn_id: TurnId::from("turn-1"),
-                reason: plan.reason,
-                text: plan.reply,
+            let outcome = TurnOutcome::new(TurnId::from("turn-1"), plan.reason, plan.reply);
+            let outcome = match plan.stopped_by {
+                Some(stopped_by) => outcome.with_stopped_by(stopped_by),
+                None => outcome,
             };
             let mut state = self.state.lock().unwrap();
             state.busy = false;
@@ -578,11 +627,20 @@ mod tests {
         }
     }
 
+    /// What the manager answers when the run asks where its session belongs.
+    enum Placing {
+        /// A replacement in a worktree, which takes over the first session's script.
+        Move(String),
+        /// git could not make the worktree.
+        Fail(String),
+    }
+
     struct LocalManager {
         sessions: Mutex<Vec<Arc<LocalSession>>>,
         script: Mutex<VecDeque<LocalTurn>>,
         refuse_wait: Option<String>,
         refuse_close: Option<String>,
+        placing: Mutex<Option<Placing>>,
     }
 
     impl LocalManager {
@@ -592,7 +650,13 @@ mod tests {
                 script: Mutex::new(VecDeque::new()),
                 refuse_wait: None,
                 refuse_close: None,
+                placing: Mutex::new(None),
             }
+        }
+
+        fn placing(self, placing: Placing) -> Self {
+            *self.placing.lock().unwrap() = Some(placing);
+            self
         }
 
         fn scripting(mut self, turns: impl IntoIterator<Item = LocalTurn>) -> Self {
@@ -643,6 +707,34 @@ mod tests {
             Vec::new()
         }
 
+        async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+            let placing = self.placing.lock().unwrap().take();
+            match placing {
+                None => Ok(Placed::Kept { note: None }),
+                Some(Placing::Fail(message)) => Err(Error::Invalid(message)),
+                Some(Placing::Move(note)) => {
+                    let plan = self
+                        .opened()
+                        .iter()
+                        .find(|local| local.id() == session.id())
+                        .and_then(|local| local.state.lock().unwrap().plan.take());
+                    let moved = Arc::new(LocalSession::new(
+                        "moved-session",
+                        plan,
+                        self.refuse_wait.clone(),
+                    ));
+                    self.sessions.lock().unwrap().push(Arc::clone(&moved));
+                    Ok(Placed::Moved {
+                        opened: Opened {
+                            session: moved,
+                            warnings: Vec::new(),
+                        },
+                        note,
+                    })
+                }
+            }
+        }
+
         async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
             if let Some(message) = &self.refuse_close {
                 return Err(Error::Other(message.clone()));
@@ -668,9 +760,7 @@ mod tests {
     fn ending_the_first_turn(manager: Arc<LocalManager>) -> JoinHandle<()> {
         tokio::spawn(async move {
             loop {
-                if let Some(session) = manager.opened().first()
-                    && session.is_busy()
-                {
+                if let Some(session) = manager.opened().iter().find(|local| local.is_busy()) {
                     session.finish_turn();
                     return;
                 }
@@ -754,10 +844,60 @@ mod tests {
         ending.await.expect("the turn the run waited for was ended");
         assert_eq!(
             code,
-            exit_code(TurnReason::Interrupted),
+            crate::run::exit_code(TurnReason::Interrupted, None),
             "a close that failed does not turn an interrupted run into a failure"
         );
         assert_eq!(code, 3);
+    }
+
+    /// A session the manager moved into a worktree is the one the task goes to,
+    /// and the one it replaced, which committed nothing, is closed.
+    #[tokio::test]
+    async fn a_session_moved_into_a_worktree_runs_the_task_there() {
+        let manager = Arc::new(
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi")])
+                .placing(Placing::Move("Working in worktree `/w`".to_owned())),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run");
+        ending.await.expect("the turn the run waited for was ended");
+        assert_eq!(code, 0);
+        let opened = manager.opened();
+        assert_eq!(opened.len(), 2, "the replacement was opened");
+        assert_eq!(opened[0].closed(), Some(EndReason::Completed));
+        assert_eq!(opened[1].id().as_str(), "moved-session");
+        assert_eq!(
+            opened[1].closed(),
+            Some(EndReason::Completed),
+            "the replacement ran the turn and was closed after it"
+        );
+    }
+
+    /// A placement git could not make fails the run before anything is sent,
+    /// rather than quietly running in the checkout the setting meant to keep clean.
+    #[tokio::test]
+    async fn a_session_that_could_not_be_placed_fails_without_a_turn() {
+        let manager = Arc::new(
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi")])
+                .placing(Placing::Fail("git worktree failed".to_owned())),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run that reports its own failure");
+        ending.abort();
+        assert_eq!(code, 1);
+        assert_eq!(manager.opened()[0].closed(), Some(EndReason::Error));
+        assert!(
+            manager.opened()[0].state.lock().unwrap().plan.is_some(),
+            "the task was never sent"
+        );
     }
 
     #[test]
@@ -800,19 +940,117 @@ mod tests {
     #[test]
     fn an_interrupted_turn_closes_interrupted_and_exits_three() {
         assert_eq!(end_reason(TurnReason::Interrupted), EndReason::Interrupted);
-        assert_eq!(exit_code(TurnReason::Interrupted), 3);
+        assert_eq!(crate::run::exit_code(TurnReason::Interrupted, None), 3);
+    }
+
+    /// Run one scripted turn through the frontend and say what it exits with.
+    async fn exit_of(turn: LocalTurn) -> u8 {
+        let manager = Arc::new(LocalManager::new().scripting([turn]));
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run that finished reports its own code");
+        ending.await.expect("the turn the run waited for was ended");
+        code
     }
 
     /// `servo run` answers for a turn the same way, so a script that reads its
-    /// exit code reads this one: only an error is 1, and a stopped turn is a turn
-    /// that ended rather than one that failed.
-    #[test]
-    fn the_exit_code_is_the_one_servo_run_gives_the_same_turn() {
-        for reason in [TurnReason::Completed, TurnReason::Stopped] {
-            assert_eq!(end_reason(reason), EndReason::Completed, "{reason:?}");
-            assert_eq!(exit_code(reason), 0, "{reason:?}");
+    /// exit code reads this one: only an error is 1, and a turn a plugin stopped
+    /// is a turn that ended rather than one that failed, unless the budget is the
+    /// plugin, which is 4.
+    #[tokio::test]
+    async fn the_exit_code_is_the_one_servo_run_gives_the_same_turn() {
+        let turns = [
+            (LocalTurn::new("hello", "hi"), TurnReason::Completed, None),
+            (
+                LocalTurn::new("hello", "hi").interrupted(),
+                TurnReason::Interrupted,
+                None,
+            ),
+            (
+                LocalTurn::new("hello", "hi").stopped("curfew", "quiet hours"),
+                TurnReason::Stopped,
+                Some(("curfew", "quiet hours")),
+            ),
+            (
+                LocalTurn::new("hello", "hi").stopped(PLUGIN_ID, "budget reached: 2 of 2 requests"),
+                TurnReason::Stopped,
+                Some((PLUGIN_ID, "budget reached: 2 of 2 requests")),
+            ),
+            (
+                LocalTurn::new("hello", "hi").stopped(
+                    PLUGIN_ID,
+                    "budget cannot be checked: could not read events.jsonl: denied",
+                ),
+                TurnReason::Stopped,
+                Some((
+                    PLUGIN_ID,
+                    "budget cannot be checked: could not read events.jsonl: denied",
+                )),
+            ),
+        ];
+        for (turn, reason, stopped_by) in turns {
+            let stopped_by = stopped_by.map(|(plugin, reason)| StoppedBy {
+                plugin: plugin.to_owned(),
+                reason: reason.to_owned(),
+            });
+            assert_eq!(
+                exit_of(turn).await,
+                crate::run::exit_code(reason, stopped_by.as_ref()),
+                "{reason:?} by {stopped_by:?}"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn a_turn_the_budget_stopped_exits_four_and_closes_completed() {
+        let manager = Arc::new(LocalManager::new().scripting([
+            LocalTurn::new("hello", "").stopped(PLUGIN_ID, "budget reached: 2 of 2 requests"),
+        ]));
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a stopped run reports its own code");
+        ending.await.expect("the turn the run waited for was ended");
+        assert_eq!(code, 4);
+        assert_eq!(
+            manager.opened()[0].closed(),
+            Some(EndReason::Completed),
+            "a stop is a turn that ended, not one that failed: the session closes as it did"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_turn_another_plugin_stopped_still_exits_zero() {
+        let code = exit_of(LocalTurn::new("hello", "").stopped("curfew", "quiet hours")).await;
+        assert_eq!(code, 0);
+    }
+
+    /// A close that failed over a budget stop is a short log, which the run says;
+    /// the code is still the one that tells a script the budget ended it.
+    #[tokio::test]
+    async fn a_close_that_failed_over_a_budget_stop_still_exits_four() {
+        let manager = Arc::new(
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "")
+                    .stopped(PLUGIN_ID, "budget reached: 2 of 2 requests")])
+                .refusing_close("the session directory is read-only"),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run whose close failed reports its own failure");
+        ending.await.expect("the turn the run waited for was ended");
+        assert_eq!(code, 4);
+    }
+
+    #[test]
+    fn a_stopped_turn_closes_the_session_completed() {
+        assert_eq!(end_reason(TurnReason::Completed), EndReason::Completed);
+        assert_eq!(end_reason(TurnReason::Stopped), EndReason::Completed);
         assert_eq!(end_reason(TurnReason::Error), EndReason::Error);
-        assert_eq!(exit_code(TurnReason::Error), 1);
     }
 }

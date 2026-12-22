@@ -16,9 +16,10 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, PluginRuntimeView,
-    Presentation, Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
-    SlashCommand, StartupAnswer, StartupQuestion,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload, HookPoint,
+    ListFilter, Listing, Opened, Placed, PluginRuntimeView, Presentation, PromptAdornment, Reaped,
+    ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SlashCommand,
+    StartupAnswer, StartupQuestion, StatusContribution, WorktreeChoice, WorktreeRemoved,
 };
 
 use crate::app;
@@ -30,6 +31,7 @@ use crate::plugins;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::trust;
+use crate::worktree::{Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -95,6 +97,18 @@ struct Registered {
     workspace: String,
     /// What the session is wired with now, which a reload replaces.
     installed: Arc<Mutex<Installed>>,
+    /// Where the session may move before its first prompt, until it is asked.
+    deferred: Option<Deferred>,
+}
+
+/// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
+/// decides when its first prompt is about to be sent.
+#[derive(Clone, Debug)]
+struct Deferred {
+    /// The directory the session works in, which a worktree would branch from.
+    source: PathBuf,
+    /// The worktree settings the session was built with.
+    worktrees: Worktrees,
 }
 
 impl Registered {
@@ -146,6 +160,8 @@ struct Settled {
     descendants: Vec<assemble::DescendantOpen>,
     /// What the frontend is already owed, before the build adds its own.
     warnings: Vec<String>,
+    /// Where the session may move before its first prompt, for `Auto`.
+    deferred: Option<Deferred>,
 }
 
 impl Sessions {
@@ -206,6 +222,7 @@ impl Sessions {
             unsettled,
             descendants,
             warnings,
+            deferred,
         } = settled;
         let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
@@ -226,6 +243,7 @@ impl Sessions {
             // Only the terminal surface is built over this manager, and it
             // draws the question.
             asks: true,
+            owner_questions: true,
             approve: None,
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
@@ -233,7 +251,7 @@ impl Sessions {
         })
         .await
         .map_err(failed)?;
-        self.drive(built, warnings, plugin_warnings, workspace)
+        self.drive(built, warnings, plugin_warnings, workspace, deferred)
     }
 
     /// The process-wide warnings that have not been reported yet, each once.
@@ -262,6 +280,7 @@ impl Sessions {
         mut warnings: Vec<String>,
         mut process_wide: Vec<String>,
         workspace: String,
+        deferred: Option<Deferred>,
     ) -> Result<Opened> {
         let Built {
             session,
@@ -271,6 +290,8 @@ impl Sessions {
             installed,
             warnings: reported,
             shadowed,
+            // The surface outlives the fetch, so the task is left to finish alone.
+            refresh: _,
         } = built;
         process_wide.extend(reported);
         process_wide.extend(shadowed);
@@ -285,6 +306,7 @@ impl Sessions {
                 closer,
                 workspace,
                 installed,
+                deferred,
             },
         );
         // Only a session that opened has said them: an open that failed leaves them
@@ -500,7 +522,18 @@ impl SessionManager for Sessions {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         // A frontend's session is the top of its tree: nothing spawned above it
         // to inherit a model from, and no stored log to resume.
-        let here = named(opts.cwd.as_deref())?;
+        let CreateOpts {
+            cwd: asked,
+            model,
+            worktree,
+        } = opts;
+        // A new worktree branches from the directory asked for, or else from the
+        // one this surface started in.
+        let asked = match &worktree {
+            WorktreeChoice::New(_) => asked.or_else(|| self.cwd.clone()),
+            _ => asked,
+        };
+        let here = named(asked.as_deref())?;
         let Opening {
             store,
             cwd,
@@ -509,9 +542,22 @@ impl SessionManager for Sessions {
             unsettled,
             ..
         } = assemble::opening(None, here.as_deref())?;
-        let prepared =
-            assemble::prepare_with_policy(opts.model.as_deref(), here.as_deref(), self.policy())
-                .map_err(failed)?;
+        let policy = self.policy();
+        let prepared = assemble::prepare_with_policy(model.as_deref(), here.as_deref(), policy)
+            .map_err(failed)?;
+        // git runs on the blocking pool, off the thread driving the sessions.
+        let (prepared, deferred) = tokio::task::spawn_blocking(move || {
+            arranged(prepared, worktree, |path| {
+                assemble::prepare_with_policy(model.as_deref(), Some(path), policy)
+            })
+        })
+        .await
+        .map_err(|error| {
+            Error::Other(format!(
+                "the session's worktree could not be settled: {error}"
+            ))
+        })?
+        .map_err(refusal)?;
         let workspace = assemble::workspace(None, &prepared, &cwd);
         let open = store
             .create(NewSession {
@@ -529,6 +575,7 @@ impl SessionManager for Sessions {
             unsettled,
             descendants: Vec::new(),
             warnings: Vec::new(),
+            deferred,
         };
         self.build(settled, prepared, Arc::new(open), workspace, false)
             .await
@@ -582,6 +629,8 @@ impl SessionManager for Sessions {
             unsettled,
             descendants,
             warnings,
+            // A resumed session keeps the directory it was started in.
+            deferred: None,
         };
         self.build(settled, prepared, Arc::new(stored), workspace, true)
             .await
@@ -655,6 +704,16 @@ impl SessionManager for Sessions {
             .map_err(|error| failed(app::fail_from(error)))
     }
 
+    fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
+        let sources = self.config_sources().map_err(failed)?;
+        Ok(servo_agent_core::list_themes(&sources))
+    }
+
+    fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
+        let sources = self.config_sources().map_err(failed)?;
+        servo_agent_core::load_theme(&sources, name).map_err(|error| failed(error.into()))
+    }
+
     fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
         let sources = self.config_sources().map_err(failed)?;
         config::entries(&sources).map_err(failed)
@@ -712,6 +771,38 @@ impl SessionManager for Sessions {
         Some(installed.slash_commands.clone())
     }
 
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.prompt_adornments.clone())
+    }
+
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.statuses.clone())
+    }
+
     fn startup_question(&self) -> Option<StartupQuestion> {
         self.startup
             .lock()
@@ -750,6 +841,8 @@ impl SessionManager for Sessions {
             proceed: true,
             warnings: warning.into_iter().collect(),
             commands: Some(plugins::commands(&plugins)),
+            prompt_adornments: Some(plugins::adornments(&plugins)),
+            statuses: Some(plugins::statuses(&plugins)),
             command_level: Some(app::commands_at_policy(self.cwd.as_deref(), policy)),
             transcript: Some(app::transcript_at_policy(self.cwd.as_deref(), policy)),
             submit_while_running: Some(app::submit_at_policy(self.cwd.as_deref(), policy)),
@@ -774,6 +867,237 @@ impl SessionManager for Sessions {
                 "session {id} is not one this manager opened"
             ))),
         }
+    }
+
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        let Some(deferred) = self.take_deferred(session)? else {
+            return Ok(Placed::Kept { note: None });
+        };
+        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
+        payload.source = Some("auto".to_owned());
+        payload.cwd = Some(deferred.source.display().to_string());
+        payload.root = deferred
+            .worktrees
+            .resolved_root()
+            .map(|root| root.display().to_string());
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            self.restore_deferred(session, deferred)?;
+            return Err(Error::Invalid(format!(
+                "Automatic worktree placement was blocked: {reason}"
+            )));
+        }
+        let placing = deferred.clone();
+        let placement =
+            tokio::task::spawn_blocking(move || placing.worktrees.place(&placing.source))
+                .await
+                .map_err(|error| {
+                    Error::Other(format!(
+                        "the session's worktree could not be settled: {error}"
+                    ))
+                })?;
+        let made = match placement {
+            Ok(Placement::Kept(note)) => return Ok(Placed::Kept { note }),
+            Ok(Placement::Made(made)) => made,
+            Err(fail) => {
+                // git failing decided nothing about where the session belongs,
+                // so the next send asks again.
+                self.restore_deferred(session, deferred)?;
+                return Err(refusal(fail));
+            }
+        };
+        let mut opts = CreateOpts::none()
+            .with_cwd(&made.created.path)
+            .without_worktree();
+        let model = session.model();
+        if !model.is_empty() {
+            opts = opts.with_model(model);
+        }
+        let mut opened = match self.create(opts).await {
+            Ok(opened) => opened,
+            Err(error) => {
+                // The worktree exists but no session was built in it: discard it
+                // so a retry does not find it still there and draw a second one
+                // beside it, and let the next send try placement again fresh.
+                let source = deferred.source.clone();
+                let created = made.created.clone();
+                let worktrees = deferred.worktrees.clone();
+                let _ =
+                    tokio::task::spawn_blocking(move || worktrees.discard(&source, &created)).await;
+                self.restore_deferred(session, deferred)?;
+                return Err(error);
+            }
+        };
+        if let Some(effort) = carried_effort(&session.reasoning(), &opened.session.reasoning())
+            && let Err(error) = opened.session.set_reasoning(Some(&effort)).await
+        {
+            opened.warnings.push(format!(
+                "the reasoning effort `{effort}` was not carried into the worktree: {error}"
+            ));
+        }
+        Ok(Placed::Moved {
+            opened,
+            note: made.lines().join("\n"),
+        })
+    }
+
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        let (store, _) = sessions::store().map_err(failed)?;
+        store
+            .holder(id)
+            .map_err(|error| failed(sessions::fail(error)))
+    }
+
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+        // Read from the worktree being removed, not from the surface's own
+        // starting directory: a session a `/resume` switched to may be a
+        // different project's, with its own `worktree.root`, and the worktree
+        // itself already carries that project's trust and config by
+        // inheritance (ADR-0028).
+        let worktrees = self.worktrees(path).map_err(failed)?;
+        let (store, _) = sessions::store().map_err(failed)?;
+        let live = self.live()?;
+        let path = path.to_path_buf();
+        // git runs on the blocking pool, off the thread driving the sessions.
+        tokio::task::spawn_blocking(move || {
+            worktrees.remove(&path, |path| holder_of(&store, &live, path))
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the worktree removal did not finish: {error}")))?
+        .map_err(refusal)
+    }
+}
+
+impl Sessions {
+    /// The worktree settings of `dir`'s project, read without resolving a
+    /// provider key: removing a checkout needs no model.
+    fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
+        let sources = app::sources_at(Some(dir), self.policy())?;
+        let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
+        let set = plugins::load_unvalidated(&setup, &sources)
+            .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+        let enabled = set
+            .enabled()
+            .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
+        let servo_home = sources
+            .servo_home()
+            .map(|home| sessions::absolute_home(&home).unwrap_or(home));
+        Worktrees::read(&setup.plugins, enabled, &sources.env, servo_home)
+    }
+
+    /// The sessions this manager has open, by the directory each works in.
+    fn live(&self) -> Result<Vec<(SessionId, PathBuf)>> {
+        Ok(self
+            .registry()?
+            .iter()
+            .filter(|(_, registered)| registered.session.upgrade().is_some())
+            .map(|(id, registered)| (id.clone(), PathBuf::from(&registered.workspace)))
+            .collect())
+    }
+
+    /// The deferral recorded for `session`, taken so only one send can act on it.
+    fn take_deferred(&self, session: &Arc<dyn SessionHandle>) -> Result<Option<Deferred>> {
+        Ok(self
+            .registry()?
+            .get_mut(&session.id())
+            .filter(|registered| registered.holds(session))
+            .and_then(|registered| registered.deferred.take()))
+    }
+
+    /// Put back a deferral a send took and could not act on.
+    fn restore_deferred(&self, session: &Arc<dyn SessionHandle>, deferred: Deferred) -> Result<()> {
+        if let Some(registered) = self
+            .registry()?
+            .get_mut(&session.id())
+            .filter(|registered| registered.holds(session))
+        {
+            registered.deferred = Some(deferred);
+        }
+        Ok(())
+    }
+}
+
+/// The session working in `path` or below it, with the process that holds it:
+/// one this manager has open, or a stored one whose lock a process holds.
+fn holder_of(
+    store: &SessionStore,
+    live: &[(SessionId, PathBuf)],
+    path: &Path,
+) -> std::result::Result<Option<(SessionId, u32)>, Fail> {
+    // A session that has not sent a prompt is in no listing yet, so the ones
+    // this process has open are asked first.
+    if let Some((id, _)) = live.iter().find(|(_, cwd)| cwd.starts_with(path)) {
+        return Ok(Some((id.clone(), std::process::id())));
+    }
+    let listed = store.list(None).map_err(sessions::fail)?;
+    for meta in &listed.entries {
+        if !Path::new(&meta.cwd).starts_with(path) {
+            continue;
+        }
+        if let Some(pid) = store.holder(&meta.id).map_err(sessions::fail)? {
+            return Ok(Some((meta.id.clone(), pid)));
+        }
+    }
+    Ok(None)
+}
+
+/// What a new session is built from, given where it was asked to work: the
+/// prepared source, with a deferral for `Auto` that the first send settles, or a
+/// session `prepare_in` prepared again in the worktree `New` made.
+fn arranged(
+    prepared: app::Prepared,
+    choice: WorktreeChoice,
+    prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail>,
+) -> std::result::Result<(app::Prepared, Option<Deferred>), Fail> {
+    match choice {
+        WorktreeChoice::Off => Ok((prepared, None)),
+        WorktreeChoice::Auto => {
+            let deferred = Deferred {
+                source: prepared.cwd.clone(),
+                worktrees: Worktrees::of(&prepared)?,
+            };
+            Ok((prepared, Some(deferred)))
+        }
+        WorktreeChoice::New(name) => {
+            let worktrees = Worktrees::of(&prepared)?;
+            let made = worktrees.create(&prepared.cwd, name.as_deref())?;
+            match prepare_in(made.workspace()?) {
+                Ok(next) => Ok((next, None)),
+                Err(error) => {
+                    worktrees.discard(&prepared.cwd, &made.created);
+                    Err(error)
+                }
+            }
+        }
+    }
+}
+
+/// The reasoning override a session carries into its replacement, if it had one.
+///
+/// A handle reports the effort in force, which is the model's default when
+/// nothing overrode it; the replacement is on the same model with no override,
+/// so a difference between the two is the override.
+fn carried_effort(old: &ReasoningInfo, new: &ReasoningInfo) -> Option<String> {
+    old.effort
+        .clone()
+        .filter(|effort| new.effort.as_ref() != Some(effort))
+}
+
+/// A refusal as the plugin API spells it, the hint kept beside the problem so a
+/// command that prints it still says what to do.
+fn refusal(fail: Fail) -> Error {
+    Error::Invalid(fail.message())
+}
+
+/// Why a hook did not let an operation continue, if it did not.
+fn hook_refusal(outcome: HookOutcome) -> Option<String> {
+    match outcome {
+        HookOutcome::Continue => None,
+        HookOutcome::Block { reason }
+        | HookOutcome::Deny { reason }
+        | HookOutcome::Stop { reason }
+        | HookOutcome::Allow { reason }
+        | HookOutcome::Ask { reason } => Some(reason),
+        _ => Some("blocked by a hook".to_owned()),
     }
 }
 
@@ -1088,6 +1412,7 @@ mod tests {
             unsettled: false,
             descendants: Vec::new(),
             warnings: vec!["a plugin had something to say".to_owned()],
+            deferred: None,
         };
 
         let opened = sessions
@@ -1161,6 +1486,7 @@ mod tests {
                 unsettled: false,
                 descendants: Vec::new(),
                 warnings: vec![owed.to_owned()],
+                deferred: None,
             };
             opened.push(
                 sessions
@@ -1266,5 +1592,488 @@ mod tests {
             "a directory that is not there cannot be listed"
         );
         assert!(named(None).expect("no directory filters nothing").is_none());
+    }
+
+    /// An id that is not a plain name is refused rather than joined onto the
+    /// store's root, and the refusal reaches the caller as an error.
+    #[tokio::test]
+    async fn the_holder_of_an_id_that_names_no_session_is_an_error() {
+        let error = manager()
+            .holder(&SessionId::from("../escape".to_owned()))
+            .await
+            .expect_err("not a session id");
+        assert!(!error.to_string().is_empty());
+    }
+
+    /// A stored session working in `cwd`, open in this process until the
+    /// returned guards are dropped.
+    fn stored_in(
+        store: &SessionStore,
+        cwd: &str,
+    ) -> (
+        SessionId,
+        Arc<OpenSession>,
+        Arc<dyn servo_agent_core::EventSink>,
+    ) {
+        let open = Arc::new(
+            store
+                .create(crate::assemble::tests::new_session(cwd))
+                .expect("a session"),
+        );
+        let events = open.sink(Arc::new(DiscardEvents));
+        // The first committed event writes the index a listing reads.
+        events
+            .write(servo_agent_sdk::Event::committed(
+                1,
+                "2026-12-18T10:00:00.000Z",
+                servo_agent_sdk::EventPayload::UserMessage {
+                    msg_id: servo_agent_sdk::MsgId::from("msg_1"),
+                    content: vec![servo_agent_sdk::ContentPart::Text {
+                        text: "hello".to_owned(),
+                    }],
+                    steered: false,
+                },
+            ))
+            .expect("publish the index");
+        (open.meta().id.clone(), open, events)
+    }
+
+    /// A session another process could be running is found by its lock, and
+    /// named with the process that holds it.
+    #[test]
+    fn a_stored_session_open_in_the_worktree_holds_it() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = SessionStore::new(temp.path().join("store"));
+        let (id, _open, _events) = stored_in(&store, "/trees/proj/fix/src");
+
+        assert_eq!(
+            holder_of(&store, &[], Path::new("/trees/proj/fix")).expect("probed"),
+            Some((id, std::process::id()))
+        );
+    }
+
+    /// A session that has closed holds nothing, and a sibling whose name only
+    /// starts the same is another directory.
+    #[test]
+    fn a_closed_session_or_one_in_a_sibling_holds_nothing() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = SessionStore::new(temp.path().join("store"));
+        let (_, open, events) = stored_in(&store, "/trees/proj/fix");
+        drop((open, events));
+        let (_sibling, _open, _events) = stored_in(&store, "/trees/proj/fix2");
+
+        assert_eq!(
+            holder_of(&store, &[], Path::new("/trees/proj/fix")).expect("probed"),
+            None
+        );
+    }
+
+    /// A session this manager opened that has not sent a prompt is in no
+    /// listing yet, and it still holds the worktree it works in.
+    #[test]
+    fn a_session_this_manager_has_open_holds_it_before_it_is_stored() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = SessionStore::new(temp.path().join("store"));
+        let id = SessionId::from("01JLIVE".to_owned());
+
+        assert_eq!(
+            holder_of(
+                &store,
+                &[(id.clone(), PathBuf::from("/trees/proj/fix"))],
+                Path::new("/trees/proj/fix"),
+            )
+            .expect("probed"),
+            Some((id, std::process::id()))
+        );
+    }
+
+    /// A test session's preparation, working in `cwd`, with its config and home
+    /// under `config`.
+    fn prepared_in(config: &Path, cwd: &Path) -> app::Prepared {
+        let mut prepared = crate::assemble::tests::prepared(config);
+        prepared.cwd = cwd.to_path_buf();
+        prepared
+    }
+
+    /// `Auto` builds where it was asked and remembers that place for the first
+    /// send; `Off` remembers nothing; neither prepares the session again.
+    #[test]
+    fn auto_is_deferred_to_the_first_send_and_off_is_not() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let (prepared, deferred) = arranged(prepared_in(&dir, &dir), WorktreeChoice::Auto, |_| {
+            panic!("nothing is prepared again")
+        })
+        .expect("arranged");
+        assert_eq!(prepared.cwd, dir);
+        assert_eq!(deferred.expect("deferred").source, dir);
+
+        let (prepared, deferred) = arranged(prepared_in(&dir, &dir), WorktreeChoice::Off, |_| {
+            panic!("nothing is prepared again")
+        })
+        .expect("arranged");
+        assert_eq!(prepared.cwd, dir);
+        assert!(deferred.is_none());
+    }
+
+    /// `New` makes the worktree now and the session is prepared in it, with
+    /// nothing left to decide on its first send.
+    #[test]
+    fn new_makes_the_worktree_now_and_prepares_the_session_there() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let repo = dir.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let config = dir.join("config");
+        std::fs::create_dir_all(&config).expect("config dir");
+
+        let (prepared, deferred) = arranged(
+            prepared_in(&config, &repo),
+            WorktreeChoice::New(Some("fix".to_owned())),
+            |path| Ok(prepared_in(&config, Path::new(path))),
+        )
+        .expect("arranged");
+        assert_eq!(prepared.cwd, config.join("home/worktrees/proj/fix"));
+        assert!(deferred.is_none());
+    }
+
+    /// A worktree that cannot be made is the create's failure, with git's reason.
+    #[test]
+    fn new_outside_a_checkout_is_refused() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let fail = arranged(prepared_in(&dir, &dir), WorktreeChoice::New(None), |_| {
+            panic!("nothing is prepared again")
+        })
+        .expect_err("not a checkout");
+        assert!(
+            fail.to_string().contains("is not in a git checkout"),
+            "{fail}"
+        );
+    }
+
+    /// A worktree `arranged` makes for `New` is discarded, not left orphaned,
+    /// when preparing the session there fails afterward.
+    #[test]
+    fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let repo = dir.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let config = dir.join("config");
+        std::fs::create_dir_all(&config).expect("config dir");
+
+        let fail = arranged(
+            prepared_in(&config, &repo),
+            WorktreeChoice::New(Some("fix".to_owned())),
+            |_| Err(Fail::new("rejected config", "fix it")),
+        )
+        .expect_err("prepare_in failed");
+        assert!(fail.to_string().contains("rejected config"), "{fail}");
+        let made = dir.join("config/home/worktrees/proj/fix");
+        assert!(
+            !made.exists(),
+            "the worktree was discarded, not left behind"
+        );
+        assert!(
+            crate::worktree::testing::git_in(&repo, &["branch", "--list", "servo/fix"]).is_empty(),
+            "its branch went with it"
+        );
+    }
+
+    fn reasoning(effort: Option<&str>) -> ReasoningInfo {
+        ReasoningInfo {
+            effort: effort.map(str::to_owned),
+            supported: vec!["low".to_owned(), "high".to_owned()],
+        }
+    }
+
+    /// An effort the person chose before the first prompt goes with the session
+    /// into its worktree.
+    #[test]
+    fn a_reasoning_override_is_carried_into_the_replacement() {
+        assert_eq!(
+            carried_effort(&reasoning(Some("high")), &reasoning(Some("low"))).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            carried_effort(&reasoning(Some("high")), &reasoning(None)).as_deref(),
+            Some("high"),
+            "a model with no default still takes the chosen effort"
+        );
+    }
+
+    /// The model's own default is already the replacement's, and a session
+    /// with no effort at all has nothing to carry.
+    #[test]
+    fn the_models_default_is_not_carried_as_an_override() {
+        assert_eq!(
+            carried_effort(&reasoning(Some("low")), &reasoning(Some("low"))),
+            None
+        );
+        assert_eq!(carried_effort(&reasoning(None), &reasoning(None)), None);
+    }
+
+    /// A manager with nothing open, on no directory of its own.
+    fn manager() -> Sessions {
+        Sessions {
+            open: Mutex::new(BTreeMap::new()),
+            catalogue: Mutex::new(Vec::new()),
+            telemetry: crate::telemetry::TelemetryCell::new(),
+            logging: crate::logging::LoggingCell::new(),
+            policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
+            startup: Mutex::new(None),
+            cwd: None,
+            frontend: None,
+            announced: Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    /// A session `sessions` opened in `dir`, with its first prompt deferred as
+    /// given; the store lives under `dir` too.
+    async fn open_in(sessions: &Sessions, dir: &Path, deferred: Option<Deferred>) -> Opened {
+        use crate::assemble::tests::prepared;
+        open_with(sessions, dir, deferred, prepared(dir)).await
+    }
+
+    /// A session `sessions` opened in `dir` from a prepared composition.
+    async fn open_with(
+        sessions: &Sessions,
+        dir: &Path,
+        deferred: Option<Deferred>,
+        prepared: crate::app::Prepared,
+    ) -> Opened {
+        use crate::assemble::tests::new_session;
+
+        let workspace = dir.to_string_lossy().into_owned();
+        let store = SessionStore::new(dir.join("store"));
+        let open = Arc::new(store.create(new_session(&workspace)).expect("a session"));
+        let settled = Settled {
+            store,
+            left_behind: Vec::new(),
+            rewrite: true,
+            unsettled: false,
+            descendants: Vec::new(),
+            warnings: Vec::new(),
+            deferred,
+        };
+        sessions
+            .build(settled, prepared, open, workspace, false)
+            .await
+            .expect("a session")
+    }
+
+    /// The record `Sessions::create` keeps for a session created with
+    /// `WorktreeChoice::Auto` in `source`, with worktrees under `root`.
+    fn deferred(source: &Path, root: &Path, auto: bool) -> Deferred {
+        let entry = serde_json::json!({ "auto": auto, "root": root.to_string_lossy() });
+        let settings = servo_agent_core::PluginSettings::from([(
+            "worktree".to_owned(),
+            entry.as_object().cloned().expect("an object"),
+        )]);
+        Deferred {
+            source: source.to_path_buf(),
+            // Servo's home sits beside the root, so a root a test blocks with a
+            // file leaves the trust store readable.
+            worktrees: Worktrees::read(
+                &settings,
+                true,
+                &BTreeMap::new(),
+                root.parent().map(|parent| parent.join("home")),
+            )
+            .expect("settings"),
+        }
+    }
+
+    fn kept(placed: Result<servo_agent_sdk::Placed>) -> Option<String> {
+        match placed.expect("placed") {
+            servo_agent_sdk::Placed::Kept { note } => note,
+            servo_agent_sdk::Placed::Moved { note, .. } => panic!("moved: {note}"),
+        }
+    }
+
+    /// Only the first send can move a session: the answer and its note come
+    /// once, and the sends after it go where the session already is.
+    #[tokio::test]
+    async fn a_deferred_session_is_placed_on_its_first_send_only() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let sessions = manager();
+        let opened = open_in(
+            &sessions,
+            &dir,
+            Some(deferred(&dir, &dir.join("trees"), true)),
+        )
+        .await;
+
+        let note = kept(sessions.before_first_send(&opened.session).await).expect("a note");
+        assert!(note.contains("not in a git checkout"), "{note}");
+        assert_eq!(
+            kept(sessions.before_first_send(&opened.session).await),
+            None
+        );
+
+        sessions
+            .close(opened.session, EndReason::Completed)
+            .await
+            .expect("closed");
+    }
+
+    /// With `worktree.auto` off, a deferred session in a repository stays put
+    /// and nothing is said or made.
+    #[tokio::test]
+    async fn a_deferred_session_with_auto_off_stays_without_a_word() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        crate::worktree::testing::repository(&dir.join("proj"), false);
+        let sessions = manager();
+        let opened = open_in(
+            &sessions,
+            &dir.join("proj"),
+            Some(deferred(&dir.join("proj"), &dir.join("trees"), false)),
+        )
+        .await;
+
+        assert_eq!(
+            kept(sessions.before_first_send(&opened.session).await),
+            None
+        );
+        assert!(!dir.join("trees").exists(), "nothing was made");
+        sessions
+            .close(opened.session, EndReason::Completed)
+            .await
+            .expect("closed");
+    }
+
+    /// A session built without a deferral (`Off`, `New`, or a resume), and a
+    /// handle this manager never opened, stay where they are.
+    #[tokio::test]
+    async fn a_session_with_nothing_deferred_stays_where_it_is() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let sessions = manager();
+        let opened = open_in(&sessions, &dir, None).await;
+        assert_eq!(
+            kept(sessions.before_first_send(&opened.session).await),
+            None
+        );
+        sessions
+            .close(opened.session, EndReason::Completed)
+            .await
+            .expect("closed");
+
+        // A handle under the same id is not the session that was deferred, and
+        // asking about it leaves that session's first send its own answer.
+        let deferred_session = open_in(
+            &sessions,
+            &dir,
+            Some(deferred(&dir, &dir.join("trees"), true)),
+        )
+        .await;
+        let stranger: Arc<dyn SessionHandle> = Arc::new(Named(deferred_session.session.id()));
+        assert_eq!(kept(sessions.before_first_send(&stranger).await), None);
+        assert!(
+            kept(sessions.before_first_send(&deferred_session.session).await).is_some(),
+            "the deferred session still gets its note"
+        );
+        sessions
+            .close(deferred_session.session, EndReason::Completed)
+            .await
+            .expect("closed");
+    }
+
+    /// A hook that blocks automatic placement stops the first send with its
+    /// reason, makes no worktree, and leaves the deferral for the next send.
+    #[tokio::test]
+    async fn an_auto_placement_blocked_by_a_hook_keeps_its_deferral_and_names_the_reason() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let repo = dir.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let root = dir.join("trees");
+        let marker = dir.join("invoked");
+        let config = serde_json::json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.example.test/v1",
+                    "api_key_env": "PATH"
+                }
+            },
+            "hooks": {
+                "handlers": [{
+                    "event": "worktree_create",
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": [
+                        "-c",
+                        "touch \"$1\"; echo 'no auto tree' >&2; exit 2",
+                        "sh",
+                        marker.to_string_lossy()
+                    ],
+                    "matcher": "^auto$",
+                    "timeout_s": 5
+                }]
+            }
+        })
+        .to_string();
+        let sessions = manager();
+        let prepared = crate::assemble::tests::prepared_with(&repo, &config);
+        let opened = open_with(
+            &sessions,
+            &repo,
+            Some(deferred(&repo, &root, true)),
+            prepared,
+        )
+        .await;
+
+        for attempt in 0..2 {
+            let error = sessions
+                .before_first_send(&opened.session)
+                .await
+                .expect_err("the hook blocked placement");
+            assert!(marker.exists(), "attempt {attempt}: the handler ran");
+            assert!(
+                matches!(&error, Error::Invalid(message) if message.contains("no auto tree")),
+                "attempt {attempt}: {error:?}"
+            );
+            assert!(
+                !root.exists(),
+                "attempt {attempt}: nothing was made while blocked"
+            );
+        }
+        sessions
+            .close(opened.session, EndReason::Completed)
+            .await
+            .expect("closed");
+    }
+
+    /// git failing is not a decision about where the session belongs, so the
+    /// next send asks again rather than quietly running in the main checkout.
+    #[tokio::test]
+    async fn a_placement_git_could_not_make_is_tried_again_on_the_next_send() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let repo = dir.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let blocked = dir.join("trees");
+        std::fs::write(&blocked, "a file where the root should be").expect("block the root");
+        let sessions = manager();
+        let opened = open_in(&sessions, &repo, Some(deferred(&repo, &blocked, true))).await;
+
+        for attempt in 0..2 {
+            let error = sessions
+                .before_first_send(&opened.session)
+                .await
+                .expect_err("git could not create the worktree");
+            assert!(
+                matches!(&error, Error::Invalid(message) if message.contains("could not create")),
+                "attempt {attempt}: {error:?}"
+            );
+        }
+        sessions
+            .close(opened.session, EndReason::Completed)
+            .await
+            .expect("closed");
     }
 }

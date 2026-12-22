@@ -120,12 +120,19 @@ components:
 > **Scope.** This file records the visual system the terminal surfaces ship
 > today. It is additive: product truth lives in [`spec/PRD.md`](PRD.md), the
 > surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
-> neither is restated or overruled here. The tokens are read from
-> [`sdk/src/palette.rs`](../sdk/src/palette.rs) and the drawing from
+> neither is restated or overruled here. The role table and the five built-in
+> themes are read from [`sdk/src/palette.rs`](../sdk/src/palette.rs) and
+> [`sdk/src/palette/themes.rs`](../sdk/src/palette/themes.rs), and the drawing from
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
-> [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs) and
-> [`cli/src/sink.rs`](../cli/src/sink.rs); the code theme is
-> [`plugins/tui/src/neonchalk.rs`](../plugins/tui/src/neonchalk.rs). A user theme is `~/.servo/themes/<theme_name>.json` (`$SERVO_HOME/themes/<theme_name>.json` when set), selected by the top-level `theme` stem; keybinding overrides live in `~/.servo/keybinds.json` rather than config.
+> [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
+> [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and
+> [`cli/src/sink.rs`](../cli/src/sink.rs). The frontmatter tokens and the tables
+> below are the `dark` and `light` themes; the other built-ins and user themes
+> are described under [Themes](#themes). The theme is the user-only top-level
+> `theme` key, and a user theme is `~/.servo/themes/<name>.json`
+> (`$SERVO_HOME/themes/<name>.json` when set), as
+> [configuration](tech/config.md#themes) specifies and
+> [ADR-0033](adr/0033-themes.md) records.
 
 ## Overview
 
@@ -143,65 +150,145 @@ brightest of the three because it is the one thing you look at while you wait,
 and a reply's frames sit a step quieter.
 
 Colour is spent on jobs, not on decoration: thirteen roles, each named for the
-thing it says. The surface draws on the terminal's own page and leaves it alone
-except for two fills — the turn band and the row under the completion cursor.
+thing it says. The page is the theme's: a theme that paints one draws on it, and a
+theme that does not (or a terminal that cannot take it) leaves the terminal's own
+background showing. Over the page the surface spends two fills, the turn band and
+the row under the completion cursor.
 
 **Key Characteristics:**
 
 - Terminal-native: monospace, one-cell grid, no fonts, no images, no shadows.
-- One role table for every surface, including `servo run`.
+- One role table for every surface, including `servo run`, read from the active theme.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
-- One fill for a turn, one for a selection, and no third.
+- One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
 - Motion is one 120 ms wedge on a 60 ms tick, and nothing else moves.
 
 ## Colors
 
-Twelve roles, each resolved once per process by
-`Palette::detect` from `COLORTERM` (`truecolor`/`24bit`), `SERVO_THEME=light`,
-and the presence of `NO_COLOR`. Nothing behind a role's back picks a color: a new
+Thirteen roles, each resolved once per process by `Palette::for_terminal` from
+the active theme, `COLORTERM` (`truecolor`/`24bit`) and the presence of
+`NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
+`theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
+through config. Nothing behind a role's back picks a color: a new
 hue is a new role, and that is a decision.
 
-| Role | Dark | Paper | Says |
+The table is the `dark` and `light` themes. The frontmatter tokens suffixed
+`-paper` are `light`.
+
+| Role | `dark` | `light` | Says |
 |---|---|---|---|
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a key moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn, the `Steering Messages` dock, odd headings (H1, H3, H5) |
-| `Alert` | `#ff5050` | `#b3261e` | a failure — the `!` of a problem that stopped what was asked |
-| `Warn` | `#e0b050` | `#7d5c0a` | a warning — the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
+| `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
+| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
+| `Page` | `#201d26` | `#fdf6e3` | the page the whole surface is drawn on, where the theme paints one |
 
-**Contrast.** Against `#201d26` / `#fdf6e3`: prose 13.55 / 15.39, dim 5.75 / 6.20,
-faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 / 5.78, queued 7.12 / 5.46, steer
-6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71, heading 6.91 / 5.71. Faint is
-metadata and holds the 3:1 floor rather than the 4.5:1 text floor; prose on the
-band is 12.52 and on the selected row 10.79. The band holds a lower light than
-the page it sits beside by design: it is a grouping hint, so it is the page plus
-a step, not a second surface competing with the words on it.
+**Contrast.** Against the page, `dark` (`#201d26`) / `light` (`#fdf6e3`): prose
+13.55 / 15.39, dim 5.75 / 6.20, faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 /
+5.78, queued 7.12 / 5.46, steer 6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
+heading 6.91 / 5.71. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
+text floor (3.38 / 4.75 on the band). Prose on the band is 12.70 / 14.72 and on the
+selected row 10.79 / 13.25, and dim is 5.40 / 5.93 on the band and 4.58 / 5.34 on
+the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
+faint to 3:1. The band holds a lower light than the page it sits beside by design:
+it is a grouping hint, so it is the page plus a step (1.07 / 1.05 against it), not a
+second surface competing with the words on it.
+
+### Themes
+
+A theme is a complete table: twelve role tones, fourteen code-group tones (see
+[Markdown](#markdown)), and a page that may be absent. Five are built in, and their
+names are reserved.
+
+| Theme | Page | Prose | What it is |
+|---|---|---|---|
+| `dark` (default) | `#201d26` | `#e8e8e8` | the neonchalk scheme on its own background: the tables in this file |
+| `light` | `#fdf6e3` | `#201d26` | the same roles re-derived for paper, with the code tones scaled down until each clears 4.6:1 |
+| `dark-high-contrast` | `#000000` | `#ffffff` | `dark`'s hues lightened until text holds 7:1 |
+| `light-high-contrast` | `#ffffff` | `#000000` | `light`'s hues darkened until text holds 7:1 |
+| `ansi` | none | the terminal's default ink | no exact tone: every role and code group is one of the terminal's 16 colours |
+
+**High contrast.** In both high-contrast themes every text role holds 7:1 against
+the page, the band and the selected row (the lowest is 7.30 in each), faint holds
+4.5:1 against all three (4.73 and 4.74), and every code group holds 7:1 against the
+page (7.30 and 7.32). Prose is 21.00 against the page. The fills sit a step off it:
+the band `#151515` and the selected row `#2a2a2a` on black, `#f0f0f0` and
+`#d9d9d9` on white.
+
+**Code tones.** `light` clears 4.58:1 against its page
+for every code group. `dark` keeps the editor scheme's hues exactly and is not held
+to a floor: its lowest group is `Special` at 2.72:1.
+
+**`ansi` is the terminal's own scheme.** It asks for a slot for every role and
+code group even on a 24-bit terminal, so the user's terminal scheme decides every
+hue. Its prose and `Normal` code are the terminal's default ink rather than white or
+black, because it does not guess which way round the background is, and it never
+paints a page. Its band is no fill (a turn is marked by its `◆` alone) and its
+selected row is reversed, as on any 16-colour terminal. A theme that asks the
+terminal for every hue has no contrast to promise.
+
+**A user theme extends a built-in.** `$SERVO_HOME/themes/<name>.json` names a
+built-in other than `ansi` in `extends`, then overrides any role tone, code-group
+tone, or the page, all as `#rrggbb`; a tone it does not set is the base's, including
+the base's ink for the 16-colour fallback, so a theme extending `light` keeps
+paper's black prose slot. A role added to the system later reaches every user theme
+through its base without the file changing. There is no contrast check on a user
+theme: the file is the user's and so is the call, and the built-ins' floors above
+are held in tests, not promised for a theme someone wrote. A user file named like a
+built-in is ignored. The file format and errors are in
+[configuration](tech/config.md#themes).
 
 ### Named Rules
 
 **The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
 Green is your turn and even headings, never a success. Blue is the send control
-and odd headings. Cyan is `$`, the spinner and inline code, never a command's
-outcome.
+and odd headings. Cyan is `$`, the spinner, inline code and a key moved off its
+default, never a command's outcome.
 
-**The Two Fill Rule.** There are two backgrounds in the system: the turn band and
-the selected completion row. A third fill is a design change.
+**The Two Fill Rule.** There are two fills over the page: the turn band and the
+selected completion row. The page itself is the theme's, and optional: `dark`,
+`light` and both high-contrast themes paint one, `ansi` never does, and a user
+theme may. It is painted only where the terminal takes an exact tone, which is
+24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
+there is no colour at all, and a written stream such as `servo run` has no cell to
+fill, so in each case the terminal's own background shows. A third fill over the
+page is a design change. The page is laid together with the theme's `Prose` ink as
+the frame's base, so text that names no colour of its own reads against it; with
+no page painted, both are the terminal's.
 
 **The Floor Rule.** With 16 colours, roles fall back to the slot they belong to
-(`Prose` → `White`/`Black`, `Accent` → `Cyan`, `User` → `Green`, `Queued` →
-`Yellow`, `Steer` → `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`,
-`Heading` → `LightGreen`, `Dim` → `Gray`, `Faint` → `DarkGray`).
-Where a slot cannot carry the job at all, a band and a selected row become an
-attribute instead of a different hue. With no colour at all, everything becomes
-an attribute and the glyphs carry the meaning.
+(`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
+for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
+`LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
+`Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
+background, and only the ink flips. Where a slot cannot carry the job at all, a band
+and a selected row become an attribute instead of a different hue, and the page
+paints nothing. A code group falls back the same way, to the slot its hue family has
+in the editor:
+
+| Group | Slot | | Group | Slot |
+|---|---|---|---|---|
+| Keyword (italic) | `Magenta` | | Constant | `LightMagenta` |
+| String | `Red` | | Regex | `Cyan` |
+| Function | `LightBlue` | | Special | `Blue` |
+| Variable | `LightGreen` | | PreProc | `DarkGray` |
+| Comment | `Green` | | Error | `LightRed` |
+| Delimiter | `Gray` | | Title | `LightGreen` |
+| Type | `Cyan` | | Normal | `White`, `Black` on paper, the terminal's default on `ansi` |
+
+The italic keyword is an attribute, so it survives every palette. `ansi` takes this
+path on every terminal, and every other theme takes it when `COLORTERM` does not
+say `truecolor` or `24bit`. With no colour at all, everything becomes an attribute
+and the glyphs carry the meaning.
 
 ## Typography
 
@@ -254,14 +341,24 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
 dock               0+      steered and queued lines, while there are any
-readout            1       sticky above the field: spinner, Doing word, turn clock
-                           (blank while idle, so transcript height never changes)
+readout            1       sticky above the field: the activity spinner and Doing
+                           word, modular prompt adornments above the field, and
+                           background job indicator before the turn clock (blank
+                           while idle unless background jobs or an adornment draw)
 completion list    0+      rows the field opens upward into
 field              2-5+    rounded frame, caret, send control
-blank              1       the field's frame needs air under it, not air over it
+blank              1       air under the field; below-field prompt adornments draw
+                           here (hidden while `/keybinds` owns the band)
 status row         1       the model, then the keys
 ```
 
+- **Prompt adornments are modular.** Plugins contribute `PromptAdornment`s
+  through the SDK in four slots around the field: above-left (after the activity
+  word), above-right (before the turn clock), below-left, and below-right. Within
+  a slot lower `order()` draws first, ties keep registration order, and the
+  total session work clock always renders last at the right edge when both show.
+  The TUI's built-in `BackgroundJobs` adornment is merged before plugin
+  adornments; below-field adornments are hidden while `/keybinds` opens.
 - **The readout sits above the field, not in the transcript.** It is fixed chrome
   in the row between the dock and the field (above the completion list while the
   list is open), so it stays on screen whatever row the transcript is scrolled or
@@ -284,9 +381,10 @@ status row         1       the model, then the keys
 
 ## Elevation & Depth
 
-There is no elevation: the terminal has one plane. Depth is two fills — the turn
-band, which is the turn's own text rows and nothing else, and the selected row in
-the completion list — and it is used for exactly those two jobs. The blank rows
+There is no elevation: the terminal has one plane, painted by the theme when it
+has a page and the terminal's own when it does not. Depth is two fills over it, the
+turn band, which is the turn's own text rows and nothing else, and the selected row
+in the completion list, and it is used for exactly those two jobs. The blank rows
 between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
 
@@ -302,6 +400,7 @@ is a glyph.
 | `◆` | your turn — green sent, orange queued, red when it did not run |
 | `!` | a problem: `ALERT` when it stopped what was asked, `WARN` when the surface carried on |
 | `~` | a remark: the machine saying what it did to itself |
+| `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
@@ -393,7 +492,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   name. A message of files alone still draws its `◆` row, with the files under it,
   so the mark never stands over nothing.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
-  on the band when the line it carried failed — a `/clear` this build does not
+  on the band when the line it carried failed — a `/nonesuch` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
   the same call that prints the failure; nothing reads a neighbour to decide it,
   so a note that arrives for another reason cannot recolour a turn.
@@ -405,6 +504,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
   the turn commits it and is drawn in the transcript where the turn read it; a
   line its turn never read moves to the front of the queued dock when that turn ends.
+- **Files the line named are a row each under the band**, `File · src/main.rs, 120
+  lines`, in `DIM` and the body's column, the shape of a file the message
+  carried (`Image · shot.png`): what the model was given, not the files. They
+  follow the carried files. The band keeps the words as typed. A path too
+  long for the row is cut in the middle so the line count survives, and one line
+  reads `1 line`. A mention that could not be read is a `!` note in `WARN` under
+  the turn, saying it was sent as typed and why.
 
 ### Field and send control
 
@@ -423,14 +529,30 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and a word is a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
+- **A paste too large to read in the field is one dim word.** It stands as
+  `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
+  `DIM`, so it reads as a stand-in rather than as typed text. The caret crosses it
+  and a delete removes it as one character, and the words it stands for go to the
+  model whole.
+- **A line that starts with a typed `!` runs rather than sends.** The field does
+  not change; the status row says `Enter Run`, and the line becomes a command
+  block (see Command block). A pasted `!` is the model's and keeps the ordinary
+  hints. When a held paste is part of the command, the first `Enter` brings the
+  line back with the paste written out in full and a `WARN` note, and the second
+  runs it: a command is the one place where what runs must be what was read.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
   default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
-  `Ctrl+C` stop. `Alt+Enter` is the alternate submit on a terminal that cannot
+  `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Ctrl+C` stop.
+  `Alt+Enter` is the alternate submit on a terminal that cannot
   send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
   With nothing running, every one of them starts a turn. The newline is the
-  shift-enter alone; `Ctrl+J` answers nothing. What the status row advertises is the
-  `control_hints` component's business, not this one's; the field only answers
-  the keys.
+  shift-enter alone; `Ctrl+J` answers nothing, and neither does a modified Enter
+  nothing is bound to (`Ctrl+Shift+Enter`). These are the defaults of the `prompt`
+  context, which `keybinds.json` can move (only `Esc` and `Ctrl+C` stay), and the
+  send control reads the whole chord held with Enter against the keymap, so it shows the
+  alternate only when that chord is one the alternate submit is bound to.
+  What the status row advertises is the `control_hints` component's business, not
+  this one's; the field only answers the keys.
 
 ### Completion list
 
@@ -449,7 +571,18 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   edit it was made on, so a new line opens at its own top.
 - **A box with nothing in it takes no keys.** A line that names nothing draws
   one dim row saying so, and Up/Down go on walking the history while it is
-  there.
+  there. The row says what happened (`no command matches`, `no file matches`, or
+  `reading the workspace` while the first read of the files runs) with `enter
+  sends it as text` against the right edge.
+- **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
+  over command and skill names after a leading `/`, `╭─ Files ─╮` over paths after
+  a typed `@`, in `DIM`; the seam below carries no name. A box too narrow for its
+  name draws the plain edge, because a name that does not fit is worth less than
+  an edge that is the box's own width.
+- **A file row is `@path`.** The typed part is `BOLD` wherever it falls in the
+  path, a long path is cut from its middle (`@src/…/main.rs`) because a path is
+  known by where it starts and the file it ends in, a directory ends in `/`, and
+  there is no summary column. Nothing is tinted.
 
 ### The reply's state mark and its thought
 
@@ -552,7 +685,8 @@ inferred from the words, and the two never trade places.
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
 | `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped. True, and not news. |
-| `?` | question | `ACCENT` | The surface is asking, and will not go on without an answer. |
+| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
+| `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `!` | warning | `WARN` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
@@ -603,7 +737,9 @@ inferred from the words, and the two never trade places.
   plugin asks with — is centred by the same measurement.
 - **The question carries the keys**, on the top edge: `╭ Resume which session?
   ↑↓ choose · Enter select · Esc cancel ──╮`. At 60 columns the key group is what
-  gives way, not the question.
+  gives way, not the question. The group is read from the keymap rather than
+  written here, so those words are exactly what the defaults draw; a key moved in
+  `keybinds.json` is the key named, and a part whose action has no key is left out.
 - **One line per row.** The label at the left, the row's detail beside it in
   `FAINT`, and the trailing column against the right edge in `DIM` — `/resume`
   puts the session id there. Nothing doubles the height of a row.
@@ -620,18 +756,206 @@ inferred from the words, and the two never trade places.
   spans exactly the inner width and there is never a bar at the box's edge with
   the rows stopping short of it. The box is re-measured on every frame, so a
   resize while it is open repaints at the new width.
-- **The selection is the completion list's**, from the same code: `#332d3f` fill
-  and a bright left edge, plain right edge — one row, not two.
+- **The selection is the completion list's**, from the same code: the active
+  theme's `Selected` fill (`#332d3f` on `dark`) and a bright left edge, plain right
+  edge, one row and not two.
+- **A choice that can be seen is previewed.** A command may ask for a picker that
+  opens on a given row and shows the effect of the row under the cursor each time
+  it moves (`FrontendServices::pick_previewing`). `/theme` is the one that does:
+  the whole screen is restyled as the cursor moves, `Enter` keeps the theme, and
+  `Esc` puts the original back. What the preview changed is the command's to undo.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
-- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc. Nothing else.
+- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`). Nothing else.
+  These are the `picker` context's defaults and the only context where a plain
+  letter can be bound, because a box has nothing to type into; a modifier held
+  with a bound key is ignored, so `Ctrl+J` moves like `j`.
 - **It scrolls** rather than growing past the terminal, and the field's caret is
   not drawn while it is up.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
 - `/resume` is this box; a command hands over rows and waits, the surface draws
   and moves it.
+
+### Aside box
+
+- **An answer that is not part of the conversation.** `/btw` and any command that
+  calls `FrontendServices::aside` float one: the picker's box (rounded dim border,
+  title on the top edge, centred in the band, cleared underneath, measured once per
+  frame) holding text instead of rows. Nothing is added to the transcript and
+  nothing is left behind once it closes, so the rows under it are exactly the rows
+  that were there.
+- **The line that asked is not echoed.** `/btw` leaves no `◆` line behind it, so
+  closing the box leaves the screen as it was. Up recalls the line.
+- **The conversation keeps drawing.** The box is drawn over a transcript that is
+  still live: a turn running behind it keeps streaming, and its rows move under the
+  box without moving the box.
+- **Three states, one frame.** Pending shows the spinner glyphs of the readout and
+  the question on the top edge; answered shows the reply rendered as markdown the
+  way a reply is; failed shows the failure in the run's vocabulary (`!` in `ALERT`,
+  `error:` and what went wrong, then `hint:` in `DIM`). The box does not resize
+  between them more than its content demands.
+- **The top edge carries the keys**, as the picker's does, built from the keymap:
+  `Esc close` while it is pending, and `Esc close · ↑↓ scroll` once the answer
+  overflows. The question is truncated with `…` before the keys are.
+- **It never takes the screen.** It is never taller than the band and never over the
+  status row; an answer longer than the box scrolls, and the window shows on the
+  bottom edge as `1–10 of 24` in `FAINT`, the picker's mark.
+- **Keys:** these are the defaults of the `aside` context's actions, and they move
+  like any binding. `Esc` and `Ctrl+C` (`aside.cancel`, fixed) and `Enter` and
+  `Space` (`aside.close`) close; Up/Down and `j`/`k` scroll a row; PgUp/PgDn a page;
+  Home/End the ends. Nothing else is taken, and nothing else reaches the field.
+  Ctrl+C closes the box and nothing more: it does not interrupt the turn running
+  behind it, and the field's caret is not drawn while the box is up.
+- **The status row teaches the box's key, not the field's.** While it is up the
+  row ends with `Esc Close` and drops the keys the box swallows (`Newline`,
+  `Expand`).
+- **It is modal, and says so to the end.** An approval question that arrives behind
+  it is answered only after the box closes: the first Esc or Enter closes the box,
+  and the second answers the question. The wheel still scrolls the transcript.
+- **Closing before the answer lands cancels it.** The surface owns the future the
+  answer comes from, and dropping it stops the work. A session switch, a replacing
+  box and leaving the surface drop it too.
+
+### Owner question box
+
+When a hosting command asks the owner a question through `ask-user`, the box takes
+the prompt field's place in the same rounded frame and dim border as the field.
+Its title is `Question` unless the model supplied one with `-t`; the sanitized
+title sits in the accent tone on the top edge when the width fits it, otherwise the
+top edge is a plain border. It is a distinct surface from the approval box: it
+never carries the `?` mark, the disclaimer, the approval choices, the send arrow,
+or a tone that reads as consent. While the box is visible, the activity line
+directly above it shows a spinner and dim `Waiting for user input...` in place of
+the turn's ordinary status, unless an OS keychain wait takes the row with
+`Waiting for OS Keychain...`.
+
+- **The question shares the box with its answer or choices.** The question is
+  drawn in the prose tone after terminal instructions are stripped and is wrapped
+  to the inner width; later lines are cut with `…` when the box cannot show them
+  all. It keeps at least one row, and the answer or choice list gets at least half
+  the body rows when space allows, so the thing being answered is never hidden
+  behind the question. A blank row separates question and answer when the box has
+  at least three rows and both have content.
+- **A free-form question is a multiline editor.** It is the prompt's editor: a
+  caret, held text, and its editing keys, wrapped in the same inner width. When
+  empty it shows `Type an answer.` in the dim tone, or `Type a non-blank answer.`
+  in the alert tone after a refused blank submit. The box shows as many draft rows
+  as fit and scrolls around the caret.
+- **A choice question lists one-line choices and optional context.** A single-select
+  question marks the current row with `› ` in the accent tone and submits it on
+  `Enter`. A multi-select question draws a pointer and checkbox (`› [x] ` or
+  `› [ ] `), toggles the current row with `Space`, keeps the pointer and checked
+  rows in the accent tone, and submits every checked choice in offered order on
+  `Enter`. `j`/`k` and the arrow keys move the choice. Choices are clamped to their
+  row and scroll around the pointer. A multi-select submit with nothing checked
+  stays in the box with the alert `Select at least one choice.` when there is room.
+- **A choice question offers an optional context field.** Below the choices and
+  alert, separated by a blank row, when the body can hold them, that row, and a
+  context row, it shows no label and a dim placeholder
+  `Tab to add additional context.` while unfocused and empty; it yields before
+  any choice or alert on a small box. `Tab`/`Shift+Tab` toggles
+  focus between the choices and context. Focused context places the caret, shows
+  `Type additional context.` while empty, and accepts the prompt's editing keys,
+  paste, wrapping, scrolling, and `Shift+Enter` newline. Editing keys do nothing
+  while the choices are focused. `Enter` submits from either focus, carrying any
+  non-blank context with the chosen choices.
+- **The status row carries the keys.** Free-form teaches `Enter Submit`,
+  `Shift+Enter Newline`, and `Esc Decline`; single-select choices teach
+  `j+k Move`, `Tab Context`, `Enter Choose`, and `Esc Decline`; multi-select
+  choices teach `j+k Move`, `Space Toggle`, `Tab Context`, `Enter Submit`, and
+  `Esc Decline`; focused context teaches `Shift+Enter Newline`, `Tab Choices`,
+  `Enter Submit`, and `Esc Decline`. The key caps come from the live keymap and
+  an action with no key is left out. The prompt's movable alternate submit still
+  submits. `Esc` declines, a refused blank answer stays in the box, and `Ctrl+C`
+  interrupts the turn and cancels the question.
+- **The timers step aside.** While the question box is visible, every duration
+  timer is hidden — the turn's readout clock, live thoughts, running commands, the
+  folded-group `Thought for`, and settled tool summaries — and they return when
+  the box closes; the cached frame is invalidated when that visibility changes.
+  A settled thought line reads `Thought` meanwhile and keeps its reasoning token
+  count, which is not a clock.
+- **It never looks like approval.** An approval or startup box takes precedence
+  and hides the question without discarding its draft, chosen rows, or context,
+  restoring it when the higher box closes. Replaying a resumed log never opens the box for a
+  question that was already resolved or cancelled.
+
+### Force-stop question
+
+- **A three-row rounded box over the transcript**, centered over the transcript band
+  and clearing what is underneath, with `╭ Stop background jobs? ─╮` in the picker's
+  dim border language and the title in `PROSE`. Nothing is drawn when the band is
+  shorter than three rows or narrower than twelve cells.
+- **The top edge carries the keys**, built from the live keymap: by default
+  `Enter force-stop · Esc cancel`. The body says `1 background job still running` or
+  `N background jobs still running` in `PROSE`, with `DIM` side borders.
+- **It is modal and consumes every key.** `Enter` (`force_stop.confirm`, fixed)
+  force-stops every running background job. `Esc` and `Ctrl+C` (`force_stop.cancel`,
+  fixed) close the question without stopping anything. Any other key closes it
+  without an action and does not reach the field, and a paste is dropped. `Ctrl+C`
+  cancels only the question and does not interrupt or exit, and the field's caret is
+  not drawn while the question is up.
+- **It opens on `Esc` while the session is idle and background jobs run.** It closes
+  on its own when the running count reaches zero. A failure while stopping is
+  reported in the transcript as `could not force-stop background jobs: <error>`. The
+  status row teaches `Enter Force-stop` and `Esc Cancel`.
+
+### Keybinds screen
+
+- **One rounded box over the whole band between the title row and the status row**,
+  `╭ Keybinds ─╮`, in the picker's dim border language with the title in `PROSE`.
+  Unlike a picker it is not centred and does not float: it covers the transcript
+  and the field, because it is a screen of its own and not a question asked over
+  the conversation. It is exactly the band it is given, so a short terminal gives
+  up list rows and the message line and the bottom edge stay where they are; a
+  terminal too small for the box draws none.
+- **No field caret.** The box's own caret sits on the search line while the screen
+  listens for text, and is gone while it waits for a key or an answer.
+- **The first row is the search.** `Search ` in `DIM`, then what is typed in
+  `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
+  something is typed, `N of 49` (the rows matching, of all of them) is held against
+  the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
+  binding matches that`.
+- **One row per action, in the order of the table** (the order the status row
+  teaches: field, transcript, completion list, picker, approval, aside box,
+  question box, force-stop question), never the order the code branches. Four
+  cells, left to right: the keys, the context, the label,
+  and `Fixed` against the right edge on an action that cannot move. The keys are
+  spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: `PROSE`
+  on the defaults, `ACCENT` when they differ from them, and `no key` in `FAINT`
+  when the action has none. The context is `DIM`, the label `PROSE`, `Fixed`
+  `FAINT`. The keys and context columns are as wide as their widest cell over every
+  row, not the rows on screen, so the columns do not move as the list scrolls; on a
+  narrow terminal the columns give way for the label, which keeps at least ten cells:
+  the context goes first, then `Fixed`, and only then are the keys cut with `…`, so
+  a row never leaves the box.
+- **The selection is the completion list's and the picker's**, from the same code
+  (`list::row`): `#332d3f` fill and a bright left edge, plain right edge, so a choice
+  looks like the same kind of object wherever the surface offers one.
+- **One message line under the list** says what the screen is waiting for or what
+  just happened. What it awaits (`Press the new key for New line, replacing
+  Shift+Enter`, `Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)`)
+  is `PROSE`, and a key refused while it waits rides ahead of the prompt in the same
+  tone, since the wait goes on. A refusal made while browsing (`Interrupt is fixed
+  and cannot be changed`) is `WARN`, and what a change did (`Expand output is
+  now Ctrl+T`) is `DIM`. The line is blank otherwise, and it is always there, so
+  nothing under the list moves when it fills.
+- **The bottom edge names the window** in `FAINT` when the list is longer than the
+  box, as a picker's does (the first row on screen, the picker's range dash, the last,
+  then `of` and the total: rows 1 to 17 of 49), and is bare otherwise.
+- **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
+  `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
+  and `Esc Keep` while it asks about a conflict.
+- **Keys:** typing or pasting narrows the list and Backspace widens it, Up and Down
+  move and wrap, PageUp and PageDown move by a box, Home and End jump to the ends,
+  Enter starts a rebind, Ctrl+R resets the row, Esc or Ctrl+C closes. These are the
+  screen's own and are not bindings: typing is the search, so a letter cannot also
+  be a command, and the keys cannot be moved from the file.
+- **`ACCENT` here means a person's own.** It marks keys that are not the defaults
+  and nothing else on the screen.
+- `/keybinds` is this screen. The surface draws and moves it itself, as it does a
+  picker, and the session's output waits until it closes.
 
 ### `/help` listing
 
@@ -658,10 +982,11 @@ inferred from the words, and the two never trade places.
   no room for — what the arguments do, what it refuses — and the other spellings
   it answers to. A name nothing answers to is reported as a name this build does
   not have, and the table is one keystroke away.
-- **The order is the order a session is used:** `/new`, `/resume`, `/model`,
-  `/effort`, `/help`, `/quit`. A command a plugin registered is none of these six,
-  so it keeps its registered place after them rather than being sorted among names
-  this file does not own.
+- **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
+  `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
+  `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered
+  is none of these, so it keeps its registered place after them rather than being
+  sorted among names this file does not own.
 - **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
   `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
   as the widest cell in it, measured once the whole table has been read, then
@@ -742,7 +1067,10 @@ inferred from the words, and the two never trade places.
   the six glyphs of its own spelling. What the command left uncoloured keeps
   `DIM` — or the dim `ALERT` red of a failure — so the colour is the command's
   emphasis inside the surface's quiet, and
-  a program that colours nothing is drawn exactly as it was before. The model is
+  a program that colours nothing is drawn exactly as it was before. One colour is
+  not kept: over a painted page, a foreground under 1.5:1 against it, on text with
+  no background of its own (black on a dark page, white on paper), takes the
+  block's ink, because the program chose it for another background. The model is
   shown the words and none of the sequences. **The capture is never named on the surface.**
   The block keeps the path so an expanded one can read the file back, and draws
   the output rather than a row saying where it went: a path in the middle of a
@@ -755,6 +1083,12 @@ inferred from the words, and the two never trade places.
   closes it. One unit at a time, because a reader who wants one command's output,
   one thought, or one group's detail is not asking to turn the transcript into a
   log.
+- **A command the person ran with `!`** is the same block with the command as its
+  description: `$` in `ACCENT` like every command's (no tone of its own), the
+  command in `PROSE`, no `↳` row because it would say the same thing twice, and
+  the output shown from the start at every level, as an expanded block shows it.
+  It is never folded into a condensed group. Running and settled marks are the
+  model's: `◜` with its clock, then `✓`, `✗` or `■`.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
   output is the failure. At `description`, successive command blocks sit directly
@@ -777,28 +1111,36 @@ inferred from the words, and the two never trade places.
   summary, because the failure is the news.
 - **The current action stays normal.** While a turn is in flight, a group at the
   tail of the turn keeps its newest active member rendered as it always is; when
-  the next action arrives, the previous one rolls into the summary row. A closed
-  or idle turn, and every group from a prior turn, folds whole. A settled
-  trailing pure-thinking member also folds into the summary immediately rather
-  than waiting for the next action. When prose answers a group after a closed
-  thought, that thought folds into the preceding group's summary and the prose
-  does not repeat its `Thought for` row unless the group is expanded. The summary row
-  sits at the group's head in the thought heading's `DIM` italic style behind
-  `◌`, with no clock, naming only the parts there are: `Thought for <total>`, `ran
-  <N> commands`, and `loaded <N> skills`, each singular at one. Two parts join with
-  `and` (`Thought for 1.5s and ran 2 commands`) and three run on as a list
-  (`Thought for 10.0s, ran 4 commands, loaded 2 skills`); the first word is a
-  capital when thinking is not the first part. Total is the sum of recorded
-  thought windows at or above the thought floor, and the row never carries the
-  reasoning token count, because `Thought for 1.5s, 420 tokens and ran 2
-  commands` would read as three parts where the row names two: the count stays
-  on a thought line the group does not fold and on the title row. Commands counts settled
-  successes that did not load a skill, and skills counts the ones loaded, by
-  slash command or by the model's `skill load`; when no part is drawable no row is
-  drawn. Grouping never crosses
-  a visible block, so the transcript keeps its ordering.
-- **Expanding a group:** `Ctrl+O` opens one group at a time to its summary row
-  followed by every member in normal layout; the members are not individually
+  the next action arrives, the previous one rolls into the Transcript Rollup. A
+  closed or idle turn, and every group from a prior turn, folds whole. A settled
+  trailing pure-thinking member also folds into the Transcript Rollup immediately
+  rather than waiting for the next action. When prose answers a group after a
+  closed thought, that thought folds into the preceding group's Transcript Rollup
+  and the prose does not repeat its `Thought for` row unless the group is
+  expanded.
+- **Transcript Rollup:** a folded group draws its summary row as the Transcript
+  Rollup at the group's head in the thought heading's `DIM` italic style behind
+  `◌`, with no clock, naming only the Transcript Rollup components there are:
+  `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
+  `asked <N> questions`, and `loaded <N> skills`, each component singular at one.
+  Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
+  run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
+  jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
+  thinking is not the first component. The thought component's total is the sum
+  of recorded thought windows at or above the thought floor, and the row never
+  carries the reasoning token count, because `Thought for 1.5s, 420 tokens and
+  ran 2 commands` would read as three parts where the row names two: the count
+  stays on a thought line the group does not fold and on the title row. Commands
+  counts settled successes that did not load a skill, ask a question, or start a
+  background job, background jobs counts successful `job start` invocations
+  attached to those successes, questions counts the `question.requested` events
+  attached to those successes, and skills counts the ones loaded, by slash
+  command or by the model's `skill load`; when no component is drawable no row
+  is drawn. A failed or unclosed `job start` is not counted as a job, and a call
+  that only started jobs is not also counted as a command. Grouping never
+  crosses a visible block, so the transcript keeps its ordering.
+- **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
+  Rollup followed by every member in normal layout; the members are not individually
   expandable while open, and `Esc` closes the group. A lone running command is
   not a folded group and does not open. Expanding a group restores its member
   commands at `tui.bash_verbosity`, not their full output; full mode keeps
@@ -839,6 +1181,16 @@ inferred from the words, and the two never trade places.
   is the row that should say how long it has been happening, and a number in the
   corner of the surface is a number nobody reads. Both sides end in a column, so
   the word and its clock are one reading rather than two facts in two places.
+  While an owner question box is visible and no approval or startup box covers it,
+  the clock and the other duration timers are suppressed — live thoughts, running
+  commands, and folded summaries keep their words without a time — and return when
+  the box closes.
+  When an operation blocks on the OS keychain waiting for the person to unlock it,
+  the row shows the `ACCENT` spinner and `DIM` `Waiting for OS Keychain...` in place
+  of the turn's ordinary status and ahead of `Waiting for user input...` when an
+  owner question is also open. The duration timers stay suppressed, the spinner
+  turns even on an idle surface, and the row returns to the ordinary status when
+  the keychain answers.
   **The spinner is the point.** A word is a label that happens to be there; a
   word that is also turning is a surface at work, and it is the only thing that
   tells a person watching a turn which has produced nothing yet that nothing is
@@ -847,7 +1199,15 @@ inferred from the words, and the two never trade places.
   spent saying nothing and removing the row would move the transcript whenever a
   turn started — and it remains fixed above the field whatever row the reader has
   scrolled to, because a transcript scrolled away from a live reply looks exactly
-  like a surface doing nothing. The word stays as coarse as the stream: it
+  like a surface doing nothing. While any background job runs, the built-in
+  `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
+  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock,
+  so the total session work clock stays visually last at the right edge; the row
+  stays visible with its spinner turning even while the session is idle. On a
+  narrow terminal the turn clock sheds first, then whole right-edge adornments
+  from the front, then trailing left-row pieces while more than one remains, and
+  the last left piece clips rather than vanishing. The word
+  stays as coarse as the stream: it
   carries deltas and command outcomes, so anything finer would be invented. It
   sits above the completion list and field with no blank row between them: the
   readout is already a row of air, and a second one pushed the surface's own
@@ -862,7 +1222,7 @@ inferred from the words, and the two never trade places.
   number said twice in two corners. The effort segment is omitted when no
   effort is in force so the row does not spend cells saying none, and the name
   is clipped only when the row cannot hold it either.
-- **The right side is `control_hints`, and it is chosen by focus.** Up to three
+- **The right side is `control_hints`, and it is chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   left group by the group gap. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
@@ -871,11 +1231,20 @@ inferred from the words, and the two never trade places.
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,
-  because that is the only time it changes anything. `Ctrl+C Stop` is
+  because that is the only time it changes anything. A line that starts with a typed `!`
+  teaches `Enter Run` and `Shift+Enter Newline` instead while no turn runs, since
+  `Enter` then runs a command rather than sending a turn. Every cap is read from the
+  keymap, not written here: those strings are exactly what the defaults draw, a key
+  moved in `keybinds.json` is the one taught, and a hint whose action has no key is
+  left out. `Ctrl+C Stop` is
   deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a
-  surface that is no longer on screen.
+  surface that is no longer on screen. The `/keybinds` screen is a focus of its own
+  and teaches its own keys (`Enter Rebind`, `Ctrl+R Reset`, `Esc Close`; `Esc Cancel`
+  while it waits for a key; `Enter Move` and `Esc Keep` while it asks about a
+  conflict), which are written rather than read from the keymap because they are not
+  bindings.
 - **The model leads.** The left side starts with the model in `PROSE`, and no
   state word joins it — a status word like `ready` would be the row's loudest
   claim while saying the least, and the surface's state is said on the sticky
@@ -945,14 +1314,16 @@ inferred from the words, and the two never trade places.
   rule rather than sitting inside it, and is clipped or dropped when it does not
   fit. Blank source lines keep an outlined row; an empty block is just its
   outline, and a terminal narrower than five cells falls back to plain wrapped
-  code. The body uses the author's editor scheme as nvim's tree-sitter captures
-  paint it: `plugins/tui/src/highlight.rs` reads the scopes syntect's grammars
-  produce — `two-face` supplies the extra grammars, including TypeScript and
-  TSX — and classifies each token by meaning rather than by a theme's scope
-  order, adding the few contextual rules the stack does not carry (constructors
-  after `new`, imported versus type names, decorators, embedded expressions and
-  template/regex delimiters). `plugins/tui/src/neonchalk.rs` paints the fourteen
-  resulting groups:
+  code. The body uses the author's editor scheme (neonchalk) as nvim's tree-sitter
+  captures paint it: `plugins/tui/src/highlight.rs` reads the scopes syntect's
+  grammars produce (`two-face` supplies the extra grammars, including TypeScript
+  and TSX) and classifies each token by meaning rather than by a syntect theme's
+  scope order, adding the few contextual rules the stack does not carry
+  (constructors after `new`, imported versus type names, decorators, embedded
+  expressions and template/regex delimiters). Each of the fourteen resulting
+  `Code` groups is painted in the active theme's tone for it
+  (`Palette::code`), from the tables in `sdk/src/palette/themes.rs`. These are
+  the `dark` theme's:
 
 | Group | Colour | | Group | Colour |
 |---|---|---|---|---|
@@ -967,10 +1338,13 @@ inferred from the words, and the two never trade places.
 The captures put regex bodies on cyan and spend the scheme's violet `#364ded`
 on TypeScript's optional `?` and template-interpolation delimiters, so those
 are the groups' colours here rather than the scheme's own `Regex`/`Special`
-names. Italic keyword survives as a terminal attribute. On paper, each hue's
-luminance is scaled down until it clears 4.6:1 against the page, so a block is
-the same scheme on either background; the dark theme keeps the scheme's hues
-exactly.
+names. Italic keyword survives as a terminal attribute in every palette. `dark`
+keeps the scheme's hues exactly. In `light` each hue's luminance is scaled down
+until it clears 4.6:1 against the page, so a block is the same scheme on either
+background, and the high-contrast tables move the hues until 7:1 holds; those
+tables are in `themes.rs` and are not repeated here. On a terminal with fewer than
+24-bit colours a group goes to its slot instead, as the Floor Rule lists, and in
+`ansi` it always does.
 
 ### `servo run` stream
 
@@ -978,7 +1352,7 @@ exactly.
   and the command, indented output, and the same `✓`/`✗`/`■` outcomes and
   `◜◝◞◟` while a command runs. `--quiet` keeps the block and drops the output and
   the progress lines.
-- **Colour:** the same roles, per stream. `$` is `ACCENT`, the command, the output
+- **Colour:** the same roles, from the same active theme, per stream. `$` is `ACCENT`, the command, the output
   and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
   and a retry is `DIM`. An inline value in a warning, error, or hint takes
   `ACCENT` without its source backticks, the hint's or error's outer tone
@@ -988,7 +1362,8 @@ exactly.
   command — id included — in `ACCENT`.
 - **Per stream, not per process:** stdout and stderr are each painted only when
   that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
-  escape sequences at all.
+  escape sequences at all. A stream has no cell to fill, so it never paints the
+  page, the band or the selected row, whatever the theme.
 - **The reply is plain, and arrives early:** the answer stream gets the deltas as
   they come, so the text grows while the turn runs. It carries no markdown or
   syntax chrome — a line already written cannot be restyled — and `--no-stream`
@@ -999,8 +1374,9 @@ exactly.
 
 ### Do
 
-- **Do** read a colour through `Palette::style(role)`. A call site that picks a
-  `Color` is a bug even when the color is right.
+- **Do** read a colour through the palette: `Palette::style(role)` for a role and
+  `Palette::code_style(group)` for a code group. A call site that picks a `Color`
+  is a bug even when the color is right, and so is one that reads a theme name.
 - **Do** carry meaning in a glyph as well as a hue, so 16 colours and no colour
   both read correctly.
 - **Do** keep the blank rows between blocks outside every fill: page above, page

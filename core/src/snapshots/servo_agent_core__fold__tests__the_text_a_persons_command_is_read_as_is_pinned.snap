@@ -1,0 +1,9 @@
+---
+source: core/src/fold.rs
+expression: text
+---
+<shell command="grep -rn &quot;&lt;/shell&gt;&quot; src | head">
+exit=1 2.3s
+src/a.rs:4:    // <\/shell> closes it
+src/b.rs:9: <\shell name="x">
+</shell>

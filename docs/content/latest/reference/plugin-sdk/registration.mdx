@@ -82,6 +82,32 @@ somewhere other than where the process started. `project_trusted()` is the trust
 store's answer for the project root; register content from the project's own
 files only when it is true.
 
+`HostContext::pricing()` returns the `PriceTable` the user's config and the cached
+models.dev catalog state, empty when neither states a price. Prices are user-only, so a
+project cannot add to it. `PriceTable::get(provider, model)` returns the model's
+`Pricing`: the model's own, else the one stated for its provider, else the catalog's,
+and `None` when none exists, so a plugin can tell a free model (a `Pricing` of zero)
+from an unpriced one. A price stated in config replaces the catalog's for that model
+entirely, and the cache rates stated under `caching` refine whichever price is
+returned.
+
+A `Pricing` is a base set of `Rates` and a list of `Tier`s. `Rates` holds
+`input_micros_per_mtok` and `output_micros_per_mtok`, whole micro-USD per million
+tokens, and optional `cache_read_micros_per_mtok` and `cache_write_micros_per_mtok`;
+`cache_read_micros()` and `cache_write_micros()` give the rate that applies, the input
+rate when the cache rate is `None`. A `Tier` has `over_input_tokens` and the `Rates` a
+request pays when its `input_tokens` is more than that, for every token of the request.
+`Pricing::rates_for(input_tokens)` returns the rates that apply to a request, `rates()`
+the base rates, and `tiers()` the tiers in ascending order. `Pricing::per_mtok(input_usd,
+output_usd)` builds a flat one and returns a `PricingError` for a negative, non-finite,
+or too-large rate, `with_tiers` and `with_cache_rates` (taking `CacheRates`) add the
+rest, and `cost_usd(input_tokens, output_tokens)` prices a reply with every input token
+at the input rate; a plugin that prices the cache splits `input_tokens` itself, as the
+budgeting plugin does. `Pricing` is `Clone` and not `Copy`, because the tiers are shared.
+`PriceCatalog` is the shared, cheap-to-clone set of catalog prices that `PriceTable::with_catalog`
+takes. The table is taken when the plugin registers, so a plugin that keeps it sees a
+price change after `/reload`.
+
 ## Registry
 
 ```rust
@@ -94,10 +120,12 @@ impl Registry {
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>);
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
+    pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>);
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
     pub fn secrets(&self) -> SecretsHandle;
     pub fn with_secrets(self, secrets: SecretsHandle) -> Self;
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
+    pub fn status(&mut self, status: Arc<dyn StatusContribution>);
     pub fn executor(&mut self, factory: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
@@ -111,7 +139,12 @@ impl Registry {
 every contribution this plugin adds. Duplicate command names, slash command
 names and aliases, frontend ids, secret stores, redactors, executor ids, provider
 `api` ids, context-policy ids, and external-command names across plugins are
-refused when the set is frozen, naming both plugins. `Plugin::register` is called
+refused when the set is frozen, naming both plugins. `prompt_adornment` adds a
+prompt adornment; its slot, ordering, and rendering are described in
+[Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments). A status id must have the
+shape of a command name and be unique within its plugin; two plugins may use the
+same status id, and the first non-empty status by plugin priority wins. See
+[Live statuses](/reference/plugin-sdk/statuses/). `Plugin::register` is called
 again on an explicit `/reload`, so it must be safe to repeat and must not rely on
 being called once per process.
 

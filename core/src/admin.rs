@@ -6,8 +6,8 @@
 //! those answers here is what stops the two surfaces from drifting.
 
 use servo_agent_sdk::{
-    HookListing, PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginToggle,
+    HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
+    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle,
 };
 
 use crate::config::{self, Sources, StoredKey};
@@ -76,6 +76,18 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .push(slash.command().name().to_owned());
         }
     }
+    for adornment in contributions.prompt_adornments() {
+        if let Some(index) = row_for(&mut rows, adornment.plugin()) {
+            rows[index]
+                .contributions
+                .prompt_adornments
+                .push(PluginAdornmentListing {
+                    id: adornment.adornment().id().to_owned(),
+                    slot: adornment.adornment().slot(),
+                    order: adornment.adornment().order(),
+                });
+        }
+    }
     for store in contributions.secret_stores() {
         if let Some(index) = row_for(&mut rows, store.plugin()) {
             rows[index]
@@ -114,6 +126,17 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .contributions
                 .context_policies
                 .push(policy.policy.id().to_owned());
+        }
+    }
+    for status in contributions.statuses() {
+        if let Some(index) = row_for(&mut rows, status.plugin()) {
+            rows[index]
+                .contributions
+                .statuses
+                .push(PluginStatusListing {
+                    id: status.status().id().to_owned(),
+                    priority: status.priority(),
+                });
         }
     }
     for external in contributions.external_commands() {

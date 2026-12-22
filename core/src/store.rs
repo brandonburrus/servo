@@ -572,6 +572,11 @@ impl SessionStore {
                 output_path: Some(path),
                 output_inline,
                 ..
+            }
+            | EventPayload::ShellFinished {
+                output_path: Some(path),
+                output_inline,
+                ..
             } = &event.payload
                 && spill_file(path, source).is_some()
                 && output_inline.contains(path.as_str())
@@ -626,6 +631,8 @@ impl SessionStore {
         };
         let mut copied = Vec::with_capacity(kept.len());
         let mut named = false;
+        let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
+        let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
             match &mut event.payload {
@@ -641,6 +648,10 @@ impl SessionStore {
                 EventPayload::ToolFinished {
                     output_path: Some(path),
                     ..
+                }
+                | EventPayload::ShellFinished {
+                    output_path: Some(path),
+                    ..
                 } => {
                     // The record names the file it saved; in the fork that is
                     // the fork's copy, so the log cites nothing outside its own
@@ -649,9 +660,64 @@ impl SessionStore {
                         *path = dir.join(OUTPUTS_DIR).join(name).display().to_string();
                     }
                 }
+                EventPayload::QuestionRequested { question_id, .. } => {
+                    pending_questions.push(question_id.clone());
+                }
+                EventPayload::QuestionResolved { question_id, .. } => {
+                    pending_questions.retain(|open| open != question_id);
+                }
+                EventPayload::McpElicitationRequested {
+                    server,
+                    request_id,
+                    mode,
+                    ..
+                } => {
+                    pending_elicitations.push((server.clone(), request_id.clone(), mode.clone()));
+                }
+                EventPayload::McpElicitationResolved {
+                    server, request_id, ..
+                } => {
+                    pending_elicitations.retain(|(open_server, open_id, _)| {
+                        open_server != server || open_id != request_id
+                    });
+                }
                 _ => {}
             }
             copied.push(event);
+        }
+        // A fork is a session of its own: a question still pending in the source
+        // cannot be answered in the child, so close it as cancelled there.
+        let mut seq = from.seq;
+        let ts = copied
+            .iter()
+            .rev()
+            .find_map(|event| event.ts.clone())
+            .unwrap_or_default();
+        for question_id in pending_questions {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                EventPayload::QuestionResolved {
+                    question_id,
+                    outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+                },
+            ));
+        }
+        for (server, request_id, mode) in pending_elicitations {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                EventPayload::McpElicitationResolved {
+                    server,
+                    request_id,
+                    mode,
+                    action: "cancel".to_owned(),
+                    source: "cancel".to_owned(),
+                    reason: Some("cancelled".to_owned()),
+                },
+            ));
         }
         publish_fork(&dir, &rebuild_meta(&id, &copied), &copied)?;
         // The session is only listed once its directory entry is durable too.
@@ -692,6 +758,37 @@ impl SessionStore {
             dir,
             _lock: lock,
         })
+    }
+
+    /// The process holding `id` open, or `None` when no process does.
+    ///
+    /// A shared lock is tried without waiting and dropped at once, so the probe
+    /// never writes the pid file and never blocks. It holds that shared lock for
+    /// the moment it takes to drop it: a resume that tries to take the session in
+    /// that same moment is told the session is locked. Only operations a person
+    /// types probe, which is why that window is accepted rather than closed.
+    pub fn holder(&self, id: &SessionId) -> Result<Option<u32>, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let path = dir.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let file = match open_private(&path, &mut options) {
+            Ok(file) => file,
+            // A session that was never locked has no lock file, and nothing holds it.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        match Flock::lock(file, FlockArg::LockSharedNonblock) {
+            Ok(_released_on_drop) => Ok(None),
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
+                // A holder that has not written its pid yet is still a holder.
+                Ok(Some(read_pid(&path).unwrap_or(0)))
+            }
+            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
+        }
     }
 
     /// The newest session a person started in `cwd`, which is what `--resume`
@@ -1312,6 +1409,9 @@ impl LogSink {
                 meta.api = api.clone();
                 meta.updated_at = now.clone();
             }),
+            // A developer message is conversation activity, but not words a
+            // person typed: it never supplies or replaces the title.
+            EventPayload::DeveloperMessage { .. } => self.set(|meta| meta.updated_at = now),
             EventPayload::UserMessage { content, .. } => {
                 let title = first_text(content);
                 self.set(|meta| {
@@ -1321,6 +1421,8 @@ impl LogSink {
                     meta.updated_at = now;
                 });
             }
+            // A command a person ran is conversation, since the model reads it.
+            EventPayload::ShellFinished { .. } => self.set(|meta| meta.updated_at = now),
             // Not activity: renaming an old session does not make it the one a
             // bare resume picks, so `updated_at` is left where it was.
             EventPayload::SessionRenamed { title, generated } => {
@@ -2107,6 +2209,10 @@ fn spill_name<'a>(payload: &'a EventPayload, session: &SessionId) -> Option<&'a 
         EventPayload::ToolFinished {
             output_path: Some(path),
             ..
+        }
+        | EventPayload::ShellFinished {
+            output_path: Some(path),
+            ..
         } => spill_file(path, session),
         _ => None,
     }
@@ -2678,6 +2784,46 @@ mod tests {
         // The lock is not sticky: closing the sink frees it.
         drop(events);
         store.open(&id).expect("open after release");
+    }
+
+    #[test]
+    fn the_holder_of_an_open_session_is_named_and_a_closed_one_has_none() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        assert_eq!(store.holder(&id).expect("probe"), Some(std::process::id()));
+        // The probe takes nothing, so a second probe answers the same.
+        assert_eq!(store.holder(&id).expect("probe"), Some(std::process::id()));
+        drop(open);
+        drop(events);
+        assert_eq!(store.holder(&id).expect("probe"), None);
+        // Nor does a probe of a free session leave it locked behind itself.
+        store.open(&id).expect("open after probe");
+    }
+
+    #[test]
+    fn the_holder_of_a_session_that_does_not_exist_is_an_error() {
+        let (_home, store) = store();
+        match store.holder(&SessionId::from("nope")) {
+            Err(StoreError::NotFound(id)) => assert_eq!(id.as_str(), "nope"),
+            other => panic!("expected NotFound, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_session_whose_lock_file_is_gone_has_no_holder() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        let dir = store.dir(&id).expect("dir");
+        drop(open);
+        drop(events);
+        std::fs::remove_file(dir.join(LOCK_FILE)).expect("remove lock");
+        assert_eq!(store.holder(&id).expect("probe"), None);
     }
 
     #[test]
@@ -3549,6 +3695,28 @@ mod tests {
             }
             other => panic!("expected NothingToResume, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_developer_message_updates_time_without_deriving_the_title() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        let developer = Event::committed(
+            2,
+            "2026-12-09T10:00:01.000Z",
+            EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("msg_1"),
+                content: "a background job settled".to_owned(),
+                trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            },
+        );
+        events.write(developer).expect("write");
+        let meta = open.meta();
+        assert_eq!(meta.title, None);
+        assert_eq!(meta.updated_at, "2026-12-09T10:00:01.000Z");
     }
 
     #[test]
@@ -4592,6 +4760,41 @@ mod tests {
         (id, meta, dir)
     }
 
+    /// A command a person ran is activity, unlike a rename: the session the
+    /// listing shows as newest is the one they last did something in.
+    #[test]
+    fn a_persons_command_dates_the_session_live_and_after_a_rebuild() {
+        let (_home, store) = store();
+        let ran = Event::committed(
+            3,
+            "2026-12-21T10:00:00.000Z",
+            EventPayload::ShellFinished {
+                shell_id: CallId::from("shell_3"),
+                msg_id: MsgId::from("msg_4"),
+                command: "make".to_owned(),
+                exit_code: Some(0),
+                signal: None,
+                timed_out: false,
+                interrupted: false,
+                duration_ms: 1,
+                output_inline: String::new(),
+                output_path: None,
+                output_bytes: 0,
+                output_lines: 0,
+                binary: false,
+            },
+        );
+        let (id, live, dir) = titled_live(&store, &[ran]);
+        assert_eq!(live.updated_at, "2026-12-21T10:00:00.000Z", "live");
+
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        assert_eq!(
+            store.open(&id).expect("open").meta().updated_at,
+            "2026-12-21T10:00:00.000Z",
+            "rebuilt"
+        );
+    }
+
     #[test]
     fn a_generated_title_replaces_the_first_message_and_survives_a_rebuild() {
         let (_home, store) = store();
@@ -4920,6 +5123,129 @@ mod tests {
     }
 
     #[test]
+    fn a_fork_cancels_only_the_questions_its_source_left_pending() {
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        let open = EventPayload::QuestionRequested {
+            question_id: servo_agent_sdk::QuestionId::from("q_1"),
+            call_id: CallId::from("call_1"),
+            question: "which branch?".to_owned(),
+            title: None,
+            choices: Vec::new(),
+            multiple: false,
+            allow_blank: false,
+        };
+        let settled = EventPayload::QuestionResolved {
+            question_id: servo_agent_sdk::QuestionId::from("q_2"),
+            outcome: servo_agent_sdk::QuestionOutcome::Declined,
+        };
+        let asked = EventPayload::QuestionRequested {
+            question_id: servo_agent_sdk::QuestionId::from("q_2"),
+            call_id: CallId::from("call_1"),
+            question: "which port?".to_owned(),
+            title: None,
+            choices: Vec::new(),
+            multiple: false,
+            allow_blank: false,
+        };
+        let extra = [
+            Event::committed(11, "2026-12-18T10:00:11.000Z", open),
+            Event::committed(12, "2026-12-18T10:00:12.000Z", asked),
+            Event::committed(13, "2026-12-18T10:00:13.000Z", settled),
+        ];
+        append(&dir, &jsonl(&extra));
+
+        let forked = store.fork(&source, None).expect("a fork");
+        let events = store.committed(&forked.id).expect("the fork's log");
+        let (last, earlier) = events.split_last().expect("records");
+        assert!(matches!(
+            &earlier.last().expect("a copied record").payload,
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome: servo_agent_sdk::QuestionOutcome::Declined,
+            } if question_id.as_str() == "q_2"
+        ));
+        assert!(matches!(
+            &last.payload,
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+            } if question_id.as_str() == "q_1"
+        ));
+        assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+        let source_events = store.committed(&source).expect("the source's log");
+        assert_eq!(source_events.len(), 13, "the source stays as it was");
+    }
+
+    #[test]
+    fn a_fork_cancels_only_the_elicitations_its_source_left_pending() {
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        let open = EventPayload::McpElicitationRequested {
+            server: "alpha".to_owned(),
+            request_id: "1".to_owned(),
+            mode: "form".to_owned(),
+            message: "Please answer".to_owned(),
+        };
+        let asked = EventPayload::McpElicitationRequested {
+            server: "beta".to_owned(),
+            request_id: "2".to_owned(),
+            mode: "url".to_owned(),
+            message: "Sign in".to_owned(),
+        };
+        let settled = EventPayload::McpElicitationResolved {
+            server: "beta".to_owned(),
+            request_id: "2".to_owned(),
+            mode: "url".to_owned(),
+            action: "accept".to_owned(),
+            source: "user".to_owned(),
+            reason: None,
+        };
+        let extra = [
+            Event::committed(11, "2026-12-18T10:00:11.000Z", open),
+            Event::committed(12, "2026-12-18T10:00:12.000Z", asked),
+            Event::committed(13, "2026-12-18T10:00:13.000Z", settled),
+        ];
+        append(&dir, &jsonl(&extra));
+
+        let forked = store.fork(&source, None).expect("a fork");
+        let events = store.committed(&forked.id).expect("the fork's log");
+        let (last, earlier) = events.split_last().expect("records");
+        assert!(matches!(
+            &earlier.last().expect("a copied record").payload,
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                action,
+                source,
+                ..
+            } if server == "beta"
+                && request_id == "2"
+                && action == "accept"
+                && source == "user"
+        ));
+        assert!(matches!(
+            &last.payload,
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action,
+                source,
+                reason,
+            } if server == "alpha"
+                && request_id == "1"
+                && mode == "form"
+                && action == "cancel"
+                && source == "cancel"
+                && reason.as_deref() == Some("cancelled")
+        ));
+        assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+        let source_events = store.committed(&source).expect("the source's log");
+        assert_eq!(source_events.len(), 13, "the source stays as it was");
+    }
+
+    #[test]
     fn a_fork_copies_the_log_up_to_a_turn_and_leaves_the_source_alone() {
         let (_home, store) = store();
         let (source, from_dir) = forkable(&store);
@@ -5005,6 +5331,94 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600, "{}", file.display());
         }
         assert!(!dir.join(format!("{EVENTS_FILE}.tmp")).exists());
+    }
+
+    /// A source whose person ran a command between two turns: the first turn's
+    /// fork keeps that command's records, and its saved output is a file the
+    /// result names.
+    fn forkable_with_a_persons_command(store: &SessionStore) -> (SessionId, PathBuf, PathBuf) {
+        let (id, dir) = leftover(store);
+        let prompt = blob(&dir, "the prompt");
+        fs::create_dir_all(dir.join(OUTPUTS_DIR)).expect("outputs");
+        let spill = dir.join(OUTPUTS_DIR).join("bash-1.txt");
+        fs::write(&spill, "everything the command printed").expect("a spill");
+        let records = [
+            serde_json::json!({"type": "session.created", "schema_version": 1,
+                "session_id": id, "depth": 0, "cwd": "/work", "model": "m", "provider": "p",
+                "api": "chat_completions", "executor": "none", "servo_version": "0.0.0",
+                "plugins": [], "system_prompt_sha256": "abc", "system_prompt_blob": prompt}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+                "content": [{"type": "text", "text": "first"}]}),
+            serde_json::json!({"type": "turn.started", "turn_id": "turn_2"}),
+            serde_json::json!({"type": "turn.finished", "turn_id": "turn_2", "reason": "completed"}),
+            serde_json::json!({"type": "shell.started", "shell_id": "shell_3",
+                "command": "make", "timeout_s": 120}),
+            serde_json::json!({"type": "shell.finished", "shell_id": "shell_3", "msg_id": "msg_4",
+                "command": "make", "exit_code": 0, "timed_out": false, "interrupted": false,
+                "duration_ms": 1, "output_inline": "cut; full output: $SESSION/outputs/bash-1.txt",
+                "output_path": spill.display().to_string(), "output_bytes": 30,
+                "output_lines": 1, "binary": false}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_5",
+                "content": [{"type": "text", "text": "second"}]}),
+        ];
+        let events: Vec<Event> = records
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut record)| {
+                record["seq"] = serde_json::json!(index + 1);
+                record["ts"] = serde_json::json!(format!("2026-12-18T10:00:{index:02}.000Z"));
+                serde_json::from_value(record).expect("a record")
+            })
+            .collect();
+        append(&dir, &jsonl(&events));
+        (id, dir, spill)
+    }
+
+    /// The command's records go with the turn they follow, and so does the file its
+    /// result tells the model to read: the fork holds its own copy and the record
+    /// names it, or the fork's model would be sent to a file that is not there.
+    #[test]
+    fn a_fork_copies_the_saved_output_of_a_persons_command() {
+        let (_home, store) = store();
+        let (source, _dir, _spill) = forkable_with_a_persons_command(&store);
+
+        let forked = store.fork(&source, Some(1)).expect("a fork");
+        let events = store.committed(&forked.id).expect("the fork");
+        let copy = store
+            .dir(&forked.id)
+            .expect("the fork's directory")
+            .join(OUTPUTS_DIR)
+            .join("bash-1.txt");
+        assert_eq!(events.len(), 6, "the command's two records are kept");
+        assert!(
+            matches!(
+                &events[5].payload,
+                EventPayload::ShellFinished { output_path: Some(path), .. }
+                    if path == &copy.display().to_string()
+            ),
+            "the record names the fork's copy: {:?}",
+            events[5]
+        );
+        assert_eq!(
+            fs::read_to_string(&copy).expect("the copy"),
+            "everything the command printed"
+        );
+    }
+
+    /// A source that lost the file its result cites cannot be copied whole, for a
+    /// person's command as for a model's.
+    #[test]
+    fn a_fork_is_refused_when_a_persons_command_lost_its_saved_output() {
+        let (_home, store) = store();
+        let (source, _dir, spill) = forkable_with_a_persons_command(&store);
+        fs::remove_file(&spill).expect("lose the spill");
+        assert!(matches!(
+            store.fork(&source, Some(1)),
+            Err(StoreError::Fork {
+                refusal: ForkRefusal::Missing { .. },
+                ..
+            })
+        ));
     }
 
     #[test]

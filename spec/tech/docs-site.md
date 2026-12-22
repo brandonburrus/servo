@@ -44,15 +44,19 @@ The current content has two content sections plus the changelog area:
   and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
-(default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 13 documentation pages, 28 reference
-pages, and the 0.1.0 and 0.2.0 changelog entries. The repository root
+(default `100`) and `updated` (ISO date). In `latest`, `order` follows the
+cross-surface editorial sequence in `spec/tech/surfaces.md` (Sessions, Models
+and providers, Daily driver tools, Security, Configuration and updates) inside
+each collection; frozen editions under `docs/content/versions/` are never
+edited after archiving. Changelog entries carry the release
+version and date. The inventory is whatever `docs/content/` holds, and the
+changelog has one entry per release. The repository root
 `CHANGELOG.md` mirrors release notes in
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) form for GitHub and
 crates.io readers; each changelog entry here uses the same categories behind
 its frontmatter.
 
-The reference pages (`commands`, `configuration`, `help`, `keybinds`,
+The reference pages (`commands`, `configuration`, `help`, `keybinds`, `themes`,
 `plugin-sdk`, `built-in-plugins`, `servo-events`, `servo-protocol`,
 `session-files`, `slash-commands`) are manual truth and must
 move in the same change as the code they describe, the same rule the spec
@@ -165,8 +169,8 @@ site is plain static HTML, CSS, and small scripts; there is no client framework.
 `task docs:check` is the local gate: `astro check`, the Node tooling tests, a
 production build with Pagefind, and `verify-site.mjs`.
 
-CI runs the same checks in a `Docs` job on every pull request and push, and the
-`Verification gate` requires it beside the Rust jobs. The separate
+CI runs the same checks in a `Docs` job on every pull request and push.
+The ruleset on `main` does not require it, so a failure does not block a merge. The separate
 `Deploy docs` workflow checks and deploys the site when a GitHub release is
 published, checking out the release tag, or on manual dispatch with a chosen
 ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the

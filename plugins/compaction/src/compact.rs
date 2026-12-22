@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionHandle,
-    Summary, pinned_ids, removed_ids, summaries,
+    ChildSpec, CommandFilter, ContextEdit, ContextEntry, HookOutcome, HookPayload, HookPoint,
+    ModelRole, MsgId, ReplyEnd, SessionHandle, Summary, pinned_ids, removed_ids, summaries,
 };
 
 /// What the summarizer child is told it is.
@@ -18,12 +18,36 @@ say. Parts marked [earlier summary] already summarize still-earlier messages: fo
 they say into your summary instead of repeating them. Answer with the summary only, as plain \
 text. You have no tools.";
 
+/// What asked for a compaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    /// The person ran `/compact`.
+    Manual,
+    /// The auto-compaction turn-start hook asked for it.
+    Auto,
+}
+
+impl Trigger {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 /// What a compaction did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// Everything before the last turn is pinned, already out of the view, or
     /// absent: there was nothing to replace.
     Nothing,
+    /// A `pre_compaction` hook blocked the compaction before anything was read or
+    /// summarized.
+    Blocked {
+        /// Why, as the hook stated it.
+        reason: String,
+    },
     /// The older messages were replaced by one summary.
     Compacted {
         /// How many messages not yet summarized the summary stands in for.
@@ -49,6 +73,9 @@ impl Outcome {
                 "nothing to compact: everything before the last turn is already summarized, \
                  dropped, or pinned"
                     .to_owned()
+            }
+            Self::Blocked { reason } => {
+                format!("compaction was blocked by a hook: {reason}")
             }
             Self::Compacted {
                 replaced,
@@ -87,8 +114,10 @@ impl Outcome {
 
 /// Summarize everything before the last turn that is not pinned, and replace it.
 ///
-/// The last turn is the last user message that opened a turn and what followed it,
-/// steered messages included: it stays as it is, and so do pinned messages. Summaries an earlier compaction left are read in as
+/// The last turn is the last user or developer message that opened a turn and
+/// what followed it, steered messages included: it stays as it is, and so do
+/// pinned messages. Developer wakes open turns too, so they mark a boundary the
+/// same way. Summaries an earlier compaction left are read in as
 /// part of the input and replaced by the new one, so a session's older context stays
 /// one summary however often it is compacted. Nothing is committed unless the summarizer answered,
 /// so a failure leaves the session exactly as it was.
@@ -97,7 +126,10 @@ impl Outcome {
 ///
 /// A one-line reason, whichever step failed: reading the context, starting the
 /// summarizer, an empty answer, or the session refusing the edit.
-pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, String> {
+pub(crate) async fn compact(
+    session: &dyn SessionHandle,
+    trigger: Trigger,
+) -> Result<Outcome, String> {
     let info = session
         .context()
         .await
@@ -108,7 +140,7 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
     let Some(last_turn) = info
         .entries
         .iter()
-        .rposition(|entry| entry.role == "user" && !entry.steered)
+        .rposition(|entry| matches!(entry.role, "user" | "developer") && !entry.steered)
     else {
         return Ok(Outcome::Nothing);
     };
@@ -155,6 +187,13 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
             .map(|(_, summary)| summary.text.len())
             .sum::<usize>();
 
+    let mut pre = HookPayload::new(HookPoint::PreCompaction);
+    pre.trigger = Some(trigger.as_str().to_owned());
+    pre.tokens_before = info.last_input_tokens;
+    if let HookOutcome::Block { reason } = session.fire_hook(pre).await {
+        return Ok(Outcome::Blocked { reason });
+    }
+
     let new_ids: Vec<MsgId> = fresh.iter().map(|entry| entry.id.clone()).collect();
     let transcript = session
         .context_text(&new_ids)
@@ -198,14 +237,34 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         .edit_context(ContextEdit::summarize(ids.clone(), summary))
         .await
         .map_err(|error| format!("the summary could not be applied: {error}"))?;
-    Ok(Outcome::Compacted {
+    let outcome = Outcome::Compacted {
         replaced: new_ids.len(),
         merged: prior.len(),
         removed_bytes,
         summary_bytes: summary.len(),
         tokens_before: info.last_input_tokens,
         prompt_cache: info.prompt_cache,
-    })
+    };
+    let mut post = HookPayload::new(HookPoint::PostCompaction);
+    post.trigger = Some(trigger.as_str().to_owned());
+    if let Outcome::Compacted {
+        replaced,
+        merged,
+        removed_bytes,
+        summary_bytes,
+        tokens_before,
+        prompt_cache,
+    } = &outcome
+    {
+        post.replaced = Some(*replaced as u64);
+        post.merged = Some(*merged as u64);
+        post.removed_bytes = Some(*removed_bytes as u64);
+        post.summary_bytes = Some(*summary_bytes as u64);
+        post.tokens_before = *tokens_before;
+        post.prompt_cache = Some(*prompt_cache);
+    }
+    session.fire_hook(post).await;
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -216,8 +275,9 @@ pub(crate) mod fake {
 
     use async_trait::async_trait;
     use servo_agent_sdk::{
-        ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo, MsgId,
-        Result, SessionHandle, SessionId, SessionSnapshot, Spawned, TurnId, TurnOutcome,
+        ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, HookOutcome,
+        HookPayload, ModelInfo, MsgId, Result, SessionHandle, SessionId, SessionSnapshot, Spawned,
+        TurnId, TurnOutcome,
     };
 
     /// What the summarizer does when it is started.
@@ -233,8 +293,13 @@ pub(crate) mod fake {
         pub info: ContextInfo,
         pub summarizer: Summarizer,
         pub refuses_edit: Option<String>,
+        /// What `fire_hook` answers at `pre_compaction`; other points continue.
+        pub pre_verdict: HookOutcome,
         pub specs: Mutex<Vec<ChildSpec>>,
         pub edits: Mutex<Vec<ContextEdit>>,
+        pub hooks: Mutex<Vec<HookPayload>>,
+        /// How many committed edits were present when `post_compaction` fired.
+        pub post_edit_counts: Mutex<Vec<usize>>,
     }
 
     impl Fake {
@@ -243,9 +308,24 @@ pub(crate) mod fake {
                 info,
                 summarizer,
                 refuses_edit: None,
+                pre_verdict: HookOutcome::Continue,
                 specs: Mutex::new(Vec::new()),
                 edits: Mutex::new(Vec::new()),
+                hooks: Mutex::new(Vec::new()),
+                post_edit_counts: Mutex::new(Vec::new()),
             })
+        }
+
+        fn child() -> Arc<Self> {
+            Self::new(
+                ContextInfo::default(),
+                Summarizer::Fails("a child".to_owned()),
+            )
+        }
+
+        /// Every hook point this fake was asked, in order.
+        pub(crate) fn hook_points(&self) -> Vec<servo_agent_sdk::HookPoint> {
+            self.hooks.lock().unwrap().iter().map(|p| p.point).collect()
         }
     }
 
@@ -292,24 +372,12 @@ pub(crate) mod fake {
             match &self.summarizer {
                 Summarizer::Answers(reply) => Ok(Spawned {
                     end: servo_agent_sdk::ReplyEnd::Complete,
-                    session: Arc::new(Self {
-                        info: ContextInfo::default(),
-                        summarizer: Summarizer::Fails("a child".to_owned()),
-                        refuses_edit: None,
-                        specs: Mutex::new(Vec::new()),
-                        edits: Mutex::new(Vec::new()),
-                    }),
+                    session: Self::child(),
                     reply: reply.clone(),
                 }),
                 Summarizer::EndsEarly(reply, end) => Ok(Spawned {
                     end: *end,
-                    session: Arc::new(Self {
-                        info: ContextInfo::default(),
-                        summarizer: Summarizer::Fails("a child".to_owned()),
-                        refuses_edit: None,
-                        specs: Mutex::new(Vec::new()),
-                        edits: Mutex::new(Vec::new()),
-                    }),
+                    session: Self::child(),
                     reply: reply.clone(),
                 }),
                 Summarizer::Fails(message) => Err(Error::Other(message.clone())),
@@ -364,6 +432,20 @@ pub(crate) mod fake {
                 .map(|id| format!("[{id}] text of {id}\n"))
                 .collect())
         }
+
+        async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
+            let verdict = match payload.point {
+                servo_agent_sdk::HookPoint::PreCompaction => self.pre_verdict.clone(),
+                servo_agent_sdk::HookPoint::PostCompaction => {
+                    let committed = self.edits.lock().unwrap().len();
+                    self.post_edit_counts.lock().unwrap().push(committed);
+                    HookOutcome::Continue
+                }
+                _ => HookOutcome::Continue,
+            };
+            self.hooks.lock().unwrap().push(payload);
+            verdict
+        }
     }
 }
 
@@ -386,7 +468,7 @@ mod tests {
     async fn everything_before_the_last_turn_is_replaced_by_the_summarizers_answer() {
         let session = Fake::new(conversation(), answers("  the build was fixed \n"));
 
-        let outcome = compact(&*session).await.expect("compacts");
+        let outcome = compact(&*session, Trigger::Manual).await.expect("compacts");
 
         assert_eq!(
             outcome,
@@ -434,7 +516,7 @@ mod tests {
     async fn a_message_steered_into_the_last_turn_does_not_start_it() {
         let session = Fake::new(steered_conversation(), answers("the build was fixed"));
 
-        compact(&*session).await.expect("compacts");
+        compact(&*session, Trigger::Manual).await.expect("compacts");
 
         assert_eq!(
             *session.edits.lock().unwrap(),
@@ -452,7 +534,10 @@ mod tests {
         info.entries.drain(..2);
         let session = Fake::new(info, answers("summary"));
 
-        assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+        assert_eq!(
+            compact(&*session, Trigger::Manual).await.unwrap(),
+            Outcome::Nothing
+        );
         assert!(session.specs.lock().unwrap().is_empty());
         assert!(session.edits.lock().unwrap().is_empty());
     }
@@ -461,7 +546,7 @@ mod tests {
     async fn the_summarizer_is_a_toolless_child_on_the_summarizer_role_told_what_to_read() {
         let session = Fake::new(conversation(), answers("summary"));
 
-        compact(&*session).await.expect("compacts");
+        compact(&*session, Trigger::Manual).await.expect("compacts");
 
         let specs = session.specs.lock().unwrap();
         let [spec] = &specs[..] else {
@@ -484,6 +569,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_developer_wake_opens_the_last_turn_like_a_user_message() {
+        let mut info = conversation();
+        info.entries[4] = entry("msg_5", "developer", 40);
+        let session = Fake::new(info, answers("the build was fixed"));
+
+        compact(&*session, Trigger::Manual).await.expect("compacts");
+
+        assert_eq!(
+            *session.edits.lock().unwrap(),
+            [ContextEdit::summarize(
+                ids(&["msg_1", "msg_2", "msg_3", "msg_4"]),
+                "the build was fixed"
+            )],
+            "the last turn opens at the developer wake"
+        );
+    }
+
+    #[tokio::test]
     async fn pinned_and_already_removed_messages_are_left_alone() {
         let mut info = conversation();
         info.edits = vec![
@@ -492,7 +595,7 @@ mod tests {
         ];
         let session = Fake::new(info, answers("summary"));
 
-        let outcome = compact(&*session).await.expect("compacts");
+        let outcome = compact(&*session, Trigger::Manual).await.expect("compacts");
 
         let edits = session.edits.lock().unwrap().clone();
         assert_eq!(
@@ -530,7 +633,7 @@ mod tests {
     async fn a_second_compaction_folds_the_earlier_summary_into_one() {
         let session = Fake::new(compacted_once(), answers("S2: broken, fixed, then tested"));
 
-        let outcome = compact(&*session).await.expect("compacts");
+        let outcome = compact(&*session, Trigger::Manual).await.expect("compacts");
 
         assert_eq!(
             *session.edits.lock().unwrap().last().unwrap(),
@@ -572,7 +675,10 @@ mod tests {
         info.entries.push(entry("msg_5", "user", 100));
         let session = Fake::new(info, answers("summary"));
 
-        assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+        assert_eq!(
+            compact(&*session, Trigger::Manual).await.unwrap(),
+            Outcome::Nothing
+        );
         assert!(session.specs.lock().unwrap().is_empty());
     }
 
@@ -585,7 +691,7 @@ mod tests {
         info.edits.push(ContextEdit::drop_messages(ids(&["msg_5"])));
         let session = Fake::new(info, answers("S2"));
 
-        compact(&*session).await.expect("compacts");
+        compact(&*session, Trigger::Manual).await.expect("compacts");
 
         let edits = session.edits.lock().unwrap().clone();
         assert_eq!(
@@ -605,7 +711,10 @@ mod tests {
             info.entries = entries;
             let session = Fake::new(info, answers("summary"));
 
-            assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+            assert_eq!(
+                compact(&*session, Trigger::Manual).await.unwrap(),
+                Outcome::Nothing
+            );
             assert!(session.specs.lock().unwrap().is_empty());
             assert!(session.edits.lock().unwrap().is_empty());
         }
@@ -613,7 +722,10 @@ mod tests {
         let mut only_pins = conversation();
         only_pins.edits = vec![ContextEdit::pin(ids(&["msg_1", "msg_2", "msg_3", "msg_4"]))];
         let session = Fake::new(only_pins, answers("summary"));
-        assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+        assert_eq!(
+            compact(&*session, Trigger::Manual).await.unwrap(),
+            Outcome::Nothing
+        );
         assert!(
             session.specs.lock().unwrap().is_empty(),
             "only pins before the last turn"
@@ -623,7 +735,7 @@ mod tests {
     #[tokio::test]
     async fn a_summarizer_that_fails_or_says_nothing_commits_nothing() {
         let failing = Fake::new(conversation(), Summarizer::Fails("no route".to_owned()));
-        let error = compact(&*failing).await.unwrap_err();
+        let error = compact(&*failing, Trigger::Manual).await.unwrap_err();
         assert!(
             error.contains("summarizer failed") && error.contains("no route"),
             "{error}"
@@ -631,7 +743,7 @@ mod tests {
         assert!(failing.edits.lock().unwrap().is_empty());
 
         let silent = Fake::new(conversation(), answers("  \n"));
-        let error = compact(&*silent).await.unwrap_err();
+        let error = compact(&*silent, Trigger::Manual).await.unwrap_err();
         assert!(error.contains("nothing"), "{error}");
         assert!(silent.edits.lock().unwrap().is_empty());
     }
@@ -650,7 +762,7 @@ mod tests {
                 Summarizer::EndsEarly("the build was fi".to_owned(), end),
             );
 
-            let error = compact(&*session).await.unwrap_err();
+            let error = compact(&*session, Trigger::Manual).await.unwrap_err();
 
             assert!(error.contains(said), "{end:?}: {error}");
             assert!(session.edits.lock().unwrap().is_empty(), "{end:?}");
@@ -661,7 +773,7 @@ mod tests {
     async fn the_summarizer_is_offered_no_tools_at_all() {
         let session = Fake::new(conversation(), answers("summary"));
 
-        compact(&*session).await.expect("compacts");
+        compact(&*session, Trigger::Manual).await.expect("compacts");
 
         assert!(session.specs.lock().unwrap()[0].no_tools);
     }
@@ -671,7 +783,7 @@ mod tests {
         let mut session = Fake::new(conversation(), answers("summary"));
         Arc::get_mut(&mut session).unwrap().refuses_edit = Some("`msg_9` is not here".to_owned());
 
-        let error = compact(&*session).await.unwrap_err();
+        let error = compact(&*session, Trigger::Manual).await.unwrap_err();
 
         assert!(
             error.contains("could not be applied") && error.contains("msg_9"),
@@ -701,7 +813,7 @@ mod tests {
             let mut context = conversation();
             context.prompt_cache = held;
             let session = Fake::new(context, answers("a summary"));
-            let outcome = compact(&*session).await.expect("compacts");
+            let outcome = compact(&*session, Trigger::Manual).await.expect("compacts");
             assert!(
                 matches!(outcome, Outcome::Compacted { prompt_cache, .. } if prompt_cache == held),
                 "{outcome:?}"
@@ -744,6 +856,118 @@ mod tests {
         assert!(!no_usage.contains("last request used"), "{no_usage}");
 
         assert!(Outcome::Nothing.describe().contains("nothing to compact"));
+    }
+
+    #[tokio::test]
+    async fn pre_and_post_compaction_fire_with_the_trigger_and_payload() {
+        for (trigger, label) in [(Trigger::Manual, "manual"), (Trigger::Auto, "auto")] {
+            let session = Fake::new(conversation(), answers("the build was fixed"));
+
+            compact(&*session, trigger).await.expect("compacts");
+
+            let hooks = session.hooks.lock().unwrap().clone();
+            assert_eq!(
+                session.hook_points(),
+                [HookPoint::PreCompaction, HookPoint::PostCompaction],
+                "{label}"
+            );
+            assert_eq!(hooks[0].trigger.as_deref(), Some(label));
+            assert_eq!(hooks[0].tokens_before, Some(7000));
+            assert_eq!(hooks[1].trigger.as_deref(), Some(label));
+            assert_eq!(hooks[1].replaced, Some(4));
+            assert_eq!(hooks[1].merged, Some(0));
+            assert_eq!(hooks[1].removed_bytes, Some(1900));
+            assert_eq!(
+                hooks[1].summary_bytes,
+                Some("the build was fixed".len() as u64)
+            );
+            assert_eq!(hooks[1].tokens_before, Some(7000));
+            assert_eq!(hooks[1].prompt_cache, Some(false));
+            assert_eq!(
+                *session.post_edit_counts.lock().unwrap(),
+                [1],
+                "{label}: post fires only after the edit committed"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn post_compaction_payload_carries_merged_prior_summaries_and_cache_flag() {
+        let mut info = compacted_once();
+        info.prompt_cache = true;
+        info.last_input_tokens = None;
+        let session = Fake::new(info, answers("S2"));
+
+        compact(&*session, Trigger::Manual).await.expect("compacts");
+
+        let hooks = session.hooks.lock().unwrap().clone();
+        let post = &hooks[1];
+        assert_eq!(post.point, HookPoint::PostCompaction);
+        assert_eq!(post.merged, Some(1));
+        assert_eq!(post.tokens_before, None);
+        assert_eq!(post.prompt_cache, Some(true));
+        assert_eq!(post.replaced, Some(2));
+    }
+
+    #[tokio::test]
+    async fn nothing_to_compact_fires_no_hooks() {
+        let mut only_pins = conversation();
+        only_pins.edits = vec![ContextEdit::pin(ids(&["msg_1", "msg_2", "msg_3", "msg_4"]))];
+        for info in [only_pins, ContextInfo::default()] {
+            let session = Fake::new(info, answers("summary"));
+
+            assert_eq!(
+                compact(&*session, Trigger::Manual).await.unwrap(),
+                Outcome::Nothing
+            );
+            assert!(session.hooks.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blocked_pre_compaction_reads_or_commits_nothing_and_fires_no_post() {
+        let mut session = Fake::new(conversation(), answers("summary"));
+        Arc::get_mut(&mut session).unwrap().pre_verdict = HookOutcome::Block {
+            reason: "freeze window".to_owned(),
+        };
+
+        let outcome = compact(&*session, Trigger::Manual).await.expect("answered");
+
+        assert_eq!(
+            outcome,
+            Outcome::Blocked {
+                reason: "freeze window".to_owned()
+            }
+        );
+        assert!(session.specs.lock().unwrap().is_empty());
+        assert!(session.edits.lock().unwrap().is_empty());
+        assert_eq!(session.hook_points(), [HookPoint::PreCompaction]);
+        assert!(session.post_edit_counts.lock().unwrap().is_empty());
+
+        let report = outcome.describe();
+        assert!(report.contains("freeze window"), "{report}");
+        assert!(!report.contains("failed"), "{report}");
+    }
+
+    #[tokio::test]
+    async fn failures_fire_pre_compaction_but_never_post() {
+        let failing = Fake::new(conversation(), Summarizer::Fails("no route".to_owned()));
+        assert!(compact(&*failing, Trigger::Manual).await.is_err());
+        assert_eq!(failing.hook_points(), [HookPoint::PreCompaction]);
+
+        let silent = Fake::new(conversation(), answers("  \n"));
+        assert!(compact(&*silent, Trigger::Manual).await.is_err());
+        assert_eq!(silent.hook_points(), [HookPoint::PreCompaction]);
+
+        let mut refused = Fake::new(conversation(), answers("summary"));
+        Arc::get_mut(&mut refused).unwrap().refuses_edit = Some("`msg_9` is not here".to_owned());
+        assert!(compact(&*refused, Trigger::Manual).await.is_err());
+        assert_eq!(
+            refused.hook_points(),
+            [HookPoint::PreCompaction],
+            "an edit that did not commit is never a post_compaction"
+        );
+        assert!(refused.post_edit_counts.lock().unwrap().is_empty());
     }
 
     use std::sync::Arc;

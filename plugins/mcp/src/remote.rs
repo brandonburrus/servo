@@ -13,7 +13,7 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use servo_agent_sdk::SecretsHandle;
 use url::Url;
 
-use crate::client::{self, Client, StartError};
+use crate::client::{self, Client, ElicitationBridge, StartError};
 use crate::config::OAuthConfig;
 use crate::error::{Kind, McpError};
 use crate::http::{HttpClient, HttpError, oauth_http_client};
@@ -34,6 +34,8 @@ pub(crate) struct RemoteRequest<'a> {
     pub secrets: &'a SecretsHandle,
     /// Set when the server reports that its tool list changed.
     pub stale: Arc<AtomicBool>,
+    /// Where the client asks the session's owner for elicitation input.
+    pub elicitation: Arc<ElicitationBridge>,
 }
 
 /// How many times a dropped listener stream is reopened, and the first wait before it;
@@ -123,11 +125,23 @@ async fn connect_http(
         Some(manager) => {
             let transport =
                 StreamableHttpClientTransport::with_client(AuthClient::new(http, manager), config);
-            client::serve(transport, request.stale).await
+            client::serve(
+                transport,
+                request.server,
+                request.stale,
+                Arc::clone(&request.elicitation),
+            )
+            .await
         }
         None => {
             let transport = StreamableHttpClientTransport::with_client(http, config);
-            client::serve(transport, request.stale).await
+            client::serve(
+                transport,
+                request.server,
+                request.stale,
+                Arc::clone(&request.elicitation),
+            )
+            .await
         }
     }
 }
@@ -154,7 +168,13 @@ async fn connect_sse(
     })
     .await
     .map_err(start_error)?;
-    client::serve(transport, request.stale).await
+    client::serve(
+        transport,
+        request.server,
+        request.stale,
+        Arc::clone(&request.elicitation),
+    )
+    .await
 }
 
 /// The manager as a source of tokens, asked on each request so an expiring token is refreshed.
@@ -374,6 +394,7 @@ mod tests {
             oauth: None,
             secrets,
             stale: Arc::new(AtomicBool::new(false)),
+            elicitation: Arc::new(ElicitationBridge::default()),
         }
     }
 

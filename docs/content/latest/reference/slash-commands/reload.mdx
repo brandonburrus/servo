@@ -1,7 +1,7 @@
 ---
 title: /reload
 description: "Reload config, plugin registrations, the system prompt, and session wiring for later turns."
-order: 70
+order: 54
 ---
 
 `/reload` rebuilds the session from the current configuration without starting a
@@ -20,8 +20,8 @@ cannot carry the resulting level is refused.
 Logging and telemetry settings are not re-applied: changes to them take effect at
 the next session start or resume.
 
-It takes no arguments and is idle-only. While a turn or a hosted plugin command is
-running, `/reload` refuses rather than interrupting it. If any step fails, the
+It takes no arguments and is idle-only. While a turn, a hosted plugin command, or a command you
+ran with `!` is running, `/reload` refuses rather than interrupting it. If any step fails, the
 session keeps its previous prompt, plugins, hooks, commands, provider, executor,
 and policy.
 

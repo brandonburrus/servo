@@ -16,7 +16,9 @@ servo
 
 Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
 
-As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts, working commands, and loaded skills fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes. When the endpoint reports the tokens the model spent thinking, a settled thought reads `Thought for 1.5s, 420 tokens` and the token counts on the title row read `· 420 reasoning` after the output count; an endpoint that reports none leaves both lines as they were.
+Starting a session does not read the OS keychain or require it to be unlocked. Servo reads keychain secrets only when an operation needs one, such as a provider request, an MCP connection, or a `servo secret` command. If the OS keychain waits for you to unlock it, the activity line above the prompt shows `Waiting for OS Keychain...` until it responds.
+
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts, working commands, the questions those calls asked, and loaded skills fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes. When the endpoint reports the tokens the model spent thinking, a settled thought reads `Thought for 1.5s, 420 tokens` and the token counts on the title row read `· 420 reasoning` after the output count; an endpoint that reports none leaves both lines as they were.
 
 <TuiMock
   cwd="~/projects/todo-api"
@@ -51,9 +53,41 @@ You can keep typing while a turn runs. Pressing `Enter` steers your message into
 
 While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
 
-Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut.
+Press `Esc` or `Ctrl+C` to interrupt the running turn. While background jobs run, the readout shows a spinner and `Background Job(s): N` in the prompt's above-right slot, just before the turn clock so the total session clock stays visually last. On an idle session with running jobs, `Esc` asks `Stop background jobs?`: `Enter` force-stops them, and `Esc`, `Ctrl+C`, or any other key closes the question without stopping them. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut and how to change them.
 
-Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/sandbox` shows what confines the session's commands, and `/permissions` shows what has been granted beyond that. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.
+Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/permissions` shows what has been granted beyond the sandbox, and `/sandbox` shows what confines the session's commands. `/theme` changes the colours and saves the choice, and `/keybinds` lists every key and changes them. `/help` lists every command. The [slash commands reference](/reference/slash-commands/) covers each built-in command and how it behaves.
+
+## Mention files
+
+Type `@` to name a file in the project. A list of the workspace's files opens above the prompt with `Files` on its top edge. Keep typing to narrow it, move with `Up` and `Down`, and take a row with `Tab` or `Enter`. A directory, shown with a trailing `/`, opens its contents; a file ends the mention.
+
+```text
+Explain how @src/main.rs starts up
+```
+
+When you send the line, Servo reads each file you named and sends its text after your words, so the model has it without running a command. The transcript shows what you typed and one row for each file, such as `File · src/main.rs, 120 lines`.
+
+A file is read when it is inside the project folder and outside the paths the sandbox protects, is UTF-8 text, and is at most 256 KiB (1 MiB for all the files in one line). A path with spaces is written `@"my notes.txt"`. Anything that cannot be read is sent exactly as you typed it, and a warning under your line says why, so an `@` in ordinary prose never stops a message. The list leaves out hidden files and whatever `.gitignore` ignores, but that only limits what it offers: a path you type out in full is read if it passes the checks above. A mention is read only when you typed it, in a line that does not start with `/` or `!`, so pasted text and the model's own text are never read for mentions. A file that changed while it was being read, or whose name holds a quote, an angle bracket, or a line break, is sent as typed too, with a warning under the line it came from.
+
+## Run a command yourself
+
+Start a line with `!` to run a shell command without the model. `!git status` runs `git status` in the project folder through the same executor as the model's commands, so the same sandbox applies, and a refused command raises the same question for you. The output appears in the transcript as a command block, shown in full, and `Ctrl+C` stops one that runs long. While the line starts with a `!` you typed, the status row says `Enter Run`. If a large paste is part of the command, the first `Enter` brings the line back with the paste written out in full and a warning, and the second runs it, so you read what runs.
+
+A command you run takes no model turn, but the model reads it: what you ran and what it printed reach the model with your next message. It runs between turns only. With [`worktree.auto`](/reference/built-in-plugins/worktree/) on, the first `!` of a session moves it into its worktree the way a first prompt does, so the command runs where your next message is sent. While a turn runs, the line stays in the prompt and a warning says so. Commands run without a terminal, so interactive programs do not work. To send text that begins with `!` to the model, put a space before it.
+
+## Paste text
+
+A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted 42 lines]` placeholder instead of filling the prompt. The cursor moves over it and `Backspace` removes it as a single character, and the model receives the whole text. Pasted text is never a command: a pasted `/Users/me/notes.md` goes to the model as text, and a pasted `!` or `@` means nothing special. If you type `!` and then paste a large block, Servo shows the whole block in the prompt before running anything, because a command is the one place the text you paste has to be the text you read. Line breaks in a paste become newlines.
+
+## Write a prompt in your editor
+
+For a long prompt, press `Ctrl+E` between turns. Servo hands the terminal to `$VISUAL`, or `$EDITOR` when `$VISUAL` is empty, with your draft in a temporary file. Save and quit, and what the file holds replaces the prompt; it is not sent until you press `Enter`. If the editor exits with an error, the prompt stays as it was and a warning says so. With neither variable set, Servo tells you to set one, such as `EDITOR=vi`, and start again.
+
+## Copy a reply and start over
+
+`/copy` puts the last reply on your clipboard as Markdown, and `/copy 2` the one before it. See [/copy](/reference/slash-commands/copy/) for how it reaches the clipboard over `ssh`.
+
+`/clear` starts a fresh session with an empty screen, the same as `/new`. It deletes nothing: when the session you left has anything in it, the transcript names it, and `/resume` with that ID brings it back.
 
 ## Approve a refused command
 
@@ -63,8 +97,26 @@ keys and choose with `Enter`: allow the named access for one more run, run the
 command once without the sandbox, or deny it. Letters and `Space` do nothing,
 and `Enter` is ignored for the first half second, so typing cannot approve
 anything by accident. The whole command runs again. `Esc` denies, and `Ctrl+C`
-interrupts the turn. See
+interrupts the turn. The transcript keys still scroll while the question is up. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+
+## Answer a model question
+
+When the model asks you a question through `ask-user`, a question box replaces
+the prompt. Its title is `Question` unless the model sets a title with `-t`. A
+free-form question takes a non-blank multiline answer: press `Enter` to submit
+and `Shift+Enter` for a newline. A choice question lists one-line choices: move
+with `j`/`k` or the arrow keys, press `Enter` to choose a single option, or press
+`Space` to toggle options and `Enter` to submit a multi-select answer. Every
+choice question also offers an optional context field, separated from the
+choices by a blank row, for extra guidance: when
+empty and unfocused it shows `Tab to add additional context.`; press `Tab` or
+`Shift+Tab` to focus it, type (with `Shift+Enter` for newlines), and press
+`Enter` to submit. `Esc` declines, and `Ctrl+C` interrupts the turn and
+cancels the question. The activity line says `Waiting for user input...` while
+the box is up. An approval or startup question takes precedence and hides the
+box while keeping your draft, chosen options, and context.
+See [Keybinds](/reference/keybinds/#owner-question).
 
 ## Resume a session
 

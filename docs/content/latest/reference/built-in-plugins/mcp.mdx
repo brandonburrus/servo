@@ -1,7 +1,7 @@
 ---
 title: MCP
 description: "The mcp built-in plugin: one command per configured MCP server, its configuration, connections, OAuth login, and containment."
-order: 23
+order: 21
 ---
 
 `mcp` connects Servo to Model Context Protocol (MCP) servers. Each configured
@@ -16,9 +16,12 @@ setting `mcp.disabled: true` in user config removes its commands, hooks, and
 
 - One hosted command per effective server, named `mcp-<server>`. Its line in the
   command index is the server's `description`.
-- A `session_start` hook that starts every effective server in the background and
-  returns at once, and a `session_end` hook that stops them.
+- A `session_start` hook that records the session directory, and a `session_end`
+  hook that stops live connections. Servers connect on first use.
 - The [`/mcp`](/reference/slash-commands/mcp/) slash command.
+- Form and URL MCP elicitation: the client advertises both, logs
+  `mcp.elicitation.requested` and `mcp.elicitation.resolved`, and answers through
+  the owner, the `mcp_elicitation` hooks, or the no-owner decline policy.
 
 The plugin reads each configuration file's own `mcp` block through
 `PluginConfig::layers()`, asks the host to write server entries through
@@ -153,7 +156,7 @@ a live connection, so the plugin answers the lone `--help` itself through
 `Command::help` instead of the static help in the command's spec.
 
 **Listing.** The first line names the server, its transport, and the tool count,
-for example `fixture: stdio server, 12 tools`. A blank line follows, then one line
+for example `fixture: stdio server, 13 tools`. A blank line follows, then one line
 per tool, sorted by name: the name, two spaces, and the first line of the tool's
 description, cut to 100 characters with a trailing `...`. A tool with no
 description is listed by name alone.
@@ -221,10 +224,10 @@ The model cannot log in: login is interactive, `servo mcp login` is refused unde
 
 The plugin keeps one connection per effective server for a session.
 
-- **Start.** The `session_start` hook starts every effective server in the
-  background. A command whose server is not yet connected waits for it. A
-  handshake that does not finish within 30 seconds fails. After a `/reload`, the
-  new connections start when a command first needs them.
+- **Start.** No server connects at session start. A command starts its server
+  in the background on first use and waits for the connection. A handshake that
+  does not finish within 30 seconds fails. After a `/reload`, the new connections
+  start when a command first needs them.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.
@@ -333,6 +336,31 @@ renames it in can place a `.servo.json` inside it. The existing `.git`
 protections share the limit. Treat the write protection as defense in depth, not
 as the boundary.
 
+## Elicitation
+
+The client advertises form and URL elicitation. A server request logs
+`mcp.elicitation.requested` (its redacted message and `form` or `url` mode) and
+runs `mcp_elicitation` hooks. A handler that denies declines the request with
+source `hook`. Otherwise the owner is asked when one is attached; with no owner
+the request is declined by policy and reason `no_owner`. Nothing is accepted
+automatically.
+
+Form schemas support string (`minLength`/`maxLength`), number and integer
+(`minimum`/`maximum`), boolean, and string enum fields (`enum`, `enumNames`, or
+`oneOf` const labels), with `title`, `description`, and `propertyOrder`. An
+unsupported or invalid schema is declined with reason `invalid_schema` or
+`unsupported_schema`. An invalid owner answer is retried up to three times, then
+declined with `invalid_answer`. URL mode asks the owner to accept or decline and
+does not open a browser; an unsupported mode is declined with `unsupported_mode`
+and a missing URL with `missing_url`.
+
+Every resolution logs `mcp.elicitation.resolved` with `server`, `request_id`,
+`mode`, `action` (`accept`, `decline`, or `cancel`), `source` (`user`, `hook`,
+`policy`, or `cancel`), and an optional `reason`, then fires
+`mcp_elicitation_result`. Only accepted field names are logged, never their
+values. A dropped connection, an interrupted or ended session, a failed log
+write, or a fork cancels a pending request.
+
 ## Known limits
 
 - A server's work is not sandboxed. Trust a server the way you would trust a
@@ -340,9 +368,9 @@ as the boundary.
 - TLS trusts the root certificates compiled into Servo and does not consult the
   system certificate store, so a certificate authority installed only there is not
   trusted.
-- The plugin exposes a server's tools only. Its prompts and resources are not
-  reachable, and the client declares no capabilities of its own, so a server cannot
-  ask Servo for sampling.
+- The plugin exposes a server's tools and elicitation. Its prompts and resources
+  are not reachable, and the client declares no sampling capability, so a server
+  cannot ask Servo for sampling.
 - A tool call that fails because the connection closed is never repeated
   automatically.
 - A login is stored per server name, and two Servo processes refreshing one login

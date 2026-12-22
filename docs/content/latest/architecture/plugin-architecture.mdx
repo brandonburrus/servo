@@ -38,6 +38,21 @@ a plugin can depend on the contract without pulling in the host.
   <Block title="servo-agent-plugin-mcp" mono>
     MCP client: one `mcp-<server>` command per configured server, OAuth login, and the `/mcp` slash command.
   </Block>
+  <Block title="servo-agent-plugin-worktree" mono>
+    Git worktrees for sessions: `/worktree`, `/branch`, `servo run --worktree`, and the `worktree` settings.
+  </Block>
+  <Block title="servo-agent-plugin-budgeting" mono>
+    Session budgets: turns, requests, tokens, and cost limits that stop a session, and the usage report.
+  </Block>
+  <Block title="servo-agent-plugin-checkpoints" mono>
+    Checkpoints: a restore point for each change a session makes to your git checkout, and `/undo`.
+  </Block>
+  <Block title="servo-agent-plugin-jobs" mono>
+    Background jobs: the `job` command, `/jobs`, job lifecycle hooks, and per-job metadata.
+  </Block>
+  <Block title="servo-agent-plugin-hooks" mono>
+    User-configured command and HTTP handlers at lifecycle events and their completion records.
+  </Block>
   <Block title="servo-agent-fixture-plugin" mono>
     Test-only plugin installed by the E2E `servo-fixture` binary.
   </Block>
@@ -49,9 +64,9 @@ a plugin can depend on the contract without pulling in the host.
   </Block>
 </Blocks>
 
-Only eleven crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
+Only seventeen crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
 `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`,
-`servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, and `servo-agent` (FSL-1.1-MIT).
+`servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, `servo-agent-plugin-worktree`, `servo-agent-plugin-budgeting`, `servo-agent-plugin-btw`, `servo-agent-plugin-checkpoints`, `servo-agent-plugin-jobs`, `servo-agent-plugin-hooks`, and `servo-agent` (FSL-1.1-MIT).
 The fixture plugin, testkit, and E2E crates stay `publish = false`.
 
 ## Directions of dependency
@@ -59,7 +74,7 @@ The fixture plugin, testkit, and E2E crates stay `publish = false`.
 `servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core,
-the secrets, sandbox, context-files, skills, and mcp plugins, and the TUI frontend, plus any plugin its caller adds, which
+the secrets, sandbox, context-files, skills, mcp, worktree, budgeting, btw, checkpoints, jobs, and hooks plugins, and the TUI frontend, plus any plugin its caller adds, which
 is why it is the composition root.
 
 Two compile checks hold the separation:
@@ -79,7 +94,7 @@ Two compile checks hold the separation:
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is on, `sandbox`, `context_files`, `skills`, then `mcp`. Registration
+load order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui` when its feature is on, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key. `Manifest::priority` orders contributions among
 themselves within their kind, for example prompt blocks with equal `order()` or
@@ -93,10 +108,11 @@ contributions are never registered per turn.
 
 <Blocks>
   <Block title="Command" icon="square-terminal">
-    A program reachable through the model's `bash` tool, with a spec and help.
+    A program reachable through the model's `bash` tool, with a spec, help, and
+    an optional owner requirement.
   </Block>
   <Block title="Hook" icon="plug">
-    A callback at a session, turn, model, or tool point.
+    A callback at a session, turn, model, tool, permission, worktree, or elicitation point.
   </Block>
   <Block title="Prompt contribution" icon="scroll-text">
     A named block in the system prompt with an ordering weight.
@@ -117,6 +133,9 @@ contributions are never registered per turn.
   <Block title="Context policy" icon="book-open">
     A transcript view selected internally by the host, by plugin priority; no config key.
   </Block>
+  <Block title="Live status" icon="activity">
+    A cheap in-process label a frontend polls while drawing, such as a keychain wait.
+  </Block>
   <Block title="External command" icon="terminal" wide>
     An absolute executable registered on the command path, run directly through
     the selected executor with no shell and a filtered environment.
@@ -127,7 +146,9 @@ Each contribution is tagged with the registering plugin's id. That tag appears i
 the prompt budget breakdown and in `servo plugin ls`. Two plugins cannot register
 the same command, slash command, frontend id, executor id, provider `api`,
 context-policy id, secret store, redactor, or external command name; that is a
-startup error naming both plugins.
+startup error naming both plugins. Live status ids are unique within one plugin
+but may repeat across plugins, where plugin priority and registration order pick
+the first non-empty one.
 
 ### Startup checks
 
@@ -162,7 +183,8 @@ that is not compiled into the build is refused with the installed plugin list.
 A plugin does not run its own loop and does not mutate the transcript directly.
 It contributes to the fixed loop through hooks and prompt blocks, or adds a
 command, external command, frontend, slash command, executor factory, provider
-factory, or context policy. The SDK registry exposes all of those contributions.
+factory, context policy, or live status. The SDK registry exposes all of those
+contributions.
 The agent loop, the single `bash` tool, and the canonical transcript stay in core.
 
 ## Where a new capability goes

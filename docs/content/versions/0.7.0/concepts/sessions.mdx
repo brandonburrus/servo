@@ -1,0 +1,170 @@
+---
+title: Sessions
+description: "What a Servo session is and what it saves."
+order: 10
+---
+
+A session is one conversation in one working directory. Servo records your
+messages, model replies, and command results as the turn runs, so you can close
+the terminal and continue later.
+
+## What a session holds
+
+A session keeps the full state needed to pick up where you left off:
+
+- The system prompt rendered for the session.
+- Every turn: your message plus the model and command work it produced.
+- The session ID, working directory, model, provider, and any explicit reasoning-effort override.
+
+Servo saves sessions to disk at `~/.servo/sessions/<session_id>/` on the file system. 
+
+## Working directory
+
+The working directory is the session's home base. Servo implicitly groups sessions by
+that stored path.
+
+```sh
+servo session ls            # List sessions from the current directory
+servo session ls --all      # List every session across all directories
+servo session resume        # Resume the latest session you started
+servo session resume <id>   # Resume a specific session by ID
+servo session fork <id>     # Copy a session into a new one at its latest turn
+servo session rename <id> <name>   # Give a session a name
+```
+
+## Resuming a session
+
+Leave the terminal interface with `/quit`, then reopen the conversation with
+`servo session resume`. Scripts and other one-shot callers can use `servo run`:
+
+```sh
+servo run --resume "Now run the failing test by itself."
+servo run --resume=<id> "Try the other approach."
+```
+
+Without an ID, `--resume` picks the latest session a person started in the
+working directory. A child session, one a plugin spawned, is never picked: it
+stays in `servo session ls` and resumes by its ID, while the session that
+started it is still stored. The new prompt becomes the
+next turn, and the earlier conversation stays in context.
+
+Resuming a session by ID uses the working directory stored in the session, not
+the directory where you typed the command. Project configuration and the
+terminal surface both come from that stored path. If the directory moved or was
+removed, the stored path may no longer exist.
+
+A resumed session keeps the reasoning effort set for its model when the model
+still declares that level. `servo run --resume --effort LEVEL` (or
+`--thinking`) replaces the stored override, and an override the current model no
+longer supports is cleared so the model's configured default applies. Resuming
+on another model with `-m` restores the effort remembered for that provider and
+model when it declares the level, and otherwise uses its configured default.
+
+<Callout type="tip" label="Use Servo to find old sessions">
+If you ever move or rename a project directory, you can use Servo to help you find and update
+those old sessions. Try the following prompt:
+
+```txt wrap
+My project has moved from <old folder> to <new folder>. Help me update my servo sessions in ~/.servo/sessions that correspond to my project.
+```
+</Callout>
+
+## Forking a session
+
+A fork is a new session that starts as a copy of another one up to a finished
+turn, so you can try a different direction without losing the original:
+
+```sh
+servo session fork <id>            # Up to the latest finished turn
+servo session fork <id> --at 2     # Up to the end of the second turn
+```
+
+Turns are counted from 1 in the order they ran. The fork keeps the earlier
+conversation, the model and reasoning effort it was on, and any context edits,
+and leaves out the turns after the one you named. It is listed in the same
+directory with `(forked)` after its title, and resumes like any other session. The original session is not changed, and can keep running while
+you fork it.
+
+Only a session you started can be forked; a session a plugin started for its own
+work is refused.
+
+## Naming a session
+
+A new session is titled from its first message: Servo sends it once to the
+`summarizer` model (the default model when none is set) for a few words, and
+listings show those words. The request runs beside the first turn and never holds
+it up; if it fails, the first line of the message is the title. Set
+`session.auto_title` to `false` in [`config.json`](/reference/configuration/config-json/#session)
+to turn it off.
+
+`/rename <name>` in the terminal interface, or `servo session rename <id> <name>`
+for a session nothing is running, gives it a name of your own, and a name you give
+is never replaced by a generated one. The name is one line, cut to 60 characters,
+and it is kept across resumes and forks. Renaming is not activity: the session
+keeps the date of its last turn.
+
+## Switching models
+
+Use `/model` to switch the model between turns. The conversation carries over.
+A running turn has to finish or be interrupted before a switch takes effect. If the new model name cannot
+be resolved, the session stays on its current model and reports why. Explicit
+reasoning effort levels are remembered per provider and model: a switch restores
+the level previously set for the target model, and falls back to its configured
+default when none is remembered or the target does not declare the level.
+
+<Callout type="warning" label="Switching models causes a cache loss">
+When switching between models, you will incur the cost of a cache loss due to the entire session needing to be
+sent to the model being switched to.
+</Callout>
+
+## Reasoning effort
+
+`/effort` without an argument reports the effective reasoning effort for the
+next turns and the levels the model declares. `/effort LEVEL` sets the override
+between turns and remembers it for the current provider and model; an undeclared
+level is refused and the session stays unchanged. `/thinking` is an alias.
+`servo run` accepts the same override with `--effort LEVEL` or `--thinking
+LEVEL`.
+
+An explicit override outranks the model's configured `default_reasoning_effort`.
+When neither is present, requests carry no reasoning effort. Levels must be
+declared in config under `providers.<name>.capabilities.reasoning.efforts` or
+`providers.<name>.models.<id>.capabilities.reasoning.efforts`; Servo does not
+sniff endpoint capabilities.
+
+## Interruption
+
+Servo writes each completed step as it happens, so a crash or closed terminal
+leaves finished work on disk. When you reopen the session, Servo marks the
+unfinished turn `interrupted` and keeps the completed steps.
+
+On resume, Servo checks commands that were running when the previous process
+stopped. If a command is still alive, Servo records its outcome. Otherwise
+Servo records that the outcome is unknown. 
+
+If the session was waiting on a child session when the process stopped, the
+resume settles the child as well, and every session below it. Servo stops what
+they left running, finishes the turn each of them left open, and names the
+session whose command it stopped, or could not confirm stopped: `servo run`
+prints a `warning:` line on stderr and the terminal surface shows a note. The
+model is told which session it was waiting on and
+whether that session's work was stopped, could not be confirmed stopped, or only
+had its turn closed, so it does not repeat the work blindly. Afterwards
+`servo session ls` shows the child as `interrupted` rather than `active`. A
+child that another process has open is left to that process, and Servo says so.
+
+## Inspecting a session
+
+`servo session inspect` shows what Servo assembled and recorded:
+
+```sh
+servo session inspect --system-prompt       # prompt, tools, and contribution sizes
+servo session inspect request <session> <seq>    # stored request and hash check
+servo session inspect response <session> <seq>   # stored reply, usage, and hash check
+```
+
+## Where to go next
+
+- [Interactive sessions](/docs/interactive-sessions/) starts and drives a session from the terminal.
+- [Session events](/docs/architecture/session-events/) lists every event in the log.
+- [servo session reference](/reference/commands/session/) covers every flag and output field.

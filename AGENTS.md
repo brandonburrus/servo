@@ -38,13 +38,19 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The eleven
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The seventeen
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
   `spec/adr/0016-publish-the-sandbox-plugin.md`,
   `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
   `spec/adr/0022-publish-the-context-files-plugin.md`,
-  `spec/adr/0024-publish-the-skills-plugin.md`, and
-  `spec/adr/0026-publish-the-mcp-plugin.md` set `publish = true`;
+  `spec/adr/0024-publish-the-skills-plugin.md`,
+  `spec/adr/0026-publish-the-mcp-plugin.md`,
+  `spec/adr/0028-worktree-plugin.md`,
+  `spec/adr/0029-publish-the-budgeting-plugin.md`,
+  `spec/adr/0032-btw-plugin-and-ephemeral-forks.md`, and
+  `spec/adr/0034-checkpoints-plugin.md`, and
+  `spec/adr/0038-publish-the-jobs-plugin.md`, and
+  `spec/adr/0040-user-hooks-and-mcp-elicitation.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -73,12 +79,17 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
-| `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/worktree/` | `servo-agent-plugin-worktree` | Git checkout detection, worktree creation and removal, `/worktree`, `/branch` |
+| `plugins/checkpoints/` | `servo-agent-plugin-checkpoints` | Snapshots the session's checkout into a session-owned shadow repository after each tool call; `/undo` |
+| `plugins/jobs/` | `servo-agent-plugin-jobs` | Background jobs: the `job` command, `/jobs`, and job lifecycle bookkeeping |
+| `plugins/hooks/` | `servo-agent-plugin-hooks` | User-configured command and HTTP hooks at lifecycle points |
 | `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
 | `plugins/context-files/` | `servo-agent-plugin-context-files` | Repository context files and rule files |
 | `plugins/skills/` | `servo-agent-plugin-skills` | Agent skills: the `skill` command, per-skill slash commands, the prompt index |
+| `plugins/budgeting/` | `servo-agent-plugin-budgeting` | Session budgets: turns, requests, tokens, and cost limits that stop a session |
+| `plugins/btw/` | `servo-agent-plugin-btw` | `/btw`: a question asked of an ephemeral fork and shown in an aside |
 | `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin installed only by the E2E fixture binary |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests and the `servo-fixture` test binary |
@@ -112,8 +123,8 @@ the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
 jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
-`End-to-end`, `Docs`), and the `Verification gate` job that requires all of them
-is the check to put in branch protection. The coverage job is the test job: the suite
+`End-to-end`, `macOS`, `Docs`). The ruleset on `main` requires `Format`, `Lint`,
+`Test`, and `End-to-end`; the other three run but do not block a merge. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`
@@ -141,6 +152,12 @@ gitignored.
   be hidden from agent help and refused for agent bash-tool calls (`SERVO_BASH`).
   Sensitive command output must be redacted before the model sees it.
   `SERVO_BASH` is an implicit guardrail, not the security boundary.
+- **Plugin session state.** A plugin keeps per-session files under
+  `SessionCtx::plugin_dir()` or `SessionHandle::plugin_dir(id)`
+  (`<session>/plugins/<id>/`), never at the session directory's top level. The
+  host creates nothing there, a fork does not copy it, and the `macos` executor
+  write-denies `plugins/` so a plugin can trust what it finds
+  ([ADR-0034](spec/adr/0034-checkpoints-plugin.md)).
 - **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`
   (name, aliases, help page); the parser and `servo help` resolve through that table.
   A verb that lists carries `ls` and `list`, one that removes a stored item carries
@@ -183,9 +200,8 @@ gitignored.
   reads like the change it lands.
 - Every job that runs as a PR check has a **10 minute hard cap and an 8 minute
   soft cap**. The hard cap is `timeout-minutes: 10` on every job in
-  `.github/workflows/ci.yml`, so the runner stops a runaway job. The
-  `Verification gate` job measures each job's duration from the Actions API and
-  warns in the PR past 8 minutes; crossing the soft cap means the job gets
+  `.github/workflows/ci.yml`, so the runner stops a runaway job. Nothing
+  measures the soft cap, so read job durations in the Actions run; crossing the soft cap means the job gets
   optimized, parallelized, or sharded until it fits again — not a longer
   timeout. The cap applies to the check, not the workflow: four 9 minute jobs
   that run in parallel are fine.

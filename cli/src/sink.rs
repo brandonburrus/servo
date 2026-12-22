@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::palette::{Palette, Role, Theme};
 use servo_agent_sdk::{
     ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, SessionId,
     TurnReason,
@@ -111,11 +111,11 @@ pub(crate) struct StreamSink {
 }
 
 impl StreamSink {
-    pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
+    pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
         let (jobs, queue) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let reached = Arc::clone(&behind);
-        let writer = Writer::new(mode, stream, context);
+        let writer = Writer::new(mode, stream, context, theme);
         std::thread::Builder::new()
             .name("servo-events".to_owned())
             .spawn(move || writer.run(queue, &reached))
@@ -291,7 +291,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
     /// — a failure, a command a dead process left behind — on stderr, so a reader
     /// parsing the log never has to skip a line of prose. A person's view is
     /// stderr entirely, and the answer alone is what reaches stdout.
-    fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
+    fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
         let out: Box<dyn Write + Send> = match mode {
             Mode::Jsonl => Box::new(std::io::stdout()),
             Mode::Human { .. } => Box::new(std::io::stderr()),
@@ -302,8 +302,8 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             mode,
             stream,
             context,
-            out_ink: Ink::new(out_colour),
-            err_ink: Ink::new(wants_colour(std::io::stderr())),
+            out_ink: Ink::new(theme, out_colour),
+            err_ink: Ink::new(theme, wants_colour(std::io::stderr())),
             out,
             err: Box::new(std::io::stderr()),
             answer: Box::new(std::io::stdout()),
@@ -341,7 +341,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 // process left in the workspace, still deserve a line in words.
                 if matches!(
                     &event.payload,
-                    EventPayload::ModelError { .. } | EventPayload::CommandReaped { .. }
+                    EventPayload::ModelError { .. }
+                        | EventPayload::CommandReaped { .. }
+                        | EventPayload::PluginError { .. }
                 ) {
                     self.human(event);
                 }
@@ -503,6 +505,26 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     ink.paint_inline(Role::Warn, &format!("warning: {message}"))
                 );
             }
+            // A hook that faults is off for the rest of the session and the turn goes
+            // on, which for a plugin that enforces something (a budget) is a run that
+            // continues unguarded and still exits 0. Nothing else says so on a
+            // surface with no transcript, so it is said here, for any plugin.
+            EventPayload::PluginError {
+                plugin,
+                point,
+                message,
+            } => {
+                let line = format!(
+                    "warning: plugin {plugin} failed at {} and is off for the rest of this \
+                     session: {message}",
+                    point.as_str()
+                );
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    ink.paint_inline(Role::Warn, &servo_agent_sdk::without_escapes(&line))
+                );
+            }
             EventPayload::ApprovalRequested { detail, .. } => {
                 self.offered.clone_from(&detail.grant);
                 let denied: Vec<String> = detail
@@ -628,8 +650,8 @@ struct Ink {
 }
 
 impl Ink {
-    fn new(colour: bool) -> Self {
-        Self::of(Palette::detect().with_colour(colour))
+    fn new(theme: &Theme, colour: bool) -> Self {
+        Self::of(Palette::for_terminal(theme.clone()).with_colour(colour))
     }
 
     fn of(palette: Palette) -> Self {
@@ -749,7 +771,7 @@ mod tests {
     use crate::hint;
     use servo_agent_core::EventSink;
     use servo_agent_sdk::CommandLevel;
-    use servo_agent_sdk::palette::{Palette, Role};
+    use servo_agent_sdk::palette::{Palette, Role, Theme};
     use servo_agent_sdk::{
         BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId,
         SessionId, TurnId, TurnReason, Usage,
@@ -1174,7 +1196,11 @@ mod tests {
             quiet: false,
             commands: CommandLevel::Command,
         });
-        out.out_ink = Ink::of(Palette::new(true, false, false));
+        out.out_ink = Ink::of(Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        ));
         out.event(&started());
         out.event(&printed("hi from bash\n"));
         let text = String::from_utf8(out.out).expect("the block is text");
@@ -1408,6 +1434,83 @@ mod tests {
             text.contains("warning: the reply hit the token limit"),
             "{text:?}"
         );
+    }
+
+    fn faulted(plugin: &str, message: &str) -> Event {
+        Event::committed(
+            11,
+            "2026-01-01T00:00:00Z",
+            EventPayload::PluginError {
+                plugin: plugin.to_owned(),
+                point: servo_agent_sdk::HookPoint::ModelRequest,
+                message: message.to_owned(),
+            },
+        )
+    }
+
+    /// A hook that faults is turned off for the rest of the session and the turn
+    /// goes on, so without a line here a run that lost its budget cap exits 0 with
+    /// nothing said. It is any plugin's, since the loop's answer to a fault is the
+    /// same for all of them.
+    #[test]
+    fn a_plugin_that_faulted_is_said_as_a_warning() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&faulted("budgeting", "the hook panicked: boom"));
+        out.event(&faulted("curfew", "the hook did not answer within 5s"));
+        assert_eq!(
+            String::from_utf8(out.out).expect("the note is text"),
+            "warning: plugin budgeting failed at model_request and is off for the rest of \
+             this session: the hook panicked: boom\n\
+             warning: plugin curfew failed at model_request and is off for the rest of \
+             this session: the hook did not answer within 5s\n"
+        );
+    }
+
+    /// Quiet drops progress, and a plugin that is no longer watching is not progress.
+    #[test]
+    fn a_quiet_run_still_says_a_plugin_faulted() {
+        let mut out = writer(Mode::Human {
+            quiet: true,
+            commands: CommandLevel::Command,
+        });
+        out.event(&faulted("budgeting", "the hook panicked: boom"));
+        let text = String::from_utf8(out.out).expect("the note is text");
+        assert!(text.contains("plugin budgeting failed"), "{text:?}");
+    }
+
+    /// In log mode stdout stays the log, one JSON event a line, and the words go to
+    /// stderr beside the other failures a person must not miss.
+    #[test]
+    fn in_log_mode_a_plugin_fault_is_json_on_stdout_and_words_on_stderr() {
+        let mut log = writer(Mode::Jsonl);
+        log.event(&faulted("budgeting", "the hook panicked: boom"));
+
+        let stdout = String::from_utf8(log.out.clone()).expect("the log is text");
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let parsed: Event = serde_json::from_str(lines[0]).expect("the log stays parseable");
+        assert!(matches!(parsed.payload, EventPayload::PluginError { .. }));
+        assert_eq!(
+            said(&log),
+            "warning: plugin budgeting failed at model_request and is off for the rest of \
+             this session: the hook panicked: boom\n"
+        );
+    }
+
+    /// The message is a plugin's own words, which a terminal must not act on.
+    #[test]
+    fn a_plugin_fault_message_cannot_move_the_cursor() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&faulted("budgeting", "boom\u{1b}[2J"));
+        let text = String::from_utf8(out.out).expect("the note is text");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(text.contains("boom"), "{text:?}");
     }
 
     #[test]
@@ -1741,7 +1844,7 @@ mod tests {
     /// has, so what these tests read is the state it keeps for the run rather
     /// than a stub standing in for it.
     fn sink(mode: Mode, stream: bool) -> StreamSink {
-        StreamSink::new(mode, stream, context())
+        StreamSink::new(mode, stream, context(), &Theme::dark())
     }
 
     /// A piece of the reply as the session emits one: unnumbered, because it is

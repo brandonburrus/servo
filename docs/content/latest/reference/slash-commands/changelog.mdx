@@ -1,0 +1,65 @@
+---
+title: /changelog
+description: "Show the release notes embedded in this build for the running version, or say that the build has no embedded changelog snapshot."
+order: 53
+---
+
+`/changelog` prints the release notes for the version Servo is running. The
+notes ship inside the binary, so the command works offline and does not read
+the repository or the docs site.
+
+```text
+/changelog
+```
+
+It takes no arguments. Given any, it reports that `/changelog` takes no
+arguments and prints nothing.
+
+## What it prints
+
+The output starts with a level-one heading naming the running version line, the
+same `<version> (<target>)` string as [`servo --version`](/reference/commands/#options),
+followed by that release's section of the changelog:
+
+```text
+# Changelog for Servo 0.9.0 (aarch64-apple-darwin)
+
+## [0.9.0] - 2026-12-20
+
+### Added
+
+- ...
+```
+
+Only the running version's section is embedded; older versions are on the
+[changelog page](/changelog/).
+
+The output goes to you in the terminal interface. It is not sent to the model
+and does not change the session transcript.
+
+## When the snapshot is missing
+
+A build with no embedded changelog snapshot, or one whose snapshot is empty or
+does not start with its version heading, still compiles. `/changelog` then
+prints a warning naming the running version instead of an empty view:
+
+```text
+No changelog is installed for Servo 0.9.0 (aarch64-apple-darwin); this build has no embedded changelog snapshot.
+```
+
+A host that supplies no build information, or whose build has no version line,
+receives a different warning:
+
+```text
+No changelog is installed: this host did not provide build information.
+```
+
+The snapshot for a release is written to `cli/changelog/<version>.md` from
+`CHANGELOG.md` during release preparation and embedded at compile time. An
+unreleased development version without a matching file builds without one.
+
+## Related
+
+- [Slash commands](/reference/slash-commands/)
+- [`servo doctor`](/reference/commands/doctor/)
+- [Changelog](/changelog/)

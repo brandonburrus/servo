@@ -1,9 +1,12 @@
-//! The command list the field opens while a line is still naming a command.
+//! The list the field opens while a line is still naming something it can finish:
+//! a command at the start of the line, or a file in a mention.
 //!
 //! It is not a floating panel: its rows sit on the field's own border language,
-//! under a top edge of their own, and the field's top edge becomes the seam the
-//! two of them meet on. A reader sees one box that grew, not a box with another
-//! box on top of it.
+//! under a top edge of their own that names where the rows come from, and the
+//! field's top edge becomes the seam the two of them meet on. A reader sees one box
+//! that grew, not a box with another box on top of it.
+
+use std::ops::Range;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -11,6 +14,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use crate::files::Index;
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -19,10 +23,47 @@ use servo_agent_sdk::palette::{Palette, Role};
 /// window would be a list to scroll through, and choosing a command is not that.
 pub(crate) const SHOWN: usize = 5;
 
-/// One command the list can offer: what it is called and what it does.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a row is, which decides how it is spelled in the line and in the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A slash command, which a skill is one of.
+    #[default]
+    Command,
+    File,
+    /// A directory: taking it goes on into it rather than finishing the mention.
+    Dir,
+}
+
+/// Where a list's rows come from, which its top edge says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Source {
+    #[default]
+    Commands,
+    Files,
+}
+
+impl Source {
+    /// What the box calls the rows it holds.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Commands => "Commands and skills",
+            Self::Files => "Files",
+        }
+    }
+
+    /// What a list with nothing to offer says it could not find.
+    fn missing(self) -> &'static str {
+        match self {
+            Self::Commands => "no command matches",
+            Self::Files => "no file matches",
+        }
+    }
+}
+
+/// One row the list can offer: what it is called and what it does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Candidate {
-    /// The name, without the slash.
+    /// The name, without the slash or the `@`; a path for a file.
     pub(crate) name: String,
     /// The one line `/help` gives it.
     pub(crate) summary: String,
@@ -32,25 +73,123 @@ pub(crate) struct Candidate {
     /// runs `quit`, so a list that only knew `quit` would answer a line that works
     /// with "no command matches".
     pub(crate) aliases: Vec<String>,
+    pub(crate) kind: Kind,
 }
 
 /// The rows the field is offering, and which of them `Enter` would take.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Menu {
     pub(crate) rows: Vec<Candidate>,
-    /// What the line has typed after the slash, lower-cased: the part of a name
-    /// drawn bold, because it is the part the row answered.
+    /// What the line has typed of the name, lower-cased: the part of a row drawn
+    /// bold, because it is the part the row answered.
     pub(crate) typed: String,
     /// The row `Enter` takes, counted in `rows`.
     pub(crate) picked: usize,
     /// The first row drawn, once the list is longer than the box.
     pub(crate) first: usize,
+    pub(crate) source: Source,
+    /// Whether the rows are still being read, which an empty list says rather than
+    /// claiming nothing is there.
+    pub(crate) scanning: bool,
+    /// The part of the line a row replaces when it is taken: the whole line for a
+    /// command, the mention for a file. Where it starts is also what says which
+    /// thing in the line this list is for.
+    pub(crate) range: Range<usize>,
+}
+
+/// What taking a row does to the line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Completion {
+    pub(crate) range: Range<usize>,
+    pub(crate) text: String,
+}
+
+/// A file mention the cursor is in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Mention {
+    /// The `@` and everything after it that belongs to the mention.
+    pub(crate) range: Range<usize>,
+    /// What has been typed of the path, up to the cursor.
+    pub(crate) query: String,
+}
+
+/// The mention the cursor is inside, if it is inside one.
+///
+/// A mention starts at an `@` that begins the line or follows whitespace, so an
+/// address with an `@` in the middle of a word is not one. It ends at the next
+/// whitespace, or when it is quoted (`@"a path with spaces"`) at the closing quote.
+pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
+    let cursor = cursor.min(text.len());
+    let before = text.get(..cursor)?;
+    let begins = |at: usize| {
+        at == 0
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+    };
+    // A quote opened and not yet closed holds whitespace in the path.
+    if let Some(open) = before.rfind("@\"") {
+        let typed = &before[open + 2..];
+        if begins(open) && !typed.contains(['"', '\n']) {
+            // To the quote that closes it on this line, or to the cursor when none
+            // does: the rest of the line is not the path just because a quote was
+            // opened, and replacing it would delete what was written after.
+            let line_end = text[cursor..]
+                .find('\n')
+                .map_or(text.len(), |at| cursor + at);
+            let end = match text[cursor..line_end].find('"') {
+                Some(at) => cursor + at + 1,
+                None => cursor,
+            };
+            return Some(Mention {
+                range: open..end,
+                query: typed.to_owned(),
+            });
+        }
+    }
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(0, |(at, ch)| at + ch.len_utf8());
+    let word = &before[start..];
+    let query = word.strip_prefix('@')?;
+    if query.starts_with('"') {
+        return None;
+    }
+    let end = text[cursor..]
+        .find(char::is_whitespace)
+        .map_or(text.len(), |at| cursor + at);
+    Some(Mention {
+        range: start..end,
+        query: query.to_owned(),
+    })
 }
 
 impl Menu {
-    /// The list a line opens, or `None` when the line is not a command being
-    /// named: not a command at all, or one that has moved on to its arguments.
-    pub(crate) fn of(candidates: &[Candidate], text: &str) -> Option<Self> {
+    /// The list a line opens, or `None` when nothing in it is being named: not a
+    /// command or a mention at all, or one that is already whole.
+    ///
+    /// A line that starts with `/` is a command and names nothing else, and one that
+    /// starts with `!` is a shell line the person wrote out in full: neither offers
+    /// files, because neither is read for mentions.
+    pub(crate) fn of(
+        candidates: &[Candidate],
+        files: &Index,
+        text: &str,
+        cursor: usize,
+    ) -> Option<Self> {
+        if text.starts_with('/') {
+            return Self::commands(candidates, text);
+        }
+        if text.starts_with('!') {
+            return None;
+        }
+        Self::files(files, text, cursor)
+    }
+
+    fn commands(candidates: &[Candidate], text: &str) -> Option<Self> {
         // A command is one word on one line: a line past the name is not naming
         // one any more, and a second line is an argument or a draft.
         let typed = text.strip_prefix('/')?;
@@ -88,6 +227,37 @@ impl Menu {
             typed: needle,
             picked: 0,
             first: 0,
+            source: Source::Commands,
+            scanning: false,
+            range: 0..text.len(),
+        })
+    }
+
+    fn files(files: &Index, text: &str, cursor: usize) -> Option<Self> {
+        let mention = mention_at(text, cursor)?;
+        // A file spelled in full is the same thing a command spelled in full is:
+        // nothing is left to choose, and `Enter` sends the line.
+        if files.names_file(&mention.query) {
+            return None;
+        }
+        let rows = files
+            .matching(&mention.query)
+            .into_iter()
+            .map(|entry| Candidate {
+                name: entry.path.clone(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                kind: if entry.dir { Kind::Dir } else { Kind::File },
+            })
+            .collect();
+        Some(Self {
+            rows,
+            typed: mention.query.to_ascii_lowercase(),
+            picked: 0,
+            first: 0,
+            source: Source::Files,
+            scanning: files.pending(),
+            range: mention.range,
         })
     }
 
@@ -96,10 +266,40 @@ impl Menu {
         self.rows.get(self.picked)
     }
 
-    /// The line the picked row makes: its name, and the space its arguments
-    /// start after.
-    pub(crate) fn completed(&self) -> Option<String> {
-        self.picked().map(|row| format!("/{} ", row.name))
+    /// What taking the picked row does to `text`.
+    ///
+    /// A command becomes the line: its name, and the space its arguments start
+    /// after. A file replaces the mention with its path, quoted when the path has
+    /// whitespace in it, and a space after it unless one follows already. A
+    /// directory is left open, without the space and without the closing quote: it
+    /// is a place to go on from, and the list opens again on what is inside it.
+    pub(crate) fn completed(&self, text: &str) -> Option<Completion> {
+        let row = self.picked()?;
+        let done = match self.source {
+            Source::Commands => Completion {
+                range: 0..text.len(),
+                text: format!("/{} ", row.name),
+            },
+            Source::Files => {
+                let quoted = row.name.contains(char::is_whitespace);
+                let dir = row.kind == Kind::Dir;
+                let mut mention = format!("@{}{}", if quoted { "\"" } else { "" }, row.name);
+                if quoted && !dir {
+                    mention.push('"');
+                }
+                let spaced = text
+                    .get(self.range.end..)
+                    .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+                if !dir && !spaced {
+                    mention.push(' ');
+                }
+                Completion {
+                    range: self.range.clone(),
+                    text: mention,
+                }
+            }
+        };
+        Some(done)
     }
 
     /// The same rows, with the pick the field remembers put on them.
@@ -136,9 +336,15 @@ impl Menu {
 pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Palette) {
     let width = area.width as usize;
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(menu.height() + 1);
-    drawn.push(list::edge('╭', '╮', width, palette.style(Role::Dim)));
+    drawn.push(list::titled_edge(
+        '╭',
+        '╮',
+        width,
+        menu.source.label(),
+        palette.style(Role::Dim),
+    ));
     if menu.rows.is_empty() {
-        drawn.push(nothing(width, palette));
+        drawn.push(nothing(width, menu.source, menu.scanning, palette));
     } else {
         drawn.extend(menu.visible().iter().enumerate().map(|(index, row)| {
             let selected = menu.first + index == menu.picked;
@@ -160,12 +366,18 @@ pub(crate) fn seam(width: usize, palette: &Palette) -> Line<'static> {
 /// The row is the box's own width. Counting the gap from the inside of the two
 /// edges is what keeps the right edge on the screen: a row one cell over pushes it
 /// off, and a box whose edge is missing stops reading as one object.
-fn nothing(width: usize, palette: &Palette) -> Line<'static> {
+fn nothing(width: usize, source: Source, scanning: bool, palette: &Palette) -> Line<'static> {
     let room = width.saturating_sub(4);
     // What happened is kept whole; what `Enter` still does gives its cells up
     // first, because a line that matches nothing is about to be sent as text
     // whether or not the row can say so.
-    let left = list::fit("no command matches", room);
+    let left = list::fit(
+        match scanning {
+            true => "reading the workspace",
+            false => source.missing(),
+        },
+        room,
+    );
     let right = list::fit(
         "enter sends it as text",
         room.saturating_sub(list::cells(&left) + 1),
@@ -186,7 +398,8 @@ fn nothing(width: usize, palette: &Palette) -> Line<'static> {
 /// right edge.
 ///
 /// The name is fitted to what the summary leaves, so a long name is cut rather than
-/// the summary pushed off the row.
+/// the summary pushed off the row. A path is cut from its middle, because what a
+/// path is known by is where it starts and the file it ends in.
 fn line(
     width: usize,
     row: &Candidate,
@@ -198,18 +411,44 @@ fn line(
     // Both ends are fitted here rather than left to the paragraph: a row wider
     // than the box pushes the right edge off the screen, and a box whose edge is
     // missing stops reading as one object.
-    let name = list::fit(&format!("/{}", row.name), inner.saturating_sub(4).max(2));
+    let (mark, room) = match row.kind {
+        Kind::Command => ('/', inner.saturating_sub(4).max(2)),
+        Kind::File | Kind::Dir => ('@', inner.saturating_sub(2).max(2)),
+    };
+    let whole = format!("{mark}{}", row.name);
+    let name = match row.kind {
+        Kind::Command => list::fit(&whole, room),
+        Kind::File | Kind::Dir => list::mid(&whole, room),
+    };
     let prose = palette.style(Role::Prose);
-    // The slash came with the line, not from the list: only what was typed after
-    // it is the part the row answered.
-    let matched = (list::cells(typed) + 1).min(list::cells(&name));
-    let split = name
-        .char_indices()
-        .nth(matched)
-        .map_or(name.len(), |(at, _)| at);
-    let (head, tail) = name.split_at(split);
+    // The mark came with the line, not from the list: only what was typed after
+    // it is the part the row answered. A command was answered from its first
+    // letter, and a path from wherever the typed words are in it. Offsets are
+    // bytes, and the lower-casing that finds them is ASCII only, so they are the
+    // same offsets in the name as it is drawn.
+    let (from, to) = match row.kind {
+        Kind::Command => {
+            let to = name
+                .char_indices()
+                .nth(typed.chars().count() + 1)
+                .map_or(name.len(), |(at, _)| at);
+            (0, to)
+        }
+        Kind::File | Kind::Dir => {
+            match (!typed.is_empty())
+                .then(|| name.to_ascii_lowercase().find(typed))
+                .flatten()
+            {
+                Some(at) => (at, at + typed.len()),
+                None => (0, 0),
+            }
+        }
+    };
+    let (head, rest) = (&name[..from], &name[from..]);
+    let (bold, tail) = rest.split_at(to - from);
     let left = vec![
-        Span::styled(head.to_owned(), prose.add_modifier(Modifier::BOLD)),
+        Span::styled(head.to_owned(), prose),
+        Span::styled(bold.to_owned(), prose.add_modifier(Modifier::BOLD)),
         Span::styled(tail.to_owned(), prose),
     ];
     let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
@@ -233,20 +472,29 @@ mod tests {
     /// as one box.
     #[test]
     fn every_row_is_the_boxes_own_width() {
-        let palette = Palette::new(true, false, false);
+        let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
         for width_in in [80, 60, 43, 40, 20] {
-            assert_eq!(width(&nothing(width_in, &palette)), width_in);
+            assert_eq!(
+                width(&nothing(width_in, Source::Commands, false, &palette)),
+                width_in
+            );
+            assert_eq!(
+                width(&nothing(width_in, Source::Files, true, &palette)),
+                width_in
+            );
         }
         let rows = [
             Candidate {
                 name: "resume".to_owned(),
                 summary: "Resume a session from this directory".to_owned(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
             Candidate {
                 name: "a-command-whose-name-is-longer-than-the-terminal-it-is-listed-in".to_owned(),
                 summary: "and whose summary does not fit either, which is the point".to_owned(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
         ];
         for width_in in [80, 60, 40, 24] {
@@ -264,5 +512,249 @@ mod tests {
                 width_in
             );
         }
+    }
+
+    fn workspace() -> Index {
+        Index::new(
+            [
+                ("README.md", false),
+                ("my notes", true),
+                ("my notes/a b.txt", false),
+                ("src", true),
+                ("src/main.rs", false),
+                ("src/menu.rs", false),
+            ]
+            .map(|(path, dir)| (path.to_owned(), dir)),
+        )
+    }
+
+    fn command(name: &str) -> Candidate {
+        Candidate {
+            name: name.to_owned(),
+            ..Candidate::default()
+        }
+    }
+
+    /// A mention is an `@` that begins a word, wherever the word is in the line;
+    /// what is typed of it is what is before the cursor, and what it replaces is the
+    /// whole word.
+    #[test]
+    fn a_mention_is_an_at_that_begins_a_word() {
+        let said = |text: &str, cursor: usize| mention_at(text, cursor);
+        assert_eq!(
+            said("look at @src/ma", 15),
+            Some(Mention {
+                range: 8..15,
+                query: "src/ma".to_owned()
+            })
+        );
+        assert_eq!(
+            said("@", 1),
+            Some(Mention {
+                range: 0..1,
+                query: String::new()
+            })
+        );
+        assert_eq!(
+            said("see @src/main.rs here", 8),
+            Some(Mention {
+                range: 4..16,
+                query: "src".to_owned()
+            }),
+            "the cursor in the middle: typed up to it, replaced to the end of the word"
+        );
+        assert_eq!(
+            said("one\n@sr", 7),
+            Some(Mention {
+                range: 4..7,
+                query: "sr".to_owned()
+            }),
+            "on a later line"
+        );
+        assert_eq!(
+            said("mail bob@example.com", 20),
+            None,
+            "an address is not one"
+        );
+        assert_eq!(
+            said("look at @src/ma now", 19),
+            None,
+            "the cursor is past it"
+        );
+        assert_eq!(said("no mention", 5), None);
+        assert_eq!(said("", 0), None);
+    }
+
+    /// A quote opened after the `@` holds whitespace in the path, until it closes.
+    #[test]
+    fn a_quoted_mention_holds_its_whitespace() {
+        let text = r#"read @"my notes/a b"#;
+        assert_eq!(
+            mention_at(text, text.len()),
+            Some(Mention {
+                range: 5..text.len(),
+                query: "my notes/a b".to_owned()
+            })
+        );
+        let closed = r#"read @"my notes/a b.txt" and"#;
+        assert_eq!(
+            mention_at(closed, 20),
+            Some(Mention {
+                range: 5..24,
+                query: "my notes/a b.".to_owned()
+            }),
+            "inside it, up to the closing quote"
+        );
+        assert_eq!(
+            mention_at(closed, 24),
+            None,
+            "after the closing quote it is done"
+        );
+        assert_eq!(
+            mention_at(r#"say "hi"@"x"#, 11),
+            None,
+            "a quote is not a mention unless it follows an `@` that begins a word"
+        );
+    }
+
+    /// The list names a mention's files and the line it is in is not a command's.
+    #[test]
+    fn a_mention_opens_the_files_and_a_slash_opens_the_commands() {
+        let files = workspace();
+        let commands = [command("help"), command("model")];
+        let text = "look at @src/ma";
+        let menu = Menu::of(&commands, &files, text, text.len()).expect("a mention is open");
+        assert_eq!(menu.source, Source::Files);
+        assert_eq!(menu.range, 8..15);
+        assert_eq!(menu.typed, "src/ma");
+        assert_eq!(
+            menu.rows
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["src/main.rs"]
+        );
+
+        let menu = Menu::of(&commands, &files, "/mo", 3).expect("a command is being named");
+        assert_eq!(menu.source, Source::Commands);
+        assert_eq!(menu.range, 0..3);
+
+        // A command's line, a shell line and a line with nothing to name are not
+        // offered a path, whatever the cursor is in.
+        assert!(Menu::of(&commands, &files, "/model @sr", 10).is_none());
+        assert!(Menu::of(&commands, &files, "!ls @sr", 7).is_none());
+        assert!(Menu::of(&commands, &files, "plain words", 5).is_none());
+        // A file spelled in full has nothing left to choose, and a path nothing
+        // matches is a list that says so.
+        assert!(Menu::of(&commands, &files, "@src/main.rs", 12).is_none());
+        let none = Menu::of(&commands, &files, "@nothing", 8).expect("a mention is open");
+        assert!(none.rows.is_empty());
+    }
+
+    /// Taking a row puts a path where the mention was, with the quoting and the
+    /// space the kind of row needs, and goes on into a directory.
+    #[test]
+    fn taking_a_row_writes_the_path_into_the_line() {
+        let files = workspace();
+        let take = |text: &str, rows_down: usize| {
+            let mut menu = Menu::of(&[], &files, text, text.len()).expect("open");
+            menu.picked = rows_down;
+            menu.completed(text).expect("a row")
+        };
+        let done = take("read @sr", 0);
+        assert_eq!(
+            done,
+            Completion {
+                range: 5..8,
+                text: "@src/".to_owned()
+            },
+            "a directory stays open: no space, and the list goes on inside it"
+        );
+        let done = take("read @src/mai", 0);
+        assert_eq!(
+            done.text, "@src/main.rs ",
+            "a file is whole, and a space follows it"
+        );
+        let mut menu = Menu::of(&[], &files, "read @src/mai and", 13).expect("open in the middle");
+        menu.picked = 0;
+        assert_eq!(menu.range, 5..13);
+        assert_eq!(
+            menu.completed("read @src/mai and").map(|done| done.text),
+            Some("@src/main.rs".to_owned()),
+            "a space that is already there is not doubled"
+        );
+        let done = take("read @my", 0);
+        assert_eq!(
+            done.text, "@\"my notes/",
+            "a quoted directory is left unclosed"
+        );
+        let done = take(r#"read @"my notes/a"#, 0);
+        assert_eq!(
+            done.text, "@\"my notes/a b.txt\" ",
+            "a quoted file is closed"
+        );
+
+        let commands = [command("model")];
+        let mut menu = Menu::of(&commands, &files, "/mo", 3).expect("open");
+        menu.picked = 0;
+        assert_eq!(
+            menu.completed("/mo"),
+            Some(Completion {
+                range: 0..3,
+                text: "/model ".to_owned()
+            })
+        );
+    }
+
+    /// The top edge says what the rows are, in the box's own width, and gives the
+    /// name up where it does not fit.
+    #[test]
+    fn the_top_edge_names_the_rows_and_stays_the_boxs_width() {
+        let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+        let dim = palette.style(Role::Dim);
+        for width_in in [80, 40, 27, 26, 12] {
+            for source in [Source::Commands, Source::Files] {
+                let edge = list::titled_edge('╭', '╮', width_in, source.label(), dim);
+                assert_eq!(width(&edge), width_in, "{source:?} at {width_in}");
+            }
+        }
+        let edge: String = list::titled_edge('╭', '╮', 30, "Files", dim)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(edge, format!("╭─ Files {}╮", "─".repeat(20)));
+        let tight: String = list::titled_edge('╭', '╮', 8, "Files", dim)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(tight, "╭──────╮", "no room for a name: the plain edge");
+    }
+
+    /// A quote that is never closed ends where the cursor is: what follows it on the
+    /// line is not part of the path, and taking a row must not take it away.
+    #[test]
+    fn an_unclosed_quote_ends_at_the_cursor() {
+        let text = r#"look @"my di and more words, then send"#;
+        let cursor = r#"look @"my di"#.len();
+        assert_eq!(
+            mention_at(text, cursor),
+            Some(Mention {
+                range: 5..cursor,
+                query: "my di".to_owned()
+            })
+        );
+        let two_lines = "look @\"my di\nand a second line";
+        assert_eq!(
+            mention_at(two_lines, "look @\"my di".len()).map(|mention| mention.range),
+            Some(5..12)
+        );
+        let closed = r#"look @"my di" and more"#;
+        assert_eq!(
+            mention_at(closed, cursor).map(|mention| mention.range),
+            Some(5..13),
+            "a quote that does close it still ends it"
+        );
     }
 }

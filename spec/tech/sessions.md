@@ -19,15 +19,22 @@ A session is a directory and its event log is the truth. `meta.json` is a cache 
 The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, and plugins use it; the planned `serve` frontend uses the same boundary ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)).
 
 The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
-frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `approval_report`,
-`resolve_approval`).
+frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
+`resolve_approval`, `resolve_question`). `resolve_question` drives the separate question
+plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
+`QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
+and every other handle refuses by default, just as for approvals. The snapshot carries
+the redacted question records and outcomes, never an answer.
 The signatures and the rules behind them are in
-[tech/plugin-system.md](plugin-system.md#session-api). A fork a plugin drives
+[tech/plugin-system.md](plugin-system.md#session-api). A durable fork a plugin drives
 (`S246`), and a method that requests an approval (`S248`), are planned, not
 methods on today's handle; a person's fork goes through `SessionManager::fork`
-([Forks](#forks)).
+([Forks](#forks)). `ephemeral_fork` is the one fork a handle makes today: an
+in-memory copy for a question that must leave nothing behind ([Ephemeral
+forks](#ephemeral-forks)).
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and to
+`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`, and the worktree
+methods `before_first_send`, `holder`, and `remove_worktree`) is handed to frontends and to
 plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
 `servo run` goes through, so a surface and a script cannot open a session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
@@ -61,12 +68,13 @@ How later features map onto the API (validation of "zero loop changes"):
 | Feature | Mechanism |
 |---|---|
 | Subagents | `agent` command → `spawn(ChildSpec)` with a task, optional model and command filter → print the returned reply |
-| `/btw` | slash command → `fork(ForkSpec{ ephemeral:true, tools:false })` → `send(question)` → render → drop |
+| `/btw` (`F55`) | slash command → `ephemeral_fork()` → `ask(framed question)` inside a future handed to `FrontendServices::aside` → the surface shows the answer in a box and drops the future, and with it the fork ([ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)) |
 | Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionManager::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
 
@@ -92,7 +100,12 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # and never overwritten
     run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later
                                   # process can stop it (ADR-0008)
-    jobs/<job_id>.log             # background job output (jobs plugin)
+    jobs/<job_id>.log             # background job output, host-owned
+    jobs/run/<job_id>.guard       # background job process group guard, reaped on resume
+    plugins/<plugin id>/          # a plugin's own per-session state (PLUGIN_STATE_DIR), made
+                                  # by the plugin when it first writes; the checkpoints
+                                  # plugin keeps its shadow repository here and jobs keeps
+                                  # per-job records in plugins/jobs/<job_id>.json
     bin/                          # command shims, rebuilt at each process start
 <runtime_dir>/servo-<uid>/<ulid>.sock # a dispatcher socket, one per session that hosts
                                       # commands; dir 0700, socket 0600
@@ -103,6 +116,17 @@ How later features map onto the API (validation of "zero loop changes"):
   so the spill a result points at is named `$SESSION/outputs/bash-1.txt`: short
   enough to read at a glance, and — because it is a variable the shell expands —
   already the argument that reads it back.
+- **`plugins/<plugin id>/` is a plugin's own state for this session**
+  ([ADR-0034](../adr/0034-checkpoints-plugin.md)). The host never creates it or reads
+  it: a plugin finds it through `SessionHandle::plugin_dir` or `SessionCtx::plugin_dir`
+  (the path is `<session>/plugins/<plugin id>`, built from the SDK's `PLUGIN_STATE_DIR`)
+  and makes it `0700` when it first writes. The `macos` executor write-denies the whole
+  `plugins/` directory, so a command the model runs cannot rewrite what a plugin later
+  trusts. The `jobs/` directory is write-denied too: background job logs and guards are
+  host-owned, so a model command cannot alter the output it is shown or the guard that
+  death or resume relies on. Losing plugin state loses only what that plugin kept, never
+  the session, and it goes with the session directory. A child keeps its own, beside
+  its own log.
 - A child session is a sibling of the session that started it, with the same
   layout: `parent_id` and `depth` in its `meta.json` are what make it a child, and
   a session started by a person has no `parent_id` and a `depth` of `0`. Its own
@@ -117,7 +141,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session a person started in the directory (a child is never chosen) by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
 - **A working directory is the session's key**, so it has to be a string: a cwd that is not valid UTF-8 is refused with a message naming the path, because a key that cannot be printed is a session the person could not be shown, and two directories that differ only in bytes no terminal renders would list as one. It also has to be a directory: `canonicalize` succeeds for a regular file, and a session recorded under one is a session no turn can run in. Two spellings of the same directory are one key, because a session started through a symlink is a session in the directory the caller is standing in: `ls` and `resume` compare the strings first and then the resolved paths, so a removed directory still matches the name it was recorded under.
 - **A title is the latest name a person gave, else the latest the summarizer generated, else the first line of the first message.** Naming a session is a committed `session.renamed` in the log, not an edit of `meta.json`, because the cache is rebuilt from the log and a name that lived only in the cache would be lost with it. The name is trimmed, must be one line with no control character, and is cut to 60 characters with a trailing ellipsis, the length a title taken from a message is cut to: it is refused only when it is nothing or is not one line. `SessionHandle::rename` commits it through the handle the session hosts, so it works while a turn runs and is refused for a session with no `session.created` yet; `SessionStore::rename` opens a stored session the way a resume does (its lock, a torn tail repaired first) and appends the one record, so a session another process holds is refused with the usual in-use error. A name is not conversation: it does not move `updated_at`, and the tail read that dates a session skips it, so renaming an old session does not make it the one a bare `--resume` picks. A fork copies the records through its cut, so it opens with the name its source had there.
-- **A new session is titled by the summarizer (`S458`).** With `session.auto_title` on (the default), the first message of a session that starts from nothing, at depth 0, is sent as one request to the `model.summarizer` role (the default model when unset), with a fixed instruction to answer with a title of at most six words and no tools, and the answer is committed as a `session.renamed` with `generated: true`. It is one provider call and nothing around it: no child session, no transcript, and no record of its own, so nothing about it is stored beyond its result. It starts when the message is committed and runs beside the turn, so it never holds the turn up, and it gives up after 30 seconds. The text sent is the message as it was logged, after redaction, cut to 4000 characters; the reply is tidied (its first line, without surrounding quotes or a closing full stop) and held to the same rules as a name a person gives. It is best effort: a summarizer that is unreachable, slow, or answers with nothing leaves the first line of the first message as the title, and the failure is neither an event nor a warning. It is written once the session's `session.created` is in the log and the session is still open. A resumed or forked session already has a transcript and is never titled again, a child session is never titled, and a generated title never replaces a name a person gave, whichever landed first: `LogSink` remembers that a person named the session (read from the log at the scan), and a rebuilt cache prefers the person's latest name to the generated one. `servo run` titles a new session the same way, and a process that ends before the answer lands leaves no title.
+- **A new session is titled by the summarizer (`S458`).** With `session.auto_title` on (the default), the first message of a session that starts from nothing, at depth 0, is sent as one request to the `model.summarizer` role (the default model when unset), with a fixed instruction to answer with a title of at most six words and no tools, and the answer is committed as a `session.renamed` with `generated: true`. It is one provider call and nothing around it: no child session, no transcript, and no record of its own, so nothing about it is stored beyond its result. It starts when the message is committed and runs beside the turn, so it never holds the turn up, and it gives up after 30 seconds. The text sent is the message as it was logged, after redaction, cut to 4000 characters; the reply is tidied (its first line, without surrounding quotes or a closing full stop) and held to the same rules as a name a person gives. It is best effort: a summarizer that is unreachable, slow, answers with nothing, or refuses (finish reason `refusal`, whose text is not a title) leaves the first line of the first message as the title, and the failure is neither an event nor a warning. It is written once the session's `session.created` is in the log and the session is still open. A resumed or forked session already has a transcript and is never titled again, a child session is never titled, and a generated title never replaces a name a person gave, whichever landed first: `LogSink` remembers that a person named the session (read from the log at the scan), and a rebuilt cache prefers the person's latest name to the generated one. `servo run` titles a new session the same way, and a process that ends before the answer lands leaves no title.
 - `servo session ls` puts the id last, after the title: a row is read for what the session is — when it was last used, what it is doing, where it runs, what it was about — and a ULID is a fixed 26 cells of noise ahead of all of that. It stays on the row because the id is what a resume takes, and the end of a line is where a handle nobody reads unprompted belongs. A listing never prints a control character from a session:  a title, a cwd or a model that holds one has it spelled `\u{7f}`, and the width a column is padded to is the width of what prints, so an escape cannot misalign the table it is in.
 - **An attached file is a blob a `user.message` cites (`S35`, `S276`).** A person's message can carry PNG, JPEG, GIF, WebP, PDF, WAV, and MP3 files, each at most 32 MiB. The kind is read from the file's first bytes, never its name (a WAV opens `RIFF` and `WAVE`, an MP3 an `ID3` tag or a frame sync), so a PDF called `photo.png` is a PDF and a text file called `scan.pdf` is refused. Each file is checked and written to `blobs/` before anything is committed, and the `user.message` cites it as an `image`, `document`, or `audio` part with the name the person gave, ahead of the text part; a refusal (a file that is empty, too large, of another kind, or of a kind the model's `capabilities.parts` rules out, a session with no blob store, or a store that cannot take it) leaves the log as it was, with no `session.created`, no turn, and no blob of any file in the message. A blob written for a turn that a hook then stopped is left behind, uncited, which costs a file and never a record. Redaction is a text pass: it never reads an attachment, so a secret in a picture, a PDF, or a recording is sent as it is. The transcript and the log hold references only; the bytes ride beside each request in `ModelRequest.media`, which the loop fills from the session's own copy and, for a resumed session, reads back from the store the first round that cites each blob and checks against its hash then ([providers](providers.md)). A model the config declares not to take a kind (`providers.<name>.capabilities.parts`) is sent a note in its place, `[image shot.png omitted: model <id> does not accept images]`, `[PDF spec.pdf omitted: model <id> does not accept PDFs]`, or `[audio memo.wav omitted: model <id> does not accept audio files]`, with one `attachments` warning for the turn however many rounds it takes; the log keeps the file, so a switch back sends it again, and the request's `messages_blob` holds the note, so its replay needs no file. A context entry counts an attachment as zero bytes (`/context` sizes text), a known limit: its cost is the endpoint's, and it shows in `input_tokens`.
 - **A blob reference is a content address or it names nothing.** A blob file's name is sixty-four lowercase hex digits, so a reader checks the shape before it joins the name to `blobs/`: a reference out of a hand-edited record — a traversal, an absolute path, `/dev/zero`, a FIFO — would otherwise point a read outside the session, where it could hang or copy an unbounded file into memory before any hash was ever compared.
@@ -144,17 +168,22 @@ How later features map onto the API (validation of "zero loop changes"):
 2. Reconcile `run/`: a command the previous process started may still be running, because a `kill -9` skips the group kill that every other exit path does on the way out. Each record names a process group; if the group still has a live member and the member leading it is still the one the record wrote, it is stopped, and `Stopped` is reported only once the group's membership is confirmed empty. It is stopped before anything else happens, because the turn is over and the commands this run is about to issue would otherwise race it ([ADR-0008](../adr/0008-reconcile-an-orphaned-command.md)). A group with live members but no recorded leader, a group whose leader's start time does not match the record, a group whose signal cannot be delivered, and a process table `ps` cannot read within its second are each reported `Unverified` and left running rather than claimed stopped, so a record that can never be signalled expires and is dropped like any other one with no verdict. A record that cannot be settled is kept for a later attempt, until it is a day old, at which point it is dropped and reported `Unverified` with a reason saying it was discarded unverified, rather than warned about on every resume. A record written by a different executor — a resume under another `sandbox.mode` — has the same format and names the same process group, so it is reaped too rather than discarded unread; the executor id is diagnostic, not a reason to leave a command running. The record is deleted by the call that wrote it, so an empty `run/` is the normal state. Reconciliation runs as soon as the session is locked, before the index or the log is read, before the config is loaded, before the task is read, before the system prompt is stored, and before provider credentials are checked, because every one of those can fail and a run that dies there must not leave the previous command running unattended. The task comes after this pass rather than before it because a `-` task waits for stdin to reach its end, which takes as long as whatever is writing to it, and because a task that is empty or cannot be read ends the run: read early, it would hold the previous command's settling for the whole wait and then return without settling it at all. It needs nothing the config supplies: the records are under the session's own directory, and the shell it settles them with is built from the stored session alone, so a config that does not load cannot come first. That shell uses the local process-group executor regardless of the configured `sandbox.mode`: every record uses the same format and names the same process group, so any `ProcessExecutor` reaps it, and reconciliation needs nothing the config supplies. Those waits block, so a caller driving sessions rather than waiting on one runs the pass on the blocking pool: held in place it would stall every other session a current-thread runtime is driving, and the watcher that turns Ctrl-C into a cancel would never get a turn. A record the executor could not read or parse is one warning line, not a silent skip: a command that may still be running is the thing the person can act on, and the record is kept rather than deleted because an unreadable record still names it. `Shell::reconcile_with` hands each verdict to its caller as the executor reaches it and returns both the verdicts it reached and the records it could not settle (`reconcile` is the same pass with a sink that drops them), and the pass returns each record it could not settle rather than printing it: the frontend that asked owns the screen, so `servo run` prints one `warning: <record>: <error>` line per record, and a surface puts it wherever a line of that kind belongs without wrecking its layout. A record left unsettled, and equally a `reaped` file this run could not read, is a command that may still be running and cannot be attributed to a turn, so step 5 says the outcome is unknown rather than claiming the stopped verdict another record produced. The warning names the file to inspect; a record that does not parse is one of them, because nothing in it names a group the executor is responsible for, so it is dropped and said once rather than reported as a group that ended. The verdicts themselves, each with the file name of the record that settled it, are written to `reaped` in the session directory (temp file plus rename, `0600`) as each one is reached, before the next record is touched, for the same reason `dropped` exists: the executor deletes the record it settled, so a run that dies before step 7 commits them would otherwise lose them for good, and a pass cut short keeps everything already settled. A verdict that cannot be written stops the pass where it is rather than letting it settle records into nothing: the records not yet reached are left on disk for a later resume, the frontend is handed one message saying so, and step 5 then reports the outcome as unknown. One window remains: a run that dies between the executor's deletion of a record and the write of its verdict loses that one verdict, which only storage inside the executor could close. The next resume reads that file and applies what it holds together with what its own reconciliation found: a verdict is kept against the file name of the record that settled it, so a later run settles that same record rather than forming a second opinion about it, and a fresh verdict for that record replaces the pending one whatever process it names, while a verdict whose record is unnamed falls back to the process number. The file is removed only after the interrupted results and the `command.reaped` records are appended. A `reaped` file that exists but cannot be read or parsed is one warning line handed to the frontend with the others — the pass itself prints nothing — and is left exactly as it is — it may hold the only account of a group that is still running — so nothing is written over it and it is not removed; a missing file is simply no outcomes.
 
    The same pass then walks the sessions below this one, because a command that started a child leaves the child's own commands running in a `run/` of its own that nothing above it reads ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)). `SessionStore::children_of` reads a session's log without its lock, skipping a line that does not parse, and keeps each `child.spawned` of `kind: child` (a fork is an independent session and is left alone). The walk is depth first, visits a session once, and goes no deeper than 255 levels. Each session is locked without waiting, its `run/` is reconciled exactly as above with the verdicts stored in *its own* `reaped` file, and its log is scanned to learn whether its last turn was left open. A session another process holds is left to that process, said so, and counted as unsettled, with nothing below it touched; a directory that is gone is skipped; a log with no `session.created` ran nothing and is skipped with its directory kept. A session that could not be opened, a log that will not scan (the groups it left are still stopped and reported, its `reaped` file is kept, its log is left untouched), a log that cannot name its children, and a tree deeper than 255 levels are each one line and each count as unsettled. A session whose log was read stays locked until the closing pass that follows step 8 has closed it; step 7 only records what it left. The cost is one more read of every descendant's whole log; a marker under `run/` is the upgrade path.
+
+   Background job guards under `jobs/run/` are settled in the same resume pass, for the resumed session and for every descendant the walk reaches ([ADR-0036](../adr/0036-session-owned-background-jobs.md)). A guard whose process group is confirmed stopped or gone is deleted and the live job record becomes `killed`; an unverified or failed reap keeps its guard and its record reports `unverified` with the reason rather than claiming the job ended, and a warning event names it so `job list` and the log agree. A guard from a disabled jobs plugin is still settled because the host, not the plugin, owns guards and processes. A real session end — not a reload — fires plugin `SessionEnd` hooks (the jobs plugin stops its jobs but retains the records) and then unconditionally stops every remaining live or unverified background job and re-reconciles unknown guards, even when the jobs plugin is disabled, removed by a reload, or its hook timed out. A child is closed the same way, and a fork copies neither `jobs/` nor `plugins/`.
 3. Read `meta.json`, and scan `events.jsonl`. The index is read here and not before, because step 2 does not need it; a directory whose index is missing or names another session is rebuilt from the log, and one whose log holds no `session.created` is not a session at all, so the resume fails here with nothing left to reconcile. An incomplete final record (no trailing newline) is torn: truncate the file to the last good offset and record the dropped byte count. A complete record that fails to parse is corruption, not a torn tail: the open fails and the log is left untouched rather than truncated. The truncation offset, the length of the torn tail, and the new running total are written to `dropped` in the session directory (temp file plus rename) before the `set_len`, not after it, because the truncation destroys the only evidence of how long the tail was: a crash between the two would otherwise leave a log that lost bytes and a sidecar that never said how many. The recorded offset and length are what make a retried scan idempotent — a record naming the tail this scan found has already counted it, so it is not counted again, and a record holding a single bare number predates the offset and counts for no tail. Once the truncation succeeds the offset and length are cleared and only the total is kept, because the bytes they named are gone: the identity is written for the truncation it describes, never left behind as a claim about a tail a later scan might find. The sidecar survives so the loss outlives this process: an open that truncates nothing still reports what the sidecar holds, and the sidecar is removed only after the `session.resumed` record that carries the count is appended and synced. Because this runs after step 2, a log this process cannot read costs the resume its history, not the command the killed process left running.
 4. Fold the events.
 5. If the last turn has no `turn.finished`:
+   - append `question.resolved{outcome: "cancelled"}` for each unanswered `question.requested`, ahead of the results; the waiting call's result says no answer was given, and no answer is synthesized
    - append `approval.resolved{decision: "deny", by: "policy"}` for each unanswered `approval.requested`, ahead of the results; the result of the call that was waiting says the request was never answered, so the command was not rerun
    - append `tool.finished{interrupted}` for each started-but-unfinished call
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
 
+   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. A question the command was waiting on is closed `cancelled` first, an approval it was waiting on is denied first with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0030](../adr/0030-person-run-shell-commands.md), [ADR-0035](../adr/0035-owner-questions.md)). A resume also closes any `question.requested` an earlier turn or a log with no turn left open as `cancelled`, so no resumed session resurrects a question nobody can answer.
+
    Step 2 answers the one question this repair cannot: what became of the command. When it stopped a group, left one alone, or found one already gone, the result of the call the log says was running — the last `tool.started` with no `tool.finished` after it, and the first unanswered occurrence of that id when a reply announced it more than once — says so in its `output_inline` instead of claiming nothing happened. When no verdict is available at all, the same result says its outcome is unknown and that the command should be checked rather than run again, because the record is deleted as the last thing a finished call does and a `kill -9` before that deletion leaves a started call nobody can settle. A verdict always wins over that note. A call that never started keeps an empty result, and the note survives the renderer: an interrupted result keeps whatever output it had, so `interrupted by user` no longer drops the sentence explaining it. When more than one record survives, the records cannot be told apart by turn, so the weakest verdict is used and a stopped group is never claimed beside an unverified one ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). A record step 2 could not settle produces no verdict at all and is likewise unattributable, so it is ranked before every verdict: it leaves the outcome unknown while it might still be running.
 
-   A call is told about the sessions below only when it was hosting a command, meaning a `command.invoked` with its call id and no `command.finished`, because nothing else can be waiting on a child. Then its result names the direct children that left anything and says whether their work was stopped, could not be confirmed stopped, or only had its turn closed, reading as the weakest of those and of the call's own verdict; its own `Ended` and no-verdict readings say nothing of the work below the shim and are set aside. A pending approval keeps its own note, and every other call reads as before ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)).
+   A call is told about the sessions below only when it was hosting a command, meaning a `command.invoked` with its call id and no `command.finished` in the log as it was written (a `command.finished` the turn's repair adds does not make it stop having been hosting), because nothing else can be waiting on a child. Then its result names the direct children that left anything and says whether their work was stopped, could not be confirmed stopped, or only had its turn closed, reading as the weakest of those and of the call's own verdict; its own `Ended` and no-verdict readings say nothing of the work below the shim and are set aside. A pending approval keeps its own note, and every other call reads as before ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)).
 6. Rebuild the system prompt (A5), write it as a blob, and append `session.resumed{recovered_events, dropped_bytes, system_prompt_sha256, system_prompt_blob}`, plus `model` and `provider` when this run serves the session with a different model than the log recorded (`run --resume -m …`), and `reasoning_effort` when this run's `--effort`/`--thinking` differs from the stored override or from the level remembered for the provider and model it runs. Without the flags, a resume keeps the model and reasoning override the last run recorded; when `-m` moves it to another model, the target model's remembered effort applies when declared, and otherwise its configured default (or no control).
 7. Append `command.reaped{pid, outcome, reason?}` for each group step 2 stopped or could not confirm stopped; these are the session's own groups, so `session_id` is left out. Then one `command.reaped` per `Stopped` or `Unverified` group of every session below, at any depth and depth first, with `session_id` naming the session the group belonged to. Nothing is appended for a group that had already ended, and nothing is appended when there was no record. The frontend renders the line the person sees from these events, so the log and stderr cannot disagree.
 8. Rebuild `bin/` and the socket. This happens while the session is built, before `Session::resume` commits steps 5 to 7 (`assemble::build` starts the dispatcher, then resumes); nothing drives the session until `build` has returned, which is after step 7, so the order cannot be observed.
@@ -193,15 +222,21 @@ a resume resolves one.
   `session.created`, renamed to the fork's id and given `forked_from` {`session_id`,
   `turn`, `seq`}; every other kept record is copied as it was, `seq` and `ts`
   included, so the log stays gap-free and in time order, and `created_at` is when
-  the conversation began. The one rewrite is `tool.finished.output_path`: a path
+  the conversation began. The one rewrite is `tool.finished.output_path` (and `shell.finished.output_path`): a path
   into the source's `outputs/` names the fork's copy instead. Every blob a kept
   record cites (including each file a kept `user.message` attached, which only that message cites; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
   (a hook can have replaced the prompt the session opened with), and every saved
   output a kept record names is copied into the fork,
   owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
   copied result reads the fork's own file and a replay of a copied request verifies.
-  `run/`, `dropped`, `reaped`, `jobs/`, and `bin/` are not copied: the fork has run
-  nothing, its background jobs are its source's, and a resume rebuilds `bin/`.
+  `run/`, `dropped`, `reaped`, `jobs/`, `plugins/`, and `bin/` are not copied: the fork has run
+  nothing, its background jobs are its source's, a plugin's state describes the session it was
+  made in (a fork starts with no restore points of the `checkpoints` plugin, for one), and a
+  resume rebuilds `bin/`.
+  Question history is copied as records, and a question the copied prefix left
+  pending gets a `question.resolved{outcome: "cancelled"}` in the fork's log after the
+  copied records, so a fork never reopens a question its source was still waiting on;
+  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)).
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the
@@ -240,3 +275,64 @@ a resume resolves one.
   the fork `(forked)` after its title and leaves where it came from to `forked_from`
   in `--json`. The record is shown to a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
   a resume reads only the fork's own log.
+
+## Ephemeral forks
+
+An ephemeral fork is a session that exists only in memory, made for one question
+that must leave nothing behind (`F55`, [ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)).
+`SessionHandle::ephemeral_fork` makes one; `/btw` is its caller. It is not a
+[fork](#forks): it has no directory, no log, no lock, and no listing, and nothing
+about it is stored, resumed, or recovered.
+
+- **The cut is the last settled point.** The fork is built from the events the
+  session's fanout has kept, cut where every announced call has its result
+  (`fork::settled`, which counts a `tool.vetoed` as an answer, matches calls to
+  results by occurrence so a reused call id works, and leaves out the call still
+  running and the reply that announced it). It works while a turn runs: an open
+  turn is closed in the fork's memory only. A cut with no message, that is no
+  `user.message` and no finished command a person ran (`shell.finished`, which folds
+  to one), is refused ("there is nothing to fork yet: send it as a message
+  instead"), and nothing is created. A session that has closed refuses too ("is no
+  longer running"), though a frontend may still hold its handle.
+- **The session publishes what a fork needs.** While a turn runs the actor serves
+  only calls that need nothing from the session, so the session writes its settings
+  (without its store, hooks, dispatcher, or providers), prompt, provider, context
+  policy, redaction boundary, and whether its tools are disabled into a cell its
+  handle reads, at start, resume, `set_model`, `set_reasoning`, `reload`,
+  `set_context_policy`, `set_redaction`, and `disable_tools`. A fork made at the
+  instant of a switch can pair a fresh log with a seed that is microseconds stale;
+  both only change between turns.
+- **The request is the session's next request plus one message.** The fork is
+  built with `Session::resume` over the cut events, with the session's prompt,
+  provider, model, parameters, effort, cache mode, context policy, and redaction,
+  so its first request carries the same system prompt, the same tool schema, and the
+  same earlier messages, and the provider's cached prefix covers the conversation.
+  `Session::refuse_tools` keeps the schema on the wire but answers every call with
+  "tools are disabled in this session; reply in text", so nothing runs and the
+  model then answers in text. A session whose own tools are disabled forks with an
+  empty schema. The shell is an inert executor, and a fork hosts no commands:
+  `spawn` is refused ("an aside cannot start a child").
+- **Nothing reaches the session.** The fork has its own fanout over sinks that keep
+  nothing, so no log, telemetry, local log, or subscriber of the session sees it.
+  It has no hooks and no summarizer title, and `set_model` is refused. Its blobs go
+  through an overlay: a read of a blob the session holds falls through to the
+  session's store, and a write stays in memory. The session's store is held weakly,
+  so a fork, or a handle a frontend keeps after the session closed, never holds the
+  session's directory open; once the session is gone a fork of it is refused ("the
+  session is no longer running") and a fork that outlives it cannot read the
+  session's blobs.
+- **Its events are the whole conversation.** The fork's fanout starts from the cut
+  events, as a resumed session's does, so its snapshot is the conversation plus the
+  side exchange. The fork keeps the session's `depth` and `parent_id` and has an id
+  nothing stores, which its copy of `session.created` carries, so whatever reads the
+  fork back reads that id.
+- **It ends when the last handle drops.** That cancels an answer in flight, so a
+  caller that holds the only handle inside a future abandons the question by
+  dropping the future. `ask` returns the last assistant text of the turn, as on any
+  session: `Ok("")` for a reply with no text, the text so far for a reply cut at the
+  output limit (the `truncated` warning is committed and live-only, so subscribe
+  before asking to see it), and `Err` for a failed turn even after partial text.
+- **Known ceiling: no round cap.** A model that answers every refusal with another
+  call is refused again without end, so the question never finishes on its own. The
+  box that waits for it is the bound, and closing it ends the fork. The upgrade is a
+  cap on refused rounds in the fork.

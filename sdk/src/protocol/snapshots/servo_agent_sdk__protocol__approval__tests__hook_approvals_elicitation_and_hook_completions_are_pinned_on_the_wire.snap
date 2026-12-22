@@ -1,0 +1,35 @@
+---
+source: sdk/src/protocol/approval.rs
+expression: "serde_json::to_string_pretty(&events).unwrap()"
+---
+[
+  {
+    "type": "approval.resolved",
+    "approval_id": "apr_1",
+    "decision": "allow_once",
+    "by": "hook"
+  },
+  {
+    "type": "mcp.elicitation.requested",
+    "server": "asks",
+    "request_id": "elicit_1",
+    "mode": "form",
+    "message": "Need your name"
+  },
+  {
+    "type": "mcp.elicitation.resolved",
+    "server": "asks",
+    "request_id": "elicit_1",
+    "mode": "form",
+    "action": "accept",
+    "source": "hook"
+  },
+  {
+    "type": "hook.completed",
+    "event": "tool_before",
+    "handler": "command#0",
+    "outcome": "denied",
+    "duration_ms": 12,
+    "reason": "not this command"
+  }
+]

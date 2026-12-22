@@ -239,6 +239,7 @@ impl PluginSet {
         check_redactors(&contributions)?;
         check_providers(&contributions)?;
         check_context_policies(&contributions)?;
+        check_statuses(&contributions)?;
         check_external_commands(&contributions, program, runnable)?;
         // Every plugin has registered, so the handle can name the store the build
         // actually has. A plugin kept a clone to read stored values later.
@@ -515,10 +516,20 @@ impl PluginSet {
     /// same priority are a common case and the order still has to be stable.
     #[must_use]
     pub fn index(&self) -> Vec<IndexEntry> {
+        self.index_for(true)
+    }
+
+    /// The command index a surface with the given owner capability may see.
+    ///
+    /// An owner-only command is absent when no person is attached to answer its
+    /// questions: a surface without an owner can neither run it nor wait on it.
+    #[must_use]
+    pub fn index_for(&self, owner: bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
             .contributions
             .commands()
             .iter()
+            .filter(|registered| owner || !registered.requires_owner())
             .map(|registered| {
                 let spec = registered.spec();
                 let summary = spec.one_line_summary();
@@ -965,25 +976,46 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
 /// backend values. A store that has not resolved a value contributes nothing,
 /// so the boundary degrades to whatever the [`Redactor`] can recognize alone.
 /// With no redactor, every operation is a no-op.
+#[derive(Default)]
+struct RedactionFamily {
+    redactor: RwLock<Option<Arc<dyn Redactor>>>,
+    stores: RwLock<Vec<Arc<dyn SecretStore>>>,
+    seeds: RwLock<Vec<String>>,
+    /// The variables commands must not see, because a key was read from each.
+    withheld: RwLock<BTreeSet<String>>,
+}
+
 #[derive(Clone, Default)]
 pub struct RedactionBoundary {
-    /// Shared between clones, so a redactor inherited from an earlier boundary
-    /// reaches the executor and child handles already built over this one.
-    redactor: Arc<RwLock<Option<Arc<dyn Redactor>>>>,
-    store: Option<Arc<dyn SecretStore>>,
-    seeds: Arc<RwLock<Vec<String>>>,
-    /// The variables commands must not see, because a key was read from each.
-    withheld: Arc<RwLock<BTreeSet<String>>>,
+    /// Shared between clones, and repointed when a reload or child boundary
+    /// joins an existing family, so every handle already built over this
+    /// boundary follows the live configuration.
+    family: Arc<RwLock<Arc<RedactionFamily>>>,
 }
 
 impl fmt::Debug for RedactionBoundary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let family = self.family();
         f.debug_struct("RedactionBoundary")
             .field(
                 "redactor",
-                &self.redactor().as_ref().map(|redactor| redactor.id()),
+                &family
+                    .redactor
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|redactor| redactor.id()),
             )
-            .field("store", &self.store.as_ref().map(|store| store.id()))
+            .field(
+                "stores",
+                &family
+                    .stores
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .map(|store| store.id())
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -993,12 +1025,22 @@ impl RedactionBoundary {
     /// are matched exactly alongside its own patterns.
     #[must_use]
     pub fn new(redactor: Option<Arc<dyn Redactor>>, store: Option<Arc<dyn SecretStore>>) -> Self {
-        Self {
-            redactor: Arc::new(RwLock::new(redactor)),
-            store,
-            seeds: Arc::new(RwLock::new(Vec::new())),
-            withheld: Arc::default(),
+        let family = RedactionFamily::default();
+        *family.redactor.write().unwrap_or_else(|e| e.into_inner()) = redactor;
+        if let Some(store) = store {
+            family
+                .stores
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(store);
         }
+        Self {
+            family: Arc::new(RwLock::new(Arc::new(family))),
+        }
+    }
+
+    fn family(&self) -> Arc<RedactionFamily> {
+        Arc::clone(&self.family.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Add configured values that must never cross a boundary, such as endpoint
@@ -1020,15 +1062,7 @@ impl RedactionBoundary {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut guard = self.seeds.write().unwrap_or_else(|e| e.into_inner());
-        guard.extend(
-            seeds
-                .into_iter()
-                .map(|value| value.as_ref().to_owned())
-                .filter(|value| !value.is_empty()),
-        );
-        guard.sort();
-        guard.dedup();
+        self.family().add_seeds(seeds);
     }
 
     /// Add the values another boundary has already seeded or resolved.
@@ -1046,7 +1080,8 @@ impl RedactionBoundary {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.withheld
+        self.family()
+            .withheld
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .extend(names.into_iter().map(Into::into));
@@ -1055,7 +1090,8 @@ impl RedactionBoundary {
     /// The variables this boundary's session keeps out of its commands, sorted.
     #[must_use]
     pub fn withheld(&self) -> Vec<String> {
-        self.withheld
+        self.family()
+            .withheld
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
@@ -1063,27 +1099,44 @@ impl RedactionBoundary {
             .collect()
     }
 
-    /// Carry `earlier`'s protection into this boundary: every value it knew,
-    /// every variable it withheld, and its redactor when this one has none.
+    /// Join this boundary to `earlier`'s family and carry its protection over:
+    /// every value it knew, every variable it withheld, and its redactor when
+    /// this one has none.
     ///
-    /// A reload or a child session may be built from a plugin set without a
-    /// redactor, while what the earlier boundary redacted is still in the
-    /// transcript and the environment. Known values alone would protect nothing:
-    /// without a redactor every operation is a no-op.
+    /// Existing clones of either boundary follow the joined family, so a reload
+    /// or a child session reaches the telemetry, log, executor, and child
+    /// handles already built over the startup boundary. This boundary's own
+    /// redactor wins when it has one, and both secret stores stay available for
+    /// values resolved later.
     pub fn inherit_from(&self, earlier: &Self) {
-        self.add_known_values_from(earlier);
-        // The environment the old keys are in is the process's, and no new
-        // config takes them out of it.
-        self.withhold(earlier.withheld());
-        let inherited = earlier.redactor();
-        let mut own = self.redactor.write().unwrap_or_else(|e| e.into_inner());
-        if own.is_none() {
-            *own = inherited;
+        let own = self.family();
+        let own_redactor = own.redactor();
+        let own_stores = own.stores();
+        let own_seeds = own.known_values_without_store();
+        let own_withheld = own.withheld();
+        let target = earlier.family();
+        if !Arc::ptr_eq(&own, &target) {
+            let mut redactor = target.redactor.write().unwrap_or_else(|e| e.into_inner());
+            if own_redactor.is_some() {
+                *redactor = own_redactor;
+            }
+            drop(redactor);
+            let mut stores = target.stores.write().unwrap_or_else(|e| e.into_inner());
+            for store in own_stores {
+                if !stores.iter().any(|existing| existing.id() == store.id()) {
+                    stores.push(store);
+                }
+            }
+            drop(stores);
+            target.add_seeds(own_seeds);
+            target.withhold(own_withheld);
         }
+        *self.family.write().unwrap_or_else(|e| e.into_inner()) = target;
     }
 
     fn redactor(&self) -> Option<Arc<dyn Redactor>> {
-        self.redactor
+        self.family()
+            .redactor
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -1137,9 +1190,10 @@ impl RedactionBoundary {
         Some(RedactionPass { redactor, known })
     }
 
-    fn known_values(&self) -> Vec<String> {
-        let mut values: Vec<String> = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(store) = &self.store {
+    pub(crate) fn known_values(&self) -> Vec<String> {
+        let family = self.family();
+        let mut values = family.known_values_without_store();
+        for store in family.stores() {
             values.extend(store.known_values());
         }
         values.sort();
@@ -1188,6 +1242,65 @@ impl RedactionBoundary {
             Error::Other(message) => Error::Other(redact(message)),
             other => other,
         }
+    }
+}
+
+impl RedactionFamily {
+    fn redactor(&self) -> Option<Arc<dyn Redactor>> {
+        self.redactor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn stores(&self) -> Vec<Arc<dyn SecretStore>> {
+        self.stores
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn known_values_without_store(&self) -> Vec<String> {
+        let mut values = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    fn withheld(&self) -> Vec<String> {
+        self.withheld
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    fn add_seeds<I, S>(&self, seeds: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut guard = self.seeds.write().unwrap_or_else(|e| e.into_inner());
+        guard.extend(
+            seeds
+                .into_iter()
+                .map(|value| value.as_ref().to_owned())
+                .filter(|value| !value.is_empty()),
+        );
+        guard.sort();
+        guard.dedup();
+    }
+
+    fn withhold<I, S>(&self, names: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.withheld
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(names.into_iter().map(Into::into));
     }
 }
 
@@ -1315,6 +1428,7 @@ impl RedactionPass {
                 }
                 changed
             }
+            Message::Developer { content } => self.text(content),
             Message::Tool { content, .. } => self.text(content),
         }
     }
@@ -1480,6 +1594,39 @@ fn json_value_prefix(text: &str) -> Option<&str> {
     let mut values = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
     values.next()?.ok()?;
     Some(&text[..values.byte_offset()])
+}
+
+/// A live status has a stable id inside its plugin, and no plugin repeats one.
+fn check_statuses(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for registered in contributions.statuses() {
+        let id = registered.status().id();
+        if !CommandSpec::is_valid_spelling(id) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs a status identified as `{id}`, which is not a \
+                     shape a status id can take",
+                    registered.plugin()
+                ),
+                "a status id is lower case letters, digits, and hyphens, between 1 and 32 \
+                 characters, and starts with a letter",
+            ));
+        }
+        if seen
+            .iter()
+            .any(|(plugin, seen)| *plugin == registered.plugin() && *seen == id)
+        {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs the `{id}` status twice",
+                    registered.plugin()
+                ),
+                "give each status a unique id inside the plugin",
+            ));
+        }
+        seen.push((registered.plugin(), id));
+    }
+    Ok(())
 }
 
 /// Two plugins cannot contribute one secret store.
@@ -1855,6 +2002,7 @@ impl Plugin for CorePlugin {
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
+        registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         Ok(())
     }
 }
@@ -1867,7 +2015,7 @@ mod tests {
     use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
         Invocation, PromptContribution, Redaction, Redactor, SecretEntry, SecretStore, SecretValue,
-        SessionHandle, SessionManager, SlashCommand,
+        SessionHandle, SessionManager, SlashCommand, StatusContribution,
     };
 
     use super::*;
@@ -1885,6 +2033,7 @@ mod tests {
         /// Slash commands that give way to another plugin's spelling.
         yielding: Vec<&'static str>,
         warnings: Vec<&'static str>,
+        statuses: Vec<&'static str>,
         store: bool,
         redactor: bool,
         provider: Option<&'static str>,
@@ -1903,6 +2052,7 @@ mod tests {
                 slash: Vec::new(),
                 yielding: Vec::new(),
                 warnings: Vec::new(),
+                statuses: Vec::new(),
                 store: false,
                 redactor: false,
                 provider: None,
@@ -1953,6 +2103,11 @@ mod tests {
 
         fn with_warning(mut self, message: &'static str) -> Self {
             self.warnings.push(message);
+            self
+        }
+
+        fn with_status(mut self, id: &'static str) -> Self {
+            self.statuses.push(id);
             self
         }
 
@@ -2020,6 +2175,9 @@ mod tests {
             for message in &self.warnings {
                 registry.warning(*message);
             }
+            for id in &self.statuses {
+                registry.status(Arc::new(TestStatus(id)));
+            }
             if self.store {
                 registry.secret_store(Arc::new(TestStore));
             }
@@ -2036,6 +2194,18 @@ mod tests {
                 registry.context_policy(Arc::new(TestPolicy(id)));
             }
             Ok(())
+        }
+    }
+
+    struct TestStatus(&'static str);
+
+    impl StatusContribution for TestStatus {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+
+        fn status(&self) -> Option<String> {
+            None
         }
     }
 
@@ -2691,6 +2861,63 @@ mod tests {
     }
 
     #[test]
+    fn a_status_id_follows_the_command_shape_and_fails_the_load() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_status("Wait_Now"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs a status identified as `Wait_Now`, which is not a shape a \
+             status id can take"
+        );
+        assert!(
+            error.hint().contains("a status id is lower case letters"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn one_plugin_cannot_install_the_same_status_twice() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs")
+                .with_status("waiting")
+                .with_status("waiting"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs the `waiting` status twice"
+        );
+        assert!(
+            error.hint().contains("unique id inside the plugin"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_plugins_may_each_report_a_status_with_the_same_id() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs")
+                .with_priority(5)
+                .with_status("waiting"),
+            TestPlugin::new("shell")
+                .with_priority(-5)
+                .with_status("waiting"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap();
+        let statuses = set.contributions().statuses();
+        assert_eq!(statuses.len(), 2);
+        assert_eq!(statuses[0].plugin(), "jobs");
+        assert_eq!(statuses[0].priority(), 5);
+        assert_eq!(statuses[1].plugin(), "shell");
+        assert_eq!(statuses[1].priority(), -5);
+    }
+
+    #[test]
     fn a_command_over_the_summary_limit_warns_instead_of_failing() {
         let summary = "word ".repeat(SUMMARY_MAX_WORDS + 1);
         let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
@@ -2995,6 +3222,47 @@ mod tests {
     }
 
     #[test]
+    fn joining_a_family_updates_handles_built_before_reload_or_child_start() {
+        let parent = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+        )
+        .with_seeds(["parent-seed"]);
+        parent.withhold(["PARENT_KEY"]);
+        let telemetry = parent.clone();
+        let log = parent.clone();
+
+        let reloaded = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+        )
+        .with_seeds(["reload-seed"]);
+        reloaded.withhold(["RELOAD_KEY"]);
+        let executor = reloaded.clone();
+        reloaded.inherit_from(&parent);
+
+        reloaded.add_seeds(["resolved-after-join"]);
+
+        assert_eq!(
+            telemetry.redact_text("parent-seed reload-seed resolved-after-join"),
+            "[redacted] [redacted] [redacted]\n[redacted 3 secret(s)]"
+        );
+        assert_eq!(
+            log.redact_text("reload-seed"),
+            "[redacted]\n[redacted 1 secret(s)]"
+        );
+        assert_eq!(
+            executor.redact_text("parent-seed"),
+            "[redacted]\n[redacted 1 secret(s)]"
+        );
+        let both = vec!["PARENT_KEY".to_owned(), "RELOAD_KEY".to_owned()];
+        assert_eq!(parent.withheld(), both);
+        assert_eq!(reloaded.withheld(), both);
+        assert_eq!(telemetry.withheld(), both);
+        assert_eq!(executor.withheld(), both);
+    }
+
+    #[test]
     fn a_store_failure_falls_back_to_the_redactor_patterns() {
         struct FailingStore;
         impl SecretStore for FailingStore {
@@ -3094,6 +3362,17 @@ mod tests {
         let mut malformed = r#"{"command":"pattern-secret""#.to_owned();
         assert!(pass.arguments(&mut malformed));
         assert!(!malformed.contains("pattern-secret"));
+    }
+
+    #[test]
+    fn a_developer_message_is_redacted_by_the_host_boundary() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        let pass = boundary.pass().expect("a redactor is installed");
+        let mut message = Message::developer("job settled with pattern-secret");
+        assert!(pass.message(&mut message));
+        let text = message.text();
+        assert!(text.contains("job settled with [redacted]"), "{text}");
+        assert!(!text.contains("pattern-secret"), "{text}");
     }
 
     #[test]
@@ -4453,4 +4732,220 @@ mod tests {
         };
         assert!(!pass.message(&mut clean));
     }
+}
+
+/// One plugin's enabled state and collected problems.
+#[derive(Clone, Debug)]
+pub struct PluginDiagnosisEntry {
+    /// Plugin id.
+    pub id: String,
+    /// Plugin version.
+    pub version: String,
+    /// Whether the plugin is enabled.
+    pub enabled: bool,
+    /// Validation or registration problems for this plugin.
+    pub issues: Vec<PluginError>,
+}
+
+/// The collected result of validating and registering plugins without starting a session.
+#[derive(Clone, Debug, Default)]
+pub struct PluginDiagnosis {
+    /// Every plugin in load order, enabled or not.
+    pub plugins: Vec<PluginDiagnosisEntry>,
+    /// Problems that are not tied to one plugin (unknown ids, contribution conflicts).
+    pub errors: Vec<PluginError>,
+    /// Non-fatal warnings the contributions produced.
+    pub warnings: Vec<String>,
+    /// Stable id of the available registered secret store, if any.
+    pub secret_store_id: Option<String>,
+}
+
+/// Validate and register plugins, collecting every problem instead of stopping at the first.
+///
+/// Registration runs with `runnable = false`, so external commands are not executed and
+/// no frontend, session, or executor starts. The existing fail-fast loaders are unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn diagnose_plugins(
+    plugins: &[Arc<dyn Plugin>],
+    settings: &PluginSettings,
+    required: &[&str],
+    program: &str,
+    host: &HostContext,
+) -> PluginDiagnosis {
+    let mut diagnosis = PluginDiagnosis::default();
+    let mut valid: Vec<(usize, &Arc<dyn Plugin>, Manifest)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    for (index, plugin) in plugins.iter().enumerate() {
+        let manifest = plugin.manifest();
+        let entry = PluginDiagnosisEntry {
+            id: manifest.id.to_owned(),
+            version: manifest.version.to_owned(),
+            enabled: true,
+            issues: Vec::new(),
+        };
+        let entry_index = diagnosis.plugins.len();
+        diagnosis.plugins.push(entry);
+        let issue = |diagnosis: &mut PluginDiagnosis, error: PluginError| {
+            diagnosis.plugins[entry_index].issues.push(error);
+        };
+        if !Manifest::is_valid_id(manifest.id) {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!("`{}` is not a usable plugin id", manifest.id),
+                    "a plugin id is lower case words joined by underscores, 2 to 32 \
+                     characters, starting with a letter",
+                ),
+            );
+            continue;
+        }
+        if !matches!(manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(manifest.id)
+        {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!(
+                        "the `{}` plugin id collides with a reserved core config key",
+                        manifest.id
+                    ),
+                    "core roots own those top-level keys; rename the plugin; `tui` and \
+                     `sandbox` are the documented shared roots",
+                ),
+            );
+            continue;
+        }
+        if seen.iter().any(|id| id == manifest.id) {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!("two plugins in this build are named `{}`", manifest.id),
+                    "a plugin id is how the config and the log name a plugin, so it has to \
+                     be unique; this is a bug in the build",
+                ),
+            );
+            continue;
+        }
+        seen.push(manifest.id.to_owned());
+        if manifest.api_version != API_VERSION {
+            issue(
+                &mut diagnosis,
+                PluginError::new(
+                    format!(
+                        "the `{}` plugin targets servo-agent-sdk {}, but this servo is {}",
+                        manifest.id, manifest.api_version, API_VERSION
+                    ),
+                    "rebuild the plugin against the servo-agent-sdk this servo ships",
+                ),
+            );
+            continue;
+        }
+        valid.push((index, plugin, manifest));
+    }
+
+    let known: Vec<&str> = valid.iter().map(|(_, _, manifest)| manifest.id).collect();
+    for name in settings.keys() {
+        if !known.contains(&name.as_str()) {
+            diagnosis.errors.push(PluginError::new(
+                format!("no plugin in this build is named `{name}`"),
+                format!(
+                    "check the top-level key; core settings are {}; plugins in this build: {}",
+                    crate::config::CORE_ROOTS.join(", "),
+                    match known.is_empty() {
+                        true => "none".to_owned(),
+                        false => known.join(", "),
+                    }
+                ),
+            ));
+        }
+    }
+
+    let mut contributions = Contributions::default();
+    let secrets = SecretsHandle::new();
+    for (_, plugin, manifest) in &valid {
+        let entry_index = diagnosis
+            .plugins
+            .iter()
+            .position(|entry| entry.id == manifest.id)
+            .unwrap_or_default();
+        let disabled = settings
+            .get(manifest.id)
+            .and_then(|settings| settings.get("disabled"))
+            == Some(&Value::Bool(true));
+        if disabled {
+            diagnosis.plugins[entry_index].enabled = false;
+            if required.contains(&manifest.id) {
+                diagnosis.plugins[entry_index].issues.push(PluginError::new(
+                    format!("the `{}` plugin cannot be disabled", manifest.id),
+                    format!(
+                        "remove `{}.disabled`; this build needs that plugin to start a \
+                         session",
+                        manifest.id
+                    ),
+                ));
+            }
+            continue;
+        }
+        let mut registry = Registry::new(manifest.id)
+            .with_priority(manifest.priority)
+            .with_secrets(secrets.clone());
+        let scoped = plugin_config(settings, manifest.id, host);
+        match plugin.register(&mut registry, &scoped) {
+            Ok(()) => contributions.add(registry),
+            Err(error) => {
+                diagnosis.plugins[entry_index].issues.push(PluginError::new(
+                    format!("the `{}` plugin could not register: {error}", manifest.id),
+                    format!(
+                        "check the `{}` entry in the config; if the settings are right, \
+                         this is a bug in the plugin",
+                        manifest.id
+                    ),
+                ));
+                diagnosis.plugins[entry_index].enabled = false;
+            }
+        }
+    }
+
+    if let Err(error) = check_command_names(&contributions, program) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_executors(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_frontends(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    let yielded = drop_yielding_slash_commands(&mut contributions);
+    if let Err(error) = check_slash_commands(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_secret_stores(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_redactors(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_providers(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_context_policies(&contributions) {
+        diagnosis.errors.push(error);
+    }
+    if let Err(error) = check_external_commands(&contributions, program, false) {
+        diagnosis.errors.push(error);
+    }
+    diagnosis.warnings.extend(summary_warnings(&contributions));
+    diagnosis.warnings.extend(builtin_warnings(&contributions));
+    diagnosis.warnings.extend(
+        contributions
+            .warnings()
+            .iter()
+            .map(|warning| format!("the `{}` plugin: {}", warning.plugin, warning.message)),
+    );
+    diagnosis.warnings.extend(yielded);
+    diagnosis.secret_store_id = contributions
+        .secret_stores()
+        .first()
+        .map(|registered| registered.store().id().to_owned());
+    diagnosis
 }

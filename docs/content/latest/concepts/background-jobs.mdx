@@ -1,0 +1,123 @@
+---
+title: Background Jobs
+description: "How a session supervises long-running commands in the background, reads their output, and stops or reconciles them."
+order: 28
+---
+
+A background job is a command a session starts without waiting for it to finish.
+The model starts, reads, wakes on, and stops jobs with the `job` command, and a
+person lists, reads, or kills them with [`/jobs`](/reference/slash-commands/jobs/).
+Jobs belong to the session: they outlive the command that started them, carry
+the session's sandbox, and are stopped when the session ends.
+
+## How a job runs
+
+The host keeps one background process service per session. It starts the job
+through the session's selected [executor](/reference/plugin-sdk/providers/), so a
+job gets the same sandbox and restrictions as any other command. Nothing runs
+through a shell unless the argv names one: `job start -- <command...>` executes
+the exact argv after `--`, with the caller's working directory as the job's
+working directory and null standard input.
+
+`job start` returns the job id immediately. Job ids are whole numbers assigned in
+increasing order (`1`, `2`, `3`, ...). The job's merged standard output and error
+go to a private log in the session directory. An optional `--name` labels the job
+in lists; it is not an identifier. Two jobs cannot share an id, and a job id names
+one job within its session.
+
+## Lifecycle
+
+| Command | What it does |
+|---|---|
+| `job start [--name NAME] -- <command...>` | Start a job and print its id. It does not wait for output or completion. |
+| `job list` | Print one tab-separated line per job: id, name or `-`, status, age, log size, and optional truncated or unverified notes. |
+| `job logs <id> [--tail LINES] [--from BYTE]` | Read the job's log. Without a flag it prints the last 200 lines. The two flags cannot be combined, and a `--from` past the end is refused with both offsets. |
+| `job wake [all \| any \| <job-id>]` | Arm a non-blocking wake for running jobs. No selector or `all` wakes when every running job stops; `any` wakes when the first stops; a job id wakes when that job stops. |
+| `job kill <id>` | Send `TERM` to the job's process group, wait two seconds, then send `KILL` if needed. A job that already ended is left alone. |
+
+A job's status is `running`, `exited N` for exit code `N`, or `killed`. A job
+whose process group can no longer be checked is reported as `unverified` with the
+reason, never as running or stopped. `job wake` refuses an unverified job rather
+than guessing: a job id errors, and `all` or `any` skips unverified jobs when a
+verified job is running and errors when none is. `job kill` first asks the executor
+to check the guard again; if it still cannot confirm the process group, it reports
+the error and changes nothing.
+
+## Waking the session
+
+`job wake` does not block the model's turn. It arms a watch and returns once the
+watch is in place (`wake armed for <id>, ...`), so the model can end its turn or
+do other work while the selected jobs run. A job id that has already stopped
+prints its final status immediately and does not arm a wake. When no job matches
+`all` or `any`, the command prints `no background jobs are running`.
+
+When the selected jobs settle, the host wakes the session with a developer
+message describing each job's final status and telling the model to continue with
+`job list` and `job logs`. It is not shown or sent as user input: the terminal
+draws it as a primary cyan `↵` activation note, `Servo activated from N background job(s)
+completing`, in italic dim text. If a turn is already running, the wake waits
+behind it; if the session is idle, the wake starts a turn of its own. A job that settles as
+unverified is reported as unverified in the wake rather than left pending, and
+closing the session clears the wake listener.
+
+In the terminal, while any background job is running the readout shows a spinner
+and `Background Job(s): N` in the prompt's above-right slot, just before the turn
+clock so the total session clock stays visually last at the right edge. It stays
+visible with its spinner turning even while the session is idle. Pressing `Esc`
+on an idle session with running jobs asks `Stop background jobs?`; `Enter`
+force-stops every running job, and `Esc`, `Ctrl+C`, or any other key closes the
+question without stopping them.
+
+In a condensed transcript, a successful `job start` appears in the folded work
+summary as `started N background jobs` instead of adding to the command count.
+A failed or unclosed start is not counted as a started job.
+
+`job` is reached through the model's `bash` tool. Bad arguments print its usage
+to standard error with exit code 2; an unknown id or refused action is an
+ordinary error.
+
+## Logs and limits
+
+Each job's log lives at `<session>/jobs/<id>.log`. The host caps how much it keeps
+per job: 50 MiB by default, set by the jobs plugin's
+[`jobs.max_log_bytes`](/reference/built-in-plugins/jobs/#settings) setting. The
+cap applies as output is written. Bytes past it are discarded and the job is
+marked `truncated`; the setting is not retroactive to an already-started job.
+
+Displayed logs pass through the same safeguards as other terminal output: control
+sequences are stripped and secrets known to the session are redacted. The log on
+disk is the raw output, kept for the session, with the same file permissions as
+other session state. Logs are removed with the session.
+
+## Session lifetime
+
+Background jobs are session-owned:
+
+- **A fork does not inherit them.** Its session directory starts with no job
+  logs, guards, or job metadata.
+- **A process restart does not adopt them.** When a session resumes, Servo checks
+  each job guard in `jobs/run/` through the selected executor's `reap`. A group
+  confirmed to be the job's is stopped and the job is recorded as killed. A group
+  that cannot be confirmed is not signalled: its guard stays and the job is
+  reported as unverified with a reason, both in status and as a warning. The same
+  check covers descendant sessions.
+- **Closing a session stops its jobs.** The host sends `TERM`, then `KILL` if
+  needed, to every job still running, and tries to settle any unverified guard. It
+  does this even when the jobs plugin is disabled or its cleanup hook fails. A
+  `/reload` keeps live jobs running.
+- **Disabling the jobs plugin does not disable supervision.** The host still
+  starts, tracks, stops, and reconciles jobs; what is removed is the `job`
+  command, `/jobs`, and the plugin's bookkeeping.
+
+## Where to go next
+
+- [Jobs plugin reference](/reference/built-in-plugins/jobs/) covers its
+  contributions, hooks, metadata, and `jobs.max_log_bytes`.
+- [`/jobs` reference](/reference/slash-commands/jobs/) covers the person-facing
+  list, log, and kill commands.
+- [Session files](/reference/session-files/) shows where job logs, guards, and
+  metadata live.
+- [Sandboxing](/docs/concepts/sandboxing/) explains the confinement a job runs
+  under.
+- [Sessions](/docs/concepts/sessions/) explains resume recovery and session
+  lifetime.

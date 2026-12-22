@@ -123,7 +123,7 @@ impl ContextPolicy for EditContextPolicy {
                 Message::Tool { tool_call_id, .. } => {
                     call_owner.get(tool_call_id).and_then(|owner| id_of(*owner))
                 }
-                Message::User { .. } => id_of(index),
+                Message::User { .. } | Message::Developer { .. } => id_of(index),
             };
             match governing.and_then(|id| fates.get(id)) {
                 None => view.push(message.clone()),
@@ -511,6 +511,27 @@ mod tests {
         orphaned.ids.push(None);
         let shown = texts(&EditContextPolicy.view(&orphaned));
         assert_eq!(shown, ["q1", "q2", "a2", "orphan"]);
+    }
+
+    #[test]
+    fn a_dropped_developer_message_is_removed_by_id() {
+        let mut dropped = snapshot(vec![ContextEdit::drop_messages(vec![id(5)])]);
+        dropped
+            .messages
+            .push(Message::developer("a background job settled"));
+        dropped.ids.push(Some(id(5)));
+        assert_eq!(
+            texts(&EditContextPolicy.view(&dropped)),
+            ["q1", "a1", "r1", "q2", "a2"]
+        );
+        let mut kept = snapshot(vec![]);
+        kept.messages
+            .push(Message::developer("a background job settled"));
+        kept.ids.push(Some(id(5)));
+        assert_eq!(
+            texts(&EditContextPolicy.view(&kept)),
+            ["q1", "a1", "r1", "q2", "a2", "a background job settled"]
+        );
     }
 
     #[test]

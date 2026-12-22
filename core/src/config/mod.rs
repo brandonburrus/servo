@@ -17,6 +17,7 @@
 //!   an unset variable never turns into a failure on the first request.
 
 mod apply;
+mod diagnose;
 mod error;
 mod extract;
 mod files;
@@ -25,6 +26,7 @@ mod model;
 mod models_dev;
 mod request;
 mod schema;
+mod theme;
 mod write;
 
 pub(crate) use extract::PLUGIN_LAYERS_KEY;
@@ -36,9 +38,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CommandLevel, Dialect, HostPort, NetworkMode, NetworkPolicy, ReasoningEcho, ReasoningEffort,
-    SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
+    CacheRates, CommandLevel, Dialect, HostPort, NetworkMode, NetworkPolicy, PriceCatalog,
+    PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole,
+    TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -47,15 +51,20 @@ use files::Origins;
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;
+pub use diagnose::{
+    ConfigDiagnosis, ConfigDiagnosisSettings, ConfigLayerDiagnosis, ConfigLayerState,
+    ProviderDiagnosis, RoleDiagnosis, diagnose,
+};
 pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
 pub use model::ResolvedModel;
 pub use models_dev::{
-    ContextWindows, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelFacts,
+    DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog, ModelFacts,
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use schema::{KeyOwner, locate as locate_key};
+pub use theme::{list_themes, load_theme};
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
 /// wire format (`spec/adr/0004-chat-completions-only-core.md`).
@@ -229,6 +238,10 @@ pub struct ModelProfile {
     pub capabilities: Option<ModelCapabilities>,
     /// The model's context window in tokens.
     pub context_window: Option<u64>,
+    /// What the model charges, overriding its provider's price.
+    pub pricing: Option<Pricing>,
+    /// What this model's cache reads and writes charge, overriding its provider's.
+    pub cache_rates: CacheRates,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
     /// The request knobs sent with every request to this model. There is no
@@ -267,7 +280,7 @@ pub struct ReasoningProfile {
     pub parts_from_catalog: bool,
     /// The wire dialect the encoder speaks to this model: each choice is the
     /// config's declaration, else the catalog's fact, else the original behavior
-    /// (ADR-0028). It is copied onto every request, so it is recorded and a replay
+    /// (ADR-0041). It is copied onto every request, so it is recorded and a replay
     /// does not ask the catalog again.
     pub dialect: Dialect,
     /// The model's request knobs under their wire names, ready to merge into a
@@ -379,6 +392,11 @@ pub struct ProviderConfig {
     pub headers: BTreeMap<String, String>,
     /// Explicit capability declarations for this provider.
     pub capabilities: ProviderCapabilities,
+    /// What every model of this provider charges unless its profile says otherwise.
+    pub pricing: Option<Pricing>,
+    /// What every model of this provider charges for cache reads and writes unless
+    /// its profile says otherwise.
+    pub cache_rates: CacheRates,
     /// Per-model profiles keyed by wire model id.
     pub models: BTreeMap<String, ModelProfile>,
     /// How this endpoint's prompt cache is fed, unless a model says otherwise.
@@ -398,6 +416,8 @@ impl fmt::Debug for ProviderConfig {
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
+            .field("pricing", &self.pricing)
+            .field("cache_rates", &self.cache_rates)
             .field("models", &self.models)
             .field("caching", &self.caching)
             .finish()
@@ -414,6 +434,8 @@ impl Default for ProviderConfig {
             extra_body: Map::new(),
             headers: BTreeMap::new(),
             capabilities: ProviderCapabilities::default(),
+            pricing: None,
+            cache_rates: CacheRates::default(),
             models: BTreeMap::new(),
             caching: None,
         }
@@ -517,6 +539,10 @@ pub struct TuiConfig {
     /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
     /// that is running, which a repository has no business choosing.
     pub submit_while_running: SubmitWhileRunning,
+    /// The theme every terminal surface draws with: `-c theme`, else
+    /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
+    /// theme file is read from the user's own directory by name.
+    pub theme: Theme,
 }
 
 /// Timeouts and truncation for the `bash` tool.
@@ -799,9 +825,11 @@ pub struct Config {
     pub session: SessionConfig,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
-    /// The context windows the models.dev cache knows, read from the servo home.
-    /// It only fills in a model whose `context_window` the config leaves unset.
-    pub context_windows: ContextWindows,
+    /// The context windows, prices, and per-model facts the models.dev cache
+    /// knows, read from the servo home. They only fill in what the config leaves
+    /// unset: a model whose `context_window` it does not state, one it states no
+    /// `pricing` for, and a capability it does not declare.
+    pub catalog: ModelCatalog,
     /// User-only answers for sessions with nobody to ask.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
@@ -833,6 +861,64 @@ impl Config {
             .context_window
     }
 
+    /// Whether the config itself states a price for `model`, its own or its
+    /// provider's, leaving out what the models.dev cache would fill in. A stated
+    /// price replaces the cache's whole, so a model with one never needs it.
+    #[must_use]
+    pub fn configured_pricing(&self, model: &ResolvedModel) -> bool {
+        self.providers.get(&model.provider).is_some_and(|provider| {
+            provider.pricing.is_some()
+                || provider
+                    .models
+                    .get(&model.id)
+                    .is_some_and(|profile| profile.pricing.is_some())
+        })
+    }
+
+    /// Whether the config itself states everything the models.dev catalog has a
+    /// fact about that `model` would otherwise take from it: the reasoning echo,
+    /// the input parts, and, for each configured request knob a fact could refuse,
+    /// a `request_params` list that names it. A model with all of them stated
+    /// never needs the cache's facts.
+    #[must_use]
+    pub fn configured_capabilities(&self, model: &ResolvedModel) -> bool {
+        let Some(provider) = self.providers.get(&model.provider) else {
+            return false;
+        };
+        let profile = provider.models.get(&model.id);
+        let declared = profile.and_then(|profile| profile.capabilities.as_ref());
+        let echo = declared
+            .and_then(|capabilities| capabilities.reasoning.as_ref())
+            .and_then(|reasoning| reasoning.echo)
+            .or_else(|| {
+                provider
+                    .capabilities
+                    .reasoning
+                    .as_ref()
+                    .and_then(|reasoning| reasoning.echo)
+            });
+        let parts = declared.is_some_and(|capabilities| capabilities.parts.is_some())
+            || provider.capabilities.parts.is_some();
+        let request_params = declared
+            .and_then(|capabilities| capabilities.request_params.as_ref())
+            .or(provider.capabilities.request_params.as_ref());
+        let knobs = profile.is_none_or(|profile| {
+            profile.request.configured().into_iter().all(|knob| {
+                let has_fact = knob.needs_tool_calling() || knob == RequestParam::ResponseFormat;
+                !has_fact || request_params.is_some_and(|declared| declared.contains(&knob))
+            })
+        });
+        echo.is_some() && parts && knobs
+    }
+
+    /// What every model costs: the prices and cache rates the config states, and
+    /// the models.dev cache's for a model the config does not price, for plugins
+    /// to cost a session by.
+    #[must_use]
+    pub fn price_table(&self) -> PriceTable {
+        price_table(&self.providers, self.catalog.price_catalog())
+    }
+
     /// The model a role resolved to, as `provider/model`.
     #[must_use]
     pub fn role_selector(&self, role: servo_agent_sdk::ModelRole) -> String {
@@ -847,10 +933,9 @@ impl Config {
     /// `set_model`.
     ///
     /// `env` is the environment the key is read from and the second place a
-    /// provider can be defined. A switch is checked now rather than at startup
-    /// because the endpoint it lands on is not the one the process began with: its
-    /// key has to be set, or the first request of the next turn fails instead of
-    /// the switch.
+    /// provider can be defined. A switch checks the endpoint's structure now; its
+    /// key is resolved on first use, so an unset variable or locked keychain does
+    /// not block selecting the model.
     pub fn resolve_again(
         &self,
         spec: &str,
@@ -912,20 +997,16 @@ impl Config {
     /// Only audio has a catalog fact, and only a listing that names other inputs
     /// without it rules anything out, so the answer is every other kind. A model
     /// the catalog does not speak to, or lists with audio, is `None`: unknown means
-    /// sent (ADR-0028).
+    /// sent (ADR-0041).
     fn cataloged_parts(&self, model: &ResolvedModel) -> Option<BTreeSet<Part>> {
-        (self
-            .context_windows
-            .facts(&model.provider, &model.id)
-            .audio_input
-            == Some(false))
-        .then(|| BTreeSet::from([Part::Text, Part::Image, Part::Pdf]))
+        (self.catalog.facts(&model.provider, &model.id).audio_input == Some(false))
+            .then(|| BTreeSet::from([Part::Text, Part::Image, Part::Pdf]))
     }
 
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
-        let cataloged = || self.context_windows.lookup(&model.provider, &model.id);
+        let cataloged = || self.catalog.context_window(&model.provider, &model.id);
         let Some(provider) = self.providers.get(&model.provider) else {
             // An endpoint the environment supplies has no block to declare in, so
             // the catalog is all there is for the echo shape and the audio kind.
@@ -936,7 +1017,7 @@ impl Config {
                 parts,
                 dialect: Dialect {
                     reasoning_echo: self
-                        .context_windows
+                        .catalog
                         .facts(&model.provider, &model.id)
                         .reasoning_field
                         .unwrap_or_default(),
@@ -983,7 +1064,7 @@ impl Config {
             .and_then(|reasoning| reasoning.echo)
             .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.echo))
             .or_else(|| {
-                self.context_windows
+                self.catalog
                     .facts(&model.provider, &model.id)
                     .reasoning_field
             })
@@ -1141,8 +1222,8 @@ pub struct Sources {
     pub user_config: Option<PathBuf>,
     /// The directory the project layers are discovered from.
     pub cwd: PathBuf,
-    /// The environment, both for the `SERVO_*` overrides and to check that the
-    /// variable named by `api_key_env` is set.
+    /// The environment, both for the `SERVO_*` overrides and for the
+    /// variable named by `api_key_env` when the key is resolved on first use.
     pub env: BTreeMap<String, String>,
     /// How to treat trust-gated project config for an untrusted root.
     pub project_config: ProjectConfigPolicy,
@@ -1387,6 +1468,7 @@ const ENV_OVERRIDES: &[&str] = &[
     "SERVO_BASE_URL",
     "SERVO_API_KEY_ENV",
     "SERVO_LOG_LEVEL",
+    "SERVO_THEME",
 ];
 
 /// Validate `settings` as the whole user file at `source`, on its own.
@@ -1742,12 +1824,9 @@ pub fn load_with_report(
     }
 
     // The cache is read before the config is built because a configured knob is
-    // checked against what the catalog says about its model (ADR-0028).
-    let context_windows = sources
-        .servo_home()
-        .map(|home| ContextWindows::load(&ContextWindows::cache_path(&home)))
-        .unwrap_or_default();
-    extract::check_request_against_catalog(&settings.providers, &context_windows, origins)?;
+    // checked against what the catalog says about its model (ADR-0041).
+    let catalog = read_catalog(&sources.env);
+    extract::check_request_against_catalog(&settings.providers, &catalog, origins)?;
 
     Ok((
         Config {
@@ -1764,7 +1843,7 @@ pub fn load_with_report(
             logging: settings.logging,
             session: settings.session,
             trust: settings.trust,
-            context_windows,
+            catalog,
             permissions: settings.permissions,
             overridden,
             key_env_named: sources
@@ -1968,6 +2047,9 @@ pub struct PromptSetup {
     pub trust: TrustConfig,
     /// The provider and sandbox selections resolved without reading credentials.
     pub runtime: RuntimeSelection,
+    /// The prices the config states and the models.dev cache fills in, the same
+    /// table [`Config::price_table`] builds.
+    pub pricing: PriceTable,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -2034,6 +2116,37 @@ pub fn load_prompt_config_report(
     Ok((setup, layers.skipped))
 }
 
+/// Every price and cache rate the providers state, at the provider and at the
+/// model, over the models.dev cache's prices for a model nothing states one for.
+fn price_table(providers: &BTreeMap<String, ProviderConfig>, catalog: PriceCatalog) -> PriceTable {
+    let mut table = PriceTable::new().with_catalog(catalog);
+    for (name, provider) in providers {
+        if let Some(pricing) = &provider.pricing {
+            table = table.with_provider(name, pricing.clone());
+        }
+        if !provider.cache_rates.is_empty() {
+            table = table.with_provider_cache(name, provider.cache_rates);
+        }
+        for (id, profile) in &provider.models {
+            if let Some(pricing) = &profile.pricing {
+                table = table.with_model(name, id, pricing.clone());
+            }
+            if !profile.cache_rates.is_empty() {
+                table = table.with_model_cache(name, id, profile.cache_rates);
+            }
+        }
+    }
+    table
+}
+
+/// The models.dev cache under the servo home `env` names; none, or one that cannot
+/// be read, is an empty catalog.
+fn read_catalog(env: &BTreeMap<String, String>) -> ModelCatalog {
+    files::servo_home(env)
+        .map(|home| ModelCatalog::load(&ModelCatalog::cache_path(&home)))
+        .unwrap_or_default()
+}
+
 /// The non-model settings of a merged config, validated.
 fn prompt_setup(
     merged: &Value,
@@ -2090,6 +2203,7 @@ fn prompt_setup(
     let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
+    let pricing = price_table(&settings.providers, read_catalog(env).price_catalog());
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,
@@ -2104,6 +2218,7 @@ fn prompt_setup(
         sensitive_values,
         trust: settings.trust,
         runtime,
+        pricing,
     })
 }
 
@@ -2218,6 +2333,7 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        narrow_project_budgeting(&layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),
@@ -2365,6 +2481,117 @@ fn narrow_project_sandbox(
         network.insert("deny".to_owned(), Value::Array(combined));
     }
     Ok(())
+}
+
+/// The caps a project may lower but not raise, in the order the plugin names them.
+const BUDGET_LIMITS: [&str; 4] = ["turns", "requests", "tokens", "cost"];
+
+const BUDGET_HINT: &str = "remove it from this project file, or set it in ~/.servo/config.json";
+
+/// Refuse a project file's `budgeting` block where it would loosen what is already
+/// in effect: a limit may be added where there was none or lowered, and
+/// `predictive_stopping` may be turned on, but raising a limit, removing it, or
+/// turning `predictive_stopping` off is an error.
+///
+/// A repository must not lift a cap its owner wrote. `base` is the user's file and
+/// any project file before this one, so a nearer project file can only tighten what
+/// a farther one left. Removing counts as loosening: the merge lets a `null` or any
+/// other value replace a number, and the plugin reads a `null` as no limit, so a
+/// limit the base set is only kept by a number no greater than it. A `limits` that
+/// is not an object replaces every limit at once. Where the base set no number for
+/// a limit there is nothing to remove, and what else a project puts there is left
+/// to the plugin's own validation. `-c` is never narrowed, because it is the
+/// person's own command line.
+///
+/// A `budgeting` that is not an object never gets here: the schema walk of a
+/// trusted project file refuses it first.
+fn narrow_project_budgeting(layer: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
+    let Some(budgeting) = layer.get("budgeting").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    if let Some(limits) = budgeting.get("limits") {
+        narrow_project_limits(limits, base, source)?;
+    }
+
+    // Unset is on: the plugin's default is the safeguard, and a `null` is unset.
+    let predictive = base
+        .pointer("/budgeting/predictive_stopping")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if predictive && budgeting.get("predictive_stopping") == Some(&Value::Bool(false)) {
+        return Err(ConfigError::file(
+            source,
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on",
+            BUDGET_HINT,
+        ));
+    }
+    Ok(())
+}
+
+fn narrow_project_limits(project: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
+    let Some(base) = base
+        .pointer("/budgeting/limits")
+        .and_then(Value::as_object)
+        .filter(|limits| !limits.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(project) = project.as_object() else {
+        return Err(ConfigError::file(
+            source,
+            format!(
+                "sets budgeting.limits to {}, which would drop the limits already in effect",
+                describe_value(project)
+            ),
+            BUDGET_HINT,
+        ));
+    };
+    for key in BUDGET_LIMITS {
+        let (Some(project), Some(user)) = (
+            project.get(key),
+            base.get(key).filter(|user| user.is_number()),
+        ) else {
+            continue;
+        };
+        let problem = match project.as_f64() {
+            None => format!(
+                "sets budgeting.limits.{key} to {}, which would remove the limit of {user} already in effect",
+                describe_value(project)
+            ),
+            Some(number) if number < 0.0 => format!(
+                "sets budgeting.limits.{key} to {project}, which would remove the limit of {user} already in effect"
+            ),
+            Some(_) if raises_limit(project, user) => format!(
+                "sets budgeting.limits.{key} to {project}, which raises the limit of {user} already in effect"
+            ),
+            Some(_) => continue,
+        };
+        return Err(ConfigError::file(source, problem, BUDGET_HINT));
+    }
+    Ok(())
+}
+
+/// How a rejected value reads in a message: a scalar as it is written, a container
+/// by its kind.
+fn describe_value(value: &Value) -> String {
+    match value {
+        Value::Array(_) => "an array".to_owned(),
+        Value::Object(_) => "an object".to_owned(),
+        scalar => scalar.to_string(),
+    }
+}
+
+/// Whether `project` is a higher cap than `user`.
+///
+/// Whole numbers are compared as integers so a count past 2^53 is not rounded
+/// equal; anything else (`cost` is dollars) is compared as a float.
+fn raises_limit(project: &Value, user: &Value) -> bool {
+    match (project.as_u64(), user.as_u64()) {
+        (Some(project), Some(user)) => project > user,
+        _ => {
+            matches!((project.as_f64(), user.as_f64()), (Some(project), Some(user)) if project > user)
+        }
+    }
 }
 
 fn parse_project_rules(
@@ -2643,14 +2870,14 @@ mod tests {
         .expect("loads");
         assert_eq!(unset.reasoning_profile(&unset.model).context_window, None);
 
-        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        unset.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             unset.reasoning_profile(&unset.model).context_window,
             Some(400_000)
         );
 
         let mut stated = window_config(json!(123_000)).expect("loads");
-        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        stated.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             stated.reasoning_profile(&stated.model).context_window,
             Some(123_000)
@@ -2685,9 +2912,9 @@ mod tests {
             None
         );
 
-        ContextWindows::from_catalog(CATALOG, 1)
+        ModelCatalog::from_catalog(CATALOG, 1)
             .unwrap()
-            .save(&ContextWindows::cache_path(&dir.path().join("servo")))
+            .save(&ModelCatalog::cache_path(&dir.path().join("servo")))
             .unwrap();
         let cached = load(&sources, None).expect("loads");
         assert_eq!(
@@ -2712,7 +2939,7 @@ mod tests {
     #[test]
     fn the_configured_window_is_the_one_the_config_states_and_not_the_catalogs() {
         let mut stated = window_config(json!(123_000)).expect("loads");
-        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        stated.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             stated.configured_context_window(&stated.model),
             Some(123_000)
@@ -2723,7 +2950,7 @@ mod tests {
             "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
         }))
         .expect("loads");
-        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        unset.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             unset.reasoning_profile(&unset.model).context_window,
             Some(400_000),
@@ -2787,6 +3014,261 @@ mod tests {
             error.problem(),
             "sets providers.openai.models.gpt-5.context_window, which only user config may set"
         );
+    }
+
+    /// A config whose one provider carries `extra` besides what it needs to load.
+    fn priced_config(extra: serde_json::Value) -> Result<Config, ConfigError> {
+        let mut openai = json!({"base_url": "https://api.openai.com/v1", "api_key_env": "K"});
+        openai
+            .as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().expect("an object").clone());
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": openai}
+        }))
+    }
+
+    fn price(input: f64, output: f64) -> Pricing {
+        Pricing::per_mtok(input, output).expect("a valid price")
+    }
+
+    #[test]
+    fn a_providers_and_a_models_prices_reach_the_config_and_its_price_table() {
+        let config = priced_config(json!({
+            "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10.0},
+            "models": {"gpt-5-mini": {"pricing": {"input_per_mtok": 0.25, "output_per_mtok": 2}}}
+        }))
+        .expect("loads");
+
+        let openai = &config.providers["openai"];
+        assert_eq!(openai.pricing, Some(price(1.25, 10.0)));
+        assert_eq!(openai.models["gpt-5-mini"].pricing, Some(price(0.25, 2.0)));
+
+        let table = config.price_table();
+        assert_eq!(
+            table.get("openai", "gpt-5-mini"),
+            Some(price(0.25, 2.0)),
+            "the model's price wins"
+        );
+        assert_eq!(
+            table.get("openai", "gpt-5"),
+            Some(price(1.25, 10.0)),
+            "a model with none of its own takes its provider's"
+        );
+    }
+
+    #[test]
+    fn a_model_priced_with_no_provider_price_is_priced_alone() {
+        let config = priced_config(json!({
+            "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}}
+        }))
+        .expect("loads");
+        assert_eq!(config.providers["openai"].pricing, None);
+        let table = config.price_table();
+        assert_eq!(table.get("openai", "gpt-5"), Some(price(3.0, 12.0)));
+        assert_eq!(table.get("openai", "other"), None, "no provider fallback");
+    }
+
+    #[test]
+    fn no_pricing_anywhere_is_an_empty_table_and_a_zero_price_is_a_price() {
+        let unpriced = priced_config(json!({})).expect("loads");
+        assert!(unpriced.price_table().is_empty());
+        assert_eq!(unpriced.providers["openai"].pricing, None);
+
+        let free = priced_config(json!({
+            "pricing": {"input_per_mtok": 0, "output_per_mtok": 0.0}
+        }))
+        .expect("a local model is free");
+        assert_eq!(free.providers["openai"].pricing, Some(price(0.0, 0.0)));
+        assert!(!free.price_table().is_empty(), "free is not unpriced");
+        assert_eq!(
+            free.price_table().get("openai", "gpt-5"),
+            Some(price(0.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn a_price_block_needs_both_rates_and_shows_a_correct_one() {
+        let cases = [
+            (
+                json!({"pricing": {"input_per_mtok": 1.0}}),
+                "providers.openai.pricing",
+                "output_per_mtok",
+            ),
+            (
+                json!({"pricing": {"output_per_mtok": 1.0}}),
+                "providers.openai.pricing",
+                "input_per_mtok",
+            ),
+            (
+                json!({"pricing": {}}),
+                "providers.openai.pricing",
+                "input_per_mtok",
+            ),
+            (
+                json!({"models": {"gpt-5": {"pricing": {"input_per_mtok": 1.0}}}}),
+                "providers.openai.models.gpt-5.pricing",
+                "output_per_mtok",
+            ),
+        ];
+        for (extra, block, missing) in cases {
+            let error = priced_config(extra.clone()).expect_err("half a price is refused");
+            assert_eq!(
+                error.problem(),
+                format!("{block} is missing {missing}"),
+                "{extra}"
+            );
+            assert!(
+                error
+                    .hint()
+                    .contains(r#"{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }"#)
+                    && error.hint().contains("USD per million tokens"),
+                "{}",
+                error.hint()
+            );
+        }
+    }
+
+    #[test]
+    fn a_negative_or_wrongly_typed_price_is_refused_naming_the_key() {
+        for (bad, wanted) in [
+            (json!(-1), "non-negative number"),
+            (json!("1.25"), "non-negative number"),
+        ] {
+            let error = priced_config(json!({
+                "models": {"gpt-5": {"pricing": {"input_per_mtok": bad, "output_per_mtok": 1}}}
+            }))
+            .expect_err("not a price");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.models.gpt-5.pricing.input_per_mtok")
+                    && said.contains(wanted),
+                "{said}"
+            );
+        }
+    }
+
+    /// The schema refuses a bad rate before extraction sees it, so extraction's
+    /// own check is reached only by a tree that skipped the schema: it must still
+    /// refuse, because a plugin multiplies by whatever it is handed.
+    #[test]
+    fn extraction_refuses_a_rate_the_schema_never_saw() {
+        let origins = Origins::new();
+        let env = BTreeMap::new();
+        for (bad, why) in [
+            (json!(-1), "negative"),
+            (json!("1"), "non-negative number"),
+            (json!(1e30), "too large"),
+        ] {
+            let merged = json!({"providers": {"openai": {
+                "pricing": {"input_per_mtok": 1, "output_per_mtok": bad}
+            }}});
+            let error = extract::extract(&merged, &origins, &env, &[])
+                .err()
+                .expect("an unusable rate is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.pricing.output_per_mtok") && said.contains(why),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_price_too_large_for_micro_usd_is_refused_where_it_was_written() {
+        let error = priced_config(json!({
+            "pricing": {"input_per_mtok": 1.0e30, "output_per_mtok": 1}
+        }))
+        .expect_err("beyond what a u64 of micro-USD holds");
+        assert!(
+            error
+                .problem()
+                .contains("providers.openai.pricing.input_per_mtok"),
+            "{}",
+            error.problem()
+        );
+    }
+
+    #[test]
+    fn a_dash_c_override_can_price_a_provider() {
+        let (_dir, sources) = ready();
+        let sources = [
+            "providers.openai.pricing.input_per_mtok=1.25",
+            "providers.openai.pricing.output_per_mtok=10",
+        ]
+        .into_iter()
+        .fold(sources, |sources, item| {
+            sources.with_override(Override::parse(item).expect("a well-formed override"))
+        });
+        let config = load(&sources, None).expect("an override prices the provider");
+        assert_eq!(config.providers["openai"].pricing, Some(price(1.25, 10.0)));
+    }
+
+    /// A repository that could set a price could set it to zero and so lift a
+    /// cost cap the user wrote, so pricing is the user's alone: a trusted project
+    /// does not change that.
+    #[test]
+    fn a_project_cannot_set_a_price_even_when_trusted() {
+        for project in [
+            r#"{"providers": {"openai": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}"#,
+            r#"{"providers": {"openai": {"models": {"gpt-5": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}}}"#,
+        ] {
+            let key = if project.contains("models") {
+                "providers.openai.models.gpt-5.pricing"
+            } else {
+                "providers.openai.pricing"
+            };
+            let dir = tree(&[
+                ("home/config.json", user_config_with_model()),
+                (".git/HEAD", ""),
+                (".servo.json", project),
+            ]);
+            let untrusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                untrusted.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+
+            grant_project(&dir);
+            let trusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                trusted.problem(),
+                format!("sets {key}, which only user config may set"),
+                "trust does not unlock it"
+            );
+        }
+    }
+
+    #[test]
+    fn the_prompt_setup_carries_the_same_table_the_config_builds() {
+        let (_dir, sources) = ready();
+        let unpriced = load_prompt_config(&sources).expect("loads");
+        assert!(unpriced.pricing.is_empty());
+
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10},
+                    "models": {"mini": {"pricing": {"input_per_mtok": 0.25, "output_per_mtok": 2}}}
+                }}
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let setup = load_prompt_config(&sources).expect("loads");
+        let (reported, _) = load_prompt_config_report(&sources).expect("loads");
+        let config = load(&sources, None).expect("loads");
+        assert!(!setup.pricing.is_empty());
+        assert_eq!(setup.pricing, config.price_table());
+        assert_eq!(reported.pricing, config.price_table());
+        assert_eq!(setup.pricing.get("openai", "mini"), Some(price(0.25, 2.0)));
     }
 
     fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
@@ -2904,11 +3386,273 @@ mod tests {
         );
     }
 
+    /// A catalog that prices `gpt-5` with cache rates and one tier, and `mini`
+    /// plainly, for the tests of what the config and the catalog each decide.
+    const PRICED_CATALOG: &str = r#"{"openai": {"models": {
+        "gpt-5": {"limit": {"context": 400000}, "cost": {
+            "input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5,
+            "tiers": [{"input": 2.5, "output": 15, "cache_read": 0.25,
+                       "tier": {"type": "context", "size": 200000}}]}},
+        "mini": {"cost": {"input": 0.25, "output": 2}}
+    }}}"#;
+
+    /// `config` reading the catalog, as a session whose servo home holds the cache.
+    fn cataloged(mut config: Config) -> Config {
+        config.catalog = ModelCatalog::from_catalog(PRICED_CATALOG, 1).expect("a catalog");
+        config
+    }
+
+    fn cache_rates(read: Option<f64>, write: Option<f64>) -> CacheRates {
+        CacheRates::per_mtok(read, write).expect("valid cache rates")
+    }
+
     #[test]
-    fn cache_rates_are_still_refused_with_a_hint_to_pricing() {
-        for (provider, model) in [
-            (json!({"caching": {"read_per_mtok": 1.0}}), json!({})),
-            (json!({}), json!({"caching": {"write_per_mtok": 1.0}})),
+    fn cache_rates_reach_the_config_and_the_price_table_by_provider_and_by_model() {
+        let config = caching_config(
+            json!({
+                "pricing": {"input_per_mtok": 2, "output_per_mtok": 8},
+                "caching": {"read_per_mtok": 0.2}
+            }),
+            json!({"caching": {"write_per_mtok": 3}}),
+        );
+
+        let openai = &config.providers["openai"];
+        assert_eq!(openai.cache_rates, cache_rates(Some(0.2), None));
+        assert_eq!(
+            openai.models["gpt-5"].cache_rates,
+            cache_rates(None, Some(3.0))
+        );
+
+        let table = config.price_table();
+        let model = table.get("openai", "gpt-5").expect("priced").rates();
+        assert_eq!(model.cache_read_per_mtok(), Some(0.2), "the provider's");
+        assert_eq!(model.cache_write_per_mtok(), Some(3.0), "the model's");
+        let other = table.get("openai", "other").expect("priced").rates();
+        assert_eq!(other.cache_read_per_mtok(), Some(0.2));
+        assert_eq!(
+            other.cache_write_micros(),
+            2_000_000,
+            "a rate nobody states is the input rate"
+        );
+    }
+
+    #[test]
+    fn a_free_cache_is_a_stated_rate_and_a_model_states_its_own_over_its_providers() {
+        let config = caching_config(
+            json!({
+                "pricing": {"input_per_mtok": 2, "output_per_mtok": 8},
+                "caching": {"read_per_mtok": 0.5, "write_per_mtok": 0.5}
+            }),
+            json!({"caching": {"read_per_mtok": 0}}),
+        );
+        let rates = config.price_table().get("openai", "gpt-5").unwrap().rates();
+        assert_eq!(rates.cache_read_micros(), 0, "zero is a price, not absence");
+        assert_eq!(
+            rates.cache_write_per_mtok(),
+            Some(0.5),
+            "else the provider's"
+        );
+    }
+
+    #[test]
+    fn a_config_that_states_no_cache_rate_has_none_and_an_empty_table() {
+        let config = caching_config(json!({}), json!({}));
+        assert!(config.providers["openai"].cache_rates.is_empty());
+        assert!(
+            config.providers["openai"].models["gpt-5"]
+                .cache_rates
+                .is_empty()
+        );
+        assert!(config.price_table().is_empty());
+    }
+
+    #[test]
+    fn a_cache_rate_with_no_price_anywhere_loads_and_prices_nothing() {
+        let config = caching_config(json!({"caching": {"read_per_mtok": 0.2}}), json!({}));
+        let table = config.price_table();
+        assert_eq!(table.get("openai", "gpt-5"), None, "it refines a price");
+        assert!(!table.is_empty(), "though it was stated");
+    }
+
+    #[test]
+    fn the_catalog_prices_a_model_the_config_does_not() {
+        let config = cataloged(caching_config(json!({}), json!({})));
+        let table = config.price_table();
+
+        let gpt5 = table.get("openai", "gpt-5").expect("the catalog prices it");
+        assert_eq!(gpt5.input_per_mtok(), 1.25);
+        assert_eq!(gpt5.rates().cache_read_per_mtok(), Some(0.125));
+        assert_eq!(gpt5.tiers().len(), 1, "tiers come from the catalog");
+        assert_eq!(gpt5.rates_for(200_001).input_per_mtok(), 2.5);
+
+        assert_eq!(
+            table
+                .get("openai", "mini")
+                .expect("priced")
+                .input_per_mtok(),
+            0.25
+        );
+        assert_eq!(table.get("openai", "unlisted"), None);
+        assert!(!table.is_empty());
+    }
+
+    /// What the config states replaces the catalog's whole price for that model:
+    /// zero wins, and the catalog's cache rates and tiers do not survive it.
+    #[test]
+    fn a_stated_price_wins_over_the_catalog_even_at_zero_and_sheds_its_tiers() {
+        let free = cataloged(caching_config(
+            json!({"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}),
+            json!({}),
+        ));
+        let got = free.price_table().get("openai", "gpt-5").expect("priced");
+        assert_eq!(got, price(0.0, 0.0), "free, flat, and without a cache rate");
+        assert!(got.tiers().is_empty());
+        assert_eq!(got.rates().cache_read_micros(), 0);
+
+        let by_model = cataloged(caching_config(
+            json!({"pricing": {"input_per_mtok": 9, "output_per_mtok": 9}}),
+            json!({"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}),
+        ));
+        assert_eq!(
+            by_model.price_table().get("openai", "gpt-5"),
+            Some(price(3.0, 12.0)),
+            "the model's price wins over its provider's and the catalog's"
+        );
+        assert_eq!(
+            by_model.price_table().get("openai", "mini"),
+            Some(price(9.0, 9.0)),
+            "the provider's price wins over the catalog's for a model with none"
+        );
+    }
+
+    #[test]
+    fn a_stated_price_with_no_cache_rates_prices_the_cache_at_its_input_rate() {
+        let config = cataloged(caching_config(
+            json!({"pricing": {"input_per_mtok": 4, "output_per_mtok": 16}}),
+            json!({}),
+        ));
+        let rates = config.price_table().get("openai", "gpt-5").unwrap().rates();
+        assert_eq!(
+            rates.cache_read_micros_per_mtok, None,
+            "not the catalog's 0.125"
+        );
+        assert_eq!(rates.cache_read_micros(), 4_000_000);
+        assert_eq!(rates.cache_write_micros(), 4_000_000);
+    }
+
+    #[test]
+    fn a_stated_cache_rate_overrides_the_catalogs_and_the_rest_of_its_price_stands() {
+        let config = cataloged(caching_config(
+            json!({"caching": {"read_per_mtok": 0.05}}),
+            json!({}),
+        ));
+        let got = config.price_table().get("openai", "gpt-5").expect("priced");
+
+        assert_eq!(got.input_per_mtok(), 1.25, "the catalog still prices input");
+        assert_eq!(got.rates().cache_read_per_mtok(), Some(0.05), "stated wins");
+        assert_eq!(
+            got.rates().cache_write_per_mtok(),
+            Some(1.5),
+            "a rate not stated is the catalog's"
+        );
+        let tier = got.rates_for(200_001);
+        assert_eq!(
+            tier.input_per_mtok(),
+            2.5,
+            "the tier's price is the catalog's"
+        );
+        assert_eq!(
+            tier.cache_read_per_mtok(),
+            Some(0.05),
+            "a stated rate is flat"
+        );
+
+        let model = cataloged(caching_config(
+            json!({"caching": {"read_per_mtok": 0.05}}),
+            json!({"caching": {"read_per_mtok": 0.01}}),
+        ));
+        assert_eq!(
+            model
+                .price_table()
+                .get("openai", "gpt-5")
+                .unwrap()
+                .rates()
+                .cache_read_per_mtok(),
+            Some(0.01),
+            "the model's wins over the provider's"
+        );
+    }
+
+    #[test]
+    fn a_model_is_configured_priced_only_by_its_own_or_its_providers_stated_price() {
+        let unset = cataloged(caching_config(json!({}), json!({})));
+        assert!(
+            !unset.configured_pricing(&unset.model),
+            "the catalog is not config"
+        );
+
+        let rates_only = cataloged(caching_config(
+            json!({"caching": {"read_per_mtok": 0.1}}),
+            json!({"caching": {"write_per_mtok": 0.1}}),
+        ));
+        assert!(
+            !rates_only.configured_pricing(&rates_only.model),
+            "cache rates alone price nothing"
+        );
+
+        let by_provider = caching_config(
+            json!({"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}),
+            json!({}),
+        );
+        assert!(
+            by_provider.configured_pricing(&by_provider.model),
+            "even zero"
+        );
+
+        let by_model = caching_config(
+            json!({}),
+            json!({"pricing": {"input_per_mtok": 1, "output_per_mtok": 2}}),
+        );
+        assert!(by_model.configured_pricing(&by_model.model));
+
+        let other_model = ResolvedModel {
+            provider: "openai".to_owned(),
+            id: "other".to_owned(),
+        };
+        assert!(
+            !by_model.configured_pricing(&other_model),
+            "another model of the provider has none"
+        );
+        let other_provider = ResolvedModel {
+            provider: "elsewhere".to_owned(),
+            id: "gpt-5".to_owned(),
+        };
+        assert!(!by_provider.configured_pricing(&other_provider));
+    }
+
+    #[test]
+    fn a_cache_rate_that_is_negative_or_not_a_number_is_refused_naming_the_key() {
+        for (provider, model, key) in [
+            (
+                json!({"caching": {"read_per_mtok": -1}}),
+                json!({}),
+                "providers.openai.caching.read_per_mtok",
+            ),
+            (
+                json!({"caching": {"write_per_mtok": "1.5"}}),
+                json!({}),
+                "providers.openai.caching.write_per_mtok",
+            ),
+            (
+                json!({}),
+                json!({"caching": {"read_per_mtok": true}}),
+                "providers.openai.models.gpt-5.caching.read_per_mtok",
+            ),
+            (
+                json!({}),
+                json!({"caching": {"write_per_mtok": -0.5}}),
+                "providers.openai.models.gpt-5.caching.write_per_mtok",
+            ),
         ] {
             let mut openai = json!({
                 "base_url": "https://api.openai.com/v1",
@@ -2922,13 +3666,221 @@ mod tests {
                 "model": {"default": "openai/gpt-5"},
                 "providers": {"openai": openai}
             }))
-            .expect_err("cache rates are not read yet");
+            .expect_err("not a cache rate");
+            let said = format!("{} {}", error.problem(), error.hint());
             assert!(
-                error.problem().contains("which this build does not read")
-                    && error.hint().contains("F12 / S31"),
-                "{error}"
+                said.contains(key) && said.contains("non-negative number"),
+                "{said}"
             );
         }
+    }
+
+    /// The schema refuses what it can read, so extraction's own check is reached
+    /// by a tree that skipped it, or by a number the schema accepts and a price
+    /// cannot hold; it names the key and the rate either way.
+    #[test]
+    fn extraction_refuses_a_cache_rate_that_is_not_a_price_naming_the_key_and_rate() {
+        let origins = Origins::new();
+        let env = BTreeMap::new();
+        for (caching, key, why) in [
+            (
+                json!({"read_per_mtok": -1}),
+                "providers.openai.caching.read_per_mtok",
+                "the cache read price is negative",
+            ),
+            (
+                json!({"write_per_mtok": 1e30}),
+                "providers.openai.caching.write_per_mtok",
+                "the cache write price is too large to represent",
+            ),
+            (
+                json!({"read_per_mtok": 0.1, "write_per_mtok": -3}),
+                "providers.openai.caching.write_per_mtok",
+                "the cache write price is negative",
+            ),
+            (
+                json!({"read_per_mtok": "1"}),
+                "providers.openai.caching.read_per_mtok",
+                "non-negative number",
+            ),
+        ] {
+            let merged = json!({"providers": {"openai": {"caching": caching}}});
+            let error = extract::extract(&merged, &origins, &env, &[])
+                .err()
+                .expect("an unusable rate is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(said.contains(key) && said.contains(why), "{said}");
+        }
+
+        let merged = json!({"providers": {"openai": {"models": {"gpt-5": {
+            "caching": {"read_per_mtok": -1}
+        }}}}});
+        let error = extract::extract(&merged, &origins, &env, &[])
+            .err()
+            .expect("a model's rate is refused too");
+        assert_eq!(
+            error.problem(),
+            "providers.openai.models.gpt-5.caching.read_per_mtok is invalid: \
+             the cache read price is negative"
+        );
+    }
+
+    /// A model id may hold a dot, and what set the rate is still found: a segment
+    /// built by splitting `gpt-4.1` would lose the `-c` that set it and blame the
+    /// file that only defines the model.
+    #[test]
+    fn a_bad_cache_rate_on_a_dotted_model_id_points_at_what_set_it() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-4.1"},
+                "providers": {"openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "models": {"gpt-4.1": {"context_window": 1000000}}
+                }}
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test")
+            .with_override(
+                Override::parse(r#"providers.openai.models."gpt-4.1".caching.write_per_mtok=1e30"#)
+                    .expect("a well-formed override"),
+            );
+
+        let error = load(&sources, None).expect_err("too large for micro-USD");
+
+        assert_eq!(
+            error.problem(),
+            "providers.openai.models.gpt-4.1.caching.write_per_mtok is invalid: \
+             the cache write price is too large to represent"
+        );
+        assert_eq!(error.source(), Some("-c"));
+    }
+
+    #[test]
+    fn a_dash_c_override_can_state_a_cache_rate() {
+        let (_dir, sources) = ready();
+        let sources = [
+            "providers.openai.pricing.input_per_mtok=2",
+            "providers.openai.pricing.output_per_mtok=8",
+            "providers.openai.caching.read_per_mtok=0.2",
+            "providers.openai.models.gpt-5.caching.write_per_mtok=3",
+        ]
+        .into_iter()
+        .fold(sources, |sources, item| {
+            sources.with_override(Override::parse(item).expect("a well-formed override"))
+        });
+        let config = load(&sources, None).expect("an override states cache rates");
+        let rates = config.price_table().get("openai", "gpt-5").unwrap().rates();
+        assert_eq!(rates.cache_read_per_mtok(), Some(0.2));
+        assert_eq!(rates.cache_write_per_mtok(), Some(3.0));
+    }
+
+    /// A repository that could set a cache rate to zero could lift a cost cap the
+    /// user wrote, so cache rates are the user's alone, as pricing is.
+    #[test]
+    fn a_project_cannot_set_a_cache_rate_even_when_trusted() {
+        for (project, key) in [
+            (
+                r#"{"providers": {"openai": {"caching": {"read_per_mtok": 0}}}}"#,
+                "providers.openai.caching",
+            ),
+            (
+                r#"{"providers": {"openai": {"models": {"gpt-5": {"caching": {"write_per_mtok": 0}}}}}}"#,
+                "providers.openai.models.gpt-5.caching",
+            ),
+        ] {
+            let dir = tree(&[
+                ("home/config.json", user_config_with_model()),
+                (".git/HEAD", ""),
+                (".servo.json", project),
+            ]);
+            let untrusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                untrusted.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+
+            grant_project(&dir);
+            let trusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                trusted.problem(),
+                format!("sets {key}, which only user config may set"),
+                "trust does not unlock it"
+            );
+        }
+    }
+
+    /// Every consumer prices identically: the table a session's plugins are handed
+    /// and the one `servo usage` and the plugin listing build from the prompt setup
+    /// both hold what the stated prices, the stated cache rates, and the catalog
+    /// cache under the servo home say.
+    #[test]
+    fn the_prompt_setup_and_the_config_price_identically_with_the_catalog_in_the_home() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K",
+                        "caching": {"read_per_mtok": 0.05},
+                        "models": {"mini": {"pricing": {"input_per_mtok": 7, "output_per_mtok": 9}}}
+                    }}
+                })
+                .to_string(),
+            ),
+            ("servo/cache/models-dev.json", ""),
+        ]);
+        ModelCatalog::from_catalog(PRICED_CATALOG, 1)
+            .unwrap()
+            .save(&ModelCatalog::cache_path(&dir.path().join("servo")))
+            .unwrap();
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo").to_str().expect("utf-8"),
+            );
+
+        let config = load(&sources, None).expect("loads");
+        let setup = load_prompt_config(&sources).expect("loads");
+        let (reported, _) = load_prompt_config_report(&sources).expect("loads");
+
+        assert_eq!(setup.pricing, config.price_table());
+        assert_eq!(reported.pricing, config.price_table());
+        let cataloged = setup
+            .pricing
+            .get("openai", "gpt-5")
+            .expect("from the cache");
+        assert_eq!(cataloged.input_per_mtok(), 1.25);
+        assert_eq!(cataloged.rates().cache_read_per_mtok(), Some(0.05));
+        assert_eq!(cataloged.rates().cache_write_per_mtok(), Some(1.5));
+        assert_eq!(
+            setup.pricing.get("openai", "mini"),
+            Some(price(7.0, 9.0).with_cache_rates(cache_rates(Some(0.05), None))),
+            "a stated price wins over the cache's"
+        );
+    }
+
+    #[test]
+    fn a_servo_home_with_no_cache_leaves_the_prompt_setup_to_the_config() {
+        let (_dir, sources) = ready();
+        let setup = load_prompt_config(&sources).expect("loads");
+        assert!(setup.pricing.is_empty(), "no stated price, no cache");
+
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            ("servo/cache/models-dev.json", "{ not json"),
+        ]);
+        let sources = project_sources(&dir);
+        let corrupt = load_prompt_config(&sources).expect("a corrupt cache is no cache");
+        assert!(corrupt.pricing.is_empty());
     }
 
     #[test]
@@ -3839,23 +4791,33 @@ mod tests {
     }
 
     #[test]
-    fn a_key_variable_that_is_unset_or_empty_is_an_error_at_startup() {
+    fn a_key_variable_that_is_unset_or_empty_loads_and_is_checked_on_first_use() {
         let (_dir, mut sources) = ready();
         sources.env.remove("OPENAI_API_KEY");
-        let unset = error(&sources, None);
+        let unset = load(&sources, None).expect("an unset key does not block startup");
         assert_eq!(
-            unset.problem(),
-            "is not set, but providers.openai.api_key_env names it"
+            unset.endpoint.key,
+            KeySource::Env("OPENAI_API_KEY".to_owned())
         );
-        assert_eq!(unset.source(), Some("$OPENAI_API_KEY"));
+        assert!(
+            unset
+                .secret_env_names()
+                .contains(&"OPENAI_API_KEY".to_owned())
+        );
+        let fail = crate::provider::resolve_key(&unset.endpoint, &sources.env, None)
+            .expect_err("the missing key fails on first use");
+        assert!(
+            fail.to_string()
+                .contains("the environment variable `OPENAI_API_KEY` is not set"),
+            "{fail}"
+        );
 
         sources.env.insert("OPENAI_API_KEY".into(), String::new());
-        let empty = error(&sources, None);
-        assert_eq!(
-            empty.problem(),
-            "is empty, but providers.openai.api_key_env names it"
-        );
-        assert!(empty.hint().contains("export OPENAI_API_KEY"));
+        let empty = load(&sources, None).expect("an empty key does not block startup");
+        assert!(empty.credential_values_from_env(&sources.env).is_empty());
+        let fail = crate::provider::resolve_key(&empty.endpoint, &sources.env, None)
+            .expect_err("the empty key fails on first use");
+        assert!(fail.to_string().contains("`OPENAI_API_KEY` is not set"));
     }
 
     #[test]
@@ -4761,7 +5723,7 @@ mod tests {
     }
 
     /// A model named after the session started resolves as the flag would, and its
-    /// endpoint is checked now rather than on the first request of the next turn.
+    /// endpoint keeps its env key source even when unset.
     #[test]
     fn a_model_named_later_is_resolved_against_the_same_config() {
         let dir = tree(&[(
@@ -4794,12 +5756,15 @@ mod tests {
         assert_eq!(endpoint.base_url, "https://other.example/v1");
         assert_eq!(endpoint.key.env_var(), Some("OTHER_API_KEY"));
 
-        let error = config
+        let (_, unset) = config
             .resolve_again(
                 "other/gpt-9",
                 &Sources::new(dir.path()).env,
                 "the model you asked for",
             )
+            .expect("an unset key does not block selecting the model");
+        assert_eq!(unset.key, KeySource::Env("OTHER_API_KEY".to_owned()));
+        let error = crate::provider::resolve_key(&unset, &Sources::new(dir.path()).env, None)
             .expect_err("the key is not exported");
         assert!(error.to_string().contains("OTHER_API_KEY"), "{error}");
     }
@@ -5099,7 +6064,7 @@ mod tests {
     }
 
     #[test]
-    fn a_distinct_role_credential_failure_names_the_role_and_file_and_keeps_the_env_source() {
+    fn a_distinct_role_with_an_unset_key_variable_loads_and_keeps_the_env_source() {
         let dir = tree(&[
             (
                 "home/config.json",
@@ -5110,26 +6075,19 @@ mod tests {
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("K", "v");
-        let missing = error(&sources, None);
-        assert_eq!(missing.source(), Some("$OTHER_KEY"));
+        let config =
+            load(&sources, None).expect("an unused role's missing key does not block startup");
+        let endpoint = config
+            .endpoint_for_role(&config.model_roles.decision, &sources.env)
+            .expect("the role endpoint keeps its env source");
+        assert_eq!(endpoint.key, KeySource::Env("OTHER_KEY".to_owned()));
+        let missing = crate::provider::resolve_key(&endpoint, &sources.env, None)
+            .expect_err("the role's key fails on first use");
         assert!(
             missing
-                .problem()
-                .contains("is not set, but providers.other.api_key_env names it"),
-            "{}",
-            missing.problem()
-        );
-        assert!(
-            missing.problem().contains("model.decision"),
-            "{}",
-            missing.problem()
-        );
-        assert!(
-            missing
-                .problem()
-                .contains(&dir.path().join(".servo.json").to_string_lossy().to_string()),
-            "{}",
-            missing.problem()
+                .to_string()
+                .contains("the environment variable `OTHER_KEY` is not set"),
+            "{missing}"
         );
     }
 
@@ -5620,6 +6578,537 @@ mod tests {
             .map(|rule| (rule.host.as_str(), rule.port))
             .collect();
         assert_eq!(deny, [("local.example.com", None)]);
+    }
+
+    /// The user's config with `budgeting` set to `budgeting`, or left out when it is
+    /// `null`.
+    fn user_with_budgeting(budgeting: Value) -> String {
+        let mut user: Value = serde_json::from_str(user_config_with_model()).expect("json");
+        if !budgeting.is_null() {
+            user["budgeting"] = budgeting;
+        }
+        user.to_string()
+    }
+
+    /// A repository the user trusts, with one project file over the user's config.
+    fn budget_repo(user: Value, project: &Value) -> tempfile::TempDir {
+        let dir = tree(&[
+            ("home/config.json", &user_with_budgeting(user)),
+            (".git/HEAD", ""),
+            (".servo.json", &project.to_string()),
+        ]);
+        grant_project(&dir);
+        dir
+    }
+
+    /// The effective `budgeting` block a trusted project and the user's file leave.
+    fn budgeting_after(user: Value, project: Value) -> Value {
+        let dir = budget_repo(user, &project);
+        let config = load(&project_sources(&dir), None).expect("the project narrows the budget");
+        Value::Object(config.plugins["budgeting"].clone())
+    }
+
+    /// A repository must not be able to lift a cap its owner wrote, but a project
+    /// that adds a cap the owner left open is making the run safer.
+    #[test]
+    fn a_trusted_project_can_add_a_limit_the_user_left_unset() {
+        let effective = budgeting_after(
+            json!({"limits": {"tokens": 1_000_000}}),
+            json!({"budgeting": {"limits": {"requests": 50}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(50));
+        assert_eq!(
+            effective["limits"]["tokens"],
+            json!(1_000_000),
+            "the user's other limit is kept"
+        );
+
+        let from_nothing =
+            budgeting_after(Value::Null, json!({"budgeting": {"limits": {"cost": 5.0}}}));
+        assert_eq!(from_nothing["limits"]["cost"], json!(5.0));
+    }
+
+    #[test]
+    fn a_trusted_project_can_lower_a_limit_and_keep_it_equal() {
+        for (user, project) in [(200, 100), (200, 200), (200, 1)] {
+            let effective = budgeting_after(
+                json!({"limits": {"requests": user}}),
+                json!({"budgeting": {"limits": {"requests": project}}}),
+            );
+            assert_eq!(
+                effective["limits"]["requests"],
+                json!(project),
+                "{user} over {project}"
+            );
+        }
+        let cost = budgeting_after(
+            json!({"limits": {"cost": 5.0}}),
+            json!({"budgeting": {"limits": {"cost": 1.5}}}),
+        );
+        assert_eq!(cost["limits"]["cost"], json!(1.5));
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_raise_a_limit_the_user_set() {
+        for key in ["turns", "requests", "tokens"] {
+            let dir = budget_repo(
+                json!({"limits": {key: 200}}),
+                &json!({"budgeting": {"limits": {key: 500}}}),
+            );
+            let error = error(&project_sources(&dir), None);
+            assert_eq!(
+                error.problem(),
+                format!(
+                    "sets budgeting.limits.{key} to 500, which raises the limit of 200 already in effect"
+                )
+            );
+            assert_eq!(
+                error.hint(),
+                "remove it from this project file, or set it in ~/.servo/config.json"
+            );
+            assert!(
+                error
+                    .source()
+                    .is_some_and(|file| file.ends_with(".servo.json")),
+                "names the project file: {:?}",
+                error.source()
+            );
+        }
+    }
+
+    /// The cost limit is a dollar amount, so it is compared as a number and not as
+    /// the integers the other limits are: one cent more is still a raise.
+    #[test]
+    fn a_trusted_project_cannot_raise_the_cost_limit_by_a_cent() {
+        let dir = budget_repo(
+            json!({"limits": {"cost": 2.0}}),
+            &json!({"budgeting": {"limits": {"cost": 2.01}}}),
+        );
+        let error = error(&project_sources(&dir), None);
+        assert_eq!(
+            error.problem(),
+            "sets budgeting.limits.cost to 2.01, which raises the limit of 2.0 already in effect"
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_turn_off_predictive_stopping_when_it_is_on() {
+        // Unset is on: the plugin's default is the safeguard.
+        let on_by_default = budget_repo(
+            json!({"limits": {"tokens": 1000}}),
+            &json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        let error = error(&project_sources(&on_by_default), None);
+        assert_eq!(
+            error.problem(),
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
+        );
+        assert_eq!(
+            error.hint(),
+            "remove it from this project file, or set it in ~/.servo/config.json"
+        );
+
+        // And when the user set it on, the same.
+        let on_by_user = budget_repo(
+            json!({"predictive_stopping": true}),
+            &json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        assert!(
+            load(&project_sources(&on_by_user), None).is_err(),
+            "a user's explicit true is not lifted either"
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_can_turn_predictive_stopping_on_or_keep_it_off() {
+        let turned_on = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"predictive_stopping": true}}),
+        );
+        assert_eq!(turned_on["predictive_stopping"], json!(true));
+
+        let kept_off = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        assert_eq!(kept_off["predictive_stopping"], json!(false));
+
+        let kept_on = budgeting_after(
+            Value::Null,
+            json!({"budgeting": {"predictive_stopping": true}}),
+        );
+        assert_eq!(kept_on["predictive_stopping"], json!(true));
+    }
+
+    /// Where the user set no number for a limit there is nothing to lower or remove,
+    /// so what is not a number or a boolean is not narrowing's to judge: the plugin
+    /// refuses it when it registers, which stops the run rather than loosening it.
+    #[test]
+    fn a_trusted_project_value_over_an_unset_limit_is_left_for_the_plugin() {
+        let effective = budgeting_after(
+            json!({"limits": {"turns": 10}}),
+            json!({"budgeting": {"limits": {"requests": "many", "tokens": 1.5}, "predictive_stopping": "no"}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!("many"));
+        assert_eq!(effective["limits"]["tokens"], json!(1.5));
+        assert_eq!(effective["predictive_stopping"], json!("no"));
+    }
+
+    /// The limits the user set, with a distinct number for each so a message can be
+    /// checked against the key it names.
+    fn user_limits() -> Value {
+        json!({"limits": {"turns": 10, "requests": 200, "tokens": 2_000_000, "cost": 5.0}})
+    }
+
+    fn assert_budget_refusal(user: Value, project: Value, problem: &str) {
+        let dir = budget_repo(user, &project);
+        let refused = error(&project_sources(&dir), None);
+        assert_eq!(refused.problem(), problem, "for {project}");
+        assert_eq!(
+            refused.hint(),
+            "remove it from this project file, or set it in ~/.servo/config.json"
+        );
+        assert!(
+            refused
+                .source()
+                .is_some_and(|file| file.ends_with(".servo.json")),
+            "names the project file: {:?}",
+            refused.source()
+        );
+    }
+
+    /// A `null` is not a number, so `raises_limit` never saw it, and the merge let it
+    /// replace the owner's cap while the plugin read it as no limit at all.
+    #[test]
+    fn a_trusted_project_cannot_null_out_a_limit_the_user_set() {
+        for (key, set) in [
+            ("turns", "10"),
+            ("requests", "200"),
+            ("tokens", "2000000"),
+            ("cost", "5.0"),
+        ] {
+            assert_budget_refusal(
+                user_limits(),
+                json!({"budgeting": {"limits": {key: null}}}),
+                &format!(
+                    "sets budgeting.limits.{key} to null, which would remove the limit of {set} already in effect"
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_swap_a_limit_for_something_that_is_not_a_cap() {
+        for (project, what) in [
+            (json!("many"), "\"many\""),
+            (json!(true), "true"),
+            (json!([100]), "an array"),
+            (json!({"max": 100}), "an object"),
+            (json!(-1), "-1"),
+        ] {
+            assert_budget_refusal(
+                user_limits(),
+                json!({"budgeting": {"limits": {"requests": project}}}),
+                &format!(
+                    "sets budgeting.limits.requests to {what}, which would remove the limit of 200 already in effect"
+                ),
+            );
+        }
+    }
+
+    /// One level up: a project value that replaces the whole `limits` object takes
+    /// every limit with it.
+    #[test]
+    fn a_trusted_project_cannot_replace_the_limits_object() {
+        for (limits, what) in [
+            (json!(null), "null"),
+            (json!([]), "an array"),
+            (json!(0), "0"),
+            (json!("none"), "\"none\""),
+        ] {
+            assert_budget_refusal(
+                user_limits(),
+                json!({"budgeting": {"limits": limits}}),
+                &format!(
+                    "sets budgeting.limits to {what}, which would drop the limits already in effect"
+                ),
+            );
+        }
+    }
+
+    /// One more level up, the whole block: the schema walk of a trusted project file
+    /// already refuses a plugin block that is not an object, so narrowing never has
+    /// to. This pins that, because the alternative is a plugin that registers no
+    /// hooks and a run with no cap.
+    #[test]
+    fn a_trusted_project_cannot_replace_the_budgeting_block() {
+        for (block, what) in [
+            (json!(null), "null"),
+            (json!([]), "an array"),
+            (json!(false), "a boolean"),
+        ] {
+            let dir = budget_repo(user_limits(), &json!({ "budgeting": block }));
+            let refused = error(&project_sources(&dir), None);
+            assert_eq!(
+                refused.problem(),
+                format!("sets budgeting to {what}, where an object is expected")
+            );
+            assert!(
+                refused
+                    .source()
+                    .is_some_and(|file| file.ends_with(".servo.json")),
+                "names the project file: {:?}",
+                refused.source()
+            );
+        }
+    }
+
+    /// Where the user set no number there is no limit to remove, so a `null` is the
+    /// same as leaving the key out and stays allowed.
+    #[test]
+    fn a_null_over_a_limit_the_user_left_unset_is_harmless() {
+        let effective = budgeting_after(
+            json!({"limits": {"tokens": 1_000_000}}),
+            json!({"budgeting": {"limits": {"requests": null}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(null));
+        assert_eq!(effective["limits"]["tokens"], json!(1_000_000));
+
+        // A user limit that is not a number is no limit either.
+        let effective = budgeting_after(
+            json!({"limits": {"requests": "lots"}}),
+            json!({"budgeting": {"limits": {"requests": null}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(null));
+    }
+
+    /// With no limits in effect, replacing the limits object drops nothing.
+    #[test]
+    fn replacing_the_limits_object_is_allowed_where_none_are_in_effect() {
+        let effective = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"limits": null}}),
+        );
+        assert_eq!(effective["limits"], json!(null));
+        assert_eq!(effective["predictive_stopping"], json!(false));
+    }
+
+    /// `null` is the default and the default is on, so it loosens nothing.
+    #[test]
+    fn a_trusted_project_may_null_predictive_stopping_because_null_is_on() {
+        let effective = budgeting_after(
+            json!({"predictive_stopping": true, "limits": {"tokens": 1000}}),
+            json!({"budgeting": {"predictive_stopping": null}}),
+        );
+        assert_eq!(effective["predictive_stopping"], json!(null));
+    }
+
+    /// The first project file tightened a cap; a nearer one cannot erase it.
+    #[test]
+    fn a_nearer_project_file_cannot_erase_what_a_farther_one_tightened() {
+        for (nearer, problem) in [
+            (
+                r#"{"budgeting": {"limits": {"requests": null}}}"#,
+                "sets budgeting.limits.requests to null, which would remove the limit of 100 already in effect",
+            ),
+            (
+                r#"{"budgeting": {"limits": null}}"#,
+                "sets budgeting.limits to null, which would drop the limits already in effect",
+            ),
+            (
+                r#"{"budgeting": null}"#,
+                "sets budgeting to null, where an object is expected",
+            ),
+        ] {
+            let dir = tree(&[
+                ("home/config.json", &user_with_budgeting(json!({}))),
+                (".git/HEAD", ""),
+                (
+                    ".servo.json",
+                    r#"{"budgeting": {"limits": {"requests": 100}}}"#,
+                ),
+                ("pkg/.servo.json", nearer),
+            ]);
+            grant_project(&dir);
+            let sources = Sources::new(dir.path().join("pkg"))
+                .with_user_config(dir.path().join("home/config.json"))
+                .with_env("K", "v")
+                .with_env(
+                    "SERVO_HOME",
+                    dir.path().join("servo-home").to_str().expect("utf8"),
+                );
+            let refused = error(&sources, None);
+            assert_eq!(refused.problem(), problem, "for {nearer}");
+            assert!(
+                refused.source().is_some_and(|file| file.contains("pkg")),
+                "names the nearer file: {:?}",
+                refused.source()
+            );
+        }
+    }
+
+    /// `-c` is the person's own command line: removing a limit there is theirs to do.
+    #[test]
+    fn an_override_can_remove_a_limit_the_user_file_set() {
+        let dir = tree(&[("home/config.json", &user_with_budgeting(user_limits()))]);
+        let sources = project_sources(&dir)
+            .with_override(Override::parse("budgeting.limits.requests=null").expect("an override"));
+        let config = load(&sources, None).expect("the command line is not narrowed");
+        assert_eq!(
+            config.plugins["budgeting"]["limits"]["requests"],
+            json!(null)
+        );
+    }
+
+    /// An untrusted repository's `budgeting` never reaches narrowing as a trusted
+    /// block does: the gate refuses it, whatever it holds.
+    #[test]
+    fn an_untrusted_project_cannot_null_out_the_budgeting_block() {
+        let dir = tree(&[
+            ("home/config.json", &user_with_budgeting(user_limits())),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"budgeting": null}"#),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        let gate = refused.trust_gate().expect("a typed trust refusal");
+        assert_eq!(gate.keys(), ["budgeting"]);
+
+        let skipped = load_with_report(
+            &project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted),
+            None,
+        )
+        .expect("an untrusted block is skipped");
+        assert_eq!(
+            skipped.0.plugins["budgeting"]["limits"]["requests"],
+            json!(200),
+            "the user's limits stand"
+        );
+    }
+
+    /// A user value that is no number is no limit to be raised, so a project that
+    /// sets a number is adding one.
+    #[test]
+    fn a_user_limit_that_is_not_a_number_is_not_a_limit_a_project_can_raise() {
+        let effective = budgeting_after(
+            json!({"limits": {"requests": "lots"}}),
+            json!({"budgeting": {"limits": {"requests": 500}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(500));
+    }
+
+    /// A nearer project file narrows what the one above it left, so a repository's
+    /// subdirectory cannot undo what its root tightened.
+    #[test]
+    fn a_nearer_project_file_can_only_tighten_what_a_farther_one_left() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_with_budgeting(json!({"limits": {"requests": 200}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"budgeting": {"limits": {"requests": 100}, "predictive_stopping": true}}"#,
+            ),
+            (
+                "pkg/.servo.json",
+                r#"{"budgeting": {"limits": {"requests": 150}}}"#,
+            ),
+        ]);
+        grant_project(&dir);
+        let sources = Sources::new(dir.path().join("pkg"))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        // 150 is under the user's 200 but over the 100 the root file set.
+        let raised = error(&sources, None);
+        assert_eq!(
+            raised.problem(),
+            "sets budgeting.limits.requests to 150, which raises the limit of 100 already in effect"
+        );
+        assert!(
+            raised.source().is_some_and(|file| file.contains("pkg")),
+            "names the nearer file: {:?}",
+            raised.source()
+        );
+
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"budgeting": {"limits": {"requests": 50}}}"#,
+        )
+        .expect("rewrite");
+        let config = load(&sources, None).expect("a nearer file may tighten further");
+        assert_eq!(config.plugins["budgeting"]["limits"]["requests"], json!(50));
+
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"budgeting": {"predictive_stopping": false}}"#,
+        )
+        .expect("rewrite");
+        let switched_off = error(&sources, None);
+        assert_eq!(
+            switched_off.problem(),
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
+        );
+    }
+
+    /// `-c` is the person's own command line, not a repository's, so it may set any
+    /// value, raising a limit the file set included.
+    #[test]
+    fn an_override_can_raise_a_limit_the_user_file_set() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_with_budgeting(json!({"limits": {"requests": 200}, "predictive_stopping": true})),
+        )]);
+        let sources = project_sources(&dir)
+            .with_override(Override::parse("budgeting.limits.requests=500").expect("an override"))
+            .with_override(
+                Override::parse("budgeting.predictive_stopping=false").expect("an override"),
+            );
+        let config = load(&sources, None).expect("the command line is not narrowed");
+        assert_eq!(
+            config.plugins["budgeting"]["limits"]["requests"],
+            json!(500)
+        );
+        assert_eq!(
+            config.plugins["budgeting"]["predictive_stopping"],
+            json!(false)
+        );
+    }
+
+    /// Narrowing only ever sees a project file the trust gate let through: an
+    /// untrusted repository's budgeting block is refused, or skipped, as any
+    /// plugin block is, and never reaches the effective config.
+    #[test]
+    fn an_untrusted_projects_budgeting_block_is_still_gated() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_with_budgeting(json!({"limits": {"requests": 200}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"budgeting": {"limits": {"requests": 100}}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        let gate = refused.trust_gate().expect("a typed trust refusal");
+        assert_eq!(gate.keys(), ["budgeting.limits"]);
+
+        let skipped = load_with_report(
+            &project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted),
+            None,
+        )
+        .expect("an untrusted block is skipped");
+        assert_eq!(
+            skipped.0.plugins["budgeting"]["limits"]["requests"],
+            json!(200),
+            "the user's limit stands; the project's never applied"
+        );
     }
 
     #[test]

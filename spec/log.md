@@ -1,5 +1,89 @@
 # Log
 
+## 2026-12-21
+
+- Merged the Chat Completions field coverage (`F112`) with the work that landed
+  beside it. Its ADR is renumbered to
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md), because
+  `0028` went to the worktree plugin, and its facts live in the `ModelCatalog` cache
+  beside the prices. A configured window and price no longer settle the models.dev
+  fetch on their own: the capabilities the catalog has facts for must be declared too.
+  A request that offers no tool leaves out the `tool_choice` and `parallel_tool_calls`
+  knobs, a side question's copy leaves out a forced `tool_choice`, and `servo doctor`
+  reports a knob the cached catalog refuses. A title request the summarizer refuses
+  gives no title rather than the refusal as one. An answer-discarding knob in
+  `extra_body` is still refused at session start, although providers are now built on
+  first use. Updated [config](tech/config.md),
+  [providers](tech/providers.md), and [surfaces](tech/surfaces.md).
+- Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
+  [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
+  unconditionally, so the release script and skill now publish it between
+  checkpoints and `servo-agent`.
+## 2026-12-20
+
+- Implemented environment diagnostics (`F90`: `S288`, `S289`, `S326`) and the
+  local-log diagnosis slice (`S376` of `F104`). `servo doctor [--json | -d |
+  --diagnostic]` runs eight read-only checks in fixed order (`install`, `config`,
+  `plugins`, `credentials`, `trust`, `terminal`, `git`, `log`) and exits `1` only
+  when a check fails. Human output is aligned with indented details and hints;
+  `--json` emits the versioned `schema_version: 1` report; `-d`/`--diagnostic`
+  prints an ASCII-safe diagnostic bundle capped at 32 KiB with home paths
+  normalized to `~`. Config and plugin diagnosis use new collecting loaders
+  (`config::diagnose` and `diagnose_plugins`) so every problem is reported at
+  once and plugin registration runs without starting a session or executor.
+  Doctor never reads secret values or the keychain, writes config or logs,
+  starts a session, or makes a network request; credentials checks inspect only
+  key-source presence and configuration, and the log check uses the local log
+  status helper for the active path, size, and next rotation. Git probes are
+  read-only and bounded, and outside a repository trust is skipped and Git
+  reports that no repository applies. Added the `BuildInfo` host-context seam
+  (`version_line` and the embedded changelog snapshot), extracted
+  `cli/changelog/0.9.0.md` into the CLI build, and implemented TUI `/changelog`
+  to print the snapshot headed with the running version or warn when the build
+  or host supplied none. `scripts/set-release-version.py` now writes
+  `cli/changelog/<version>.md` from `CHANGELOG.md` during a release, and the
+  release skill records the step. Added unit tests for the diagnosis loaders,
+  doctor checks, report bounds, and renderers plus real-binary end-to-end tests
+  for human, JSON, bundle, failure exit, read-only, and agent-access behavior.
+  Updated the roadmap, log, quality, surfaces, plugin-system, config, and code
+  review specs and the commands and slash-command reference docs.
+- Implemented checkpoints and undo (`F52`: `S139`, `S140`, `S141`, and the new
+  `S475` and `S476`, [ADR-0034](adr/0034-checkpoints-plugin.md)): the
+  `servo-agent-plugin-checkpoints` crate (plugin id `checkpoints`, renamed from the
+  spec's earlier `checkpoint`) snapshots the session's git checkout into a shadow
+  repository the session owns, after each `bash` call and, on a turn's first call,
+  for changes made between calls, and registers `/undo`. `/undo` lists the restore
+  points newest first, restores the chosen one's before-state, names what it
+  changed back, re-created, and removed, records itself as a restore point so it can
+  be undone, and puts a short note in the next user message so the model's view
+  matches the disk. It runs only inside a git checkout, never writes the checkout's
+  refs, index, or config, and never captures or touches ignored files. The new
+  `checkpoints.max_history` setting (1 to 1000, default 50) bounds the restore
+  points, and a dropped point's content is pruned when the session ends.
+  `checkpoints.exclude` skips gitignore-style patterns on top of the checkout's own
+  ignores, and an undo never writes a file that `info/exclude`, the global ignore
+  file, or a pattern skips now, even where an older restore point holds it. Plugins now
+  get a per-session state directory, `<session>/plugins/<plugin id>/`
+  (`PLUGIN_STATE_DIR`, `SessionHandle::dir` and `plugin_dir`,
+  `SessionCtx::plugin_dir`; breaking for core, which builds `SessionSettings` with a
+  new `session_dir`), the `macos` executor write-protects it
+  (amending [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)), and a fork
+  does not copy it. Two more additive SDK seams: `SessionCtx::redact` scrubs
+  text a hook keeps through the session's redaction boundary (restore point labels
+  use it), and `SessionHandle::hooks_active` tells a command whether its plugin's
+  hooks were switched off, so `/undo` refuses rather than change files the model is
+  never told about. The crate is the fifteenth published one (amending
+  [ADR-0013](adr/0013-publish-the-secrets-plugin.md)), and `S476` stays open until
+  the next release publishes it. Corrected
+  [ADR-0028](adr/0028-worktree-plugin.md), which called the worktree crate the ninth
+  published crate published after `servo-agent-plugin-compaction`: it is the twelfth,
+  after `servo-agent-plugin-mcp`, and the architecture crate table now lists the
+  publish order the script uses. The M6 checkpoint-undo gate is met. Updated the
+  roadmap, requirements, plugin system, extensions, executors, sessions, config,
+  surfaces, and quality specs, the architecture, the ADR index, and the docs.
+- Recorded the owner's decisions on the review's open drift in
+  [the code review](CODE_REVIEW.md). None is implemented yet.
+
 ## 2026-12-19
 
 - Closed `S425`: the catalog's audio input fact now decides an undeclared
@@ -7,7 +91,7 @@
   resolves to `text`, `image`, and `pdf`, so a recording is refused with a message that
   names the catalog and the declaration that overrides it; a model it lists with audio
   or says nothing about is sent every kind, and a declaration at either level always
-  wins. This is [ADR-0028](adr/0028-capabilities-are-declared-or-read-from-the-catalog.md)
+  wins. This is [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)
   as written, so the ADR's Decision is unchanged and only its Consequences note is
   updated. `F112` is complete.
 - Shipped `F112`, Chat Completions field coverage, except one open slice. `S418`,
@@ -16,7 +100,7 @@
   envelope with the `quota` and `context_length` kinds, the three reasoning echo shapes
   and `reasoning_details`, the typed model `request` object, and `retry-after-ms` and
   HTTP-date pacing, with the `capabilities` keys and the catalog `facts` of
-  [ADR-0028](adr/0028-capabilities-are-declared-or-read-from-the-catalog.md).
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
   `S425` stays open: `developer`, `name`, and wav and mp3 audio ship, but the catalog's
   audio input fact is cached and never read, so an undeclared `capabilities.parts` still
   sends audio to a model the catalog lists without it. Resolving it means either
@@ -26,10 +110,72 @@
   shortened id; and `--attach` and `capabilities.parts` take audio. `session inspect
   response` now carries `reasoning_tokens`.
 
+- Implemented ephemeral side questions (`F55`: `S148`, `S149`, `S473`; `S474` waits for the next release,
+  [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md)). `/btw <question>` asks the model about the conversation
+  and shows the answer in a box over the terminal that closes with a key, while a running turn keeps drawing
+  behind it. The question goes to an in-memory fork of the session (`SessionHandle::ephemeral_fork`), cut at the
+  last point a message can follow, that keeps the session's tool schema so the provider's cache covers the
+  transcript and refuses every call the model makes, so nothing runs. Nothing reaches the session's log, store,
+  or the transcript, and closing the box before the answer lands cancels it. The box's keys are rows of the
+  keymap table. The spec's `ForkSpec` is dropped: its durable half is `SessionManager::fork`, and a fork that
+  runs tools would not be ephemeral. Added the `btw` plugin as the fourteenth published crate and the
+  `FrontendServices::aside` seam, with `SlashCommand::echoed` so the line that asked stays off the screen
+  (it is still kept for recall). A fork runs no hooks, so the budgeting plugin neither counts nor stops a side
+  question; the budgets page lists it with the other limits. The loop's control flow did not change, which
+  answers the open question about `/btw` fitting in a plugin.
+- Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,
+  and recorded which checks the ruleset on `main` requires.
+- Resolved the spec drift that [the code review](CODE_REVIEW.md) confirmed. Four slice
+  IDs that were issued twice are unique again (`S469` to `S472`), `F48`, `F50`, `S467`,
+  and three `M4` exit-gate items are checked against their evidence, the benches,
+  testkit, `jobs`, hook-priority, and ADR-0022 lines now say what is built, and the
+  drift that needs an owner decision is listed in the review.
+- Delivered `F118`, automatic model pricing (`S447`, `S468`,
+  [ADR-0031](adr/0031-price-from-config-then-catalog-and-price-the-cache.md)). A model
+  with no explicit `pricing` is priced from the models.dev catalog the context-window
+  fallback (`S456`) already caches: the same `<servo home>/cache/models-dev.json`, the
+  same `SERVO_MODELS_DEV_URL`, the same once-a-day attempt bound and 16 MiB cap, with a
+  `prices` key beside `windows` (`ContextWindows` became `ModelCatalog`, and
+  `Config.context_windows` became `Config.catalog`). A price carries input, output,
+  cache read, and cache write rates and context tiers, a request past a tier's
+  `input_tokens` paying the tier's rates for every token. A tier that is malformed or
+  not a `context` tier leaves the whole model unpriced, because a dropped tier would
+  understate a cap. So does a model with no `cost` or a rate that is not a price, and
+  each stays a listing in the cache, written as `null`: unpriced for its own provider,
+  and no other provider's price for the same model id stands in for it under a provider
+  name the catalog does not use. A cache written before prices existed is stale, a cache
+  that cannot be read is an empty catalog, and a model the catalog lacks, an unreachable
+  catalog, or the fetch turned off leaves cost unknown without failing a turn.
+  The SDK's `PriceTable` resolves a price (the model's `pricing`, else the provider's,
+  else the catalog's), and a stated price, a zero one included, replaces the catalog's
+  for that model entirely, so a model priced in config is flat. `Pricing` is no longer
+  `Copy` (breaking SDK change): it is a base `Rates` plus `Tier`s, with `CacheRates`
+  and a shared `PriceCatalog` beside it.
+  The cache rates `caching.read_per_mtok` and `caching.write_per_mtok` are now read on a
+  provider and under a model, user-only like `pricing` and resolved per rate: they
+  replace the catalog's cache rates in the base and every tier, and a rate left out is
+  the catalog's when the price is the catalog's, else the input rate. The budget prices a
+  reply as its fresh input at the input rate, its cached tokens at the cache read rate,
+  its written tokens at the cache write rate, and its output at the output rate, at the
+  tier its `input_tokens` falls in; the estimate before a request cannot know whether it
+  hits, so it prices all of the input at the input rate. `servo usage` gains
+  `CACHE READ`, `CACHE WRITE`, and `HIT RATE` columns and `cached_tokens`,
+  `cache_write_tokens`, and `cache_hit_rate` in the JSON, additively, so `schema_version`
+  stays 1; a bash tool call is shown `-` or null for them and a cost with all input at
+  the input rate, so nothing the model reads depends on a cache hit (`S350`). Its note
+  and the cost-limit warning for a model with no price now say "no known price" since
+  the catalog can price one. A cost cap now binds for models that
+  were unpriced before.
+  The ceiling [ADR-0029](adr/0029-publish-the-budgeting-plugin.md) recorded for cache
+  pricing is lifted, and its Known Ceilings now also list tiers on catalog prices only,
+  reports repricing stored usage at the prices of now, a provider named like a catalog
+  provider but pointed elsewhere, and inferred prices making caps bind. `/cost` and
+  `/usage` (`S74`, `S330`) stay planned.
+
 ## 2026-12-18
 
 - Planned the rest of `F112`, Chat Completions field coverage, and dropped its
-  `(proposed)` marker. [ADR-0028](adr/0028-capabilities-are-declared-or-read-from-the-catalog.md)
+  `(proposed)` marker. [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)
   decides that a capability is declared in config, or read per model from the
   models.dev catalog cache (`S456`), and is never probed from the endpoint; unknown
   means sent and a declaration always wins. This replaces the "sniffed once per
@@ -46,6 +192,133 @@
   roles as capabilities), [providers](tech/providers.md),
   [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md).
 
+- Delivered `F27`, themes (`S75`, `S353`, `S76`, [ADR-0033](adr/0033-themes.md)).
+  Servo's colours are selectable: five built-in themes (`dark`, the default;
+  `light`, what `SERVO_THEME=light` selected; `dark-high-contrast` and
+  `light-high-contrast`, holding 7:1 for text; and `ansi`, which asks the
+  terminal for its own 16 colours everywhere and never paints a page), a user-only
+  top-level `theme` key whose environment layer is `SERVO_THEME` (any theme name, so
+  `SERVO_THEME=light` keeps working) and which `-c theme=...` overrides, a TUI
+  `/theme [name]` that applies live and persists the key (with no name, a picker
+  that previews each theme as the cursor moves and puts the original back on Esc),
+  and user theme files at `$SERVO_HOME/themes/<name>.json` that extend a built-in
+  and override any role tone, code-group tone, or the page. A user theme is not
+  contrast-checked; the built-ins hold their floors in tests. Selection applies on
+  `restart`, and an unknown or unloadable name is a configuration error with a hint
+  listing the available names.
+  The page is now a thirteenth role (`Role::Page`) that a theme may paint, which
+  amends the Two Fill Rule: the turn band and the selected row are the two fills
+  over the page, and the page is the theme's and optional. It is painted only on a
+  24-bit terminal with colour on. Fenced code takes its fourteen group tones from the
+  active theme, and on a terminal without 24-bit colour code groups now fall back to
+  fixed 16-colour slots where exact tones were written before. `servo run` colours
+  its stream from the active theme, with no page. Breaking SDK change:
+  `Palette::detect` and `Palette::paper` are replaced by `Palette::for_terminal(theme)`
+  and the `Theme` type, the palette no longer reads `SERVO_THEME`, `FrontendStart`
+  gains `theme`, `FrontendServices` gains `theme`, `set_theme` and `pick_previewing`, and
+  `SessionManager` gains `themes` and `theme` (all with defaults). Rewrote the
+  DESIGN colour section and added its Themes subsection with the computed contrast,
+  documented the key, the file format, and the environment layer in the config spec,
+  `/theme` in the surfaces spec, the new contract methods in the plugin system spec,
+  and added the Themes reference page and the `/theme` page to the docs. Corrected
+  the DESIGN prose-on-band contrast (12.70, not 12.52) and the `FrontendStart`
+  listing in the plugin system spec, which named a `warnings` field the SDK does
+  not have.
+
+- Delivered the `/keybinds` screen (`F93`/`S412`), the other way to write
+  `keybinds.json`. `/keybinds [filter]` opens a screen between the title and the status
+  row that lists every action with the keys that run it, the context it works in, and its
+  label, in the status row's order, with `Fixed` on the actions that cannot move. Typing
+  narrows it by key, context, action id, or label, and an argument starts it narrowed.
+  Enter on a row waits for the next key and gives the action that key alone. A key the
+  loader would refuse is refused with its reason, and a key another action of the same
+  conflict set holds is named with that action and asked about before it moves (Enter
+  moves it, Esc keeps it), never swapped. Ctrl+R puts a row back on its default keys and
+  drops its entry. Every change is written at once to `~/.servo/keybinds.json`
+  (`$SERVO_HOME/keybinds.json`) by a jsonc-parser edit that keeps every comment, every
+  other entry, their order, and a byte-order mark, and the write is atomic. A file that is
+  not valid JSONC is left untouched and the screen names the parse error's line. The file
+  is then read back through the loader, and the keys the surface answers and the
+  status-row hints change on the next keypress with no restart; the file is otherwise
+  still read once at startup. Only the terminal has the screen: the surface runs the
+  command itself, so `FrontendServices` is unchanged and another surface's `/keybinds`
+  answers that the screen is the terminal's. `/keybinds [filter]` joins `/help` after
+  `/effort`; the spec's `/help` order, which had fallen behind the code, names every
+  built-in again. Modal editing (`S300`) is the part of `F93` still planned. See
+  [surfaces](tech/surfaces.md#tui-keymap), [design](DESIGN.md), and
+  [configuration](tech/config.md).
+
+- Delivered keybinding overrides for the terminal (`F93`/`S299`). Every key the
+  surface answers is now a row of one table in `plugins/tui/src/keymap.rs`, which the
+  key handlers, the status-row hints, and the picker's key line all read.
+  `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`) moves any action that is not
+  fixed: it is read once at startup, before the startup question, in the config's JSONC
+  dialect, with no config key and no project file, and an entry replaces an action's
+  keys while `[]` leaves it with none. A bad file is a startup warning and never a
+  refusal to start. A syntax error names its line and column and keeps every default;
+  an unknown name, a fixed action, or an unusable key (`Esc`, `Ctrl+C`, a plain
+  character where a line is typed, a key a fixed action holds) drops that entry or key;
+  an override on a key a default holds wins and names both actions; and two overrides on
+  one key leave it with neither. Two default behaviors changed: while an approval
+  request is up every key of the transcript now scrolls it (it was `PageUp`, `PageDown`,
+  `Home`, and `End`), and a modified Enter nothing is bound to, such as
+  `Ctrl+Shift+Enter`, now does nothing instead of sending or inserting a newline. Modal
+  editing (`S300`) is still planned. See [surfaces](tech/surfaces.md#tui-keymap) and
+  [configuration](tech/config.md).
+
+- Delivered `F28`, editing ergonomics (`S77`, `S78`, `S79`, `S230`, `S231`, `S293`,
+  `S294`, `S295`, `S327`), ahead of `M10`. The composer now remembers which bytes were
+  pasted: line breaks become `LF`, a paste over 10 lines or 1,000 characters is held
+  behind one `[Pasted N lines]` placeholder and expanded where the line is sent, and
+  pasted bytes never make a `/` or `!` command, open the list, or count as an `@`
+  mention. One completion list reads the token at the cursor: command and skill names
+  after a leading `/` (`Commands and skills`), and workspace files after a typed `@`
+  (`Files`), from an index read on a background thread that honours `.gitignore`. A
+  sent `@path` is read by the surface, not a hook, inside the workspace and outside the
+  sandbox's protected paths, and follows the line as `<file path="...">` blocks the
+  transcript parses back into one `File` row each; an unreadable mention is sent
+  as typed with a warning. `Ctrl+E` (no longer end of line; `End` keeps that) writes the
+  line in `$VISUAL` or `$EDITOR`. `/copy [n]` copies a reply as Markdown through the
+  platform clipboard tool or OSC 52 over `ssh`, and `/clear` is an alias of `/new` that
+  names the session it leaves. The inline viewport and tabs were evaluated and not
+  adopted, and the mouse keeps only the wheel (`S78`, `S79`; [surfaces](tech/surfaces.md#evaluated-and-not-adopted)).
+- Added person-run shell commands ([ADR-0030](adr/0030-person-run-shell-commands.md),
+  `S294`). A typed `!command` runs through the session's executor for the person,
+  outside any turn, by a new defaulted `SessionHandle::run_shell`. Three new events,
+  `shell.started` and `shell.finished` (committed) and `shell.output` (transient), fold
+  to one user message, `<shell command="...">` around the result, with its own message
+  id so `context.edit` can drop or summarize it; no `ToolBefore` or `ToolAfter` hook
+  runs, host redaction does, a sandbox denial asks through the same approval box, and a
+  resume closes a start that never finished. A log holding the events does not open in
+  an older build, the cost `ADR-0018` accepted for approval events.
+- Delivered `F12`, the budgeting plugin (`S31`, `S32`, `S33`, `S328`, `S329`,
+  [ADR-0029](adr/0029-publish-the-budgeting-plugin.md)), closing the `M15` exit-gate item
+  that enforces a budget plugin. Config reads explicit `pricing` (USD per million input
+  and output tokens, both required, user-only) under a provider and under a model, the
+  model's winning; the host hands the table to plugins as `HostContext::pricing()` and
+  the model in use as `SessionCtx::model()`. `servo-agent-plugin-budgeting`, the
+  twelfth published crate, counts `turns`, `requests`, `tokens`, and `cost` over the
+  whole session under `budgeting.limits`, rebuilding the totals from the session's own
+  `events.jsonl` so a resume cannot reset a cap, and stops a turn or request from a
+  hook. With `budgeting.predictive_stopping` (default on) a request whose estimated
+  input would cross `tokens` or `cost` is refused before it is sent; output is
+  unknowable, so a reply can still overshoot. A cost limit on a model with no price
+  warns and leaves the other limits enforced, and a log the plugin cannot read stops
+  the turn rather than lapsing the cap. A turn the plugin stops exits `4` from `servo run`
+  and the headless frontend (`TurnOutcome` gained `stopped_by` and became
+  `#[non_exhaustive]`), with the reason and how to resume on stderr. A trusted project
+  may tighten a budget but not loosen it, as with `sandbox`. `servo usage` reports
+  stored sessions by UTC day and model. A reminder that told the model what was left
+  was dropped by owner decision, because budgets are for the user, not the model.
+  Retargeted `S290` (`--max-turns`) to `budgeting.limits.requests`, since a headless
+  run is one Servo turn; it stays open with `S74` and `S330`.
+  Prompt caching (`F102`) reports cached tokens inside `input_tokens`, and the budget
+  prices `input_tokens` in full at the input rate, so a cost cap overstates a provider
+  that bills cache reads for less and understates one that bills cache writes above
+  the input rate; cache
+  rates (`caching.read_per_mtok`, `caching.write_per_mtok`) and the hit rate in
+  `servo usage` moved to a new `S468` under `F118`, and the ceiling is recorded in
+  [ADR-0029](adr/0029-publish-the-budgeting-plugin.md).
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs
@@ -85,7 +358,7 @@
   attachment, becomes a note for one already in the history, and earns one `attachments`
   warning per turn, while an undeclared model is sent everything and a refused request
   earns a hint naming the key. Replay reads attachments back by hash and a fork copies
-  them. `servo run --attach` (`S465`) and a dim row per file in the TUI (`S466`) are the
+  them. `servo run --attach` (`S471`) and a dim row per file in the TUI (`S472`) are the
   surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
   reads a file.
 
@@ -112,7 +385,7 @@
   are its surfaces, through a new defaulted `SessionManager::fork`; a child session
   is refused so a fork can never run on a wider grant than its source.
 
-- Added `/rename <name>` and `servo session rename <id> <name>` (`S457`, under `F7`;
+- Added `/rename <name>` and `servo session rename <id> <name>` (`S470`, under `F7`;
   `S61` keeps archive and unarchive). A name is a committed `session.renamed`, a new
   event: the latest is the session's title, ahead of the first message, and a
   rebuilt `meta.json` reads it. `SessionHandle::rename` (defaulted, so a child
@@ -182,6 +455,27 @@
   command), and a skill only the model may load gets no slash command. A value
   that is not true or false skips the skill and names the field. Updated the
   roadmap, ADR-0024, the extensions and surfaces specs, and the docs.
+
+- Implemented automatic worktrees (`F101`: `S341`, `S342`, `S343`, `S344`, `S368`,
+  `S369`, and the new `S457`, [ADR-0028](adr/0028-worktree-plugin.md)): the
+  `servo-agent-plugin-worktree` crate joins the published set and registers
+  `/worktree` and `/branch`; `servo run --worktree[=NAME]` and `--no-worktree`;
+  `worktree.root` and `worktree.auto` replace the reserved `session.worktree_root`;
+  `SessionManager` gains `CreateOpts::worktree`, `before_first_send`, `holder`, and
+  `remove_worktree`, and `SessionHandle` gains `cwd`; the store probes a session's
+  lock without waiting; a created worktree copies its source's trust decision;
+  `servo session ls` gains a `BRANCH` column. `F101` no longer waits on `F8`, which
+  now follows it. Updated the roadmap, architecture, config, surfaces, sessions,
+  plugin, and quality specs, and the ADR index.
+
+- A worktree Servo draws a name for now reads `<adjective>-<noun>-<3 lowercase hex
+  characters>` from a fixed word list (`mechanical-dragon-7d2`) instead of eight
+  random lowercase characters, and gets the new `worktree.default_prefix` setting
+  (default `"agents"`) as a leading path segment, so the worktree and its branch
+  land under `agents/` unless the setting is emptied. The prefix applies only to a
+  drawn name, never one given explicitly, and is checked against the same
+  character rules. Updated the config and surfaces specs.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
@@ -194,8 +488,8 @@
   gateways use, and everything that rewrites the prefix says so where it happens
   unless the mode is `none`. The mock endpoint's `extends_previous` assertion holds
   every request to the previous one through tool rounds and a resume. Hit rate and
-  discounted cost moved to the cost surfaces of `F12` (`S31`, `S74`, `S328`,
-  `S330`), because a surface the model reads cannot show whether a request hit
+  discounted cost moved to the cost surfaces (`S74`, `S328`, `S330`, with the
+  cache rates of `S468`), because a surface the model reads cannot show whether a request hit
   without breaking `S350`. The `messages` api hint now names `F9`/`S23`, and the
   prompt's `date` is documented as the day it was rendered, which a resume renders
   again.
@@ -241,7 +535,7 @@
 - Renamed `F48` to "Context files" and specified the `context_files` plugin: the
   top-level config entry replaces `agent-files`, the default root files gain
   `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under
-  `context_files.instruction_files`, and new `S456` adds Cursor-style `*.mdc`
+  `context_files.instruction_files`, and new `S469` adds Cursor-style `*.mdc`
   rule files under `context_files.rule_files` in four modes (always, glob,
   described, manual). Context files load even when project trust is declined.
 - Made config keys and plugin ids underscore-joined
@@ -393,7 +687,9 @@
   the sparse index and waiting for each to appear. The crate version comes from
   the release tag (`vX.Y.Z`, or `vX.Y.Z-rc.N` for a GitHub prerelease) through
   `scripts/set-release-version.py`, which rewrites the workspace version,
-  internal dependency constraints, and lockfile before publishing. The `0.1.0`
+  internal dependency constraints, and lockfile before publishing and extracts
+  the released `## [<version>]` section of `CHANGELOG.md` into
+  `cli/changelog/<version>.md` for the binary's embedded `/changelog` snapshot. The `0.1.0`
   bootstrap remains a manual owner step because Trusted Publishing requires each
   crate to exist; [ADR-0012](adr/0012-publish-releases-with-oidc.md) records the
   decision and the release specs record the setup steps.
@@ -470,7 +766,7 @@
   costs nothing at run time and never consults config, credentials, or the
   network (S372). The version comes first, with no program name in front of it,
   so `servo --version | cut -d' ' -f1` is the version to compare. This is the one
-  version string `/changelog` and `servo doctor` will report.
+  version string `/changelog` and `servo doctor` report.
 
 - Prepared the crates for crates.io ([ADR-0010](adr/0010-publishable-crates.md)):
   everything is prefixed `servo-agent` because `servo` belongs to Mozilla, so the

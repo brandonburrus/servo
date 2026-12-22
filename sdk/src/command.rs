@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use tokio::io::AsyncWrite;
 
 use crate::Result;
+use crate::protocol::{QuestionReply, QuestionRequest};
 use crate::session::SessionHandle;
 
 /// Everything the model can be told about a command without running it.
@@ -133,6 +134,13 @@ pub trait Command: Send + Sync {
     /// the host keeps the result and answers every later question from it.
     fn spec(&self) -> CommandSpec;
 
+    /// Whether this command is only visible where a person can answer for the
+    /// session, such as the TUI. Such a command is absent from a headless or
+    /// child session's index, shims, and dispatcher.
+    fn requires_owner(&self) -> bool {
+        false
+    }
+
     /// Run the command. The return value is the process exit code.
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
 
@@ -236,9 +244,22 @@ impl Eq for Invocation {}
 /// Bytes go back over the socket as they are written, so a command that streams is
 /// one the model can watch the way it watches `bash` output. Nothing here is a
 /// buffer to return: a command that finishes without writing anything says nothing.
+/// The host service through which a command asks the owner a question.
+///
+/// The dispatcher supplies one only for a live model bash call on an
+/// owner-capable surface. Command authors reach it through
+/// [`CommandIo::ask_question`], not by building this trait themselves.
+#[async_trait]
+pub trait QuestionHost: Send + Sync {
+    /// Ask one question and wait for the owner's reply. Refuses when no owner
+    /// or live call can take it.
+    async fn ask_question(&self, request: &QuestionRequest) -> Result<QuestionReply>;
+}
+
 pub struct CommandIo {
     stdout: Box<dyn AsyncWrite + Send + Unpin>,
     stderr: Box<dyn AsyncWrite + Send + Unpin>,
+    question_host: Option<Arc<dyn QuestionHost>>,
 }
 
 impl CommandIo {
@@ -250,6 +271,33 @@ impl CommandIo {
         Self {
             stdout: Box::new(stdout),
             stderr: Box::new(stderr),
+            question_host: None,
+        }
+    }
+
+    /// Supply the host service a model bash call makes available to a command.
+    #[must_use]
+    pub fn with_question_host(mut self, host: Arc<dyn QuestionHost>) -> Self {
+        self.question_host = Some(host);
+        self
+    }
+
+    /// Ask the owner one question and wait for the reply.
+    ///
+    /// Fails when no owner can be asked or this invocation has no live model
+    /// bash call.
+    pub fn ask_question<'a>(
+        &self,
+        request: &'a QuestionRequest,
+    ) -> impl std::future::Future<Output = Result<QuestionReply>> + Send + 'a {
+        let host = self.question_host.clone();
+        async move {
+            match host {
+                Some(host) => host.ask_question(request).await,
+                None => Err(crate::Error::Invalid(
+                    "no owner can answer a question in this session".to_owned(),
+                )),
+            }
         }
     }
 
@@ -405,6 +453,21 @@ mod tests {
         ] {
             assert!(!CommandSpec::is_valid_name(invalid), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn a_command_is_visible_without_an_owner_unless_it_asks_for_one() {
+        assert!(!Echo.requires_owner());
+    }
+
+    #[tokio::test]
+    async fn a_command_without_a_question_host_is_refused() {
+        let io = CommandIo::new(Capture::default(), Capture::default());
+        let error = io
+            .ask_question(&QuestionRequest::new("Which file?"))
+            .await
+            .expect_err("no owner can answer");
+        assert!(error.to_string().contains("no owner"));
     }
 
     #[test]

@@ -6,7 +6,8 @@ order: 30
 
 Servo reads configuration from JSONC files, environment variables, and command-line
 flags. Later layers override earlier ones key by key, and unknown keys fail with an
-error instead of being ignored.
+error instead of being ignored. Keyboard shortcuts are not configuration: they live in
+their own file, `~/.servo/keybinds.json`, described in [Keybinds](/reference/keybinds/#customize-keybinds).
 
 ## Pages
 
@@ -28,3 +29,4 @@ how each layer applies and what user-only keys restrict.
 - [Configuration and trust](/docs/concepts/configuration-and-trust/)
 - [Setup a Provider](/docs/setup-provider/)
 - [Keybinds](/reference/keybinds/)
+- [Themes](/reference/themes/)

@@ -37,7 +37,14 @@ pub trait Executor: Send + Sync {
     fn posture(&self) -> SandboxPosture { /* from id and info */ }
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
     fn reap(&self, guard: &Path) -> Result<Reaped> { Ok(Reaped::Gone) }
+    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
     fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> { None }
+}
+
+pub trait ProcessSignal: Send + Sync {
+    fn signal_group(&self, sig: Signal) -> Result<()>;
 }
 
 #[async_trait]
@@ -45,6 +52,7 @@ pub trait ExecChild: Send {
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;
     fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> { None }
     fn guard(&self, path: &Path) -> Result<()> { Ok(()) }
     async fn wait(&mut self) -> Result<ExitStatus>;
     async fn denials(&mut self) -> Vec<Denial> { Vec::new() }
@@ -92,7 +100,26 @@ reports the paths, network policy, broker, and hosted-boundary caveat that
 [`servo sandbox status`](/reference/commands/sandbox/) and `/sandbox` show.
 `reap` reconciles a process group a dead Servo left behind and must prove the
 group is the one it recorded before signalling; when it cannot, it returns
-`Reaped::Unverified` and sends nothing.
+`Reaped::Unverified` and sends nothing. `prepare` is awaited before the first
+spawn that waits for something, so an executor can do asynchronous setup off the
+caller's thread; its default does nothing. `guard` records a running child's
+process group so a later resume can stop it; its default writes nothing, matching
+`reap`'s default for an executor whose children cannot outlive the harness.
+
+`ExecChild::signal_handle` hands out a cloneable handle for signalling a
+child's process group after ownership of `wait` moves to another task. A
+`ProcessSignal` sends the whole group the same way `signal_group` does. An
+executor that cannot signal after the spawn leaves it `None`; its background jobs
+can still be observed and reaped, and `job kill` reports that the job has no
+process group to signal rather than falling back to another path.
+
+Background jobs run through the same executor as foreground commands. The host
+awaits `prepare`, spawns the exact argv with null stdin and no escalation grant,
+calls `guard` with a path under the session's `jobs/run/`, and keeps the
+`signal_handle` for `job kill`. Its output is merged into the session's job log,
+and a guard left by a dead process is reconciled through `Executor::reap` on
+resume. A sandbox therefore gives background jobs the same confinement as any
+other command it starts and owns their signals.
 
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
@@ -136,11 +163,11 @@ and an executor that denies nothing can leave the defaults:
 
 The executor only detects and enforces. The core tool path asks and reruns.
 
-`ProcessExecutor` in the SDK starts children in their own process group and
-reaps a guarded group. A sandbox plugin wraps or rewrites `SpawnSpec` and
-delegates to it. The `sandbox` plugin uses it with `sandbox-exec` and a generated
-profile; the shared guard format means a resume can reap a group recorded by a
-different executor id.
+`ProcessExecutor` in the SDK starts children in their own process group, hands
+out a `ProcessSignal` handle, and reaps a guarded group. A sandbox plugin wraps
+or rewrites `SpawnSpec` and delegates to it. The `sandbox` plugin uses it with
+`sandbox-exec` and a generated profile; the shared guard format means a resume
+can reap a group recorded by a different executor id.
 
 ## Related
 

@@ -1,7 +1,7 @@
 ---
 type: Feature Requirements
 title: Feature requirements
-description: "Acceptance-level requirements for each product area: the loop, plugins, the TUI, persistence, inspectability, jobs, and evaluation."
+description: "Acceptance-level requirements for each product area: the loop, plugins, the TUI, persistence, inspectability, jobs, checkpoints and undo, and evaluation."
 tags: [spec, product, requirements]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
@@ -65,18 +65,23 @@ These criteria describe intended behavior, not implementation status. Use the
   - Multi-line input with history recall.
   - Model replies stream as rendered Markdown, including code blocks.
   - Each command shows as a block of description, command, and (at the `output` level) the output under it, closed by a mark and a summary carrying the duration, a nonzero exit code, and the path when the block holds only a preview. `tui.bash_verbosity` decides how much is drawn and `command` is the default; a failure shows its output whatever the level. Blocks expand to show the full captured output.
-  - `tui.transcript_verbosity` is `full` or `condensed` (default). In condensed mode contiguous pure thoughts and working or succeeded commands fold into one summary row naming the thinking time and command count it contains, while the current action stays visible until the next arrives; a settled trailing pure thought folds immediately into the summary, and a closed thought on prose answering a group folds into that group's summary without a duplicate row; prose, notes, failures, and user turns stay visible and split groups. `Ctrl+O` expands one group at a time and `Esc` closes it; closed turns and idle groups fold whole.
+  - `tui.transcript_verbosity` is `full` or `condensed` (default). In condensed mode contiguous pure thoughts, working or succeeded commands, the background jobs those commands start, and the questions those commands ask fold into one Transcript Rollup naming only the Transcript Rollup components it contains: `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`, `asked <N> questions`, and `loaded <N> skills`. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. The current action stays visible until the next arrives; a settled trailing pure thought folds immediately into the Transcript Rollup, and a closed thought on prose answering a group folds into that group's Transcript Rollup without a duplicate row; prose, notes, failures, and user turns stay visible and split groups. `Ctrl+O` expands one group at a time and `Esc` closes it; closed turns and idle groups fold whole.
   - The title row shows the working directory and the branch; the status row shows the model on the left and the keys on the right. The session id is printed on exit rather than on a row, and token usage has no home on either row until the protocol carries a context window and the config prices tokens.
   - `/model` switches the model for the next turn: the status row and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
   - Enter sends a turn, Shift-Enter starts a new line, and Ctrl-Enter (Alt-Enter on a terminal that cannot send it) is the alternate submit, which while a turn runs does the other of steering the line into that turn and queueing it that `tui.submit_while_running` does not choose for Enter, and the status row names it; Up and Down walk the input history at its first and last line.
   - Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds, and with them a child turn that command is waiting on, at any depth, even when the command ignores SIGINT; Ctrl-C at an empty idle prompt exits.
-  - Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
+  - Slash commands: `/help`, `/new` (with `/clear` as an alias, which keeps the session it leaves and names it), `/resume`, `/copy [n]` (the last reply, as Markdown, to the clipboard, without the characters a terminal or editor would act on), `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
+  - A paste is not typing: line breaks are normalised, a paste over 10 lines or 1,000 characters is held behind one `[Pasted N lines]` placeholder and sent whole, and pasted text is never a command, a shell line, a mention, or a reason to open the completion list.
+  - One completion list names commands and skills after a leading `/` and workspace files after a typed `@`, says which on its top edge, and lets a directory be walked into. The files honour `.gitignore`, and reading them never holds up typing.
+  - A typed `@path` sends the file's text with the line when it is inside the workspace and outside the sandbox's protected paths, a text file, and within the size limits; a mention that cannot be read is sent as typed with a warning that says why, and the transcript shows the typed words with one row per file.
+  - A typed `!command` runs through the session's executor without a model request, shows its output as a command block, can be stopped with Ctrl-C, and is read by the model with its next turn; while a turn runs it waits in the field with a warning, and a command with a large paste in it is shown in full before it runs.
+  - Ctrl-E, between turns, writes the line in `$VISUAL` or `$EDITOR` and takes the result back; a failing editor leaves the line as it was, and Ctrl-E no longer moves to the end of the line (End does).
   - Disabling the UI plugin leaves `servo run` fully working.
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
 - Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The roadmap tracks `serve` separately; forking a session at a finished turn shipped later as `F7` (`/fork`).
-- Not in this feature: mouse capture, tabs, `@`-mentions, and file completion (a line naming a command lists command names; nothing else completes), and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; other `tui.*` settings; and a one-time notice that there is no sandbox.
+- Not in this feature: tabs and the inline viewport (both evaluated and not adopted, see [surfaces](../tech/surfaces.md#evaluated-and-not-adopted)); click and drag actions for the mouse, which only scrolls the transcript; a read-only view of a locked session; other `tui.*` settings; and a one-time notice that there is no sandbox.
 - Dependencies: the agent loop, plugin registry, frontend and slash-command contributions, and session store.
 
 ## Session persistence and resume
@@ -123,6 +128,32 @@ These criteria describe intended behavior, not implementation status. Use the
 - Business rules: implemented as a built-in plugin that can be disabled.
 - Edge cases: a job produces unbounded output → stored output is capped and the cap is reported.
 - Dependencies: the executor, plugin registry, and session lifecycle hooks.
+
+## Checkpoints and undo
+- Serves: interactive session.
+- Independent test: in a scripted session inside a git checkout, the model runs `bash` calls that change a tracked file and add a new one; the person types `/undo`, picks the first row, and sees the tracked file back as it was, the new file gone, and a report naming both. The next message to the model carries a note saying what was restored, and `git status`, `git log`, and `git stash list` in the checkout are the same as before the session.
+- Description: the session keeps a restore point for each change it makes to the checkout, in a git repository the session owns, and `/undo` puts the files back to the state before a chosen change, says what it did, and tells the model.
+- Acceptance criteria:
+  - A `bash` call that changes the checkout records one restore point. A call that changes nothing records none.
+  - `/undo` lists the restore points newest first, each with a label (the call's description), the number of files it changed and the prompt it came from, and its age. Esc changes nothing.
+  - Picking a restore point puts every file the change touched back as it was before the change, and prints which files were changed back, which were re-created, and which were removed, at most 20 of each followed by a count of the rest.
+  - A file the model deleted is re-created, and a file the model created is removed.
+  - Ignored files are never captured and never touched: an ignored file the model changed or deleted is left as it is, and a restore never writes one.
+  - A file matched by `checkpoints.exclude` is treated the same way, even when the checkout tracks it, and a file that starts being ignored or excluded after a restore point was recorded is left alone when that point is restored.
+  - Changes made between calls, by the person or by anything else, are recorded as a restore point of their own before the next call's, labelled "Changes since the last checkpoint". An `/undo` records the current state first, and the report names any outside change it reverted and how to bring it back.
+  - An undo is itself a restore point, so a second `/undo` that picks it brings everything back.
+  - At most `checkpoints.max_history` restore points are kept (default 50). Recording one past the cap drops the oldest, and a dropped point's content is reclaimed when the session ends. The oldest point kept still restores.
+  - The checkout's git history is untouched: no ref, index, `HEAD`, stash, reflog, or config entry is written, so `git status` and `git log` read as they did before.
+  - Outside a git checkout the plugin warns once per session that checkpoints are off, and records nothing, so `/undo` has nothing to restore.
+  - `/undo` is refused while a turn is running, when there is nothing to undo yet, and when the plugin's hooks have been switched off for the session by a failure, because the model could not be told what the undo moved.
+  - A restore point's label is the call's description with anything the session redacts removed, and never the command.
+  - The next message the person sends carries a short note of what an undo restored, once, and not again after it.
+  - A restore that cannot be completed leaves the checkout as it was before the attempt and says so, and a restore point whose content is gone is refused with nothing changed.
+  - A resumed session lists the restore points it already had; a fork starts with none.
+- Inputs: `bash` calls, files in the checkout, `/undo`, the picked row. Outputs: restore points, the printed report, files on disk, the model note.
+- Business rules: implemented as a built-in plugin that is on by default and can be disabled (`checkpoints.disabled`); its settings are `checkpoints.max_history` (integer 1 to 1000, default 50) and `checkpoints.exclude` (gitignore-style patterns, default none), and anything else stops startup naming the key. It restores files, not the conversation: `/fork` rewinds the conversation. The restore points live in the session's plugin state directory, which sandboxed commands cannot write.
+- Edge cases: a nested repository or submodule is not captured at all, so a change inside one is no change, and it is left alone; a symlink and a file's executable bit round-trip; a restore that would write over something no restore point holds (a directory holding ignored files where a file must return, or an ignored file whose content differs from what would be written) is refused, naming it, rather than lose it; an interrupted call runs no `ToolAfter` hook, so what it changed is recorded as a change since the last checkpoint when the next call is about to run, or when `/undo` finds no restore point yet and records it to be picked; a huge non-ignored file stays on disk until its point is dropped and the session ends; a child session records nothing of its own; an object the checkout's own `git gc` pruned makes that point refuse to restore.
+- Dependencies: the plugin hooks and session state directory, the session lifecycle, and the terminal UI for `/undo`; the executor's protection of the state directory when it is the `macos` executor.
 
 ## Evaluation and test harness
 - Serves: run the benchmark subset; protects every other journey.

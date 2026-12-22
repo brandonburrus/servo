@@ -133,10 +133,10 @@ impl ChatCompletions {
 /// Servo reads one text answer. A request for several answers, log probabilities,
 /// audio, or search annotations is paid for and then thrown away, which is worse
 /// than a refusal because nothing says it happened. It runs over `extra_body` when
-/// the provider is built and over the merged body at encode time, so neither a
-/// configured value, a request param, nor a hook can send one. `null` is the knob
+/// the provider is configured and built, and over the merged body at encode time,
+/// so neither a configured value, a request param, nor a hook can send one. `null` is the knob
 /// unset, and `n` of 1 or `logprobs` of false asks for nothing extra.
-fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> {
+pub(super) fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> {
     let set = |key: &str| body.get(key).filter(|value| !value.is_null());
     let refuse = |key: &str, why: String| {
         Err(Error::Invalid(format!(
@@ -1111,9 +1111,9 @@ fn text_part(text: &str, marked: bool) -> Value {
 fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
     let breakpoints = req.cache_markers.then(|| cache_breakpoints(req));
     // `None` is the plain encoding. `Some` is the marked one, where every
-    // system, user, and tool message is a list of text parts, whether or not it
-    // carries a breakpoint, so a breakpoint that moves on changes one key and
-    // not the shape of the message.
+    // system, user, developer, and tool message is a list of text parts,
+    // whether or not it carries a breakpoint, so a breakpoint that moves on
+    // changes one key and not the shape of the message.
     let marking = |index: usize| {
         breakpoints
             .as_ref()
@@ -1171,6 +1171,13 @@ fn wire_message(
                 json!({ "role": "user", "content": parts })
             }
         },
+        Message::Developer { content } => json!({
+            "role": "developer",
+            "content": match marking {
+                None => json!(content),
+                Some(marked) => json!([text_part(content, marked)]),
+            },
+        }),
         Message::Assistant {
             content,
             tool_calls,
@@ -3942,6 +3949,33 @@ mod tests {
         assert_eq!(body["messages"][0]["content"], "You are servo.");
         assert_eq!(body["messages"][1]["content"], "make notes.txt");
         assert_eq!(body["messages"][3]["content"], "exit=0\n");
+    }
+
+    #[test]
+    fn a_developer_message_uses_the_developer_role_and_is_never_a_user_message() {
+        let mut request = request();
+        request.messages.clear();
+        request.messages.push(Message::developer("a job settled"));
+        let body = body(&request);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        let message = &body["messages"][1];
+        assert_eq!(message["role"], "developer");
+        assert_eq!(message["content"], "a job settled");
+        assert!(!body.to_string().contains("\"role\":\"user\""));
+    }
+
+    #[test]
+    fn a_marked_developer_message_is_a_markable_text_part() {
+        let body = body(&marked(vec![
+            Message::user("first"),
+            Message::assistant("done"),
+            Message::developer("a job settled"),
+        ]));
+        assert_eq!(breakpoints_in(&body), [0, 1, 3]);
+        assert_eq!(
+            body["messages"][3]["content"],
+            json!([{"cache_control": {"type": "ephemeral"}, "text": "a job settled", "type": "text"}])
+        );
     }
 
     #[test]

@@ -14,9 +14,8 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use syntect::highlighting::FontStyle;
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
 
@@ -39,25 +38,22 @@ pub(crate) struct Chrome {
     pub accent: Style,
     pub heading: Style,
     pub steer: Style,
-    /// Whether the frame has no colour at all, so a snippet keeps its shapes and
-    /// drops its hues.
-    pub plain: bool,
-    /// Whether the frame is drawn on paper, which a snippet's hues have to
-    /// answer to: the scheme is an editor's and an editor is dark.
-    pub paper: bool,
+    /// The hue of each token group of a snippet, in the order of `Code::ALL`.
+    /// The theme decides them, so a frame with no colour has none, and a snippet
+    /// keeps its shapes and drops its hues.
+    pub code: [Style; 14],
 }
 
 impl Chrome {
     pub(crate) fn new(palette: &servo_agent_sdk::palette::Palette) -> Self {
-        use servo_agent_sdk::palette::Role;
+        use servo_agent_sdk::palette::{Code, Role};
         Self {
             dim: palette.style(Role::Dim),
             faint: palette.style(Role::Faint),
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             steer: palette.style(Role::Steer),
-            plain: palette.plain(),
-            paper: palette.paper(),
+            code: Code::ALL.map(|group| palette.code_style(group)),
         }
     }
 
@@ -73,8 +69,7 @@ impl Chrome {
             accent: Style::new(),
             heading: Style::new(),
             steer: Style::new(),
-            plain: true,
-            paper: self.paper,
+            code: [Style::new(); 14],
         }
     }
 }
@@ -1239,21 +1234,10 @@ fn render_code(
 fn styled_spans(tokens: &[crate::highlight::Styled], chrome: Chrome) -> Vec<Span<'static>> {
     let mut spans = Vec::with_capacity(tokens.len());
     for token in tokens {
-        let color = crate::neonchalk::color(token.group, chrome.paper);
-        let mut style = if chrome.plain {
-            Style::new()
-        } else {
-            Style::new().fg(Color::Rgb(color.r, color.g, color.b))
-        };
-        let font = token.group.font_style();
-        if font.contains(FontStyle::ITALIC) {
+        // `Code::ALL` is in discriminant order, which a test in the SDK holds.
+        let mut style = chrome.code[token.group as usize];
+        if token.group.italic() {
             style = style.add_modifier(Modifier::ITALIC);
-        }
-        if font.contains(FontStyle::BOLD) {
-            style = style.add_modifier(Modifier::BOLD);
-        }
-        if font.contains(FontStyle::UNDERLINE) {
-            style = style.add_modifier(Modifier::UNDERLINED);
         }
         spans.push(Span::styled(token.text.clone(), style));
     }
@@ -2041,6 +2025,7 @@ fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
     use servo_agent_sdk::palette::Role;
 
     /// One palette for every test: what a line says does not depend on the
@@ -2048,7 +2033,13 @@ mod tests {
     /// a dark 24-bit terminal gets.
     fn palette() -> &'static servo_agent_sdk::palette::Palette {
         static ONCE: OnceLock<servo_agent_sdk::palette::Palette> = OnceLock::new();
-        ONCE.get_or_init(|| servo_agent_sdk::palette::Palette::new(true, false, false))
+        ONCE.get_or_init(|| {
+            servo_agent_sdk::palette::Palette::new(
+                servo_agent_sdk::palette::Theme::dark(),
+                true,
+                false,
+            )
+        })
     }
 
     /// The render every layout test wants: the palette is the frame's problem.
@@ -2125,11 +2116,60 @@ mod tests {
         assert_ne!(keyword, string);
     }
 
+    /// A snippet's hues are the active theme's: a keyword in the light
+    /// high-contrast theme is that theme's keyword tone, in the same highlighter's
+    /// classification as the dark one, and on a terminal with sixteen colours it is
+    /// the slot the keyword belongs to.
+    #[test]
+    fn a_snippet_is_drawn_in_the_tones_of_the_theme() {
+        let keyword = |palette: servo_agent_sdk::palette::Palette| {
+            let lines = highlight("let s = 1;", "rust", Chrome::new(&palette));
+            lines[0]
+                .iter()
+                .find(|span| span.content.contains("let"))
+                .expect("the keyword is on the line")
+                .style
+        };
+        let theme =
+            |name: &str| servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in");
+        let exact = keyword(servo_agent_sdk::palette::Palette::new(
+            theme("light-high-contrast"),
+            true,
+            false,
+        ));
+        assert_eq!(exact.fg, Some(Color::Rgb(0xa2, 0x06, 0x7e)));
+        assert!(exact.add_modifier.contains(Modifier::ITALIC));
+        let slots = keyword(servo_agent_sdk::palette::Palette::new(
+            theme("dark"),
+            false,
+            false,
+        ));
+        assert_eq!(
+            slots.fg,
+            Some(Color::Magenta),
+            "a slot, not a guess at a tone"
+        );
+        let ansi = keyword(servo_agent_sdk::palette::Palette::new(
+            theme("ansi"),
+            true,
+            false,
+        ));
+        assert_eq!(
+            ansi.fg,
+            Some(Color::Magenta),
+            "ansi never asks for an exact tone"
+        );
+    }
+
     /// A frame with no colour keeps the scheme's attributes, because an italic
     /// keyword is still a keyword when the hue is gone.
     #[test]
     fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
-        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(false, false, true));
+        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            false,
+            true,
+        ));
         let lines = highlight("let s = 1;", "rust", plain);
         let keyword = lines[0]
             .iter()
@@ -2145,7 +2185,11 @@ mod tests {
     /// a near-white and on paper has to be ink.
     #[test]
     fn a_block_on_paper_is_drawn_in_ink() {
-        let paper = Chrome::new(&servo_agent_sdk::palette::Palette::new(true, true, false));
+        let paper = Chrome::new(&servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::builtin("light").expect("a built-in"),
+            true,
+            false,
+        ));
         let lines = highlight("echo plain", "", paper);
         let span = lines[0].first().expect("the line has text");
         let fg = span.style.fg.expect("a coloured frame asks for a hue");
@@ -2819,7 +2863,11 @@ mod tests {
     /// placeholders upright like a coloured one does.
     #[test]
     fn a_quote_keeps_code_html_and_placeholders_out_of_italics_without_colour() {
-        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(false, false, true));
+        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            false,
+            true,
+        ));
         let lines = super::render(
             "> prose and `code` and <b>tag</b> and `/run [arg]`\n",
             80,

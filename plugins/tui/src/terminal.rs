@@ -96,6 +96,16 @@ impl Screen {
         }
     }
 
+    /// A screen that took nothing, so it gives nothing back: a test's surface
+    /// draws into nothing and must leave the terminal running the tests alone.
+    #[cfg(test)]
+    pub(crate) fn untaken() -> Self {
+        Self {
+            taken: Taken::Nothing,
+            epoch: RESTORED.load(Ordering::SeqCst),
+        }
+    }
+
     fn take(&mut self) -> io::Result<()> {
         // Read before anything is taken: a restore that lands while this runs has
         // to leave the count ahead of the epoch, so the surface takes the terminal
@@ -177,6 +187,20 @@ impl Screen {
         // the cooked shell the surface was already drawing on: the next draw is
         // wrong, and crashing the surface over it is worse.
         self.take().is_ok()
+    }
+
+    /// Give the terminal to another program for a while: the shell's screen, in
+    /// cooked mode, as it was before the surface took it.
+    ///
+    /// What the surface drew is gone from view and not from memory, so
+    /// [`Screen::resume`] is followed by a redraw in full.
+    pub(crate) fn suspend(&mut self) {
+        self.restore();
+    }
+
+    /// Take the terminal back after [`Screen::suspend`].
+    pub(crate) fn resume(&mut self) -> io::Result<()> {
+        self.take()
     }
 
     fn restore(&mut self) {

@@ -4,6 +4,8 @@
 # replies of one session warns `prompt_cache`, because the backend that held the
 # cached prefix is no longer the one answering: unless caching is off, when
 # there is no prefix to lose. A fingerprint that stays the same says nothing.
+# Checkpoints are off: the scratch directory is not a git checkout, and that
+# plugin's warning would hide whether a run warned about who answered.
 reply:
   # Run 1: an unrelated model answered.
   - text: "rerouted"
@@ -34,13 +36,16 @@ reply:
     served: { model: "scenario", system_fingerprint: "fp_bbb" }
 actions:
   - run: ["run", "--json", "reroute me"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "disabled": true } }
   - run: ["run", "--json", "dated"]
   - run: ["run", "--json", "change backend"]
   - run: ["run", "--json", "keep backend"]
   - run: ["run", "--json", "no cache"]
     write:
       .servo/config.json: |
-        { "providers": { "mock": { "caching": { "mode": "none" } } } }
+        { "checkpoints": { "disabled": true }, "providers": { "mock": { "caching": { "mode": "none" } } } }
 expect:
   requests: 8
   processes:

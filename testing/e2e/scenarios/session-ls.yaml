@@ -16,7 +16,7 @@ expect:
     - exit: 0
       stdout_contains:
         - "LAST-ACTIVITY"
-        - "STATUS  TITLE"
+        - "STATUS  BRANCH  TITLE"
         - "second task"
         - "first task"
     - exit: 0

@@ -8,10 +8,12 @@ Usage: servo [options] [command]
 Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, fork, or inspect a session
-  plugin <cmd>           List plugins
-  mcp <cmd>              List MCP servers and their tools
-  sandbox <cmd>          Show how commands would be confined
   skill <cmd>            List the skills a session here can load, or print one
+  mcp <cmd>              List MCP servers and their tools
+  usage [options]        Report the tokens and cost stored sessions used
+  plugin <cmd>           List plugins
+  sandbox <cmd>          Show how commands would be confined
+  doctor [options]       Diagnose the installation and environment
   help [command]         Show this text, or one command's
 
 Options:

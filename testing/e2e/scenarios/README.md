@@ -49,6 +49,9 @@ reply:
       completion_tokens: 4        # like `completion_tokens_details` go here
       completion_tokens_details: { reasoning_tokens: 3 }
     delay_ms: 2000                # hold the reply, so a signal has a target
+    usage:                        # the tokens the endpoint reports for the
+      prompt_tokens: 190000       # reply, for a scenario about what a spend
+      completion_tokens: 1000     # adds up to; a token each way when absent
 
 # actions: what the frontend does, one process each.
 actions:

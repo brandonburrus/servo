@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use servo_agent_sdk::{BlobRef, ContentPart, Event, EventPayload, Sha256Hex, TurnReason};
+use servo_agent_sdk::{BlobRef, CallId, ContentPart, Event, EventPayload, Sha256Hex, TurnReason};
 
 /// Why a session cannot be forked where it was asked to be.
 #[derive(Debug)]
@@ -91,7 +91,8 @@ pub(crate) struct Cut {
 /// Turns are counted by `turn.started`, from 1, because a turn id is minted from
 /// the counter message and request ids share and so is not a turn number. The cut
 /// keeps the turn's `turn.finished` and everything committed after it until the
-/// next turn is asked for (a `user.message` or a `turn.started`): a `/model`, an
+/// next turn is asked for (a `user.message`, a `developer.message`, or a
+/// `turn.started`): a `/model`, an
 /// `/effort`, or a compaction between turns is part of how the session stood
 /// before the next question, and it is the next question the fork replaces.
 ///
@@ -145,7 +146,9 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
         .position(|event| {
             matches!(
                 event.payload,
-                EventPayload::UserMessage { .. } | EventPayload::TurnStarted { .. }
+                EventPayload::UserMessage { .. }
+                    | EventPayload::DeveloperMessage { .. }
+                    | EventPayload::TurnStarted { .. }
             )
         })
         .map_or(events.len(), |offset| finished + 1 + offset);
@@ -154,6 +157,44 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
         turn: number,
         reason,
     })
+}
+
+/// How many of `events` a copy of the session can be made from right now: the
+/// longest prefix in which every call a reply announced has its result.
+///
+/// A transcript that ends in a reply whose calls have no results is not a valid
+/// request on the wire, so a call still running takes the reply that announced it
+/// out of the copy with it. A turn that has not finished does not matter: the copy
+/// is a session of its own, and its resume closes the turn in memory. A result
+/// answers one occurrence of its call id, because a provider may reuse an id from
+/// one reply to the next.
+pub(crate) fn settled(events: &[Event]) -> usize {
+    let mut unanswered: Vec<&CallId> = Vec::new();
+    let mut settled = 0;
+    for (index, event) in events.iter().enumerate() {
+        match &event.payload {
+            EventPayload::ModelResponse { tool_calls, .. } => {
+                unanswered.extend(tool_calls.iter().map(|call| &call.call_id));
+            }
+            // A command a person ran is the model's to read once it has finished, so
+            // one still running is a result the next request does not carry yet.
+            EventPayload::ShellStarted { shell_id, .. } => unanswered.push(shell_id),
+            EventPayload::ToolFinished { call_id, .. }
+            | EventPayload::ToolVetoed { call_id, .. }
+            | EventPayload::ShellFinished {
+                shell_id: call_id, ..
+            } => {
+                if let Some(at) = unanswered.iter().position(|open| *open == call_id) {
+                    unanswered.remove(at);
+                }
+            }
+            _ => {}
+        }
+        if unanswered.is_empty() {
+            settled = index + 1;
+        }
+    }
+    settled
 }
 
 /// The system prompt a request was sent with, by the hash that names its blob.
@@ -204,7 +245,8 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
                 _ => None,
             })
             .collect(),
-        EventPayload::ModelChanged { .. }
+        EventPayload::DeveloperMessage { .. }
+        | EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
         | EventPayload::TurnStarted { .. }
@@ -215,7 +257,14 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ToolOutput { .. }
         | EventPayload::ToolFinished { .. }
         | EventPayload::ToolVetoed { .. }
+        | EventPayload::ShellStarted { .. }
+        | EventPayload::ShellOutput { .. }
+        | EventPayload::ShellFinished { .. }
         | EventPayload::PluginError { .. }
+        | EventPayload::HookCompleted { .. }
+        | EventPayload::SteerRefused { .. }
+        | EventPayload::McpElicitationRequested { .. }
+        | EventPayload::McpElicitationResolved { .. }
         | EventPayload::ChildSpawned { .. }
         | EventPayload::ContextEdit { .. }
         | EventPayload::TurnFinished { .. }
@@ -224,6 +273,8 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::CommandFinished { .. }
         | EventPayload::ApprovalRequested { .. }
         | EventPayload::ApprovalResolved { .. }
+        | EventPayload::QuestionRequested { .. }
+        | EventPayload::QuestionResolved { .. }
         | EventPayload::Warning { .. }
         | EventPayload::PluginEvent { .. } => Vec::new(),
     }
@@ -231,11 +282,12 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{MsgId, TurnId};
+    use servo_agent_sdk::{CallId, FinishReason, MsgId, ReqId, ToolCall, TurnId, Usage};
 
     use super::*;
 
-    /// A log built from shorthand: `u` a user message, `s` a turn started, `f`
+    /// A log built from shorthand: `u` a user message, `d` a developer message,
+    /// `s` a turn started, `f`
     /// a turn finished (`completed`), `i` one interrupted, `m` a model change.
     /// Turns are named in order, so `s` and `f` pair up the way a session
     /// writes them.
@@ -252,6 +304,11 @@ mod tests {
                             text: "hello".to_owned(),
                         }],
                         steered: false,
+                    },
+                    'd' => EventPayload::DeveloperMessage {
+                        msg_id: MsgId::from(format!("msg_{index}")),
+                        content: "wake".to_owned(),
+                        trigger: None,
                     },
                     's' => {
                         turn += 1;
@@ -308,6 +365,13 @@ mod tests {
             cut.end, 4,
             "the model change is kept and the next message is not"
         );
+    }
+
+    #[test]
+    fn a_developer_wake_is_the_next_turn_and_is_not_kept() {
+        let events = log("usfdsf");
+        let cut = cut(&events, Some(1)).expect("a cut");
+        assert_eq!(cut.end, 3, "the wake is left to the fork's own turns");
     }
 
     #[test]
@@ -517,5 +581,305 @@ mod tests {
         }]);
         assert!(cited_blobs(&message).is_empty());
         assert!(cited_blobs(&user(Vec::new())).is_empty());
+    }
+    /// A log written call by call, for the cases a shorthand cannot name: each
+    /// payload is numbered in the order it is given, the way a session commits.
+    fn numbered(payloads: Vec<EventPayload>) -> Vec<Event> {
+        payloads
+            .into_iter()
+            .enumerate()
+            .map(|(index, payload)| {
+                Event::committed(index as u64 + 1, "2026-12-18T10:00:00.000Z", payload)
+            })
+            .collect()
+    }
+
+    fn asked() -> EventPayload {
+        user(vec![ContentPart::Text {
+            text: "hello".to_owned(),
+        }])
+    }
+
+    fn steered() -> EventPayload {
+        EventPayload::UserMessage {
+            msg_id: MsgId::from("msg_steered"),
+            content: vec![ContentPart::Text {
+                text: "use the v2 api".to_owned(),
+            }],
+            steered: true,
+        }
+    }
+
+    fn opened() -> EventPayload {
+        EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn_1"),
+        }
+    }
+
+    fn closed(reason: TurnReason) -> EventPayload {
+        EventPayload::TurnFinished {
+            turn_id: TurnId::from("turn_1"),
+            reason,
+            stopped_by: None,
+        }
+    }
+
+    /// A reply that announces `calls`, which is none for a reply that only talks.
+    fn said(calls: &[&str]) -> EventPayload {
+        EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_reply"),
+            text: String::new(),
+            tool_calls: calls
+                .iter()
+                .map(|call| ToolCall {
+                    call_id: CallId::from(*call),
+                    name: "bash".to_owned(),
+                    arguments_raw: "{}".to_owned(),
+                })
+                .collect(),
+            reasoning: None,
+            thought_ms: None,
+            finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+            usage: Usage::default(),
+            latency_ms: 0,
+            raw_blob: blob("reply"),
+            interrupted: false,
+            reasoning_details: None,
+            served: None,
+        }
+    }
+
+    fn running(call: &str) -> EventPayload {
+        EventPayload::ToolStarted {
+            call_id: CallId::from(call),
+            description: "check".to_owned(),
+            command: "true".to_owned(),
+            timeout_s: 120,
+            shell: None,
+        }
+    }
+
+    fn answered(call: &str) -> EventPayload {
+        EventPayload::ToolFinished {
+            call_id: CallId::from(call),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: String::new(),
+            output_path: None,
+            output_bytes: 0,
+            output_lines: 0,
+            binary: false,
+        }
+    }
+
+    fn refused(call: &str) -> EventPayload {
+        EventPayload::ToolVetoed {
+            call_id: CallId::from(call),
+            plugin: "guard".to_owned(),
+            reason: "not here".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_log_with_nothing_in_it_has_nothing_settled() {
+        assert_eq!(settled(&[]), 0);
+    }
+
+    #[test]
+    fn a_log_whose_every_call_has_its_result_is_settled_to_its_end() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            running("call_1"),
+            answered("call_1"),
+            said(&[]),
+            closed(TurnReason::Completed),
+        ]);
+        assert_eq!(settled(&events), events.len());
+    }
+
+    #[test]
+    fn a_reply_whose_call_is_still_running_is_left_out_with_its_call() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            running("call_1"),
+        ]);
+        assert_eq!(
+            settled(&events),
+            2,
+            "the question stays and the reply that announced the call does not"
+        );
+    }
+
+    #[test]
+    fn a_reply_with_one_call_unanswered_is_left_out_whole() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1", "call_2"]),
+            running("call_1"),
+            answered("call_1"),
+        ]);
+        assert_eq!(
+            settled(&events),
+            2,
+            "a transcript ending in a reply with a call unanswered is not valid"
+        );
+    }
+
+    #[test]
+    fn a_call_a_plugin_refused_counts_as_answered() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            refused("call_1"),
+        ]);
+        assert_eq!(settled(&events), events.len());
+    }
+
+    #[test]
+    fn a_call_id_a_provider_reused_is_answered_once_per_occurrence() {
+        let reused = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            answered("call_1"),
+            said(&["call_1"]),
+        ]);
+        assert_eq!(
+            settled(&reused),
+            4,
+            "the earlier result does not answer the later call"
+        );
+
+        let both = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            answered("call_1"),
+            said(&["call_1"]),
+            answered("call_1"),
+        ]);
+        assert_eq!(settled(&both), both.len());
+    }
+
+    #[test]
+    fn input_steered_in_after_the_results_is_kept() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            answered("call_1"),
+            steered(),
+            said(&["call_2"]),
+        ]);
+        assert_eq!(
+            settled(&events),
+            5,
+            "the next request carries the steered words, so the copy does too"
+        );
+    }
+
+    #[test]
+    fn an_interrupted_turn_that_answered_every_call_is_settled_whole() {
+        let mut skipped = answered("call_2");
+        if let EventPayload::ToolFinished { interrupted, .. } = &mut skipped {
+            *interrupted = true;
+        }
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1", "call_2"]),
+            answered("call_1"),
+            skipped,
+            closed(TurnReason::Interrupted),
+        ]);
+        assert_eq!(settled(&events), events.len());
+    }
+
+    #[test]
+    fn a_turn_still_open_is_settled_once_every_call_is_answered() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&["call_1"]),
+            answered("call_1"),
+        ]);
+        assert_eq!(
+            settled(&events),
+            events.len(),
+            "the copy's own resume closes the turn the parent has not"
+        );
+    }
+
+    fn shell_started(command: &str) -> EventPayload {
+        EventPayload::ShellStarted {
+            shell_id: CallId::from("shell_1"),
+            command: command.to_owned(),
+            timeout_s: 120,
+        }
+    }
+
+    fn shell_finished(command: &str) -> EventPayload {
+        EventPayload::ShellFinished {
+            shell_id: CallId::from("shell_1"),
+            msg_id: MsgId::from("msg_9"),
+            command: command.to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 1,
+            output_inline: "ok".to_owned(),
+            output_path: None,
+            output_bytes: 2,
+            output_lines: 1,
+            binary: false,
+        }
+    }
+
+    #[test]
+    fn a_command_a_person_is_still_running_is_left_out_of_the_copy() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&[]),
+            closed(TurnReason::Completed),
+            shell_started("make"),
+        ]);
+        assert_eq!(
+            settled(&events),
+            4,
+            "the next request does not carry the command until it has finished"
+        );
+    }
+
+    #[test]
+    fn a_command_a_person_ran_to_its_end_is_settled_whole() {
+        let events = numbered(vec![
+            asked(),
+            opened(),
+            said(&[]),
+            closed(TurnReason::Completed),
+            shell_started("make"),
+            shell_finished("make"),
+        ]);
+        assert_eq!(settled(&events), events.len());
+    }
+
+    #[test]
+    fn a_result_for_a_call_nobody_announced_moves_nothing() {
+        let events = numbered(vec![asked(), answered("call_9")]);
+        assert_eq!(settled(&events), events.len());
     }
 }

@@ -8,33 +8,44 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, ConfigApply,
-    ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices, ListFilter,
-    NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle,
-    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionMeta,
-    SlashCommand, TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
+    ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
+    ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing,
+    PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
+    SessionManager, SessionMeta, SlashCommand, ThemeList, TurnReason,
 };
 
+use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::list;
 use crate::view::MARK;
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+    builtins_with(None)
+}
+
+/// The builtins with the host's build facts, which `/changelog` reports.
+pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<dyn SlashCommand>> {
     vec![
-        Arc::new(Help),
         Arc::new(New),
         Arc::new(Resume),
         Arc::new(Fork),
         Arc::new(Rename),
+        Arc::new(Copy),
         Arc::new(Model),
-        Arc::new(Sandbox),
-        Arc::new(Permissions),
         Arc::new(Effort),
-        Arc::new(Reload),
         Arc::new(Plugin),
+        Arc::new(Permissions),
+        Arc::new(Sandbox),
+        Arc::new(Themes),
+        Arc::new(Keybinds),
         Arc::new(Config),
+        Arc::new(Changelog::new(build_info)),
+        Arc::new(Reload),
+        Arc::new(Help),
         Arc::new(Quit),
     ]
 }
@@ -80,25 +91,69 @@ impl SlashCommand for Help {
     }
 }
 
-/// The order `/help` lists commands in: what a session is started with, then what
-/// reads or changes it, then the way out. A command a plugin registers is none of
-/// these, so it keeps its registered place after them rather than being sorted
-/// among them by a name this file does not own.
-const LISTED: [&str; 13] = [
+/// The editorial order `/help` and slash completion share: sessions, models,
+/// daily drivers, security, and configuration and updates, with help and quit at
+/// the end. Skill commands slot between `/effort` and `/mcp`.
+const LISTED: [&str; 23] = [
     "new",
     "resume",
     "fork",
     "rename",
+    "copy",
     "model",
-    "sandbox",
-    "permissions",
     "effort",
-    "reload",
+    "mcp",
+    "worktree",
+    "branch",
+    "undo",
+    "btw",
+    "compact",
     "plugin",
+    "permissions",
+    "sandbox",
+    "theme",
+    "keybinds",
     "config",
+    "changelog",
+    "reload",
     "help",
     "quit",
 ];
+
+/// Rank every command by the canonical cross-surface order. Known commands take
+/// their listed slot, skills sit after `/effort`, unknown ordinary commands follow
+/// the listed ones, and other kinds follow in the order they first appear.
+pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
+    let mut kinds: Vec<&str> = Vec::new();
+    for &(_, kind) in items {
+        if let Some(kind) = kind
+            && kind != "Skill"
+            && !kinds.contains(&kind)
+        {
+            kinds.push(kind);
+        }
+    }
+    let skill_slot = LISTED
+        .iter()
+        .position(|name| *name == "effort")
+        .map_or(LISTED.len() * 10, |slot| slot * 10 + 5);
+    items
+        .iter()
+        .map(|&(name, kind)| {
+            if let Some(slot) = LISTED.iter().position(|listed| *listed == name) {
+                return slot * 10;
+            }
+            match kind {
+                Some("Skill") => skill_slot,
+                Some(kind) => {
+                    let index = kinds.iter().position(|known| *known == kind).unwrap_or(0);
+                    2000 + index * 10
+                }
+                None => 1000,
+            }
+        })
+        .collect()
+}
 
 /// What `/help` says, from the commands the build registered.
 ///
@@ -108,34 +163,34 @@ const LISTED: [&str; 13] = [
 /// arguments it takes, and what asking for it does. An alias is a spelling of that
 /// command rather than a command of its own, so it is named once, at the end of
 /// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it. Commands of a kind, such as skills, are
-/// listed after those, in a table of their own under the kind's name.
-fn listing(mut docs: Vec<CommandDoc>, width: Option<usize>) -> String {
-    docs.sort_by_key(|doc| {
-        LISTED
-            .iter()
-            .position(|listed| *listed == doc.name)
-            .unwrap_or(LISTED.len())
-    });
-    let (ordinary, kinded): (Vec<CommandDoc>, Vec<CommandDoc>) =
-        docs.into_iter().partition(|doc| doc.kind.is_none());
-    let mut text = table(&ordinary, width);
-    // Each kind of command is a table of its own under its name, in the order
-    // the kinds were first registered, so skills are not lost among the commands
-    // a build ships.
-    let mut kinds: Vec<&str> = Vec::new();
-    for kind in kinded.iter().filter_map(|doc| doc.kind.as_deref()) {
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
+/// learns the shorter way to say it. Commands of a kind, such as skills, get a
+/// table of their own under the kind's name, placed by the canonical order.
+fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
+    let keys: Vec<(&str, Option<&str>)> = docs
+        .iter()
+        .map(|doc| (doc.name.as_str(), doc.kind.as_deref()))
+        .collect();
+    let ranks = canonical_ranks(&keys);
+    let mut pairs: Vec<(usize, CommandDoc)> = ranks.into_iter().zip(docs).collect();
+    pairs.sort_by_key(|(rank, _)| *rank);
+    let docs: Vec<CommandDoc> = pairs.into_iter().map(|(_, doc)| doc).collect();
+    let mut text = String::new();
+    let mut start = 0;
+    while start < docs.len() {
+        let kind = docs[start].kind.clone();
+        let end = start
+            + docs[start + 1..]
+                .iter()
+                .position(|doc| doc.kind != kind)
+                .map_or(docs.len() - start, |offset| offset + 1);
+        if start > 0 {
+            text.push('\n');
         }
-    }
-    for kind in kinds {
-        let of_kind: Vec<CommandDoc> = kinded
-            .iter()
-            .filter(|doc| doc.kind.as_deref() == Some(kind))
-            .cloned()
-            .collect();
-        let _ = write!(text, "\n**{}s**\n\n{}", cell(kind), table(&of_kind, width));
+        if let Some(kind) = kind {
+            let _ = write!(text, "**{}s**\n\n", cell(&kind));
+        }
+        text.push_str(&table(&docs[start..end], width));
+        start = end;
     }
     text
 }
@@ -269,6 +324,13 @@ impl SlashCommand for New {
         "new"
     }
 
+    /// Clearing the screen and starting from nothing is the same thing here: the
+    /// model's context is the session's log, and the session that held it is kept
+    /// rather than emptied, so a clear never costs a conversation.
+    fn aliases(&self) -> &[&str] {
+        &["clear"]
+    }
+
     fn summary(&self) -> &str {
         "Start a fresh session in this directory and switch to it"
     }
@@ -277,21 +339,106 @@ impl SlashCommand for New {
         "The session starts in this directory with a log of its own. Nothing is \
          carried over but the surface: the transcript this one showed stays out of \
          the new session, and the session it replaces is closed when the switch \
-         finishes."
+         finishes. It is kept, and the new screen names it, so `/resume` brings it \
+         back."
     }
 
     async fn run(
         &self,
         _args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
+        // Asked before the switch, because the session is closed by it. One that
+        // committed nothing has no log to come back to, and is not named: a session
+        // that only ran commands for the person committed those.
+        let previous = match session.snapshot().await {
+            Ok(snapshot) if !snapshot.turns.is_empty() || snapshot.session.is_some() => {
+                Some(session.id())
+            }
+            _ => None,
+        };
         let opened = services
             .manager()
             .create(CreateOpts::none().with_cwd(here()?))
             .await?;
         say_warnings(services, &opened.warnings);
+        if let Some(id) = previous {
+            services.print(&format!(
+                "The previous session is `{id}`; `/resume {id}` opens it again."
+            ));
+        }
         services.switch_to(opened.session).await
+    }
+}
+
+/// `/copy`: the words of a reply, on the clipboard.
+struct Copy;
+
+#[async_trait]
+impl SlashCommand for Copy {
+    fn name(&self) -> &str {
+        "copy"
+    }
+
+    fn summary(&self) -> &str {
+        "Copy the last reply to the clipboard"
+    }
+
+    fn usage(&self) -> &str {
+        "[n]"
+    }
+
+    fn details(&self) -> &str {
+        "Copies what the model said last in its newest turn, as the Markdown it wrote \
+         rather than as it is drawn. With a number it copies the reply that many turns \
+         back, so `/copy 2` is the one before. It uses the machine's own clipboard tool \
+         where the surface runs on the machine the person is at, and asks the terminal \
+         to do it over `ssh` or where there is no tool; a terminal that does not allow \
+         that ignores the request, and nothing says so."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let back = match args.trim() {
+            "" => 1,
+            number => number
+                .parse::<usize>()
+                .ok()
+                .filter(|back| *back > 0)
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "`/copy` takes the number of a reply counting back from the newest, \
+                         such as `/copy 2`, and not `{number}`"
+                    ))
+                })?,
+        };
+        let mut stream = session.subscribe(Some(0)).await?;
+        let said = clipboard::said(&mut stream);
+        let text = clipboard::reply(&said, back).map_err(Error::Invalid)?;
+        let (text, left_out) = clipboard::plain(&text);
+        let size = text.chars().count();
+        let left_out = match left_out {
+            0 => String::new(),
+            1 => " One control character was left out.".to_owned(),
+            count => format!(" {count} control characters were left out."),
+        };
+        match clipboard::copy(&text).await.map_err(Error::Other)? {
+            Copied::Tool(program) => {
+                services.print(&format!(
+                    "Copied the reply, {size} characters, with `{program}`.{left_out}"
+                ));
+            }
+            Copied::Terminal => services.print(&format!(
+                "Asked the terminal to copy the reply, {size} characters. Nothing says it \
+                 did: a terminal that does not allow it ignores the request.{left_out}"
+            )),
+        }
+        Ok(())
     }
 }
 
@@ -565,6 +712,8 @@ fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) ->
             Some((ApprovalDecision::Deny, _)) | None => continue,
             Some((_, ApprovalBy::User)) => "you",
             Some((_, ApprovalBy::Policy)) => "policy",
+            Some((_, ApprovalBy::Hook)) => "hook",
+            _ => "unknown",
         };
         granted += 1;
         let extent = match (&record.resolution, &record.detail.grant) {
@@ -1052,6 +1201,117 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
         .is_err()
 }
 
+/// The name `/keybinds` is routed by: the surface opens its own screen for it.
+pub(crate) const KEYBINDS: &str = "keybinds";
+
+/// `/keybinds`: every key this surface answers, searchable and changeable.
+struct Keybinds;
+
+#[async_trait]
+impl SlashCommand for Keybinds {
+    fn name(&self) -> &str {
+        KEYBINDS
+    }
+
+    fn usage(&self) -> &str {
+        "[filter]"
+    }
+
+    fn summary(&self) -> &str {
+        "Show, search, and change the keys of this surface"
+    }
+
+    fn details(&self) -> &str {
+        "Opens a screen listing every key the terminal answers, with the place it works \
+         in and the action it runs. Typing narrows the list to the keys, contexts, or \
+         actions that match, and a filter after the name starts it narrowed. Enter on a \
+         row waits for the key to give it; a key another action already runs is named \
+         and asked about before it moves. Ctrl+R puts a row back on its own keys. A \
+         change is written to `keybinds.json` and applies at once; Esc closes the screen."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal runs this command itself, so it never gets here; another
+        // surface has no such screen to open.
+        Err(Error::Invalid(
+            "`/keybinds` opens the terminal surface's keybinds screen".to_owned(),
+        ))
+    }
+}
+
+/// `/changelog`: the release notes this build shipped with.
+struct Changelog {
+    build_info: Option<BuildInfo>,
+}
+
+impl Changelog {
+    fn new(build_info: Option<BuildInfo>) -> Self {
+        Self { build_info }
+    }
+}
+
+#[async_trait]
+impl SlashCommand for Changelog {
+    fn name(&self) -> &str {
+        "changelog"
+    }
+
+    fn usage(&self) -> &str {
+        ""
+    }
+
+    fn summary(&self) -> &str {
+        "Show the changelog for the running version"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument it prints the release notes embedded in this build, headed \
+         with the running version. A build without an embedded changelog, or a host \
+         that supplied no build information, says so instead of showing an empty view."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        if !args.trim().is_empty() {
+            return Err(Error::Invalid("`/changelog` takes no arguments".to_owned()));
+        }
+        let version = self
+            .build_info
+            .as_ref()
+            .and_then(BuildInfo::version_line)
+            .filter(|version| !version.trim().is_empty());
+        let changelog = self
+            .build_info
+            .as_ref()
+            .and_then(BuildInfo::changelog)
+            .filter(|changelog| !changelog.trim().is_empty());
+        match (version, changelog) {
+            (Some(version), Some(changelog)) => {
+                services.print(&format!(
+                    "# Changelog for Servo {version}\n\n{}",
+                    changelog.trim_end()
+                ));
+            }
+            (Some(version), None) => services.warn(&format!(
+                "No changelog is installed for Servo {version}; this build has no \
+                 embedded changelog snapshot."
+            )),
+            (None, _) => services
+                .warn("No changelog is installed: this host did not provide build information."),
+        }
+        Ok(())
+    }
+}
+
 /// `/reload`: rebuild config and plugin contributions for later turns.
 struct Reload;
 
@@ -1087,6 +1347,8 @@ impl SlashCommand for Reload {
         match session.reload().await {
             Ok(report) => {
                 services.replace_slash_commands(report.slash_commands.clone());
+                services.replace_prompt_adornments(report.prompt_adornments.clone());
+                services.replace_statuses(report.statuses.clone());
                 services.print(&reloaded_markdown(&report));
                 Ok(())
             }
@@ -1260,6 +1522,27 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
             .collect(),
     );
     add("slash", code_list(&contributions.slash_commands));
+    add(
+        "adornments",
+        contributions
+            .prompt_adornments
+            .iter()
+            .map(|adornment| {
+                format!(
+                    "`{}` ({}, {})",
+                    adornment.id, adornment.slot, adornment.order
+                )
+            })
+            .collect(),
+    );
+    add(
+        "statuses",
+        contributions
+            .statuses
+            .iter()
+            .map(|status| format!("`{}` ({})", status.id, status.priority))
+            .collect(),
+    );
     add("frontends", code_list(&contributions.frontends));
     add("secret stores", code_list(&contributions.secret_stores));
     add("redactors", code_list(&contributions.redactors));
@@ -1448,6 +1731,186 @@ fn first_word(text: &str) -> (&str, &str) {
         .map_or((text, ""), |(word, rest)| (word, rest.trim()))
 }
 
+/// `/theme`: the colours the surface is drawn in.
+struct Themes;
+
+#[async_trait]
+impl SlashCommand for Themes {
+    fn name(&self) -> &str {
+        "theme"
+    }
+
+    fn summary(&self) -> &str {
+        "Show or change the theme the surface is drawn in"
+    }
+
+    fn usage(&self) -> &str {
+        "[name]"
+    }
+
+    fn details(&self) -> &str {
+        "With a name it switches to that theme and saves it as `theme` in the user \
+         config (`~/.servo/config.json`, or `$SERVO_CONFIG`); a name that is not a \
+         theme is refused and nothing changes. With no argument it opens a list of the \
+         built-in themes and the files in the user themes directory \
+         (`~/.servo/themes`, or `$SERVO_HOME/themes`) that restyles the screen as the \
+         cursor moves: Enter keeps and saves the theme under the cursor, and Esc puts \
+         back the one in use and saves nothing. `SERVO_THEME` or `-c theme=` outranks \
+         the saved theme the next time servo starts."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let manager = services.manager();
+        let list = manager.themes()?;
+        match args.trim() {
+            "" => choose_theme(services, &*manager, &session, &list).await,
+            name => {
+                services.print(&match adopt(services, &*manager, &session, &list, name) {
+                    Ok(said) | Err(said) => said,
+                });
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The list `/theme` opens, which shows each theme on the screen as the cursor
+/// reaches it and settles on one only when it is taken.
+async fn choose_theme(
+    services: &dyn FrontendServices,
+    manager: &dyn SessionManager,
+    session: &Arc<dyn SessionHandle>,
+    list: &ThemeList,
+) -> Result<()> {
+    let original = services.theme();
+    let items = list
+        .entries
+        .iter()
+        .map(|entry| {
+            let item = PickItem::new(entry.name.clone());
+            let item = match &entry.error {
+                Some(error) => item.with_detail(format!("Cannot be used: {error}")),
+                None => item,
+            };
+            if entry.name == original.name() && entry.error.is_none() {
+                item.with_trailing("in use")
+            } else if entry.path.is_some() {
+                item.with_trailing("yours")
+            } else {
+                item
+            }
+        })
+        .collect();
+    let start = list
+        .entries
+        .iter()
+        .position(|entry| entry.name == original.name() && entry.error.is_none())
+        .unwrap_or(0);
+    // A row that cannot be used shows the theme in use rather than leaving the
+    // last one the cursor passed over on the screen.
+    let preview = |row: usize| {
+        let shown = match list.entries.get(row) {
+            Some(entry) if entry.error.is_none() => manager.theme(&entry.name).ok(),
+            _ => None,
+        };
+        let _ = services.set_theme(shown.unwrap_or_else(|| original.clone()));
+    };
+    let row = match services
+        .pick_previewing("Theme", items, start, &preview)
+        .await
+    {
+        Ok(Some(row)) => row,
+        // Backed out of, or the terminal went: the theme in use comes back.
+        other => {
+            let _ = services.set_theme(original);
+            return other.map(|_| ());
+        }
+    };
+    let Some(entry) = list.entries.get(row) else {
+        let _ = services.set_theme(original);
+        return Ok(());
+    };
+    // The row is judged by its own error, not by its name: a user file shadowed
+    // by a built-in shares the built-in's name, which would otherwise be adopted.
+    if let Some(error) = &entry.error {
+        let _ = services.set_theme(original);
+        services.print(&unusable(&entry.name, error));
+        return Ok(());
+    }
+    match adopt(services, manager, session, list, &entry.name) {
+        Ok(said) => services.print(&said),
+        Err(said) => {
+            let _ = services.set_theme(original);
+            services.print(&said);
+        }
+    }
+    Ok(())
+}
+
+/// Save `name` as the theme and draw in it, giving back what to say: the
+/// confirmation, or why nothing changed.
+fn adopt(
+    services: &dyn FrontendServices,
+    manager: &dyn SessionManager,
+    session: &Arc<dyn SessionHandle>,
+    list: &ThemeList,
+    name: &str,
+) -> std::result::Result<String, String> {
+    let theme = usable(manager, list, name)?;
+    // Written as a JSON string, because a name made of digits would otherwise be
+    // read as a number.
+    let value = serde_json::Value::String(name.to_owned()).to_string();
+    manager
+        .config_set_for_session(session, "theme", &value)
+        .map_err(|error| format!("The theme could not be saved: {error}"))?;
+    services
+        .set_theme(theme)
+        .map_err(|error| format!("The theme could not be applied: {error}"))?;
+    let mut said = format!("The theme is now `{name}`");
+    if let Some(by) = &list.overridden_by {
+        let _ = write!(
+            said,
+            "\n\n`{by}` outranks the saved theme, so it decides the theme the next time servo starts."
+        );
+    }
+    Ok(said)
+}
+
+/// Why a theme that is listed with an error is refused.
+fn unusable(name: &str, error: &str) -> String {
+    format!("The theme `{name}` cannot be used: {error}")
+}
+
+/// The theme `name` names, or the words for why it cannot be used.
+fn usable(
+    manager: &dyn SessionManager,
+    list: &ThemeList,
+    name: &str,
+) -> std::result::Result<Theme, String> {
+    let Some(entry) = list.entries.iter().find(|entry| entry.name == name) else {
+        let names: Vec<String> = list
+            .entries
+            .iter()
+            .map(|entry| format!("`{}`", entry.name))
+            .collect();
+        return Err(format!(
+            "No theme is named `{name}`. The themes are {}",
+            names.join(", ")
+        ));
+    };
+    if let Some(error) = &entry.error {
+        return Err(unusable(name, error));
+    }
+    manager
+        .theme(name)
+        .map_err(|error| format!("The theme `{name}` could not be loaded: {error}"))
+}
+
 /// `/quit`: leave, closing the session the way a finished turn does.
 struct Quit;
 
@@ -1494,8 +1957,10 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
 mod tests {
     use std::sync::Mutex;
 
+    use futures::StreamExt as _;
     use servo_agent_sdk::{
-        ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
+        ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, StatusContribution,
+        TurnOutcome,
     };
     use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
@@ -1699,7 +2164,7 @@ mod tests {
         }
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-            Err(Error::Other("this session streams nothing".into()))
+            Ok(futures::stream::empty().boxed())
         }
 
         fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
@@ -1749,11 +2214,11 @@ mod tests {
             if self.busy {
                 return std::future::pending().await;
             }
-            Ok(TurnOutcome {
-                turn_id: TurnId::new("turn"),
-                reason: TurnReason::Completed,
-                text: String::new(),
-            })
+            Ok(TurnOutcome::new(
+                TurnId::new("turn"),
+                TurnReason::Completed,
+                "",
+            ))
         }
 
         fn reasoning(&self) -> ReasoningInfo {
@@ -1813,6 +2278,8 @@ mod tests {
                     version: "1.0.0".into(),
                 }],
                 slash_commands: builtins(),
+                prompt_adornments: Vec::new(),
+                statuses: vec![Arc::new(LiveStatus)],
                 warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
             })
         }
@@ -2039,6 +2506,7 @@ mod tests {
         switched: Mutex<Vec<String>>,
         quit: Mutex<bool>,
         replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
+        replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     }
 
     impl Said {
@@ -2056,6 +2524,7 @@ mod tests {
                 switched: Mutex::new(Vec::new()),
                 quit: Mutex::new(false),
                 replaced: Mutex::new(None),
+                replaced_statuses: Mutex::new(None),
             }
         }
 
@@ -2100,6 +2569,13 @@ mod tests {
 
         fn replaced(&self) -> Option<Vec<Arc<dyn SlashCommand>>> {
             self.replaced
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn replaced_statuses(&self) -> Option<Vec<Arc<dyn StatusContribution>>> {
+            self.replaced_statuses
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -2152,6 +2628,13 @@ mod tests {
 
         fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
             *self.replaced.lock().expect("the record is not poisoned") = Some(commands);
+        }
+
+        fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+            *self
+                .replaced_statuses
+                .lock()
+                .expect("the record is not poisoned") = Some(statuses);
         }
 
         fn quit(&self) {
@@ -2252,7 +2735,11 @@ mod tests {
     }
 
     fn rendered_rows(said: &str, width: usize) -> Vec<String> {
-        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let palette = servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        );
         crate::markdown::render(said, width, crate::markdown::Chrome::new(&palette))
             .iter()
             .map(|line| {
@@ -2357,7 +2844,8 @@ mod tests {
         let (shipped, skills) = said
             .split_once("\n**Skills**\n\n")
             .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
-        assert!(shipped.contains("`/plugin [command]`"), "{shipped}");
+        assert!(shipped.contains("`/effort [level]`"), "{shipped}");
+        assert!(!shipped.contains("`/plugin"), "{shipped}");
         assert!(
             !shipped.contains("/review") && !shipped.contains("/deploy"),
             "{shipped}"
@@ -2555,17 +3043,113 @@ mod tests {
                 "/resume",
                 "/fork",
                 "/rename",
+                "/copy",
                 "/model",
-                "/sandbox",
-                "/permissions",
                 "/effort",
-                "/reload",
                 "/plugin",
+                "/permissions",
+                "/sandbox",
+                "/theme",
+                "/keybinds",
                 "/config",
+                "/changelog",
+                "/reload",
                 "/help",
                 "/quit"
             ]
         );
+    }
+
+    /// The embedded notes are what a reader gets, under the version line the
+    /// host reported, so a binary can say what changed without network access.
+    #[tokio::test]
+    async fn changelog_prints_the_embedded_notes_for_the_running_version() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let info = BuildInfo::new()
+            .with_version_line("0.9.0 (aarch64-apple-darwin)")
+            .with_changelog("## [0.9.0] - 2026-12-20\n\n### Added\n\n- Something new\n");
+        let commands = builtins_with(Some(info));
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        changelog
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the embedded changelog is shown");
+
+        assert_eq!(surface.warned(), Vec::<String>::new());
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("# Changelog for Servo 0.9.0 (aarch64-apple-darwin)"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("## [0.9.0] - 2026-12-20"), "{}", said[0]);
+        assert!(said[0].contains("- Something new"), "{}", said[0]);
+    }
+
+    /// A build with no snapshot says it has none instead of printing an empty
+    /// view, and names the running version so the gap is actionable.
+    #[tokio::test]
+    async fn changelog_without_an_embedded_snapshot_warns_explicitly() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let info = BuildInfo::new().with_version_line("0.9.0 (aarch64-apple-darwin)");
+        let commands = builtins_with(Some(info));
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        changelog
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a missing snapshot is reported, not an error");
+
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+        let warned = surface.warned();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("No changelog is installed for Servo 0.9.0 (aarch64-apple-darwin)"),
+            "{}",
+            warned[0]
+        );
+    }
+
+    /// A host that supplied no build facts is named as the reason, not guessed
+    /// at from whatever version this crate happens to be compiled as.
+    #[tokio::test]
+    async fn changelog_without_build_information_warns_explicitly() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        changelog
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("missing build information is reported, not an error");
+
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+        let warned = surface.warned();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("did not provide build information"),
+            "{}",
+            warned[0]
+        );
+    }
+
+    /// `/changelog` reads the installed notes and takes nothing else.
+    #[tokio::test]
+    async fn changelog_refuses_arguments() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
+
+        let error = changelog
+            .run("extra", &surface, Fake::ready())
+            .await
+            .expect_err("arguments are refused");
+
+        assert!(error.to_string().contains("takes no arguments"), "{error}");
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+        assert!(surface.warned().is_empty(), "{:?}", surface.warned());
     }
 
     /// `/sandbox` reports the posture the session was handed, including the
@@ -2672,6 +3256,31 @@ mod tests {
             "{said}"
         );
         assert_eq!(said.matches("Granted by").count(), 2, "{said}");
+    }
+
+    #[test]
+    fn permissions_name_a_hook_as_the_granter() {
+        let report = ApprovalReport {
+            asks: true,
+            headless: ApprovalPolicy::Never,
+        };
+
+        let said = permissions_markdown(
+            report,
+            &[record(
+                ApprovalDecision::AllowOnce,
+                ApprovalBy::Hook,
+                Some(Capabilities {
+                    write: vec!["/opt/out".to_owned()],
+                    network: None,
+                }),
+            )],
+        );
+
+        assert!(
+            said.contains("| Granted by hook, one run | write `/opt/out` |"),
+            "{said}"
+        );
     }
 
     #[test]
@@ -2946,6 +3555,69 @@ mod tests {
             "a warning is not printed as the Markdown of a command's output: {:?}",
             surface.said()
         );
+    }
+
+    /// `/clear` is `/new` under the name a person reaches for to start over: the
+    /// session that held the conversation is kept and named, so clearing the screen
+    /// never costs one. A session that never ran a turn has nothing to come back to.
+    #[tokio::test]
+    async fn clearing_starts_a_new_session_and_names_the_one_it_leaves() {
+        let commands = builtins();
+        let clear = named(&commands, "clear").expect("`/clear` is a command");
+        assert_eq!(clear.name(), "new", "the same command under another name");
+
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        clear
+            .run("", &surface, Fake::worked())
+            .await
+            .expect("a clear is not an error");
+        assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+        assert_eq!(
+            surface.said(),
+            vec!["The previous session is `fake`; `/resume fake` opens it again.".to_owned()]
+        );
+
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        clear
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a clear is not an error");
+        assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+        assert!(
+            surface.said().is_empty(),
+            "a session that ran nothing is not worth naming: {:?}",
+            surface.said()
+        );
+    }
+
+    /// `/copy` takes the number of a reply and nothing else, and says what is wrong
+    /// with anything it will not copy rather than copying nothing.
+    #[tokio::test]
+    async fn copying_with_nothing_to_copy_or_a_bad_number_says_so() {
+        let commands = builtins();
+        let copy = named(&commands, "copy").expect("`/copy` is a command");
+        let surface = Said::new();
+        for bad in ["0", "-1", "two", "1 2", "1.5"] {
+            let error = copy
+                .run(bad, &surface, Fake::ready())
+                .await
+                .expect_err("a number that names no reply");
+            assert!(
+                format!("{error}").contains("counting back from the newest"),
+                "`{bad}`: {error}"
+            );
+        }
+        let error = copy
+            .run("", &surface, Fake::ready())
+            .await
+            .expect_err("a session with nothing said");
+        assert!(
+            format!("{error}").contains("there is no reply to copy yet"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
     }
 
     /// `/fork` copies this session at its latest finished turn, opens the copy,
@@ -3680,6 +4352,18 @@ mod tests {
         }
     }
 
+    struct LiveStatus;
+
+    impl StatusContribution for LiveStatus {
+        fn id(&self) -> &'static str {
+            "waiting"
+        }
+
+        fn status(&self) -> Option<String> {
+            Some("Testing...".to_owned())
+        }
+    }
+
     #[tokio::test]
     async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
         let surface = Said::new();
@@ -3706,6 +4390,12 @@ mod tests {
                 .replaced()
                 .is_some_and(|commands| commands.iter().any(|command| command.name() == "reload")),
             "the refreshed command list is installed"
+        );
+        assert!(
+            surface
+                .replaced_statuses()
+                .is_some_and(|statuses| statuses.len() == 1 && statuses[0].id() == "waiting"),
+            "the refreshed status list is installed"
         );
     }
 
@@ -3745,6 +4435,15 @@ mod tests {
                 order: 0,
             }],
             slash_commands: vec!["slash".into()],
+            prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
+                id: "banner".into(),
+                slot: servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
+                order: 0,
+            }],
+            statuses: vec![servo_agent_sdk::PluginStatusListing {
+                id: "waiting".into(),
+                priority: 3,
+            }],
             frontends: vec!["tui".into()],
             secret_stores: vec!["store".into()],
             redactors: vec!["redactor".into()],
@@ -3782,6 +4481,12 @@ mod tests {
         );
         assert!(said[0].contains("prompts: `base` (0)"), "{}", said[0]);
         assert!(said[0].contains("slash: `slash`"), "{}", said[0]);
+        assert!(
+            said[0].contains("adornments: `banner` (above-left, 0)"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("statuses: `waiting` (3)"), "{}", said[0]);
         assert!(said[0].contains("frontends: `tui`"), "{}", said[0]);
         assert!(said[0].contains("secret stores: `store`"), "{}", said[0]);
         assert!(said[0].contains("redactors: `redactor`"), "{}", said[0]);
@@ -4112,7 +4817,11 @@ mod tests {
             .await
             .expect("the listing runs");
 
-        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let palette = servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        );
         let said = surface.said();
         let lines = crate::markdown::render(&said[0], 160, crate::markdown::Chrome::new(&palette));
         let rows: Vec<String> = lines
@@ -4636,6 +5345,518 @@ mod tests {
         assert!(
             error.to_string().contains("no plugin named `missing`"),
             "{error}"
+        );
+    }
+
+    /// A manager over the themes a test lists: it loads a built-in by name, loads a
+    /// user theme that has no error as the dark theme with a recognisable accent,
+    /// and remembers every config write it is asked to make.
+    struct ThemeManager {
+        list: ThemeList,
+        refusal: Option<String>,
+        writes: Mutex<Vec<(String, String)>>,
+    }
+
+    impl ThemeManager {
+        fn new() -> Self {
+            Self {
+                list: ThemeList {
+                    entries: Theme::BUILTIN
+                        .iter()
+                        .map(|name| servo_agent_sdk::ThemeEntry {
+                            name: (*name).to_owned(),
+                            path: None,
+                            error: None,
+                        })
+                        .collect(),
+                    overridden_by: None,
+                },
+                refusal: None,
+                writes: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn with_user(mut self, name: &str, error: Option<&str>) -> Self {
+            self.list.entries.push(servo_agent_sdk::ThemeEntry {
+                name: name.to_owned(),
+                path: Some(std::path::PathBuf::from(format!("/themes/{name}.json"))),
+                error: error.map(str::to_owned),
+            });
+            self
+        }
+
+        fn writes(&self) -> Vec<(String, String)> {
+            self.writes
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionManager for ThemeManager {
+        async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager opens nothing".into()))
+        }
+
+        async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager resumes nothing".into()))
+        }
+
+        async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+            Ok(())
+        }
+
+        fn themes(&self) -> Result<ThemeList> {
+            Ok(self.list.clone())
+        }
+
+        fn theme(&self, name: &str) -> Result<Theme> {
+            match Theme::builtin(name) {
+                Some(theme) => Ok(theme),
+                None if self.list.entries.iter().any(|entry| entry.name == name) => {
+                    Ok(Theme::dark()
+                        .named(name)
+                        .with_role(servo_agent_sdk::palette::Role::Accent, (1, 2, 3)))
+                }
+                None => Err(Error::Invalid(format!("no theme is named `{name}`"))),
+            }
+        }
+
+        fn config_set_for_session(
+            &self,
+            _: &Arc<dyn SessionHandle>,
+            key: &str,
+            value: &str,
+        ) -> Result<ConfigChange> {
+            self.writes
+                .lock()
+                .expect("the record is not poisoned")
+                .push((key.to_owned(), value.to_owned()));
+            match &self.refusal {
+                Some(refusal) => Err(Error::Other(refusal.clone())),
+                None => Ok(written(ConfigApply::Restart)),
+            }
+        }
+    }
+
+    /// A surface that draws in a theme: it remembers the name of every theme it
+    /// was handed, in order, and when asked to choose it moves the cursor over the
+    /// rows in `walk`, previewing each, before taking `then`.
+    struct Themed {
+        manager: Arc<ThemeManager>,
+        theme: Mutex<Theme>,
+        shown: Mutex<Vec<String>>,
+        said: Mutex<Vec<String>>,
+        walk: Vec<usize>,
+        then: Option<usize>,
+        refuse_theme: bool,
+        offered: Mutex<Option<(Vec<PickItem>, usize)>>,
+    }
+
+    impl Themed {
+        fn over(manager: ThemeManager) -> Self {
+            Self {
+                manager: Arc::new(manager),
+                theme: Mutex::new(Theme::dark()),
+                shown: Mutex::new(Vec::new()),
+                said: Mutex::new(Vec::new()),
+                walk: Vec::new(),
+                then: None,
+                refuse_theme: false,
+                offered: Mutex::new(None),
+            }
+        }
+
+        fn choosing(mut self, walk: &[usize], then: Option<usize>) -> Self {
+            self.walk = walk.to_vec();
+            self.then = then;
+            self
+        }
+
+        fn shown(&self) -> Vec<String> {
+            self.shown
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn said(&self) -> Vec<String> {
+            self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn now(&self) -> String {
+            self.theme
+                .lock()
+                .expect("the record is not poisoned")
+                .name()
+                .to_owned()
+        }
+    }
+
+    #[async_trait]
+    impl FrontendServices for Themed {
+        fn print(&self, markdown: &str) {
+            self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .push(markdown.to_owned());
+        }
+
+        async fn ask(&self, _: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+            Ok(None)
+        }
+
+        async fn pick_previewing(
+            &self,
+            _: &str,
+            items: Vec<PickItem>,
+            start: usize,
+            preview: &(dyn Fn(usize) + Send + Sync),
+        ) -> Result<Option<usize>> {
+            *self.offered.lock().expect("the record is not poisoned") = Some((items, start));
+            for row in &self.walk {
+                preview(*row);
+            }
+            Ok(self.then)
+        }
+
+        fn theme(&self) -> Theme {
+            self.theme
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn set_theme(&self, theme: Theme) -> Result<()> {
+            if self.refuse_theme {
+                return Err(Error::Other("the screen is gone".to_owned()));
+            }
+            self.shown
+                .lock()
+                .expect("the record is not poisoned")
+                .push(theme.name().to_owned());
+            *self.theme.lock().expect("the record is not poisoned") = theme;
+            Ok(())
+        }
+
+        fn manager(&self) -> Arc<dyn SessionManager> {
+            self.manager.clone()
+        }
+
+        async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
+            Ok(())
+        }
+
+        fn slash_docs(&self) -> Vec<CommandDoc> {
+            Vec::new()
+        }
+
+        fn quit(&self) {}
+    }
+
+    async fn theme_command(surface: &Themed, args: &str) {
+        let commands = builtins();
+        named(&commands, "theme")
+            .expect("`/theme` is a command")
+            .run(args, surface, Fake::ready())
+            .await
+            .expect("`/theme` answers rather than failing");
+    }
+
+    /// A name is saved to the user config as a JSON string and drawn at once; the
+    /// words say which theme it is now.
+    #[tokio::test]
+    async fn theme_with_a_name_saves_it_and_draws_in_it() {
+        let surface = Themed::over(ThemeManager::new());
+        theme_command(&surface, "light-high-contrast").await;
+        assert_eq!(
+            surface.manager.writes(),
+            vec![("theme".to_owned(), "\"light-high-contrast\"".to_owned())]
+        );
+        assert_eq!(surface.shown(), ["light-high-contrast"]);
+        assert_eq!(surface.said(), ["The theme is now `light-high-contrast`"]);
+    }
+
+    /// A theme named only by digits would be written as a number if it were
+    /// handed over as bare text, and the config would then refuse it.
+    #[tokio::test]
+    async fn theme_writes_a_name_of_digits_as_a_string() {
+        let surface = Themed::over(ThemeManager::new().with_user("2024", None));
+        theme_command(&surface, "2024").await;
+        assert_eq!(
+            surface.manager.writes(),
+            vec![("theme".to_owned(), "\"2024\"".to_owned())]
+        );
+        assert_eq!(surface.now(), "2024");
+    }
+
+    /// Anything that is not a theme is refused with the names that are, and
+    /// nothing is written or drawn.
+    #[tokio::test]
+    async fn theme_with_an_unknown_name_changes_nothing_and_lists_the_themes() {
+        let surface = Themed::over(ThemeManager::new().with_user("dusk", None));
+        for name in ["solarized", "Dark", "../dark"] {
+            theme_command(&surface, name).await;
+        }
+        assert!(surface.manager.writes().is_empty());
+        assert!(surface.shown().is_empty());
+        assert_eq!(surface.now(), "dark");
+        for said in surface.said() {
+            assert!(said.starts_with("No theme is named `"), "{said}");
+            assert!(
+                said.ends_with(
+                    "The themes are `dark`, `light`, `dark-high-contrast`, \
+                     `light-high-contrast`, `ansi`, `dusk`"
+                ),
+                "{said}"
+            );
+        }
+    }
+
+    /// A user theme whose file does not load is listed, but it cannot be chosen.
+    #[tokio::test]
+    async fn theme_refuses_a_file_that_does_not_load() {
+        let surface = Themed::over(
+            ThemeManager::new().with_user("broken", Some("sets accent to `red`, not #rrggbb")),
+        );
+        theme_command(&surface, "broken").await;
+        assert!(surface.manager.writes().is_empty());
+        assert!(surface.shown().is_empty());
+        assert_eq!(
+            surface.said(),
+            ["The theme `broken` cannot be used: sets accent to `red`, not #rrggbb"]
+        );
+    }
+
+    /// The save comes first: a config that cannot be written leaves the screen as
+    /// it was, so the colours never say something the file does not.
+    #[tokio::test]
+    async fn theme_that_cannot_be_saved_is_not_drawn() {
+        let mut manager = ThemeManager::new();
+        manager.refusal = Some("the file is read-only".to_owned());
+        let surface = Themed::over(manager);
+        theme_command(&surface, "light").await;
+        assert!(surface.shown().is_empty());
+        assert_eq!(surface.now(), "dark");
+        assert_eq!(
+            surface.said(),
+            ["The theme could not be saved: the file is read-only"]
+        );
+    }
+
+    /// A surface with nothing to redraw says so rather than claiming the theme
+    /// applied.
+    #[tokio::test]
+    async fn theme_a_surface_cannot_draw_is_reported() {
+        let mut surface = Themed::over(ThemeManager::new());
+        surface.refuse_theme = true;
+        theme_command(&surface, "light").await;
+        assert_eq!(
+            surface.said(),
+            ["The theme could not be applied: the screen is gone"]
+        );
+    }
+
+    /// A theme the environment or `-c` selects outranks the saved one at the next
+    /// start, which a person who just saved it would otherwise not expect.
+    #[tokio::test]
+    async fn theme_says_when_something_outranks_the_saved_theme() {
+        let mut manager = ThemeManager::new();
+        manager.list.overridden_by = Some("SERVO_THEME".to_owned());
+        let surface = Themed::over(manager);
+        theme_command(&surface, "light").await;
+        let said = surface.said();
+        assert!(
+            said[0].starts_with("The theme is now `light`\n\n"),
+            "{said:?}"
+        );
+        assert!(
+            said[0].contains("`SERVO_THEME` outranks the saved theme"),
+            "{said:?}"
+        );
+        assert_eq!(surface.manager.writes().len(), 1, "it is still saved");
+    }
+
+    /// With no name the list opens on the theme in use, marks it and a person's
+    /// own files, and shows each theme as the cursor reaches it. Enter on a row
+    /// saves it and leaves it on the screen.
+    #[tokio::test]
+    async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
+        let surface =
+            Themed::over(ThemeManager::new().with_user("dusk", None)).choosing(&[1, 2, 5], Some(5));
+        theme_command(&surface, "").await;
+        let (items, start) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "dark",
+                "light",
+                "dark-high-contrast",
+                "light-high-contrast",
+                "ansi",
+                "dusk"
+            ]
+        );
+        assert_eq!(start, 0, "it opens on the theme in use");
+        assert_eq!(items[0].trailing.as_deref(), Some("in use"));
+        assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+        assert_eq!(items[1].trailing, None);
+        assert_eq!(
+            surface.shown(),
+            ["light", "dark-high-contrast", "dusk", "dusk"],
+            "each row the cursor reached, then the one taken"
+        );
+        assert_eq!(
+            surface.manager.writes(),
+            vec![("theme".to_owned(), "\"dusk\"".to_owned())]
+        );
+        assert_eq!(surface.now(), "dusk");
+        assert_eq!(surface.said(), ["The theme is now `dusk`"]);
+    }
+
+    /// The list opens on the theme that is in use now, which a `/theme` earlier in
+    /// the session may have changed from the one config names.
+    #[tokio::test]
+    async fn theme_list_opens_on_the_theme_in_use() {
+        let surface = Themed::over(ThemeManager::new());
+        *surface.theme.lock().expect("the record is not poisoned") =
+            Theme::builtin("ansi").expect("a built-in");
+        theme_command(&surface, "").await;
+        let (items, start) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        assert_eq!(start, 4);
+        assert_eq!(items[4].trailing.as_deref(), Some("in use"));
+    }
+
+    /// Esc puts back the theme the list was opened on and saves nothing, however
+    /// far the cursor went.
+    #[tokio::test]
+    async fn theme_list_backed_out_of_restores_the_original_and_writes_nothing() {
+        let surface = Themed::over(ThemeManager::new()).choosing(&[1, 2], None);
+        theme_command(&surface, "").await;
+        assert_eq!(surface.shown(), ["light", "dark-high-contrast", "dark"]);
+        assert_eq!(surface.now(), "dark");
+        assert!(surface.manager.writes().is_empty());
+        assert!(surface.said().is_empty(), "backing out says nothing");
+    }
+
+    /// A file shadowed by a built-in of the same name is listed, but it is not the
+    /// theme in use and the list does not open on it.
+    #[tokio::test]
+    async fn theme_list_marks_the_built_in_in_use_and_not_the_file_it_shadows() {
+        let surface = Themed::over(ThemeManager::new().with_user(
+            "dark",
+            Some("shadowed by the built-in theme of the same name"),
+        ));
+        theme_command(&surface, "").await;
+        let (items, start) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        assert_eq!(start, 0);
+        assert_eq!(items[0].trailing.as_deref(), Some("in use"));
+        assert_eq!(items[5].label, "dark");
+        assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+        assert!(
+            items[5].detail.is_some(),
+            "the row says why it cannot be used"
+        );
+    }
+
+    /// Taking the shadowed file's row is refused, although its name is a built-in's:
+    /// Enter on a row that says it cannot be used changes and writes nothing.
+    #[tokio::test]
+    async fn theme_list_taking_a_shadowed_row_refuses_it_and_writes_nothing() {
+        let surface = Themed::over(ThemeManager::new().with_user(
+            "dark",
+            Some("shadowed by the built-in theme of the same name"),
+        ))
+        .choosing(&[], Some(5));
+        *surface.theme.lock().expect("the record is not poisoned") =
+            Theme::builtin("light").expect("a built-in");
+        theme_command(&surface, "").await;
+        assert_eq!(surface.now(), "light", "the theme in use stays");
+        assert!(surface.manager.writes().is_empty());
+        assert_eq!(
+            surface.said(),
+            ["The theme `dark` cannot be used: shadowed by the built-in theme of the same name"]
+        );
+    }
+
+    /// A row that cannot be used shows the theme in use while the cursor is on
+    /// it, not whichever theme the cursor passed over before it.
+    #[tokio::test]
+    async fn theme_list_row_with_an_error_previews_the_original() {
+        let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
+            .choosing(&[1, 5], None);
+        theme_command(&surface, "").await;
+        assert_eq!(surface.shown(), ["light", "dark", "dark"]);
+        let (items, _) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        assert_eq!(
+            items[5].detail.as_deref(),
+            Some("Cannot be used: no extends")
+        );
+    }
+
+    /// Taking a row that cannot be used puts the original back and says why.
+    #[tokio::test]
+    async fn theme_list_taking_a_broken_row_restores_the_original() {
+        let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
+            .choosing(&[1], Some(5));
+        theme_command(&surface, "").await;
+        assert_eq!(surface.now(), "dark");
+        assert!(surface.manager.writes().is_empty());
+        assert_eq!(
+            surface.said(),
+            ["The theme `broken` cannot be used: no extends"]
+        );
+    }
+
+    /// A save that fails after the person took a row puts the original back: the
+    /// preview was never a promise.
+    #[tokio::test]
+    async fn theme_list_that_cannot_save_restores_the_original() {
+        let mut manager = ThemeManager::new();
+        manager.refusal = Some("the file is read-only".to_owned());
+        let surface = Themed::over(manager).choosing(&[1], Some(1));
+        theme_command(&surface, "").await;
+        assert_eq!(surface.now(), "dark");
+        assert_eq!(
+            surface.said(),
+            ["The theme could not be saved: the file is read-only"]
         );
     }
 }

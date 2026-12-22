@@ -72,14 +72,19 @@ async fn generate_within(
             ..Default::default()
         },
     };
-    let wire = provider
-        .encode(&request)
-        .map_err(|error| error.to_string())?;
     let cancel = CancellationToken::new();
     // The token is cancelled when the wait ends, so a request that is still
     // running does not outlive the title it was for.
     let _stop = cancel.clone().drop_guard();
     let said = tokio::time::timeout(wait, async {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err("the summary request was cancelled".to_owned()),
+            result = provider.prepare() => result.map_err(|error| error.to_string())?,
+        }
+        let wire = provider
+            .encode(&request)
+            .map_err(|error| error.to_string())?;
         let mut stream = provider
             .send(wire, cancel.clone())
             .await
@@ -88,6 +93,10 @@ async fn generate_within(
         while let Some(delta) = stream.next().await {
             match delta.map_err(|error| error.to_string())? {
                 ModelDelta::Text { text } => said.push_str(&text),
+                // A refusal arrives as text, and its words are not a title.
+                ModelDelta::Finish { finish_reason, .. } if finish_reason.is_refusal() => {
+                    return Err("the summarizer declined to give a title".to_owned());
+                }
                 ModelDelta::Finish { .. } => break,
                 ModelDelta::Reasoning { .. }
                 | ModelDelta::Served(_)
@@ -403,6 +412,21 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error, "the summarizer did not answer in time");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_not_a_title() {
+        let provider = Scripted::with(vec![
+            Ok(ModelDelta::Text {
+                text: "I can't help with that.".to_owned(),
+            }),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::REFUSAL),
+                usage: Usage::default(),
+            }),
+        ]);
+        let error = generate(&host(&provider), "hello").await.unwrap_err();
+        assert_eq!(error, "the summarizer declined to give a title");
     }
 
     #[tokio::test]

@@ -22,6 +22,8 @@ folded into a later committed event. Schema version for this build is `1`.
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
 | `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
 | `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
+| `steer.refused` | Yes | `turn_id`. A steered input was refused by a `user_message` hook before it committed. The surface removes that input from its steering dock; what was typed behind it stays for the session to run |
+| `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`. A harness-authored message the model reads in the developer role, never as user input. It starts a turn but skips user hooks, attachments, mention and skill parsing, steering markers, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake`, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
 | `turn.started` | Yes | `turn_id` |
 | `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `dialect?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
@@ -32,17 +34,25 @@ folded into a later committed event. Schema version for this build is `1`.
 | `tool.output` | No | `call_id`, `data` |
 | `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
+| `shell.started` | Yes | `shell_id`, `command`, `timeout_s` |
+| `shell.output` | No | `shell_id`, `data` |
+| `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
-| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy`) |
+| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
+| `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple` |
+| `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?`, `session_id?` (the child session the group belonged to; absent when the command was the session's own) |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
 | `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
+| `hook.completed` | Yes | `event`, `handler`, `outcome` (`continued` \| `stopped` \| `denied` \| `allowed` \| `asked` \| `error` \| `timeout`), `duration_ms`, `reason?`. One configured handler invocation finished, recorded before its decision is acted on |
+| `mcp.elicitation.requested` | Yes | `server`, `request_id`, `mode` (`form` \| `url`), `message` (redacted) |
+| `mcp.elicitation.resolved` | Yes | `server`, `request_id`, `mode`, `action` (`accept` \| `decline` \| `cancel`), `source` (`user` \| `hook` \| `policy` \| `cancel`), `reason?` |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction`, as its code; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session) |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session) |
 
 `raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
 and `reasoning_details` when present, tool calls, effective finish reason, and usage. It does not hold
@@ -65,7 +75,8 @@ directory. If that append fails, the sandbox emits a `warning` event with code
 ### Approvals
 
 `approval.requested` and `approval.resolved` record a request to rerun a `bash`
-call the sandbox refused. `detail` has this shape:
+call the sandbox refused, or a [command a person ran](#commands-a-person-ran),
+whose `call_id` is its `shell_id`. `detail` has this shape:
 
 ```json
 {
@@ -82,9 +93,60 @@ or both, where `network` is `"open"` or `{"hosts": ["host:port"]}`. `exit_code`
 is absent when the command was ended by a signal. Paths and hosts are redacted
 like other recorded text.
 
-`by` is `user` when a person answered, including by interrupting, and `policy`
-when the headless policy did or when a resume closed a request that was never
-answered. A build that predates these events cannot open a log that holds them.
+`by` is `user` when a person answered, including by interrupting, `hook` when a
+`permission_request` handler decided it, and `policy` when the headless policy
+did or when a resume closed a request that was never answered. A build that predates these events cannot open a log that holds them.
+
+### Owner questions
+
+`question.requested` and `question.resolved` record a model-authored question
+asked of the session's owner through `ask-user`, and the owner's outcome. A
+question is either free-form or offers one-line choices for single-select or
+multi-select (`multiple`). `title` is the optional box label; without it the
+surface uses `Question`. `choices` is absent for a free-form question.
+`question.requested` also carries `multiple` as a boolean. The `question_id` has
+a `q_` prefix and is separate from approval IDs; `call_id` is the hosting model
+`bash` call. The question is information, never permission: its reply never
+resolves an approval, and an approval decision never answers it. Question
+events are a plane separate from approvals, live only while the hosting call
+runs, and never fold into a transcript message. The answer reaches the model
+only as the hosting command's ordinary output (choices joined by newlines and,
+when present, a blank line, `Additional context:`, and the raw context), which
+goes through the usual output redaction.
+
+`question`, `title`, and `choices` are already redacted when recorded. A title
+and choices are trimmed, non-blank, single-line, and distinct; `multiple` requires
+choices. A free-form question accepts only a non-blank `Answered(String)`; a
+choice question accepts only `AnsweredChoices`, naming exactly one offered choice
+for single-select or one or more distinct offered choices for multi-select, plus
+optional non-blank additional context. `question.resolved` records only the
+outcome and never the answer or context: `answered` means the owner supplied a
+valid answer,
+`declined` that the owner declined, and `cancelled` that the turn, call, surface,
+resume, or fork ended before an answer was resolved. A question has no timeout;
+while it waits, the hosting call's deadline is paused and the call stays
+observed. A resume closes every question left open with `question.resolved`
+(`cancelled`); a forked session copies the question events and closes any copied
+pending question `cancelled` without touching the source. Earlier records without
+`title`, `choices`, or `multiple` decode as free-form questions with no title.
+A build that predates these events cannot open a log that holds them.
+
+### Commands a person ran
+
+`shell.started`, `shell.output`, and `shell.finished` record a command a person
+typed with `!` in the terminal interface. It runs outside any turn, so no model
+call announced it and it has no `call_id`: `shell_id` is the session's own,
+`shell_<n>`, counted with the message and turn ids. `shell.started` and
+`shell.finished` are committed. `shell.output` is broadcast only and carries
+output that is already redacted, and `command` is the command as recorded, after
+redaction.
+
+`shell.finished` carries the fields `tool.finished` does, less `shell_reset` and
+`cwd`, plus `command` and `msg_id`, the id of the message the result folds to. A
+resume closes a `shell.started` that never finished with a `shell.finished`
+marked `interrupted`. If the sandbox refused the command, `approval.requested`
+names its `shell_id`. A build that predates these events cannot open a log that
+holds them.
 
 ### Reasoning effort
 
@@ -149,9 +211,14 @@ The default `core.identity` view builds the next request in log order:
 |---|---|
 | `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
 | `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
+| `developer.message` | `{role:"developer", content}`; a wake trigger stays metadata on the event and adds no user message |
 | `model.response` | `{role:"assistant", content: text, reasoning?, reasoning_details?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
+| `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
+| `shell.started` | Nothing; only the end of a command is a message |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
+| `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | Nothing; hook outcomes, refused steers, and MCP elicitation records are bookkeeping, not transcript messages |
+| `question.requested`, `question.resolved` | Nothing; the answer and context reach the model only as the hosting command's output, and the question records are kept in the snapshot's `questions`, not messages |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
 | `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |
 

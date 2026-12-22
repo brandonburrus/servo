@@ -133,6 +133,9 @@ impl Command for McpCommand {
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        self.connections
+            .elicitation()
+            .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
         let outcome = self
             .run(&invocation.argv, invocation.stdin.as_deref(), &cwd)
@@ -144,6 +147,9 @@ impl Command for McpCommand {
 
     /// The live tool list, because it is only known once the server is connected.
     async fn help(&self, invocation: Invocation, mut io: CommandIo) -> Result<Option<i32>> {
+        self.connections
+            .elicitation()
+            .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
         let outcome = self.listing(&cwd, true).await;
         write(io.stdout(), &outcome.stdout).await?;
@@ -168,9 +174,15 @@ mod tests {
     use super::*;
     use crate::testing::capture::{self, Capture, Closed};
     use crate::testing::{Fake, Step, resolved};
-    use serde_json::Value;
-    use servo_agent_sdk::{CommandIo, SecretsHandle};
+    use async_trait::async_trait;
+    use serde_json::{Value, json};
+    use servo_agent_sdk::{
+        ChildSpec, CommandIo, ElicitationOutcome, ElicitationRequest, Error, EventStream,
+        ModelInfo, SecretsHandle, SessionHandle, SessionId, SessionSnapshot, Spawned, TurnId,
+        TurnOutcome,
+    };
     use std::path::PathBuf;
+    use std::sync::Mutex;
 
     const CWD: &str = "/work";
 
@@ -203,6 +215,74 @@ mod tests {
 
     fn invocation(words: &[&str]) -> Invocation {
         Invocation::new(argv(words), PathBuf::from(CWD))
+    }
+
+    /// A session handle that records the server's question and answers with one
+    /// fixed outcome, standing in for the live session's elicitation service.
+    struct Questioned {
+        asked: Mutex<Vec<ElicitationRequest>>,
+        outcome: ElicitationOutcome,
+    }
+
+    impl Questioned {
+        fn new(outcome: ElicitationOutcome) -> Arc<Self> {
+            Arc::new(Self {
+                asked: Mutex::new(Vec::new()),
+                outcome,
+            })
+        }
+
+        fn asked(&self) -> Vec<ElicitationRequest> {
+            self.asked.lock().expect("not poisoned").clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionHandle for Questioned {
+        fn id(&self) -> SessionId {
+            SessionId::new("questioned")
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _: ChildSpec) -> servo_agent_sdk::Result<Spawned> {
+            Err(Error::Other("this session starts no children".into()))
+        }
+
+        async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
+            Err(Error::Other("this session takes no tasks".into()))
+        }
+
+        async fn send(&self, _: &str) -> servo_agent_sdk::Result<TurnId> {
+            Err(Error::Other("this session takes no input".into()))
+        }
+
+        async fn subscribe(&self, _: Option<u64>) -> servo_agent_sdk::Result<EventStream> {
+            Err(Error::Other("this session streams nothing".into()))
+        }
+
+        async fn snapshot(&self) -> servo_agent_sdk::Result<SessionSnapshot> {
+            Ok(SessionSnapshot::default())
+        }
+
+        async fn interrupt(&self) -> servo_agent_sdk::Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> servo_agent_sdk::Result<TurnOutcome> {
+            Err(Error::Other("this session runs no turns".into()))
+        }
+
+        async fn set_model(&self, _: &str) -> servo_agent_sdk::Result<ModelInfo> {
+            Err(Error::Other("this session has one model".into()))
+        }
+
+        async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
+            self.asked.lock().expect("not poisoned").push(request);
+            self.outcome.clone()
+        }
     }
 
     #[tokio::test]
@@ -649,6 +729,94 @@ mod tests {
         command(&fake).invoke(call, io).await.expect("runs");
 
         assert_eq!(fake.cwds(), [PathBuf::from("/caller")]);
+    }
+
+    #[tokio::test]
+    async fn a_session_supplies_the_answer_to_a_servers_form_question() {
+        let fake = Arc::new(Fake::serving());
+        let session = Questioned::new(ElicitationOutcome::accepted(
+            "user",
+            Some(json!({ "name": "Ada", "color": "red" })),
+        ));
+        let (io, stdout, stderr) = capture::io();
+        let call = invocation(&["elicit", "--kind", "form"]).with_session(session.clone());
+
+        let code = command(&fake).invoke(call, io).await.expect("runs");
+
+        assert_eq!(code, 0, "{}", stderr.text());
+        let answer: Value = serde_json::from_str(stdout.text().trim()).expect("JSON");
+        assert_eq!(answer["action"], "accept");
+        assert_eq!(answer["content"], json!({ "name": "Ada", "color": "red" }));
+        let asked = session.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].server, "fixture");
+        assert_eq!(asked[0].mode, "form");
+        assert_eq!(asked[0].message, "Please answer");
+        assert_eq!(asked[0].url, None);
+        assert!(!asked[0].request_id.is_empty());
+        let schema = asked[0].requested_schema.as_ref().expect("a schema");
+        assert!(schema["properties"]["name"].is_object());
+        assert_eq!(schema["required"], json!(["name"]));
+    }
+
+    #[tokio::test]
+    async fn a_server_question_with_no_session_is_declined() {
+        let fake = Arc::new(Fake::serving());
+        let (io, stdout, stderr) = capture::io();
+
+        let code = command(&fake)
+            .invoke(invocation(&["elicit", "--kind", "empty"]), io)
+            .await
+            .expect("runs");
+
+        assert_eq!(code, 0, "{}", stderr.text());
+        let answer: Value = serde_json::from_str(stdout.text().trim()).expect("JSON");
+        assert_eq!(answer["action"], "decline");
+        assert!(answer.get("content").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_owners_decline_and_cancellation_reach_the_server_as_they_are() {
+        for (outcome, expected) in [
+            (ElicitationOutcome::declined("user", None), "decline"),
+            (
+                ElicitationOutcome::cancelled("cancel", Some("cancelled".into())),
+                "cancel",
+            ),
+        ] {
+            let fake = Arc::new(Fake::serving());
+            let session = Questioned::new(outcome);
+            let (io, stdout, _) = capture::io();
+            let call = invocation(&["elicit", "--kind", "empty"]).with_session(session);
+
+            let code = command(&fake).invoke(call, io).await.expect("runs");
+
+            assert_eq!(code, 0);
+            let answer: Value = serde_json::from_str(stdout.text().trim()).expect("JSON");
+            assert_eq!(answer["action"], expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_url_question_reaches_the_session_with_its_url_and_no_schema() {
+        let fake = Arc::new(Fake::serving());
+        let session = Questioned::new(ElicitationOutcome::accepted("user", None));
+        let (io, stdout, _) = capture::io();
+        let call = invocation(&["elicit", "--kind", "url", "--message", "Sign in now"])
+            .with_session(session.clone());
+
+        let code = command(&fake).invoke(call, io).await.expect("runs");
+
+        assert_eq!(code, 0);
+        let answer: Value = serde_json::from_str(stdout.text().trim()).expect("JSON");
+        assert_eq!(answer["action"], "accept");
+        assert!(answer.get("content").is_none());
+        let asked = session.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].mode, "url");
+        assert_eq!(asked[0].message, "Sign in now");
+        assert_eq!(asked[0].url.as_deref(), Some("https://example.com/login"));
+        assert_eq!(asked[0].requested_schema, None);
     }
 
     #[tokio::test]

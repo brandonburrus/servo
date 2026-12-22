@@ -24,6 +24,7 @@ use servo_agent_sdk::{
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;
+use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
 
 /// The fixed text used for the one warning a failed local log reports.
@@ -163,11 +164,37 @@ impl LocalLog {
         include_content: bool,
         sensitive_values: Vec<String>,
     ) -> LocalLogHandle {
+        self.session_with_redactions(level, include_content, Redactions::new(sensitive_values))
+    }
+
+    /// Build a per-session view whose redaction also observes values a live
+    /// boundary learns later, such as a provider key resolved on first use.
+    #[must_use]
+    pub fn session_with_boundary(
+        &self,
+        level: LogLevel,
+        include_content: bool,
+        sensitive_values: Vec<String>,
+        boundary: &RedactionBoundary,
+    ) -> LocalLogHandle {
+        self.session_with_redactions(
+            level,
+            include_content,
+            Redactions::new(sensitive_values).with_boundary(boundary),
+        )
+    }
+
+    fn session_with_redactions(
+        &self,
+        level: LogLevel,
+        include_content: bool,
+        redactions: Redactions,
+    ) -> LocalLogHandle {
         LocalLogHandle {
             log: self.clone(),
             level,
             include_content,
-            redactions: Arc::new(Redactions::new(sensitive_values)),
+            redactions: Arc::new(redactions),
         }
     }
 
@@ -578,6 +605,17 @@ impl LocalLogHandle {
                 }
                 (LogLevel::Info, "user.message", fields)
             }
+            EventPayload::DeveloperMessage {
+                msg_id, content, ..
+            } => {
+                let mut fields = fields()
+                    .string("msg_id", msg_id.as_str())
+                    .uint("chars", content.chars().count() as u64);
+                if self.include_content {
+                    fields = fields.string("content", content);
+                }
+                (LogLevel::Info, "developer.message", fields)
+            }
             // A name is something a person typed, so it is a count unless content
             // is allowed, as a user message is.
             EventPayload::SessionRenamed { title, .. } => {
@@ -790,6 +828,59 @@ impl LocalLogHandle {
                 };
                 (level, "tool.finished", fields)
             }
+            EventPayload::ShellStarted {
+                shell_id,
+                command,
+                timeout_s,
+            } => {
+                let mut fields = fields()
+                    .string("shell_id", shell_id.as_str())
+                    .uint("timeout_s", *timeout_s);
+                if self.include_content {
+                    fields = fields.string("command", command);
+                }
+                (LogLevel::Info, "shell.started", fields)
+            }
+            EventPayload::ShellFinished {
+                shell_id,
+                exit_code,
+                signal,
+                timed_out,
+                interrupted,
+                duration_ms,
+                output_inline,
+                output_bytes,
+                output_lines,
+                binary,
+                command,
+                ..
+            } => {
+                let mut fields = fields()
+                    .string("shell_id", shell_id.as_str())
+                    .opt_int("exit_code", *exit_code)
+                    .opt_int("signal", *signal)
+                    .bool("timed_out", *timed_out)
+                    .bool("interrupted", *interrupted)
+                    .uint("duration_ms", *duration_ms)
+                    .uint("output_bytes", *output_bytes)
+                    .uint("output_lines", *output_lines)
+                    .bool("binary", *binary);
+                if self.include_content {
+                    fields = fields
+                        .string("command", command)
+                        .string("output", output_inline);
+                }
+                let level = if *timed_out
+                    || *interrupted
+                    || exit_code.is_none_or(|code| code != 0)
+                    || signal.is_some()
+                {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                };
+                (level, "shell.finished", fields)
+            }
             EventPayload::ToolVetoed {
                 call_id,
                 plugin,
@@ -929,6 +1020,102 @@ impl LocalLogHandle {
                     .string("decision", decision.as_str())
                     .string("by", by.as_str()),
             ),
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+                ..
+            } => {
+                let mut fields = fields()
+                    .string("question_id", question_id.as_str())
+                    .string("call_id", call_id.as_str());
+                if *multiple {
+                    fields = fields.bool("multiple", true);
+                }
+                if self.include_content {
+                    fields = fields.string("question", question);
+                    if let Some(title) = title {
+                        fields = fields.string("title", title);
+                    }
+                    if !choices.is_empty() {
+                        fields = fields.string("choices", &choices.join("\n"));
+                    }
+                }
+                (LogLevel::Info, "question.requested", fields)
+            }
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome,
+            } => (
+                LogLevel::Info,
+                "question.resolved",
+                fields()
+                    .string("question_id", question_id.as_str())
+                    .string("outcome", outcome.as_str()),
+            ),
+            EventPayload::SteerRefused { turn_id } => (
+                LogLevel::Info,
+                "steer.refused",
+                fields().string("turn_id", turn_id.as_str()),
+            ),
+            EventPayload::HookCompleted {
+                event,
+                handler,
+                outcome,
+                duration_ms,
+                reason,
+            } => {
+                let mut fields = fields()
+                    .string("event", event.as_str())
+                    .string("handler", handler)
+                    .string("outcome", outcome)
+                    .uint("duration_ms", *duration_ms);
+                if self.include_content
+                    && let Some(reason) = reason
+                {
+                    fields = fields.string("reason", reason);
+                }
+                (LogLevel::Info, "hook.completed", fields)
+            }
+            EventPayload::McpElicitationRequested {
+                server,
+                request_id,
+                mode,
+                message,
+            } => {
+                let mut fields = fields()
+                    .string("server", server)
+                    .string("request_id", request_id)
+                    .string("mode", mode);
+                if self.include_content {
+                    fields = fields.string("message", message);
+                }
+                (LogLevel::Info, "mcp.elicitation.requested", fields)
+            }
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action,
+                source,
+                reason,
+            } => {
+                let mut fields = fields()
+                    .string("server", server)
+                    .string("request_id", request_id)
+                    .string("mode", mode)
+                    .string("action", action)
+                    .string("source", source);
+                if self.include_content
+                    && let Some(reason) = reason
+                {
+                    fields = fields.string("reason", reason);
+                }
+                (LogLevel::Info, "mcp.elicitation.resolved", fields)
+            }
             EventPayload::Warning { code, message } => {
                 let mut fields = fields().string("code", code);
                 if self.include_content {
@@ -936,7 +1123,9 @@ impl LocalLogHandle {
                 }
                 (LogLevel::Warn, "warning", fields)
             }
-            EventPayload::ModelDelta { .. } | EventPayload::ToolOutput { .. } => return None,
+            EventPayload::ModelDelta { .. }
+            | EventPayload::ToolOutput { .. }
+            | EventPayload::ShellOutput { .. } => return None,
         };
         Some((level, name, fields))
     }
@@ -1184,6 +1373,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn late_boundary_values_are_redacted_from_local_logs() {
+        let dir = tempfile::tempdir().expect("temp");
+        let log = LocalLog::at(dir.path());
+        let boundary = RedactionBoundary::new(None, None);
+        let handle = log.session_with_boundary(LogLevel::Info, true, Vec::new(), &boundary);
+
+        boundary.add_seeds(["sk-late-secret"]);
+        assert_eq!(
+            handle.redactions.sanitize("value sk-late-secret here"),
+            "value [redacted] here"
+        );
+    }
+
     fn setup(
         level: LogLevel,
         include_content: bool,
@@ -1322,6 +1525,130 @@ mod tests {
             assert!(text.contains(r#"by="policy""#), "{text}");
             assert_eq!(text.contains("/opt/private/a"), include_content, "{text}");
         }
+    }
+
+    #[test]
+    fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
+        for include_content in [false, true] {
+            let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+            handle.observe(
+                &session(),
+                &EventPayload::QuestionRequested {
+                    question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                    call_id: CallId::from("call_1"),
+                    question: "which environment?".to_owned(),
+                    title: Some("Environment".to_owned()),
+                    choices: vec!["Staging".to_owned(), "Production".to_owned()],
+                    multiple: true,
+                    allow_blank: false,
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::QuestionResolved {
+                    question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                    outcome: servo_agent_sdk::QuestionOutcome::Answered,
+                },
+            );
+
+            let text = fs::read_to_string(log_path(&dir)).expect("log");
+            assert!(text.contains("question.requested"), "{text}");
+            assert!(text.contains(r#"question_id="q_1""#), "{text}");
+            assert!(text.contains("question.resolved"), "{text}");
+            assert!(text.contains(r#"outcome="answered""#), "{text}");
+            assert!(text.contains("multiple=true"), "{text}");
+            for content in ["which environment?", "Environment", "Staging", "Production"] {
+                assert_eq!(text.contains(content), include_content, "{content}: {text}");
+            }
+            assert!(!text.contains("answer="), "{text}");
+        }
+    }
+
+    /// A command a person ran is logged like a model's: that it started and how it
+    /// ended always, what was typed and what it printed only when content is
+    /// wanted, and the live output never.
+    #[test]
+    fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
+        for include_content in [false, true] {
+            let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+            handle.observe(
+                &session(),
+                &EventPayload::ShellStarted {
+                    shell_id: CallId::from("shell_1"),
+                    command: "cat private.txt".to_owned(),
+                    timeout_s: 120,
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::ShellOutput {
+                    shell_id: CallId::from("shell_1"),
+                    data: "live chunk".to_owned(),
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::ShellFinished {
+                    shell_id: CallId::from("shell_1"),
+                    msg_id: MsgId::from("msg_2"),
+                    command: "cat private.txt".to_owned(),
+                    exit_code: Some(2),
+                    signal: None,
+                    timed_out: false,
+                    interrupted: false,
+                    duration_ms: 9,
+                    output_inline: "secret contents".to_owned(),
+                    output_path: None,
+                    output_bytes: 15,
+                    output_lines: 1,
+                    binary: false,
+                },
+            );
+
+            let text = fs::read_to_string(log_path(&dir)).expect("log");
+            assert!(text.contains("shell.started"), "{text}");
+            assert!(text.contains(r#"shell_id="shell_1""#), "{text}");
+            assert!(text.contains("shell.finished"), "{text}");
+            assert!(text.contains("exit_code=2"), "{text}");
+            assert!(
+                !text.contains("live chunk"),
+                "live output is not logged: {text}"
+            );
+            assert_eq!(text.contains("cat private.txt"), include_content, "{text}");
+            assert_eq!(text.contains("secret contents"), include_content, "{text}");
+        }
+    }
+
+    /// A command a person ran that failed is an error line, the way a model's is.
+    #[test]
+    fn a_persons_command_that_failed_is_logged_as_an_error() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 0);
+        for (exit_code, interrupted) in [(Some(0), false), (Some(1), false), (None, true)] {
+            handle.observe(
+                &session(),
+                &EventPayload::ShellFinished {
+                    shell_id: CallId::from("shell_1"),
+                    msg_id: MsgId::from("msg_2"),
+                    command: "x".to_owned(),
+                    exit_code,
+                    signal: None,
+                    timed_out: false,
+                    interrupted,
+                    duration_ms: 1,
+                    output_inline: String::new(),
+                    output_path: None,
+                    output_bytes: 0,
+                    output_lines: 0,
+                    binary: false,
+                },
+            );
+        }
+        let text = fs::read_to_string(log_path(&dir)).expect("log");
+        assert_eq!(
+            text.matches("shell.finished").count(),
+            2,
+            "a clean exit is below the error level and the other two are not: {text}"
+        );
     }
 
     fn log_path(dir: &tempfile::TempDir) -> PathBuf {
@@ -1571,8 +1898,14 @@ mod tests {
             }],
             steered: false,
         };
+        let developer = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: "private wake".to_owned(),
+            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+        };
         handle.observe(&session(), &response);
         handle.observe(&session(), &user);
+        handle.observe(&session(), &developer);
         let text = read_log(&dir);
         assert!(text.contains("tool_call_count=1"), "{text}");
         assert!(text.contains("parts=1"), "{text}");
@@ -1582,16 +1915,24 @@ mod tests {
             "private answer",
             "private thought",
             "private prompt",
+            "private wake",
             "tool_calls=",
         ] {
             assert!(!text.contains(hidden), "leaked {hidden}: {text}");
         }
 
         let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        let developer = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: "private wake".to_owned(),
+            trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+        };
         handle.observe(&session(), &response);
         handle.observe(&session(), &user);
+        handle.observe(&session(), &developer);
         let text = read_log(&dir);
         assert!(text.contains("text=\"private answer\""), "{text}");
+        assert!(text.contains("content=\"private wake\""), "{text}");
         assert!(text.contains("reasoning=\"private thought\""), "{text}");
         assert!(text.contains("content=\"private prompt\""), "{text}");
         assert!(text.contains("calls="), "{text}");
@@ -2371,5 +2712,94 @@ mod tests {
         handle.observe(&session(), &warning("after"));
         assert_eq!(log.take_shutdown_warning(), None);
         assert!(!log_path(&dir).exists());
+    }
+    /// Hook outcomes, a hook-made approval, and MCP elicitation have fixed
+    /// log lines: the event, the actor, and the optional reason or message.
+    #[test]
+    fn hook_approval_and_elicitation_log_lines_are_pinned() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::HookCompleted {
+                event: servo_agent_sdk::HookPoint::ToolBefore,
+                handler: "command#0".to_owned(),
+                outcome: "denied".to_owned(),
+                duration_ms: 12,
+                reason: Some("not this command".to_owned()),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::ApprovalResolved {
+                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                decision: servo_agent_sdk::ApprovalDecision::Deny,
+                by: servo_agent_sdk::ApprovalBy::Hook,
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationRequested {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                message: "Need your name".to_owned(),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationResolved {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                action: "decline".to_owned(),
+                source: "policy".to_owned(),
+                reason: Some("no_owner".to_owned()),
+            },
+        );
+        insta::assert_snapshot!(read_log(&dir));
+    }
+
+    /// Without content the log keeps the shape and drops the handler's reason
+    /// and the server's message.
+    #[test]
+    fn hook_and_elicitation_content_is_omitted_unless_wanted() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::HookCompleted {
+                event: servo_agent_sdk::HookPoint::ToolBefore,
+                handler: "command#0".to_owned(),
+                outcome: "denied".to_owned(),
+                duration_ms: 12,
+                reason: Some("not this command".to_owned()),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationRequested {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                message: "Need your name".to_owned(),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationResolved {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                action: "decline".to_owned(),
+                source: "policy".to_owned(),
+                reason: Some("no_owner".to_owned()),
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("hook.completed"), "{text}");
+        assert!(text.contains("mcp.elicitation.requested"), "{text}");
+        assert!(text.contains("mcp.elicitation.resolved"), "{text}");
+        assert!(!text.contains("not this command"), "{text}");
+        assert!(!text.contains("Need your name"), "{text}");
+        assert!(!text.contains("no_owner"), "{text}");
     }
 }

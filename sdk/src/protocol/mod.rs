@@ -22,6 +22,7 @@ mod event;
 mod hook;
 mod message;
 mod prompt;
+mod question;
 mod session;
 mod snapshot;
 mod text;
@@ -39,7 +40,7 @@ pub use dispatch::{
 pub use event::{
     BlobRef, CallId, ChildKind, ContextOp, ErrorKind, Event, EventPayload, InvocationId, MsgId,
     PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId,
-    TurnReason,
+    TurnReason, WakeTrigger,
 };
 pub use hook::HookPoint;
 pub use message::{
@@ -47,6 +48,7 @@ pub use message::{
     ReasoningEcho, ReasoningEffort, ServedBy, SystemRole, ToolCall, Usage, WireRequest,
 };
 pub use prompt::PromptEnv;
+pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
 pub use session::{ForkedFrom, SessionMeta, SessionStatus};
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,

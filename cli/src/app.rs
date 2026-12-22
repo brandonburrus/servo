@@ -14,12 +14,13 @@ use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
     KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot, Prompt,
-    Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
-    render, render_with, resolve_key, today,
+    RedactionBoundary, Shell, ShellSettings, Sources, TrustStore, load_prompt_config,
+    load_tui_config, load_with, render, render_with, today,
 };
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
-    SecretValue, SessionId, TextRedactor,
+    AuditSink, BuildInfo, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
+    SessionId, TextRedactor,
 };
 use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
@@ -37,11 +38,9 @@ pub(crate) struct Prepared {
     pub env: BTreeMap<String, String>,
     /// The secret store the `secrets` plugin registered, when it is enabled.
     pub store: Option<Arc<dyn SecretStore>>,
-    /// The selected provider's key, already resolved so a missing key fails
-    /// before a session exists. `SecretValue` keeps `Debug` safe.
-    pub key: SecretValue,
-    /// Keys resolved at startup for explicit secondary roles on other providers.
-    pub secondary_keys: Vec<SecretValue>,
+    /// The one redaction boundary every executable, provider, and child shares.
+    /// Keys seed it when a provider first resolves them.
+    pub redaction: RedactionBoundary,
     /// The resolved servo home, when one exists. The local diagnostic log lives
     /// under it.
     pub home: Option<PathBuf>,
@@ -63,8 +62,7 @@ impl std::fmt::Debug for Prepared {
             .field("plugins", &self.plugins)
             .field("env", &format_args!("<{} variables>", self.env.len()))
             .field("store", &self.store.as_ref().map(|store| store.id()))
-            .field("key", &self.key)
-            .field("secondary_keys", &self.secondary_keys)
+            .field("redaction", &self.redaction)
             .field("home", &self.home)
             .field("user_config", &self.user_config)
             .field("policy", &self.policy)
@@ -170,7 +168,13 @@ fn account_home() -> Option<PathBuf> {
 /// would read the wrong user's, so here an unset `HOME` is no home. Trust is read
 /// from the store, and anything that stops it being read is not trust.
 pub(crate) fn host_context(sources: &Sources) -> HostContext {
-    let mut host = HostContext::new().with_cwd(&sources.cwd);
+    let mut build = BuildInfo::new().with_version_line(crate::version::line());
+    if let Some(changelog) = crate::changelog::installed() {
+        build = build.with_changelog(changelog);
+    }
+    let mut host = HostContext::new()
+        .with_cwd(&sources.cwd)
+        .with_build_info(build);
     if let Some(home) = sources.env.get("HOME").filter(|home| !home.is_empty()) {
         let home = PathBuf::from(home);
         host = host.with_home(crate::sessions::absolute_home(&home).unwrap_or(home));
@@ -206,27 +210,15 @@ fn prepare_from(
         &config.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources),
+        &host_context(&sources).with_pricing(config.price_table()),
     )
     .map_err(fail_plugin)?;
     plugins.validate_config(&config).map_err(fail_plugin)?;
     let store = plugins.secret_store();
-    let key = resolve_key(&config.endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
-    // Explicit secondary roles can name another provider, whose key must also
-    // resolve now. The default-only environment overrides do not reach them.
-    let mut resolved = Vec::new();
-    let mut secondary_keys = Vec::new();
-    for role in [&config.model_roles.summarizer, &config.model_roles.decision] {
-        if role.provider == config.model.provider || resolved.contains(&role.provider) {
-            continue;
-        }
-        let endpoint = config
-            .endpoint_for_role(role, &sources.env)
-            .map_err(fail_from)?;
-        let role_key = resolve_key(&endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
-        secondary_keys.push(role_key);
-        resolved.push(role.provider.clone());
-    }
+    let redaction = plugins
+        .redaction()
+        .with_seeds(config.credential_values_from_env(&sources.env));
+    redaction.withhold(config.secret_env_names());
     let home = sources
         .servo_home()
         .map(|home| crate::sessions::absolute_home(&home))
@@ -254,8 +246,7 @@ fn prepare_from(
         plugins,
         env: sources.env,
         store,
-        key,
-        secondary_keys,
+        redaction,
         home,
         user_config,
         policy: ProjectConfigPolicy::RequireTrust,
@@ -289,7 +280,7 @@ async fn render_prompt_from(
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources),
+        &host_context(&sources).with_pricing(setup.pricing.clone()),
     )
     .map_err(fail_plugin)?;
     plugins
@@ -299,6 +290,7 @@ async fn render_prompt_from(
         &sources.cwd.to_string_lossy(),
         setup.budgets.system_prompt_warn_limit,
         &plugins,
+        true,
     );
     let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
     let prompt = redaction.redact_prompt(&prompt);
@@ -341,7 +333,7 @@ pub(crate) fn load_plugins_at_policy(
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources),
+        &host_context(&sources).with_pricing(setup.pricing.clone()),
     )
     .map_err(fail_plugin)
 }
@@ -428,16 +420,39 @@ fn submit_while_running(sources: &Sources) -> SubmitWhileRunning {
     )
 }
 
+/// The theme a surface draws in, which the user config alone decides.
+///
+/// The workspace only picks which user config layers apply, as for
+/// [`submit_at_policy`], and a config that will not load leaves the surface on the
+/// default theme: the config's failure is reported where the config is loaded, not
+/// by a surface that cannot draw.
+pub(crate) fn theme_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> Theme {
+    Sources::from_process().map_or_else(
+        |_| Theme::default(),
+        |sources| theme_of(&with_cwd(sources, cwd).with_project_config(policy)),
+    )
+}
+
+/// The theme one set of layers names, or the default one when they will not load.
+fn theme_of(sources: &Sources) -> Theme {
+    load_tui_config(sources).map_or_else(|_| Theme::default(), |tui| tui.theme)
+}
+
 /// Render the prompt for a workspace from what the plugins contributed.
 ///
 /// The plugin set is an argument rather than something this reads itself, so
 /// `inspect` — which never builds a `Prepared` — renders the same prompt a
 /// session would, from the same contributions.
-fn render_for(cwd: &str, system_prompt_warn_limit: u64, plugins: &PluginSet) -> Prompt {
+fn render_for(
+    cwd: &str,
+    system_prompt_warn_limit: u64,
+    plugins: &PluginSet,
+    owner: bool,
+) -> Prompt {
     render(
         &env_for(cwd),
         plugins.contributions(),
-        &plugins.index(),
+        &plugins.index_for(owner),
         system_prompt_warn_limit,
     )
 }
@@ -453,11 +468,12 @@ impl Prepared {
     ///
     /// A resumed session keeps the directory it was started in, so the prompt it
     /// gets back describes that directory and not wherever the resume was typed.
-    pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
+    pub(crate) fn prompt_for(&self, cwd: &str, owner: bool) -> Prompt {
         render_for(
             cwd,
             self.config.budgets.system_prompt_warn_limit,
             &self.plugins,
+            owner,
         )
     }
 
@@ -473,7 +489,7 @@ impl Prepared {
         // an invitation to a failure the child cannot see coming.
         let index: Vec<IndexEntry> = self
             .plugins
-            .index()
+            .index_for(false)
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();
@@ -496,11 +512,21 @@ impl Prepared {
                     .iter()
                     .map(|registered| std::sync::Arc::clone(&registered.factory)),
             )
+            .with_redaction(self.redaction.clone())
     }
 
     /// The provider the resolved endpoint names, using the key resolved at
     /// startup so a switch and startup read the same source.
+    #[cfg(test)]
     pub(crate) fn provider(&self) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
+        self.lazy_provider(&self.providers())
+    }
+
+    /// The provider over `providers`, resolving its key only on first use.
+    pub(crate) fn lazy_provider(
+        &self,
+        providers: &servo_agent_core::ConfiguredProviders,
+    ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
         let api = &self.config.endpoint.api;
         let Some(registered) = self.plugins.provider(api) else {
             let known: Vec<&str> = self
@@ -515,19 +541,8 @@ impl Prepared {
                 format!("the apis in this build are: {}", known.join(", ")),
             ));
         };
-        let endpoint = servo_agent_sdk::ProviderEndpoint {
-            api: api.clone(),
-            base_url: Some(self.config.endpoint.base_url.clone()),
-            api_key: Some(self.key.expose_secret().to_owned()),
-            extra_body: self.config.endpoint.extra_body.clone(),
-            headers: self.config.endpoint.headers.clone(),
-        };
-        servo_agent_core::create_provider(
-            registered.factory.as_ref(),
-            &endpoint,
-            &self.config.model.id,
-        )
-        .map_err(|error| {
+        let _ = registered;
+        providers.lazy_primary().map_err(|error| {
             Fail::new(
                 format!("the provider could not be set up: {error}"),
                 "check the provider's endpoint configuration",
@@ -536,28 +551,22 @@ impl Prepared {
     }
 
     /// Values that must not reach a trace or a diagnostic: configured
-    /// endpoints, headers, keys from the environment, and the resolved key.
+    /// endpoints, headers, keys from the environment, and any keys this
+    /// process has already resolved.
     pub(crate) fn sensitive_values(&self) -> Vec<String> {
-        let secrets: Vec<String> = std::iter::once(&self.key)
-            .chain(&self.secondary_keys)
-            .map(|key| key.expose_secret().to_owned())
+        let secrets: Vec<String> = self
+            .store
+            .iter()
+            .flat_map(|store| store.known_values())
             .collect();
         self.config
             .sensitive_values_with_secrets(&self.env, &secrets)
     }
 
     /// The redaction boundary with every resolved credential seeded.
+    #[cfg(test)]
     pub(crate) fn redaction(&self) -> servo_agent_core::RedactionBoundary {
-        let secrets: Vec<String> = std::iter::once(&self.key)
-            .chain(&self.secondary_keys)
-            .map(|key| key.expose_secret().to_owned())
-            .collect();
-        let values = self
-            .config
-            .credential_values_with_secrets(&self.env, &secrets);
-        let boundary = self.plugins.redaction().with_seeds(values);
-        boundary.withhold(self.config.secret_env_names());
-        boundary
+        self.redaction.clone()
     }
 
     /// The hint context for a model endpoint failure on the selected provider.
@@ -628,10 +637,11 @@ impl Prepared {
 
     /// Every command name this plugin set offers the model: contributed commands
     /// and plugin-registered external executables, in registration order.
-    pub(crate) fn command_names(&self) -> Vec<String> {
+    pub(crate) fn command_names(&self, owner: bool) -> Vec<String> {
         self.plugins
             .commands()
             .iter()
+            .filter(|registered| owner || !registered.requires_owner())
             .map(|registered| registered.spec().name.clone())
             .chain(
                 self.plugins
@@ -648,9 +658,15 @@ impl Prepared {
         &self,
         executor: std::sync::Arc<dyn servo_agent_sdk::Executor>,
         guard_dir: Option<&Path>,
+        owner: bool,
     ) -> Vec<servo_agent_sdk::RegisteredCommand> {
-        let mut commands: Vec<servo_agent_sdk::RegisteredCommand> =
-            self.plugins.commands().to_vec();
+        let mut commands: Vec<servo_agent_sdk::RegisteredCommand> = self
+            .plugins
+            .commands()
+            .iter()
+            .filter(|registered| owner || !registered.requires_owner())
+            .cloned()
+            .collect();
         for registered in self.plugins.external_commands() {
             let spec = registered.command.spec.clone();
             let command = servo_agent_core::ExternalCommand::new(
@@ -860,6 +876,7 @@ pub(crate) fn fail_plugin(error: PluginError) -> Fail {
     Fail::new(error.problem(), error.hint())
 }
 
+#[cfg(test)]
 fn fail_key(error: SdkError) -> Fail {
     match error {
         SdkError::Secret { problem, hint } => Fail::new(problem, hint),
@@ -879,17 +896,21 @@ pub(crate) fn fail_from(error: ConfigError) -> Fail {
 }
 
 #[cfg(test)]
+use servo_agent_sdk::Error as SdkError;
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::sync::Arc;
 
     use async_trait::async_trait;
     use servo_agent_sdk::{
-        Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, Registry,
-        Result as PluginResult,
+        Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, PriceTable, Pricing,
+        Registry, Result as PluginResult,
     };
 
     use super::*;
+    use servo_agent_core::resolve_key;
 
     const USER_CONFIG: &str = r#"{
         "model": {"default": "openai/gpt-5"},
@@ -980,6 +1001,35 @@ mod tests {
             SubmitWhileRunning::Steer,
             "a config that will not load is a display setting's failure, not a refusal to open"
         );
+    }
+
+    #[test]
+    fn the_theme_comes_from_the_user_config_and_a_bad_one_leaves_the_default() {
+        let chosen = tree(&[("home/config.json", r#"{"theme": "light-high-contrast"}"#)]);
+        let sources =
+            Sources::new(chosen.path()).with_user_config(chosen.path().join("home/config.json"));
+        assert_eq!(theme_of(&sources).name(), "light-high-contrast");
+
+        let quiet = tree(&[]);
+        assert_eq!(theme_of(&Sources::new(quiet.path())).name(), "dark");
+
+        let unknown = tree(&[("home/config.json", r#"{"theme": "solarized"}"#)]);
+        let sources =
+            Sources::new(unknown.path()).with_user_config(unknown.path().join("home/config.json"));
+        assert_eq!(
+            theme_of(&sources).name(),
+            "dark",
+            "a config that will not load is reported where it loads, not by drawing"
+        );
+    }
+
+    #[test]
+    fn the_environment_outranks_the_config_file_for_the_theme() {
+        let chosen = tree(&[("home/config.json", r#"{"theme": "light"}"#)]);
+        let sources = Sources::new(chosen.path())
+            .with_user_config(chosen.path().join("home/config.json"))
+            .with_env("SERVO_THEME", "ansi");
+        assert_eq!(theme_of(&sources).name(), "ansi");
     }
 
     /// A temp directory with the given files, each written at its own path.
@@ -1093,6 +1143,77 @@ mod tests {
         assert_eq!(host_context(&empty).home(), None, "an empty HOME is unset");
     }
 
+    const PRICED_CONFIG: &str = r#"{
+        "model": {"default": "openai/gpt-5"},
+        "providers": {
+            "openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K",
+                "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10.0},
+                "models": {"mini": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}
+            }
+        }
+    }"#;
+
+    /// The prices a config states, as the host should hand them to a plugin.
+    fn priced() -> PriceTable {
+        let paid = Pricing::per_mtok(1.25, 10.0).expect("a price");
+        let free = Pricing::per_mtok(0.0, 0.0).expect("a price");
+        PriceTable::new()
+            .with_provider("openai", paid)
+            .with_model("openai", "mini", free)
+    }
+
+    /// A plugin that keeps the price table its set was built with.
+    struct PriceSpy(Arc<std::sync::Mutex<Vec<PriceTable>>>);
+
+    impl servo_agent_sdk::Plugin for PriceSpy {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("price_spy", "0.0.0", "records the prices the host gave it")
+        }
+
+        fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+            self.0.lock().unwrap().push(config.host().pricing().clone());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_inspected_prompts_plugins_are_handed_the_configs_prices() {
+        let dir = tree(&[("home/config.json", PRICED_CONFIG)]);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut builtins = plugins::builtins();
+        builtins.push(Arc::new(PriceSpy(Arc::clone(&seen))));
+        render_prompt_from(sources_in(dir.path(), "."), builtins)
+            .await
+            .expect("the prompt renders");
+        assert_eq!(*seen.lock().unwrap(), [priced()]);
+    }
+
+    /// Every other place the CLI builds a plugin set: a session start, which a
+    /// reload repeats, and the administration paths that list and toggle plugins.
+    ///
+    /// The extra plugin is installed process-wide and the first install wins, so
+    /// this is the only test that installs one; nextest gives each test its own
+    /// process.
+    #[test]
+    fn every_plugin_set_a_session_or_an_administration_path_builds_is_handed_the_prices() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        plugins::install("servo", vec![Arc::new(PriceSpy(Arc::clone(&seen)))]);
+        let dir = tree(&[("home/config.json", PRICED_CONFIG)]);
+        let sources = sources_in(dir.path(), ".");
+        let setup = load_prompt_config(&sources).expect("loads");
+
+        prepare_from(sources.clone(), Some("openai/gpt-5"), None).expect("a session start");
+        plugins::load_unvalidated(&setup, &sources).expect("a listing");
+        plugins::load_set(&setup, &sources, true).expect("a toggle on");
+        plugins::load_set(&setup, &sources, false).expect("a toggle off");
+        plugins::check_settings(&setup.plugins, &setup.runtime, &setup.pricing, &sources)
+            .expect("a config edit");
+
+        assert_eq!(*seen.lock().unwrap(), vec![priced(); 5]);
+    }
+
     #[test]
     fn the_builds_plugins_are_recorded_in_order() {
         let dir = tree(&[("home/config.json", USER_CONFIG)]);
@@ -1120,16 +1241,14 @@ mod tests {
     }
 
     #[test]
-    fn a_keychain_backed_key_stays_out_of_debug_and_is_marked_sensitive() {
+    fn a_keychain_backed_key_stays_out_of_debug_and_is_not_resolved_at_startup() {
         let (_dir, mut prepared) = configured(&[]);
         prepared.config.endpoint.key = KeySource::Secret("provider/openai".to_owned());
-        prepared.key = SecretValue::new("sk-keychain-secret");
 
         let printed = format!("{prepared:?}");
         assert!(!printed.contains("sk-keychain-secret"), "{printed}");
-        assert!(printed.contains("<redacted>"), "{printed}");
         assert!(
-            prepared
+            !prepared
                 .sensitive_values()
                 .iter()
                 .any(|value| value == "sk-keychain-secret")
@@ -1186,14 +1305,14 @@ mod tests {
                         "api_key_env": "K"
                     }
                 },
-                "jobs": {"tail": 50}
+                "not_built": {"whatever": true}
             }"#,
         )]);
         let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
             .expect_err("a block naming no plugin is an error");
         assert!(
             fail.to_string()
-                .contains("no plugin in this build is named `jobs`"),
+                .contains("no plugin in this build is named `not_built`"),
             "{fail}"
         );
     }
@@ -1224,8 +1343,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_distinct_role_keychain_secret_fails_startup_even_with_a_default_env_override() {
+    #[tokio::test]
+    async fn a_distinct_role_keychain_secret_is_resolved_only_on_first_use() {
         for role in ["summarizer", "decision"] {
             let config = format!(
                 r#"{{
@@ -1251,11 +1370,22 @@ mod tests {
             sources
                 .env
                 .insert("OVERRIDE_KEY".into(), "sk-override".into());
-            let fail = prepare_from(sources, Some("openai/gpt-5"), None)
-                .expect_err("a role key that cannot be resolved must fail before the session");
-            let message = fail.to_string();
-            assert!(message.contains("provider/other"), "{role}: {message}");
-            assert!(message.contains("no secret store"), "{role}: {message}");
+            let prepared = prepare_from(sources, Some("openai/gpt-5"), None)
+                .expect("startup must not resolve role keys");
+            if role == "summarizer" {
+                let (provider, choice, _) = prepared
+                    .providers()
+                    .lazy_summarizer()
+                    .expect("the role provider is built lazily");
+                assert_eq!(choice.provider, "other");
+                let fail = provider
+                    .prepare()
+                    .await
+                    .expect_err("the role key resolves on first use");
+                let message = fail.to_string();
+                assert!(message.contains("provider/other"), "{message}");
+                assert!(message.contains("no secret store"), "{message}");
+            }
         }
     }
 
@@ -1388,8 +1518,8 @@ mod tests {
 
     /// The same `Prepared`, with a plugin that hosts two commands.
     ///
-    /// The build's own plugins register no model-facing command, and a prompt with
-    /// an empty index cannot show what a child's filter left out.
+    /// A prompt with only core's owner-only command has no child-visible command,
+    /// so the filter has nothing to keep or drop without this plugin.
     fn with_commands(mut prepared: Prepared) -> Prepared {
         let mut builtins = plugins::builtins();
         builtins.push(Arc::new(Hosts));
@@ -1436,8 +1566,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
+    #[tokio::test]
+    async fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
         let (_dir, mut prepared) = configured(&[]);
         let mut builtins = plugins::builtins();
         builtins.push(Arc::new(LeakingProvider));
@@ -1455,7 +1585,14 @@ mod tests {
             .headers
             .insert("x-token".to_owned(), "header-secret".to_owned());
 
-        let fail = prepared.provider().err().expect("the factory refuses");
+        let provider = prepared
+            .providers()
+            .lazy_primary()
+            .expect("the provider is built lazily");
+        let fail = provider
+            .prepare()
+            .await
+            .expect_err("the factory refuses on first use");
 
         let said = fail.to_string();
         assert!(said.contains("the provider could not be set up"), "{said}");
@@ -1566,8 +1703,8 @@ mod tests {
     #[test]
     fn a_prompt_describes_the_directory_it_is_rendered_for() {
         let (_dir, prepared) = configured(&[]);
-        let here = prepared.prompt_for("/work/here");
-        let there = prepared.prompt_for("/work/there");
+        let here = prepared.prompt_for("/work/here", true);
+        let there = prepared.prompt_for("/work/there", true);
         assert!(here.text().contains("/work/here"), "{}", here.text());
         assert!(
             !here.text().contains("/work/there") && !there.text().contains("/work/here"),
@@ -1583,7 +1720,7 @@ mod tests {
     fn a_childs_prompt_lists_only_the_commands_it_was_given() {
         let (_dir, prepared) = configured(&[]);
         let prepared = with_commands(prepared);
-        let index = prepared.plugins.index();
+        let index = prepared.plugins.index_for(false);
         let (given, withheld) = (&index[0].name, &index[1].name);
 
         let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), None);
@@ -1596,6 +1733,13 @@ mod tests {
             !narrowed.text().contains(&format!("- {withheld}:")),
             "a command the child was not given is still advertised: {}",
             narrowed.text()
+        );
+        assert!(
+            !prepared
+                .child_prompt("/work", &["ask-user".to_owned()], None)
+                .text()
+                .contains("- ask-user:"),
+            "an owner-only command is advertised to a child"
         );
 
         let nothing = prepared.child_prompt("/work", &[], None);
@@ -1754,7 +1898,8 @@ mod tests {
             ".servo.json",
             r#"{"budgets": {"system_prompt_warn_limit": 4}}"#,
         )]);
-        let warning = budget_warning(&prepared.prompt_for("/work")).expect("the prompt is over 4");
+        let warning =
+            budget_warning(&prepared.prompt_for("/work", true)).expect("the prompt is over 4");
         assert!(
             warning.contains("over budgets.system_prompt_warn_limit of 4"),
             "{warning}"
@@ -1765,7 +1910,7 @@ mod tests {
             r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
         )]);
         assert_eq!(
-            budget_warning(&prepared.prompt_for("/work")),
+            budget_warning(&prepared.prompt_for("/work", true)),
             None,
             "a prompt that fits its budget warned anyway"
         );
@@ -1780,7 +1925,7 @@ mod tests {
             r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
         )]);
         let long = format!("/work/{}", "checkout-name/".repeat(20));
-        let prompt = prepared.prompt_for(&long);
+        let prompt = prepared.prompt_for(&long, true);
         assert!(prompt.text().contains("- cwd: …"), "{}", prompt.text());
         assert_eq!(
             budget_warning(&prompt),
@@ -2057,5 +2202,55 @@ mod tests {
         assert_eq!(code, "sandbox.audit");
         assert!(!message.contains("sk-prompt-secret"), "{message}");
         assert!(message.contains("[redacted]"), "{message}");
+    }
+
+    #[test]
+    fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
+        let (_dir, prepared) = configured(&[]);
+        let executor: Arc<dyn servo_agent_sdk::Executor> =
+            Arc::new(servo_agent_core::LocalExecutor::new());
+
+        assert!(
+            prepared
+                .command_names(true)
+                .iter()
+                .any(|name| name == "ask-user")
+        );
+        assert!(
+            !prepared
+                .command_names(false)
+                .iter()
+                .any(|name| name == "ask-user")
+        );
+        let owned = prepared.prompt_for("/work", true);
+        assert!(owned.text().contains("ask-user"), "{}", owned.text());
+        let headless = prepared.prompt_for("/work", false);
+        assert!(!headless.text().contains("ask-user"), "{}", headless.text());
+
+        let hosted = prepared.hosted_commands(Arc::clone(&executor), None, true);
+        let ask_user = hosted
+            .iter()
+            .find(|registered| registered.spec().name == "ask-user")
+            .expect("an owner-capable surface hosts ask-user");
+        assert!(ask_user.requires_owner());
+        let unowned = prepared.hosted_commands(Arc::clone(&executor), None, false);
+        assert!(
+            !unowned
+                .iter()
+                .any(|registered| registered.spec().name == "ask-user"),
+            "a headless surface never hosts ask-user"
+        );
+        let child = prepared.child_prompt(
+            "/work",
+            &unowned
+                .iter()
+                .map(|registered| registered.spec().name.clone())
+                .collect::<Vec<_>>(),
+            None,
+        );
+        assert!(
+            !child.text().contains("ask-user"),
+            "a child session never lists ask-user"
+        );
     }
 }

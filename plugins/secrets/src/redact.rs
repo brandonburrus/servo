@@ -827,6 +827,12 @@ impl Hook for RedactionHook {
                                 }
                             }
                         }
+                        Message::Developer { content } => {
+                            let redaction = redactor.redact(content, &known);
+                            if redaction.count > 0 {
+                                *content = redaction.text;
+                            }
+                        }
                         Message::Assistant {
                             content,
                             reasoning,

@@ -2119,6 +2119,7 @@ mod tests {
             providers: None,
             hooks,
             hook_timeouts: BTreeMap::new(),
+            session_dir: None,
             reasoning: crate::config::ReasoningProfile::default(),
             reasoning_effort: None,
         };

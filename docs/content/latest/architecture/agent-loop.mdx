@@ -46,6 +46,10 @@ A model request can be retried or fail before a response. Retries are recorded
 as `model.retry` events between attempts, and a final failure is `model.error`
 with the error kind and optional HTTP status.
 
+The loop has no cap of its own on rounds, tokens, or spend. The optional
+[budgeting plugin](/docs/concepts/budgets/) adds one by returning `Stop` from a
+hook, which closes the turn as `stopped` and names the plugin in `stopped_by`.
+
 ## One bash tool
 
 The model receives exactly one tool: `bash`. There is no separate tool for
@@ -69,13 +73,20 @@ directory to the session's `PATH`. `argv[0]`'s basename selects the command, and
 the shim forwards the invocation to the running Servo process over a local Unix
 socket. The plugin implementation runs inside the host process.
 
-Two details follow:
+More details follow:
 
 - The model can run a command with flags or `--help` like any other CLI program.
   `-h` and `--help` are answered from the command's spec and never reach the
   plugin.
 - Command output belongs to the turn. It is captured, shown in the transcript
   according to the surface's verbosity, and recorded in the session.
+- A command that declares `requires_owner` is offered only on a surface with a
+  person who can answer, so headless and child sessions omit it from the prompt,
+  shims, and dispatcher. While a live model call runs such a command, the command
+  can ask the owner one question with `CommandIo::ask_question`; the call waits
+  with its deadline paused, and the answer comes back as ordinary command output,
+  never approval. The question records live on a plane separate from approvals
+  and fold to no transcript message.
 
 A frontend slash command such as `/model` is different: a person types it, the
 surface handles it, and it never reaches the model.
@@ -125,7 +136,7 @@ sentence, so its stated intent stays visible next to the command.
 | Tool call | `HookPoint::ToolBefore` | Rewrite the call or deny it |
 | Tool output | `HookPoint::ToolAfter` | Rewrite inline output, or observe truncation |
 | User input | `HookPoint::UserMessage` | Modify the input text before it is committed |
-| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request, including its reasoning effort |
+| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request, including its reasoning effort, or stop the turn before it is sent |
 | Reply | `HookPoint::ModelResponse` | Read the reply before its calls run |
 | Turn | `HookPoint::TurnStart` / `SessionStart` / `SessionEnd` | Observe and optionally stop a turn |
 | Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |

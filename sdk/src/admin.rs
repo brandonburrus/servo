@@ -6,6 +6,8 @@
 
 use std::path::PathBuf;
 
+use crate::frontend::PromptAdornmentSlot;
+
 use serde_json::Value;
 
 use crate::plugin::ConfigScope;
@@ -28,6 +30,26 @@ pub struct PluginPromptListing {
     pub order: i32,
 }
 
+/// One prompt-adornment contribution: its id, slot, and order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginAdornmentListing {
+    /// The adornment id inside its plugin.
+    pub id: String,
+    /// The slot around the prompt it draws in.
+    pub slot: PromptAdornmentSlot,
+    /// Order within the slot, lower first.
+    pub order: i32,
+}
+
+/// One live status contribution: its id and plugin priority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginStatusListing {
+    /// The status id inside its plugin.
+    pub id: String,
+    /// The plugin's manifest priority; lower wins.
+    pub priority: i32,
+}
+
 /// Every kind of contribution one plugin made, in registration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginContributionsListing {
@@ -41,6 +63,10 @@ pub struct PluginContributionsListing {
     pub frontends: Vec<String>,
     /// Slash-command names.
     pub slash_commands: Vec<String>,
+    /// Prompt adornments with their slot and order.
+    pub prompt_adornments: Vec<PluginAdornmentListing>,
+    /// Live statuses with their id and priority.
+    pub statuses: Vec<PluginStatusListing>,
     /// Secret-store ids.
     pub secret_stores: Vec<String>,
     /// Redactor ids.
@@ -182,6 +208,29 @@ pub struct ConfigChange {
     pub changed: bool,
     /// When the change reaches a running `servo`.
     pub apply: ConfigApply,
+}
+
+/// One theme a person can select, as a listing reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeEntry {
+    /// The name it is selected by: a built-in's own, or the stem of its file.
+    pub name: String,
+    /// The file a user theme is read from, or `None` for a built-in.
+    pub path: Option<PathBuf>,
+    /// Why selecting it would fail: a user theme's file that does not load, or a
+    /// file named like a built-in, which the built-in shadows.
+    pub error: Option<String>,
+}
+
+/// The themes a person can select.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThemeList {
+    /// The built-ins in their own order, then the user files by name.
+    pub entries: Vec<ThemeEntry>,
+    /// What decides the theme a new `servo` starts on above the user config
+    /// file, which is why writing the key would not change it: `SERVO_THEME` or
+    /// `-c theme=...`. `None` when the file is what decides.
+    pub overridden_by: Option<String>,
 }
 
 /// The result of enabling or disabling one plugin.

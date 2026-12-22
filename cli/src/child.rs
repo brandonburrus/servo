@@ -16,9 +16,9 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
-    Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, ProjectConfigPolicy,
-    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, SharedContext,
-    commands_from, granted_from,
+    Emitter, HookFaults, Hosting, Identity, ModelSelector, NewSession, PluginSet,
+    ProjectConfigPolicy, ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore,
+    SharedContext, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{
@@ -186,30 +186,31 @@ impl ChildSessions {
         );
         let id = open.meta().id;
         let sensitive = prepared.sensitive_values();
-        let (telemetry, telemetry_warning) = self
-            .telemetry
-            .resolve(&prepared.config.telemetry, &sensitive);
+        // Redact before storing and hashing, the same way the top-level session
+        // does, so a secret in the spawned prompt never reaches the child log.
+        // The parent's redactor comes too when this child's set has none, as
+        // after a reload that disabled its plugin.
+        let providers = prepared.providers();
+        let redaction = providers.redaction();
+        redaction.inherit_from(request.parent_redaction);
+        let (telemetry, telemetry_warning) = self.telemetry.resolve_with_boundary(
+            &prepared.config.telemetry,
+            &sensitive,
+            Some(&redaction),
+        );
         if let Some(warning) = telemetry_warning {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
-        let (local_log, logging_warning) = self.logging.resolve(
+        let (local_log, logging_warning) = self.logging.resolve_with_boundary(
             prepared.home.as_deref(),
             &prepared.config.logging,
             &sensitive,
+            Some(&redaction),
         );
         if let Some(warning) = logging_warning {
             eprintln!("warning: {warning}");
             self.logging.acknowledge_warning();
         }
-        // Redact before storing and hashing, the same way the top-level session
-        // does, so a secret in the spawned prompt never reaches the child log.
-        // The parent's redactor comes too when this child's set has none, as
-        // after a reload that disabled its plugin.
-        let redaction = prepared.redaction();
-        redaction.inherit_from(request.parent_redaction);
-        // Keep the parent's handle in step with what this child resolved, so a
-        // grandchild started through that handle still inherits the values.
-        request.parent_redaction.add_known_values_from(&redaction);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
@@ -231,7 +232,7 @@ impl ChildSessions {
         // What the child is given comes before what it is told it has: its index is
         // rendered from the commands its socket will actually host.
         let commands = allowed_commands(
-            prepared.hosted_commands(executor.clone(), Some(&open.run_dir())),
+            prepared.hosted_commands(executor.clone(), Some(&open.run_dir()), false),
             spec,
             request.parent_commands,
         );
@@ -244,7 +245,7 @@ impl ChildSessions {
 
         // Everything that can fail without a socket is done before one exists.
         store_prompt(&open, prompt.text())?;
-        let provider = prepared.provider()?;
+        let provider = prepared.lazy_provider(&providers)?;
         let blobs: Arc<dyn BlobStore> = open.clone();
 
         // A child with no commands of its own gets no socket: there would be
@@ -270,23 +271,28 @@ impl ChildSessions {
         // child starts before its first turn ends writes its identity first.
         let identity = Identity::pending();
         let context = SharedContext::default();
+        let faults = HookFaults::default();
+        let hosting = Hosting::new(id.clone(), request.depth, &dir)
+            .with_dir(open.dir())
+            .with_faults(faults.clone())
+            .with_commands(hosted)
+            .with_model(selector.clone())
+            .with_reasoning(reasoning_selector.clone())
+            .with_identity(identity.clone())
+            .with_context(context.clone())
+            .with_redaction(redaction.clone());
+        // The child's own handle, so a command it runs can start a grandchild and a
+        // hook can reach the child's background service: at its depth, in its
+        // directory, and recorded in its log.
+        let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+            hosting.clone(),
+            host,
+            emitter.clone(),
+            self.children.clone(),
+        );
         let dispatcher = if commands.is_empty() {
             None
         } else {
-            // The child's own handle, so a command it runs can start a grandchild:
-            // at its depth, in its directory, and recorded in its log.
-            let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
-                Hosting::new(id.clone(), request.depth, &dir)
-                    .with_commands(hosted)
-                    .with_model(selector.clone())
-                    .with_reasoning(reasoning_selector.clone())
-                    .with_identity(identity.clone())
-                    .with_context(context.clone())
-                    .with_redaction(redaction.clone()),
-                host,
-                emitter.clone(),
-                self.children.clone(),
-            );
             // The child's accepting task goes back to the runtime this process's
             // sessions live on: this build is running inside a command, and a
             // socket read by a worker that command holds would never be read.
@@ -296,7 +302,7 @@ impl ChildSessions {
                 Some(open.bin_dir()),
                 &commands,
                 emitter.clone(),
-                Some(handle),
+                Some(handle.clone()),
             )
             .map_err(|error| Fail::new(error.problem(), error.hint()))?;
             Some(Arc::new(dispatcher))
@@ -305,6 +311,9 @@ impl ChildSessions {
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
         let shell = prepared.shell_over(executor, &dir, Some(open.as_ref()), &extra_env);
+        if let Some(background) = shell.background() {
+            hosting.set_background(background);
+        }
         let settings = SessionSettings {
             session_id: id,
             parent_id: Some(request.parent.clone()),
@@ -319,18 +328,22 @@ impl ChildSessions {
             params: self.params.clone(),
             reasoning,
             reasoning_effort: None,
-            providers: Some(Arc::new(prepared.providers())),
+            providers: Some(Arc::new(providers)),
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            session_dir: Some(open.dir().to_path_buf()),
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
+        session.set_session_handle(handle);
+        hosting.set_hook_runner(session.hook_runner());
         if spec.no_tools {
             session.disable_tools();
         }
         session.set_redaction(redaction);
+        session.share_faults(&faults);
         session.set_approvals(ApprovalReport {
             asks: false,
             headless: *self
@@ -620,7 +633,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let mut prepared = crate::assemble::tests::prepared(dir.path());
         prepared.plugins = plugins;
-        prepared.hosted_commands(Arc::new(servo_agent_core::LocalExecutor::new()), None)
+        prepared.hosted_commands(
+            Arc::new(servo_agent_core::LocalExecutor::new()),
+            None,
+            false,
+        )
     }
 
     fn names(commands: &[RegisteredCommand]) -> Vec<&str> {

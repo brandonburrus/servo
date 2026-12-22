@@ -8,7 +8,7 @@ When Servo's model runs a command through its `bash` tool, the active executor
 decides what the command can read, write, signal, and reach over the network.
 On macOS the default executor is `macos`, which applies a generated Seatbelt
 profile with `/usr/bin/sandbox-exec`. Containment belongs to the executor, not
-to the tool, so every command a turn runs starts under the same boundary.
+to the tool, so every command a turn runs starts under the same boundary. A command you run yourself with `!` in the terminal interface goes through the same executor and starts under the same boundary.
 
 <Callout type="warning" label="Platform availability">
 The `macos` executor is the only sandbox executor in this build. On macOS,
@@ -47,11 +47,19 @@ canonicalized through their longest existing prefix, so a protected path that
 does not exist yet is still denied.
 
 Inside the current command's own session directory, host-owned state stays
-write-denied (`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`,
-`events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`). Git
+write-denied (`blobs`, `outputs`, `jobs`, `bin`, `run`, `plugins`, `meta.json`, `meta.json.tmp`,
+`events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`). The
+Servo home's `cache`, which holds the models.dev prices a cost limit is computed
+from, can be read but not written, moved, or replaced, so a Servo home inside the
+workspace cannot be used to zero a price. Git
 metadata (`config`, `config.worktree`, `hooks`, and `commondir`) is write-denied
 under the workspace's `.git` entries, nested repositories and submodules, and a
 worktree's resolved `gitdir` and `commondir` targets.
+
+Background jobs run through the session's selected executor with the same
+sandbox. Their guards and logs live under `jobs/`, which the `macos` executor
+write-denies, and a job's process group is signalled through the executor's
+signal handle.
 
 When the workspace is a linked worktree, its git data lives in the main
 repository. Servo also allows writes to what a commit needs there: the
@@ -153,7 +161,8 @@ exits unsuccessfully on its own: not after a timeout or an interrupt, and not
 when the command succeeds despite a refusal.
 
 In the terminal interface, the question takes the prompt's place and lists what
-was refused. `Deny` is selected first:
+was refused. It is the same question for a command you ran with `!`. `Deny` is
+selected first:
 
 | Choice | Effect |
 |---|---|
@@ -180,7 +189,7 @@ The narrow choice adds only what the refusals call for:
 
 The question also names the command that would run again. A narrow choice that
 would name more than three paths or hosts is not offered, since it cannot be read
-at a glance, and a key held with `Shift`, `Ctrl`, or `Alt` never answers it.
+at a glance, and `Enter` chooses a row only when no `Shift`, `Ctrl`, or `Alt` is held with it.
 
 No narrow choice is offered when any refusal involves a protected path, any path
 inside a Git directory, a path

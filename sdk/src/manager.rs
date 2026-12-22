@@ -12,10 +12,15 @@ use std::sync::Arc;
 
 use crate::admin::{
     ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
+    ThemeEntry, ThemeList,
 };
-use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
+use crate::frontend::{
+    CommandLevel, PromptAdornment, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
+};
+use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
+use crate::status::StatusContribution;
 use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
 
@@ -54,6 +59,21 @@ pub struct Listing {
     pub warnings: Vec<String>,
 }
 
+/// Whether a new session works in a git worktree of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WorktreeChoice {
+    /// Follow the `worktree.auto` setting: a session in a main checkout may be
+    /// moved into a new worktree before its first prompt, through
+    /// [`SessionManager::before_first_send`].
+    #[default]
+    Auto,
+    /// Work in the directory itself, whatever the setting says.
+    Off,
+    /// Create a worktree branched from the directory's HEAD now and work there,
+    /// under the given name or a random one.
+    New(Option<String>),
+}
+
 /// What a caller wants a new session to be.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CreateOpts {
@@ -62,6 +82,8 @@ pub struct CreateOpts {
     /// The model to start on, in the `provider/model` form config uses. `None`
     /// starts on the configured default.
     pub model: Option<String>,
+    /// Whether the session gets a worktree of its own.
+    pub worktree: WorktreeChoice,
 }
 
 impl CreateOpts {
@@ -84,6 +106,53 @@ impl CreateOpts {
         self.model = Some(model.into());
         self
     }
+
+    /// The same options, in a new worktree created now, named `name` or at random.
+    #[must_use]
+    pub fn with_worktree(mut self, name: Option<String>) -> Self {
+        self.worktree = WorktreeChoice::New(name);
+        self
+    }
+
+    /// The same options, working in the directory itself.
+    #[must_use]
+    pub fn without_worktree(mut self) -> Self {
+        self.worktree = WorktreeChoice::Off;
+        self
+    }
+}
+
+/// Where a session belongs before its first prompt is sent.
+#[derive(Debug)]
+pub enum Placed {
+    /// The session stays where it is. The note, when there is one, says why a
+    /// worktree was not made, for the frontend to show.
+    Kept {
+        /// Why the session runs in place, when that is worth saying.
+        note: Option<String>,
+    },
+    /// The session was rebuilt in a new worktree. The frontend switches to the
+    /// replacement and sends the prompt there; the session it asked about
+    /// committed nothing and is discarded when it is closed.
+    Moved {
+        /// The replacement session.
+        opened: Opened,
+        /// Where the replacement works, for the frontend to show.
+        note: String,
+    },
+}
+
+/// What removing a worktree did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeRemoved {
+    /// The worktree that was removed.
+    pub path: PathBuf,
+    /// The branch it had checked out, when it was on one.
+    pub branch: Option<String>,
+    /// Whether that branch was deleted too.
+    pub branch_deleted: bool,
+    /// Why the branch was kept, when it was.
+    pub kept_because: Option<String>,
 }
 
 /// Which stored session to bring back.
@@ -232,6 +301,10 @@ pub struct StartupAnswer {
     pub warnings: Vec<String>,
     /// The slash commands the surface should run with, when they changed.
     pub commands: Option<Vec<Arc<dyn SlashCommand>>>,
+    /// The prompt adornments the surface should draw with, when they changed.
+    pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
+    /// The live statuses the surface should poll, when they changed.
+    pub statuses: Option<Vec<Arc<dyn StatusContribution>>>,
     /// The command level the surface should show, when it changed.
     pub command_level: Option<CommandLevel>,
     /// The transcript verbosity the surface should show, when it changed.
@@ -246,6 +319,11 @@ impl fmt::Debug for StartupAnswer {
             .field("proceed", &self.proceed)
             .field("warnings", &self.warnings)
             .field("commands", &self.commands.as_ref().map(Vec::len))
+            .field(
+                "prompt_adornments",
+                &self.prompt_adornments.as_ref().map(Vec::len),
+            )
+            .field("statuses", &self.statuses.as_ref().map(Vec::len))
             .field("command_level", &self.command_level)
             .field("transcript", &self.transcript)
             .field("submit_while_running", &self.submit_while_running)
@@ -261,6 +339,8 @@ impl StartupAnswer {
             proceed: true,
             warnings: Vec::new(),
             commands: None,
+            prompt_adornments: None,
+            statuses: None,
             command_level: None,
             transcript: None,
             submit_while_running: None,
@@ -274,6 +354,8 @@ impl StartupAnswer {
             proceed: false,
             warnings: Vec::new(),
             commands: None,
+            prompt_adornments: None,
+            statuses: None,
             command_level: None,
             transcript: None,
             submit_while_running: None,
@@ -392,6 +474,31 @@ pub trait SessionManager: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+        let _ = session;
+        None
+    }
+
+    /// The prompt adornments of the plugins an open session loaded.
+    ///
+    /// A frontend that switches sessions draws these, because the plugin
+    /// settings the destination was built with need not be the previous one's.
+    /// `None` leaves the frontend's adornments as they are.
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        let _ = session;
+        None
+    }
+
+    /// The live statuses of the plugins an open session loaded.
+    ///
+    /// A frontend that switches sessions polls these, because the destination's
+    /// plugins need not be the previous one's. `None` leaves them as they are.
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
         let _ = session;
         None
     }
@@ -516,11 +623,73 @@ pub trait SessionManager: Send + Sync + 'static {
         self.config_unset(key)
     }
 
+    /// The themes a person can select: the built-ins, and the files in the user
+    /// themes directory.
+    ///
+    /// The default knows only the built-ins, for a manager with no themes
+    /// directory to read.
+    fn themes(&self) -> Result<ThemeList> {
+        Ok(ThemeList {
+            entries: Theme::BUILTIN
+                .iter()
+                .map(|name| ThemeEntry {
+                    name: (*name).to_owned(),
+                    path: None,
+                    error: None,
+                })
+                .collect(),
+            overridden_by: None,
+        })
+    }
+
+    /// The theme called `name`, read from its file when it is a user theme.
+    ///
+    /// A name that no built-in or file carries is refused rather than replaced by
+    /// a default, and so is a file that does not load. The default knows only the
+    /// built-ins.
+    fn theme(&self, name: &str) -> Result<Theme> {
+        Theme::builtin(name).ok_or_else(|| Error::Invalid(format!("no theme is named `{name}`")))
+    }
+
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
     /// calls this for the session it is replacing, after the replacement is open.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+
+    /// Where a session this manager created belongs, asked before its first
+    /// prompt is sent.
+    ///
+    /// A session created with [`WorktreeChoice::Auto`] may be rebuilt in a new
+    /// worktree here rather than when it was created, so a session opened and
+    /// closed without a prompt leaves no checkout behind. Only the first call for
+    /// a session can move it. The default keeps every session where it is.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        let _ = session;
+        Ok(Placed::Kept { note: None })
+    }
+
+    /// The process that holds a stored session open, if any.
+    ///
+    /// The answer is a probe of the session's lock that never waits, so it is
+    /// true of the moment it was asked and no longer. A holder that has not yet
+    /// written its process id is reported as `0`. The default knows of no holder.
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Remove a worktree this manager created, without forcing it.
+    ///
+    /// A worktree a live session holds, one with uncommitted changes, and one
+    /// another tool created are refused. The branch it had checked out is
+    /// deleted only when git agrees it is merged.
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+        let _ = path;
+        Err(Error::Invalid(
+            "this manager cannot remove worktrees".to_owned(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -598,6 +767,34 @@ mod tests {
         }
     }
 
+    /// A manager with no themes directory still offers every built-in, in order,
+    /// and resolves each by name; it never invents a theme for an unknown one.
+    #[test]
+    fn a_manager_with_no_themes_directory_offers_only_the_built_ins() {
+        let manager = Bare;
+        let list = manager.themes().expect("the built-ins are always there");
+        let names: Vec<&str> = list
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, Theme::BUILTIN);
+        assert!(
+            list.entries
+                .iter()
+                .all(|entry| entry.path.is_none() && entry.error.is_none())
+        );
+        assert_eq!(list.overridden_by, None);
+        for name in Theme::BUILTIN {
+            assert_eq!(manager.theme(name).expect(name).name(), name);
+        }
+        let error = manager.theme("solarized").expect_err("nothing is made up");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("`solarized`")),
+            "{error}"
+        );
+    }
+
     #[test]
     fn a_manager_without_config_access_refuses_every_config_operation() {
         let manager = Bare;
@@ -642,6 +839,40 @@ mod tests {
             matches!(&error, Error::Invalid(message) if message.contains("cannot fork")),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn create_options_start_on_the_automatic_worktree_choice() {
+        assert_eq!(CreateOpts::none().worktree, WorktreeChoice::Auto);
+        assert_eq!(
+            CreateOpts::none()
+                .with_worktree(Some("fix".to_owned()))
+                .worktree,
+            WorktreeChoice::New(Some("fix".to_owned()))
+        );
+        assert_eq!(
+            CreateOpts::none().with_worktree(None).worktree,
+            WorktreeChoice::New(None)
+        );
+        let options = CreateOpts::none()
+            .with_cwd("/repo")
+            .with_model("p/m")
+            .without_worktree();
+        assert_eq!(options.worktree, WorktreeChoice::Off);
+        assert_eq!(options.cwd, Some(PathBuf::from("/repo")));
+        assert_eq!(options.model.as_deref(), Some("p/m"));
+    }
+
+    #[tokio::test]
+    async fn a_manager_without_worktrees_knows_no_holder_and_removes_nothing() {
+        let manager = Bare;
+        let id = SessionId::new("01J00000000000000000000000");
+        assert_eq!(manager.holder(&id).await.expect("holder"), None);
+        let refused = manager
+            .remove_worktree(Path::new("/w"))
+            .await
+            .expect_err("unsupported");
+        assert!(refused.to_string().contains("cannot remove worktrees"));
     }
 
     #[test]

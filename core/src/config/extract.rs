@@ -7,16 +7,18 @@ use servo_agent_sdk::ApprovalPolicy;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEcho, ReasoningEffort,
-    SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEcho,
+    ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
 use super::ToolChoice;
 use super::error::ConfigError;
 use super::files::{KeyPath, LayerSource, Origins};
-use super::models_dev::ContextWindows;
+use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
+use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
@@ -52,7 +54,7 @@ pub(super) fn extract(
         sandbox: extract_sandbox(merged, origins)?,
         bash: extract_bash(merged, origins)?,
         budgets: extract_budgets(merged, origins)?,
-        tui: extract_tui(merged, origins)?,
+        tui: extract_tui(merged, origins, env)?,
         plugins: extract_plugins(merged, layers),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
@@ -131,6 +133,7 @@ fn extract_providers(
         }
         let capabilities =
             extract_capabilities(value.get("capabilities"), origins, &field("capabilities"))?;
+        let pricing = extract_pricing(value.get("pricing"), origins, &field("pricing"))?;
         let models = extract_models(
             value.get("models"),
             origins,
@@ -139,6 +142,12 @@ fn extract_providers(
             &capabilities,
         )?;
         let caching = extract_caching(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+        )?;
+        let cache_rates = extract_cache_rates(
             value.get("caching"),
             origins,
             &field("caching"),
@@ -154,6 +163,8 @@ fn extract_providers(
                 extra_body,
                 headers,
                 capabilities,
+                pricing,
+                cache_rates,
                 models,
                 caching,
             },
@@ -192,6 +203,54 @@ fn extract_caching(
                 "use one of: {}",
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
             ),
+        )
+    })
+}
+
+/// What a refused cache rate points at, so the fix is a paste away.
+const CACHE_RATES_HINT: &str = "state a cache rate in USD per million tokens, for example \
+    { \"read_per_mtok\": 0.125, \"write_per_mtok\": 1.5 }; either may be left out, and 0 is a \
+    valid rate for a free cache";
+
+/// A `caching` block's `read_per_mtok` and `write_per_mtok`, each optional: a rate
+/// left out is not stated, so the model's other price source decides it. `owner`
+/// names the provider or model the block sits under, for the message.
+fn extract_cache_rates(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+) -> Result<CacheRates, ConfigError> {
+    let Some(block) = value.and_then(Value::as_object) else {
+        return Ok(CacheRates::default());
+    };
+    let rate = |field: &str| -> Result<Option<f64>, ConfigError> {
+        let field_path = append(path, field);
+        match block.get(field) {
+            None => Ok(None),
+            Some(value) => value.as_f64().map(Some).ok_or_else(|| {
+                wrong_type(
+                    origins,
+                    &field_path,
+                    &format!("{owner}.caching.{field}"),
+                    "a non-negative number",
+                )
+            }),
+        }
+    };
+    let read = rate("read_per_mtok")?;
+    let write = rate("write_per_mtok")?;
+    CacheRates::per_mtok(read, write).map_err(|error| {
+        let field = if error.rate() == "cache read" {
+            "read_per_mtok"
+        } else {
+            "write_per_mtok"
+        };
+        located(
+            origins,
+            &append(path, field),
+            format!("{owner}.caching.{field} is invalid: {error}"),
+            CACHE_RATES_HINT,
         )
     })
 }
@@ -474,10 +533,26 @@ fn extract_models(
                 ));
             }
         };
+        // Built from the id as one segment: `append` would split a dotted id such
+        // as `gpt-4.1` into two, and the file that set the price could not be found.
+        let mut pricing_path = path.clone();
+        pricing_path.push(id.clone());
+        pricing_path.push("pricing".to_owned());
+        let pricing = extract_pricing(profile.get("pricing"), origins, &pricing_path)?;
         let caching = extract_caching(
             profile.get("caching"),
             origins,
             &append(&model_path, "caching"),
+            &format!("providers.{provider}.models.{id}"),
+        )?;
+        // Built from the id as one segment, as the price's is: see above.
+        let mut caching_path = path.clone();
+        caching_path.push(id.clone());
+        caching_path.push("caching".to_owned());
+        let cache_rates = extract_cache_rates(
+            profile.get("caching"),
+            origins,
+            &caching_path,
             &format!("providers.{provider}.models.{id}"),
         )?;
         result.insert(
@@ -486,12 +561,70 @@ fn extract_models(
                 default_reasoning_effort,
                 capabilities,
                 context_window,
+                pricing,
+                cache_rates,
                 caching,
                 request,
             },
         );
     }
     Ok(result)
+}
+
+/// What a refused price block points at, so the fix is a paste away.
+const PRICING_HINT: &str = "state both rates in USD per million tokens, for example \
+    { \"input_per_mtok\": 1.25, \"output_per_mtok\": 10.0 }; 0 is a valid rate for a free model";
+
+/// A provider's or a model's `pricing` block. Both rates are required: a block
+/// with one would price the other at zero, which looks like a free model.
+fn extract_pricing(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<Pricing>, ConfigError> {
+    let Some(block) = value else {
+        return Ok(None);
+    };
+    let display = join_path(path);
+    let Some(block) = block.as_object() else {
+        return Err(wrong_type(origins, path, &display, "an object"));
+    };
+    let rate = |field: &str| -> Result<f64, ConfigError> {
+        let field_path = append(path, field);
+        match block.get(field) {
+            None => Err(located(
+                origins,
+                path,
+                format!("{display} is missing {field}"),
+                PRICING_HINT,
+            )),
+            Some(Value::Number(number)) => number.as_f64().ok_or_else(|| {
+                wrong_type(
+                    origins,
+                    &field_path,
+                    &join_path(&field_path),
+                    "a non-negative number",
+                )
+            }),
+            Some(_) => Err(wrong_type(
+                origins,
+                &field_path,
+                &join_path(&field_path),
+                "a non-negative number",
+            )),
+        }
+    };
+    let input = rate("input_per_mtok")?;
+    let output = rate("output_per_mtok")?;
+    Pricing::per_mtok(input, output).map(Some).map_err(|error| {
+        let field = format!("{}_per_mtok", error.rate());
+        located(
+            origins,
+            &append(path, &field),
+            format!("{display}.{field} is invalid: {error}"),
+            PRICING_HINT,
+        )
+    })
 }
 
 fn efforts_from(
@@ -713,7 +846,7 @@ fn response_format_from(value: &Value) -> Result<ResponseFormat, (String, String
 /// Refuse a configured knob the model's declared `request_params` leaves out.
 ///
 /// Nothing declared means nothing is refused here: an undeclared capability is
-/// sent, as an undeclared `parts` is (ADR-0028).
+/// sent, as an undeclared `parts` is (ADR-0041).
 fn refuse_undeclared_knobs(
     request: &RequestKnobs,
     declared: Option<&BTreeSet<RequestParam>>,
@@ -758,7 +891,7 @@ fn refuse_undeclared_knobs(
 /// `request_params` names is the person overriding the catalog, which they may.
 pub(super) fn check_request_against_catalog(
     providers: &BTreeMap<String, ProviderConfig>,
-    catalog: &ContextWindows,
+    catalog: &ModelCatalog,
     origins: &Origins,
 ) -> Result<(), ConfigError> {
     for (provider_name, provider) in providers {
@@ -885,8 +1018,15 @@ pub(super) fn extract_sandbox(
     Ok(SandboxConfig { mode, network })
 }
 
-fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigError> {
-    let mut tui = TuiConfig::default();
+fn extract_tui(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<TuiConfig, ConfigError> {
+    let mut tui = TuiConfig {
+        theme: extract_theme(merged, origins, env)?,
+        ..TuiConfig::default()
+    };
     if let Some(block) = merged.get("tui")
         && let Some(level) =
             string_field(block, "bash_verbosity", origins, &key("tui.bash_verbosity"))?
@@ -958,6 +1098,46 @@ fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigErr
         })?;
     }
     Ok(tui)
+}
+
+/// The theme to draw with: a `-c theme`, else `SERVO_THEME`, else the `theme` key.
+///
+/// An empty variable counts as unset, and a bad one is ignored while a `-c theme`
+/// names the theme, as every variable yields to its `-c`.
+fn extract_theme(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<Theme, ConfigError> {
+    let path = key("theme");
+    let configured = string_field(merged, "theme", origins, &path)?;
+    let pinned = origins
+        .get(&path)
+        .is_some_and(|origin| origin.as_path() == std::path::Path::new(super::OVERRIDE_SOURCE));
+    let variable = env
+        .get("SERVO_THEME")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty() && !pinned);
+    let Some(name) = variable.or(configured.as_deref()) else {
+        return Ok(Theme::default());
+    };
+    theme::find(env, name)?.ok_or_else(|| {
+        let hint = theme::choices(env);
+        if variable.is_some() {
+            ConfigError::env(
+                "SERVO_THEME",
+                format!("is `{name}`, which is not a theme"),
+                hint,
+            )
+        } else {
+            located(
+                origins,
+                &path,
+                format!("sets theme to `{name}`, which is not a theme"),
+                hint,
+            )
+        }
+    })
 }
 
 fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigError> {
@@ -1308,7 +1488,7 @@ fn extract_plugins(merged: &Value, layers: &[LayerSource]) -> BTreeMap<String, M
         if CORE_ROOTS.contains(&id.as_str()) {
             continue;
         }
-        // The schema has already rejected legacy and planned roots; whatever
+        // The schema has already rejected legacy roots; whatever
         // remains is an opaque plugin entry, including external `command`/`args`.
         if let Some(settings) = value.as_object() {
             let mut settings = settings.clone();
@@ -1449,7 +1629,10 @@ fn located(
 }
 
 /// Resolve one endpoint using the environment overrides when it is the selected
-/// default provider, and require it to be complete and its key variable set.
+/// default provider, and require its structure to be complete.
+///
+/// Whether the key variable is set or the secret exists is checked on first use,
+/// not here, so a keychain or unused role never blocks startup.
 ///
 /// `overridden` holds the key paths a `-c` override set; `SERVO_BASE_URL` and
 /// `SERVO_API_KEY_ENV` yield to one that names this provider's same key.
@@ -1517,14 +1700,10 @@ pub(super) fn endpoint_for(
         )
     })?;
     let key = if let Some(env_name) = env_override {
-        require_env(name, &env_name, env)?;
         KeySource::Env(env_name)
     } else {
         match (&provider.api_key_env, &provider.api_key_secret) {
-            (Some(env_name), None) => {
-                require_env(name, env_name, env)?;
-                KeySource::Env(env_name.clone())
-            }
+            (Some(env_name), None) => KeySource::Env(env_name.clone()),
             (None, Some(secret)) => KeySource::Secret(secret.clone()),
             (None, None) => KeySource::Secret(format!("provider/{name}")),
             (Some(_), Some(_)) => unreachable!("ambiguous key sources are rejected above"),
@@ -1537,32 +1716,6 @@ pub(super) fn endpoint_for(
         extra_body: provider.extra_body.clone(),
         headers: provider.headers.clone(),
     })
-}
-
-fn require_env(
-    name: &str,
-    env_name: &str,
-    env: &BTreeMap<String, String>,
-) -> Result<(), ConfigError> {
-    match env.get(env_name) {
-        Some(value) if !value.is_empty() => Ok(()),
-        Some(_) => Err(ConfigError::env(
-            env_name,
-            format!("is empty, but providers.{name}.api_key_env names it"),
-            format!(
-                "export {env_name} with your key, or point \
-                 providers.{name}.api_key_env at a variable that is set"
-            ),
-        )),
-        None => Err(ConfigError::env(
-            env_name,
-            format!("is not set, but providers.{name}.api_key_env names it"),
-            format!(
-                "export {env_name} with your key, or point \
-                 providers.{name}.api_key_env at a variable that is set"
-            ),
-        )),
-    }
 }
 
 #[cfg(test)]

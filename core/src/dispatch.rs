@@ -26,9 +26,10 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
-    CallId, EventPayload, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT,
-    Notification, OUTPUT_CHUNK, OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError,
-    STDIN_LIMIT, SessionId, Stream, VERSION,
+    CallId, Error, EventPayload, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE,
+    METHOD_OUTPUT, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId,
+    QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request, Response,
+    Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION,
 };
 use servo_agent_sdk::{
     Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionHandle,
@@ -42,7 +43,8 @@ use tokio_util::sync::CancellationToken;
 use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
-use crate::shell::BASH_ENV;
+use crate::session::{Ids, OwnerRequests};
+use crate::shell::{BASH_ENV, CallClocks};
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -98,25 +100,65 @@ impl std::error::Error for DispatchError {}
 /// The scope owns the guard: whether the call ends at an exit code, an error or a
 /// cancellation, dropping it is what says no call is running.
 pub(crate) struct CallScope {
-    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
+    active: Arc<Mutex<Option<ActiveCall>>>,
+}
+
+/// One model or person shell call that plugin invocations can arrive during.
+#[derive(Clone)]
+struct ActiveCall {
+    call_id: CallId,
+    cancel: CancellationToken,
+    /// Only a live model bash call on an owner-capable surface may ask questions.
+    questions: bool,
+    live: Arc<AtomicBool>,
 }
 
 impl CallScope {
+    /// A person's own shell call, which cannot ask the owner questions.
     pub(crate) fn new(
         dispatcher: Arc<Dispatcher>,
         call_id: &CallId,
         cancel: &CancellationToken,
     ) -> Self {
+        Self::start(dispatcher, call_id, cancel, false)
+    }
+
+    /// A model bash call, which can ask questions when an owner is attached.
+    pub(crate) fn for_model(
+        dispatcher: Arc<Dispatcher>,
+        call_id: &CallId,
+        cancel: &CancellationToken,
+    ) -> Self {
+        Self::start(dispatcher, call_id, cancel, true)
+    }
+
+    fn start(
+        dispatcher: Arc<Dispatcher>,
+        call_id: &CallId,
+        cancel: &CancellationToken,
+        questions: bool,
+    ) -> Self {
         let active = Arc::clone(&dispatcher.active);
-        *active.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((call_id.clone(), cancel.clone()));
+        *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(ActiveCall {
+            call_id: call_id.clone(),
+            cancel: cancel.clone(),
+            questions,
+            live: Arc::new(AtomicBool::new(true)),
+        });
         Self { active }
     }
 }
 
 impl Drop for CallScope {
     fn drop(&mut self) {
-        *self.active.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        if let Some(call) = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            call.live.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -124,7 +166,7 @@ impl fmt::Debug for CallScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("CallScope")
-            .field("call_id", &active.as_ref().map(|(call_id, _)| call_id))
+            .field("call_id", &active.as_ref().map(|call| &call.call_id))
             .finish()
     }
 }
@@ -155,8 +197,11 @@ pub struct Dispatcher {
     token: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
-    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
+    active: Arc<Mutex<Option<ActiveCall>>>,
     closed: Arc<AtomicBool>,
+    /// Owner question handling for model calls, installed when the surface can
+    /// ask a person and the session has started.
+    questions: Arc<Mutex<Option<QuestionWiring>>>,
     warnings: Mutex<Vec<String>>,
     /// The commands this session hosts, as the shims name them.
     commands: Mutex<Vec<String>>,
@@ -177,6 +222,21 @@ pub struct Dispatcher {
     running: Arc<Running>,
     /// The session's redaction boundary, shared with its serving state.
     redaction: Arc<Mutex<Option<crate::plugins::RedactionBoundary>>>,
+}
+
+/// What the serving state needs to turn a plugin's question into an owner
+/// request and a pair of question events.
+#[derive(Clone)]
+pub(crate) struct QuestionWiring {
+    owner: Arc<OwnerRequests>,
+    clocks: Arc<CallClocks>,
+    ids: Ids,
+}
+
+impl fmt::Debug for QuestionWiring {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QuestionWiring").finish_non_exhaustive()
+    }
 }
 
 /// A replacement command table whose shims are installed but which is not live yet.
@@ -265,6 +325,20 @@ impl Dispatcher {
             emitter,
             session,
         )
+    }
+
+    /// Attach the session's owner question registry to model calls that ask
+    /// questions through a plugin command.
+    pub(crate) fn install_questions(
+        &self,
+        owner: Arc<OwnerRequests>,
+        clocks: Arc<CallClocks>,
+        ids: Ids,
+    ) {
+        *self
+            .questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(QuestionWiring { owner, clocks, ids });
     }
 
     /// Redact the session's command invocations before they are recorded.
@@ -461,6 +535,7 @@ impl Dispatcher {
         let gate = Arc::new(Mutex::new(()));
         let reloading = Arc::new(AtomicBool::new(false));
         let active = Arc::new(Mutex::new(None));
+        let questions = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
         let mut host_env = wiring(&socket, &token, session_id.as_ref());
         host_env.push((BASH_ENV.to_owned(), "1".to_owned()));
@@ -471,6 +546,7 @@ impl Dispatcher {
             reloading: Arc::clone(&reloading),
             token: token.clone(),
             active: Arc::clone(&active),
+            questions: Arc::clone(&questions),
             closed: Arc::clone(&closed),
             emitter,
             session,
@@ -498,6 +574,7 @@ impl Dispatcher {
             gate,
             reloading,
             active,
+            questions,
             closed,
             warnings: Mutex::new(warnings),
             listener: Mutex::new(listener_task),
@@ -951,7 +1028,8 @@ struct Server {
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
     token: String,
-    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
+    active: Arc<Mutex<Option<ActiveCall>>>,
+    questions: Arc<Mutex<Option<QuestionWiring>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
     session: Option<Arc<dyn SessionHandle>>,
@@ -1210,6 +1288,100 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
     result
 }
 
+/// The live model call's question host, backed by the session's shared owner
+/// registry.
+struct ModelQuestionHost {
+    wiring: QuestionWiring,
+    call_id: CallId,
+    cancel: CancellationToken,
+    live: Arc<AtomicBool>,
+    emitter: Emitter,
+    redaction: Option<crate::plugins::RedactionBoundary>,
+}
+
+#[async_trait::async_trait]
+impl QuestionHost for ModelQuestionHost {
+    async fn ask_question(&self, request: &QuestionRequest) -> SdkResult<QuestionReply> {
+        let mut request = request.clone().validate()?;
+        if !self.live.load(std::sync::atomic::Ordering::SeqCst) || self.cancel.is_cancelled() {
+            return Err(Error::Invalid(
+                "no live model call can ask the owner a question".to_owned(),
+            ));
+        }
+        if self.emitter.failure().is_some() {
+            return Err(Error::Invalid(
+                "the session log cannot record a question".to_owned(),
+            ));
+        }
+        if let Some(pass) = self.redaction.as_ref().and_then(|boundary| boundary.pass()) {
+            pass.text(&mut request.question);
+            if let Some(title) = request.title.as_mut() {
+                pass.text(title);
+            }
+            for choice in &mut request.choices {
+                pass.text(choice);
+            }
+        }
+        let request = request.validate()?;
+        let question_id = QuestionId::new(self.wiring.ids.next("q"));
+        let pause = self
+            .wiring
+            .clocks
+            .clock(&self.call_id)
+            .and_then(|clock| clock.pause());
+        let release: Option<Box<dyn FnOnce() + Send>> =
+            pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
+        let (receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+            question_id.clone(),
+            self.call_id.clone(),
+            request.choices.clone(),
+            request.multiple,
+            request.allow_blank,
+            self.emitter.clone(),
+            release,
+        )?;
+        self.emitter.commit(EventPayload::QuestionRequested {
+            question_id,
+            call_id: self.call_id.clone(),
+            question: request.question,
+            title: request.title,
+            choices: request.choices,
+            multiple: request.multiple,
+            allow_blank: request.allow_blank,
+        });
+        if self.emitter.failure().is_some() {
+            return Err(Error::Invalid(
+                "the session log cannot record a question".to_owned(),
+            ));
+        }
+        attempt.mark_requested();
+
+        let reply = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => {
+                attempt.finish(QuestionOutcome::Cancelled);
+                return Err(Error::Invalid("the question was cancelled".to_owned()));
+            }
+            reply = receiver => reply,
+        };
+        match reply {
+            Ok(reply @ QuestionReply::Answered(_))
+            | Ok(reply @ QuestionReply::AnsweredChoices { .. }) => {
+                attempt.finish(QuestionOutcome::Answered);
+                Ok(reply)
+            }
+            Ok(QuestionReply::Declined) => {
+                attempt.finish(QuestionOutcome::Declined);
+                Err(Error::Invalid("the owner declined to answer".to_owned()))
+            }
+            Err(_) => {
+                attempt.finish(QuestionOutcome::Cancelled);
+                Err(Error::Invalid("the question was cancelled".to_owned()))
+            }
+        }
+    }
+}
+
 impl Server {
     async fn invoke(
         &self,
@@ -1292,12 +1464,13 @@ impl Server {
         // The call's token is taken with its id, here at the start: an invocation
         // left running in the background is stopped by the turn it was invoked
         // in, and by no later one.
-        let (call_id, call) = self
+        let active = self
             .active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unzip();
+            .clone();
+        let call_id = active.as_ref().map(|call| call.call_id.clone());
+        let call = active.as_ref().map(|call| call.cancel.clone());
         let boundary = self
             .redaction
             .lock()
@@ -1352,6 +1525,29 @@ impl Server {
                     stream: Stream::Stderr,
                 },
             );
+            let host = active
+                .as_ref()
+                .filter(|call| call.questions)
+                .and_then(|active| {
+                    self.questions
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone()
+                        .map(|wiring| {
+                            Arc::new(ModelQuestionHost {
+                                wiring,
+                                call_id: active.call_id.clone(),
+                                cancel: active.cancel.clone(),
+                                live: Arc::clone(&active.live),
+                                emitter: self.emitter.clone(),
+                                redaction: boundary.clone(),
+                            }) as Arc<dyn QuestionHost>
+                        })
+                });
+            let io = match host {
+                Some(host) => io.with_question_host(host),
+                None => io,
+            };
             // The future is spawned rather than awaited so a plugin that panics
             // fails its own invocation instead of the connection or the session.
             //
@@ -4260,5 +4456,353 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("still running"), "{error}");
         let _ = tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown()).await;
         calling.abort();
+    }
+
+    #[derive(Clone, Default)]
+    struct QuestionLog(Arc<Mutex<Vec<Event>>>);
+
+    impl EventSink for QuestionLog {
+        fn write(&self, event: Event) -> std::io::Result<()> {
+            self.0.lock().expect("question log").push(event);
+            Ok(())
+        }
+    }
+
+    struct MaskSecrets;
+
+    impl servo_agent_sdk::Redactor for MaskSecrets {
+        fn id(&self) -> &'static str {
+            "mask-secrets"
+        }
+
+        fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
+            let count = text.matches("hunter2").count();
+            servo_agent_sdk::Redaction {
+                text: text.replace("hunter2", "[redacted]"),
+                count,
+            }
+        }
+    }
+
+    fn model_host(
+        log: &QuestionLog,
+        requests: &Arc<OwnerRequests>,
+        call: &CallId,
+        clocks: &Arc<CallClocks>,
+        redaction: Option<crate::plugins::RedactionBoundary>,
+    ) -> ModelQuestionHost {
+        ModelQuestionHost {
+            wiring: QuestionWiring {
+                owner: Arc::clone(requests),
+                clocks: Arc::clone(clocks),
+                ids: Ids::new(),
+            },
+            call_id: call.clone(),
+            cancel: CancellationToken::new(),
+            live: Arc::new(AtomicBool::new(true)),
+            emitter: Emitter::new(Arc::new(log.clone())),
+            redaction,
+        }
+    }
+
+    fn events(log: &QuestionLog) -> Vec<EventPayload> {
+        log.0
+            .lock()
+            .expect("question log")
+            .iter()
+            .map(|event| event.payload.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_model_question_is_recorded_without_its_answer_and_returns_the_reply() {
+        let log = QuestionLog::default();
+        let requests = Arc::new(OwnerRequests::default());
+        let clocks = Arc::new(CallClocks::default());
+        let call = CallId::from("call_1");
+        let _registration = clocks.register(&call);
+        let host = Arc::new(model_host(&log, &requests, &call, &clocks, None));
+        let asking = {
+            let host = Arc::clone(&host);
+            tokio::spawn(async move {
+                host.ask_question(&QuestionRequest::new("which branch?"))
+                    .await
+            })
+        };
+        while requests.pending_questions() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let QuestionIdText(question_id) = {
+            let payloads = events(&log);
+            let Some(EventPayload::QuestionRequested { question_id, .. }) = payloads.last() else {
+                panic!("question.requested was committed: {payloads:?}");
+            };
+            QuestionIdText(question_id.to_string())
+        };
+        requests
+            .resolve_question(
+                &QuestionId::from(question_id),
+                QuestionReply::Answered("feature/yes".to_owned()),
+            )
+            .expect("the owner answers");
+        let reply = asking.await.expect("task").expect("answered");
+        assert!(matches!(
+            reply,
+            QuestionReply::Answered(answer) if answer == "feature/yes"
+        ));
+        assert_eq!(clocks.clock(&call).expect("clock").elapsed().as_secs(), 0);
+        let payloads = events(&log);
+        assert!(matches!(
+            &payloads[0],
+            EventPayload::QuestionRequested { question, .. } if question == "which branch?"
+        ));
+        assert!(matches!(
+            &payloads[1],
+            EventPayload::QuestionResolved {
+                outcome: QuestionOutcome::Answered,
+                ..
+            }
+        ));
+        assert!(
+            !format!("{payloads:?}").contains("feature/yes"),
+            "the answer is not an event field"
+        );
+    }
+
+    struct QuestionIdText(String);
+
+    #[tokio::test]
+    async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {
+        let log = QuestionLog::default();
+        let requests = Arc::new(OwnerRequests::default());
+        let clocks = Arc::new(CallClocks::default());
+        let call = CallId::from("call_1");
+        let host = model_host(&log, &requests, &call, &clocks, None);
+        assert!(
+            host.ask_question(&QuestionRequest::new("  \n "))
+                .await
+                .is_err()
+        );
+        assert!(events(&log).is_empty());
+        host.live.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            host.ask_question(&QuestionRequest::new("anyone?"))
+                .await
+                .is_err()
+        );
+        assert!(events(&log).is_empty());
+
+        let cancelled = ModelQuestionHost {
+            cancel: {
+                let token = CancellationToken::new();
+                token.cancel();
+                token
+            },
+            ..host
+        };
+        assert!(
+            cancelled
+                .ask_question(&QuestionRequest::new("anyone?"))
+                .await
+                .is_err()
+        );
+        assert!(events(&log).is_empty());
+        assert_eq!(requests.pending_questions(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_question_refuses_a_failed_log_before_registering() {
+        let fail = Emitter::new(Arc::new(Failing));
+        fail.commit(EventPayload::Warning {
+            code: "test".to_owned(),
+            message: "the log is gone".to_owned(),
+        });
+        let requests = Arc::new(OwnerRequests::default());
+        let clocks = Arc::new(CallClocks::default());
+        let call = CallId::from("call_1");
+        let host = ModelQuestionHost {
+            wiring: QuestionWiring {
+                owner: Arc::clone(&requests),
+                clocks,
+                ids: Ids::new(),
+            },
+            call_id: call,
+            cancel: CancellationToken::new(),
+            live: Arc::new(AtomicBool::new(true)),
+            emitter: fail,
+            redaction: None,
+        };
+        assert!(
+            host.ask_question(&QuestionRequest::new("anyone?"))
+                .await
+                .is_err()
+        );
+        assert_eq!(requests.pending_questions(), 0);
+    }
+
+    #[tokio::test]
+    async fn question_text_is_redacted_before_it_reaches_the_log() {
+        let log = QuestionLog::default();
+        let requests = Arc::new(OwnerRequests::default());
+        let clocks = Arc::new(CallClocks::default());
+        let call = CallId::from("call_1");
+        let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSecrets)), None);
+        let host = Arc::new(model_host(&log, &requests, &call, &clocks, Some(boundary)));
+        let asking = {
+            let host = Arc::clone(&host);
+            tokio::spawn(async move {
+                host.ask_question(&QuestionRequest::new("is hunter2 the token?"))
+                    .await
+            })
+        };
+        while requests.pending_questions() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let id = match events(&log).into_iter().next().expect("request event") {
+            EventPayload::QuestionRequested {
+                question_id,
+                question,
+                ..
+            } => {
+                assert_eq!(question, "is [redacted] the token?");
+                question_id
+            }
+            other => panic!("unexpected event: {other:?}"),
+        };
+        requests
+            .resolve_question(&id, QuestionReply::Declined)
+            .expect("decline");
+        assert!(asking.await.expect("task").is_err());
+        assert!(matches!(
+            events(&log).last(),
+            Some(EventPayload::QuestionResolved {
+                outcome: QuestionOutcome::Declined,
+                ..
+            })
+        ));
+        assert!(!format!("{:?}", events(&log)).contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn question_metadata_is_redacted_and_revalidated_before_registration() {
+        let log = QuestionLog::default();
+        let requests = Arc::new(OwnerRequests::default());
+        let clocks = Arc::new(CallClocks::default());
+        let call = CallId::from("call_1");
+        let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSecrets)), None);
+        let host = Arc::new(model_host(&log, &requests, &call, &clocks, Some(boundary)));
+        let collision = host
+            .ask_question(
+                &QuestionRequest::new("which secret?")
+                    .with_title("secret hunter2")
+                    .with_choices(vec!["hunter2".to_owned(), "[redacted]".to_owned()], true),
+            )
+            .await;
+        assert!(collision.is_err());
+        assert!(events(&log).is_empty());
+        assert_eq!(requests.pending_questions(), 0);
+
+        let asking = {
+            let host = Arc::clone(&host);
+            tokio::spawn(async move {
+                host.ask_question(
+                    &QuestionRequest::new("is hunter2 the token?")
+                        .with_title(" hunter2 ")
+                        .with_choices(vec!["hunter2".to_owned(), "other".to_owned()], true),
+                )
+                .await
+            })
+        };
+        while requests.pending_questions() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let question_id = match events(&log).into_iter().next().expect("request event") {
+            EventPayload::QuestionRequested {
+                question_id,
+                question,
+                title,
+                choices,
+                multiple,
+                ..
+            } => {
+                assert_eq!(question, "is [redacted] the token?");
+                assert_eq!(title.as_deref(), Some("[redacted]"));
+                assert_eq!(choices, ["[redacted]".to_owned(), "other".to_owned()]);
+                assert!(multiple);
+                question_id
+            }
+            other => panic!("unexpected event: {other:?}"),
+        };
+        requests
+            .resolve_question(
+                &question_id,
+                QuestionReply::AnsweredChoices {
+                    choices: vec!["[redacted]".to_owned(), "other".to_owned()],
+                    context: Some("keep both".to_owned()),
+                },
+            )
+            .expect("redacted choices are offered");
+        let reply = asking.await.expect("task").expect("answered");
+        assert!(matches!(
+            reply,
+            QuestionReply::AnsweredChoices { choices, context }
+                if choices == ["[redacted]".to_owned(), "other".to_owned()]
+                    && context.as_deref() == Some("keep both")
+        ));
+        assert!(!format!("{:?}", events(&log)).contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_live_call_records_cancelled_and_fails_the_question() {
+        let log = QuestionLog::default();
+        let requests = Arc::new(OwnerRequests::default());
+        let clocks = Arc::new(CallClocks::default());
+        let call = CallId::from("call_1");
+        let token = CancellationToken::new();
+        let host = Arc::new(ModelQuestionHost {
+            cancel: token.clone(),
+            ..model_host(&log, &requests, &call, &clocks, None)
+        });
+        let asking = {
+            let host = Arc::clone(&host);
+            tokio::spawn(async move { host.ask_question(&QuestionRequest::new("wait?")).await })
+        };
+        while requests.pending_questions() == 0 {
+            tokio::task::yield_now().await;
+        }
+        token.cancel();
+        assert!(asking.await.expect("task").is_err());
+        assert_eq!(requests.pending_questions(), 0);
+        assert!(matches!(
+            events(&log).last(),
+            Some(EventPayload::QuestionResolved {
+                outcome: QuestionOutcome::Cancelled,
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn ask_user_without_a_live_model_call_refuses_and_records_nothing() {
+        let log = QuestionLog::default();
+        let home = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000B")),
+            Some(home.path().join("bin")),
+            &registered(vec![Arc::new(crate::ask_user::AskUser)]),
+            Emitter::new(Arc::new(log.clone())),
+            None,
+        )
+        .expect("a dispatcher starts");
+        let frames = call(&dispatcher, "ask-user", &["anyone?"], dispatcher.token()).await;
+        assert_eq!(exit_of(&frames), 1);
+        assert!(
+            !events(&log).iter().any(|payload| matches!(
+                payload,
+                EventPayload::QuestionRequested { .. } | EventPayload::QuestionResolved { .. }
+            )),
+            "{:?}",
+            events(&log)
+        );
     }
 }

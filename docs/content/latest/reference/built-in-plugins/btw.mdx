@@ -1,0 +1,36 @@
+---
+title: Btw
+description: "The btw built-in plugin: /btw, a side question that is answered from the conversation and recorded nowhere."
+order: 27
+---
+
+`btw` lets you ask the model a question about the conversation without adding to
+it. The default build links the plugin. Setting `btw.disabled: true` in user
+config removes it.
+
+## Contributions
+
+- The [`/btw`](/reference/slash-commands/btw/) slash command.
+
+It adds no hooks, commands for the model, prompt blocks, or settings of its own.
+
+## How it works
+
+`/btw` asks the session for an in-memory copy of itself and asks the copy the
+question. The copy is cut from what the session has committed, offered the same
+prompt, tool definition, model, and reasoning effort so that its request is the
+session's next request plus the question, and refuses every command the model asks
+it to run. It has no log, no session directory, and no hooks, and it ends when the
+box showing its answer closes. The answer is shown through the surface's
+[`aside`](/reference/plugin-sdk/frontends/) service, so a surface without a box
+prints it under the question instead.
+
+## Settings
+
+The plugin has no settings. The host-owned `btw.disabled` key turns it off; see
+[Configuration](/reference/configuration/).
+
+## Related
+
+- [`/btw`](/reference/slash-commands/btw/)
+- [Built-in plugins](/reference/built-in-plugins/)

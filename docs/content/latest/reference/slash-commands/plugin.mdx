@@ -1,7 +1,7 @@
 ---
 title: /plugin
 description: "List installed plugins, or enable or disable one from the terminal surface."
-order: 50
+order: 37
 ---
 
 `/plugin` exposes the same listing and enable/disable operations as
@@ -16,7 +16,7 @@ order: 50
 ```
 
 With no argument, `ls`, or `list`, it prints a table of installed plugins with their state,
-every contribution kind, and when a change would apply. `enable` and `disable`
+every contribution kind (including prompt adornments), and when a change would apply. `enable` and `disable`
 update `<name>.disabled` in user config with the same surgical JSONC writer,
 candidate validation, and refusals as the CLI. The running session supplies the
 active frontend, selected provider `api`, executor id, and any

@@ -7,6 +7,199 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
+### Added
+
+- Answer questions from the model with `ask-user`. The model runs
+  `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...`, and a
+  question box replaces the prompt. A free-form question takes a multiline
+  answer (`Enter` submits, `Shift+Enter` inserts a newline); a choice question
+  offers one-line single-select or `-m` multi-select options plus an optional
+  context field that `Tab` focuses (`Space` toggles multi-select options). `Esc`
+  declines, and `Ctrl+C` interrupts the turn. An approval or startup question
+  takes precedence and hides the box without discarding your draft, choices, or
+  context. The answer returns to the model as ordinary command output and is
+  never permission; question events omit the answer and context. Headless and
+  child sessions have no owner, so `ask-user` is absent there and never waits for
+  an answer; a question pending at resume is cancelled and the model is told no
+  answer was given.
+- Run long commands as session-owned background jobs. The model starts, lists,
+  reads, wakes on, and stops jobs with `job start [--name NAME] -- <command...>`,
+  `job list`, `job logs <id> [--tail LINES | --from BYTE]`,
+  `job wake [all | any | <job-id>]`, and `job kill <id>`; you use
+  `/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`. Jobs execute
+  the exact argv under the session's executor and sandbox, outlive the command
+  that started them, and are stopped when the session ends. A fork does not
+  inherit them, and resume stops a process group it can confirm and reports the
+  rest as unverified rather than guessing. `job wake` arms a non-blocking watch
+  and wakes the session with the jobs' final statuses; the terminal shows
+  `Background Job(s): N` above the prompt while jobs run, and pressing `Esc` on
+  an idle session with running jobs asks `Stop background jobs?` before
+  force-stopping them. Each log keeps up to `jobs.max_log_bytes` (default
+  52428800; output past the cap is discarded and the job marked `truncated`),
+  and displayed logs strip control sequences and redact secrets.
+  `jobs.disabled: true` removes the command, `/jobs`, and the plugin's hooks and
+  metadata while the host still supervises jobs.
+- Diagnose your installation with `servo doctor [--json | -d | --diagnostic]`.
+  It checks the executable, config layers, plugins, credential sources, project
+  trust, terminal capability, Git, and the diagnostic log in a fixed order,
+  reporting `pass`, `warn`, `fail`, or `skip` and exiting `1` when any check
+  fails. `--json` prints one object with `schema_version` `1`, and `-d` or
+  `--diagnostic` prints a plain-text bundle capped at 32 KiB for bug reports,
+  with home paths normalized. It is read-only: it changes no files, starts no
+  session or executor, makes no network request, and never reads keychain
+  entries or secret values; a keychain-backed credential is reported as
+  unverified rather than checked.
+- Show the release notes for the running build with `/changelog`. The notes are
+  embedded at build time, so it works offline without reading the repository or
+  docs site, takes no arguments, prints nothing to the model, and leaves the
+  transcript unchanged. A build without an embedded snapshot prints a warning
+  naming the running version.
+- See what a plugin is waiting on with live statuses. The activity line above
+  the prompt shows the first non-empty plugin status, such as
+  `Waiting for OS Keychain...` while an unlock prompt blocks a request, ahead of
+  `Waiting for user input...` and the turn's own activity; the timers hide while
+  it is shown, and its spinner keeps turning while idle. `servo plugin ls` lists
+  statuses as `id@priority` in its `STATUSES` column and prompt adornments as
+  `id@slot:order` in its `ADORNMENTS` column, and `--json` adds `statuses` and
+  `prompt_adornments`.
+
+### Changed
+
+- MCP servers connect on first use instead of at session start. The first
+  `mcp-<server>` command starts its server in the background and waits for the
+  connection; a server whose credentials are missing fails when needed.
+- The terminal interface adds `question` and `force_stop` contexts to
+  `/keybinds`, and pasting is dropped while the force-stop question is up.
+- In a condensed transcript, questions asked through `ask-user` and successful
+  `job start` calls fold into the summary row instead of adding to the command
+  count.
+- Credential redaction follows reloads and child sessions: a secret resolved or
+  withheld after a reload or in a child session is still scrubbed from logs,
+  telemetry, and command output.
+
+### Fixed
+
+- Starting a session no longer reads or unlocks the OS keychain, or requires
+  provider credentials to be present. A provider's key is resolved the first
+  time it is used, and a missing environment variable, missing keychain entry,
+  or disabled `secrets` plugin fails that request and names what is missing.
+  Startup validates credential sources without reading their values, and a
+  configured environment variable that happens to be set only seeds redaction.
+  If the keychain asks you to unlock it, `Waiting for OS Keychain...` appears
+  above the prompt until it responds.
+- The keychain wait indicator now reflects the store handling the operation after
+  `/reload` or a session switch instead of reading a stale counter.
+
+## [0.9.0] - 2026-12-20
+
+### Added
+
+- Ask a side question with `/btw <question>`. The model answers from the
+  conversation so far in a box over the terminal, without anything reaching the
+  transcript, the session log, or the store, and the line you typed is not echoed.
+  It works while a turn is running, and closing the box before the answer lands
+  cancels the question. The box scrolls with the arrow keys, `j`/`k`, `PageUp`,
+  and `PageDown`, and its keys can be moved in `keybinds.json`; `Esc` and `Ctrl+C`
+  always close it. A side question runs no tools and is not counted against a
+  session budget.
+- Take back what a session changed with `/undo`. After each tool call, and before
+  a turn's first one, Servo snapshots the session's git checkout into a repository
+  the session owns, so edits you made yourself and `!` commands are captured too.
+  `/undo` lists the restore points newest first, restores the one you pick, and
+  prints what was changed back, re-created, and removed. An undo is itself a
+  restore point, and the next message you send tells the model which files moved.
+  Your own git history, index, refs, and config are never written, and ignored
+  files are neither captured nor restored. It works only inside a git checkout and
+  is on by default. `checkpoints.max_history` (default 50, 1 to 1000) sets how many
+  restore points are kept, `checkpoints.exclude` lists extra gitignore-style
+  patterns to skip, and `checkpoints.disabled: true` removes the plugin.
+- Choose a theme. Five ship: `dark` (the default), `light`, `dark-high-contrast`,
+  `light-high-contrast`, and `ansi`, which uses only the terminal's own 16 colors
+  and never paints a background. Set one with the `theme` config key, the
+  `SERVO_THEME` environment variable, or `-c theme=<name>`; `/theme <name>`
+  switches live and saves the key, and `/theme` alone opens a picker that previews
+  each theme and restores the original on `Esc`.
+- Write your own theme. `~/.servo/themes/<name>.json` (`$SERVO_HOME/themes/<name>.json`)
+  extends a built-in and overrides the page color, the role colors, or the code
+  colors it names.
+
+### Changed
+
+- On a 24-bit color terminal the default `dark` theme now paints the whole screen
+  `#201d26` instead of showing the terminal's own background. Use the `ansi`
+  theme to keep the terminal's background. With 16 colors or `NO_COLOR` nothing is
+  painted.
+- `SERVO_THEME` is case-sensitive, and an unknown value is now a configuration
+  error (exit `2`) instead of being ignored. `SERVO_THEME=light` still selects the
+  `light` theme.
+- Colors in fenced code blocks come from the active theme and fall back to the
+  terminal's 16 colors when it cannot show 24-bit color, where they used to send
+  24-bit colors regardless.
+- A theme set with `servo config set theme` applies at the next start; use `/theme`
+  to switch the running session.
+
+## [0.8.0] - 2026-12-19
+
+### Added
+
+- Give every session its own git worktree. `servo run --worktree[=<name>]` runs
+  a task in a new worktree on a new `servo/<name>` branch, and `/worktree` and
+  `/branch` report, create, list, remove, and switch checkouts from the terminal.
+  Set `worktree.auto: true` to give each new top-level session a worktree when its
+  first prompt is sent, and `servo run --no-worktree` opts a run out. A worktree
+  takes the trust decision of the checkout it came from, and resuming a session
+  reopens it in its worktree. `servo session ls` has a `BRANCH` column. Worktrees
+  go under `worktree.root` (default `~/.servo/worktrees`); `worktree.default_prefix`
+  sets the path segment a drawn name gets.
+- Cap what a session may use. Under `budgeting.limits`, set any of `turns`,
+  `requests`, `tokens`, or `cost` (US dollars), and a session stops at whichever
+  it reaches first. The count covers the whole session, so resuming never resets
+  it. A stopped `servo run` exits `4` and says which limit was reached. Nothing is
+  capped until you set a limit; set `budgeting.disabled: true` to remove the plugin.
+- Report what sessions used. `servo usage` adds up turns, requests, tokens, cache
+  reads and writes, cache hit rate, and cost by UTC day and model, for every
+  stored session, one session (`--session`), or since a date (`--since`), as a
+  table or `--json`.
+- Price models automatically. A model with no `pricing` in your config is priced
+  from the [models.dev](https://models.dev) catalog, including its cache rates and
+  the higher rates some models charge for long requests, so a `cost` limit binds
+  without you stating a price. `pricing` (`input_per_mtok`, `output_per_mtok`) can
+  be set on a provider or a model and replaces the catalog's price entirely, and
+  `caching.read_per_mtok` and `caching.write_per_mtok` set the cache rates.
+  `SERVO_MODELS_DEV_URL` now also governs the price fetch.
+- Mention files with `@`. Typing `@` opens a list of the project's files, and each
+  file you name is read when you send the line and goes to the model with your
+  words. A path with spaces is written `@"my notes.txt"`.
+- Run a shell command yourself. A line that starts with `!` runs through the
+  session's executor, under the same sandbox, without a model turn, and the model
+  reads the command and its output with your next message.
+- Write a prompt in your editor with `Ctrl+E` (`$VISUAL`, else `$EDITOR`).
+- Large pastes show as one `[Pasted N lines]` placeholder and are sent whole.
+  Pasted text is never a command, a shell line, or a mention.
+- Copy a reply with `/copy` (`/copy 2` for the one before). It copies the Markdown
+  the model wrote, through `pbcopy`, `wl-copy`, `xclip`, or an OSC 52 escape over
+  `ssh`.
+- `/clear` is an alias of `/new`. The transcript of the new session names the one
+  you left and how to resume it.
+- Change the terminal's keys. `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`)
+  moves any action that is not fixed, and `/keybinds [filter]` opens a screen that
+  lists every key, searches them, rebinds one, and writes the file for you with no
+  restart.
+
+### Changed
+
+- While an approval question is up, every transcript scroll key scrolls the
+  transcript, not only `PageUp`, `PageDown`, `Home`, and `End`.
+- A modified `Enter` that nothing is bound to, such as `Ctrl+Shift+Enter`, does
+  nothing instead of sending the line or inserting a newline.
+- `End` moves to the end of the line in the prompt, and `Ctrl+E` now opens your
+  editor instead.
+- The completion list serves commands, skills, and files, with its sources named on
+  its top edge.
+- The sandbox lets commands read the Servo home's `cache` but not write it.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added
@@ -429,7 +622,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/brandonburrus/servo/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/brandonburrus/servo/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/brandonburrus/servo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brandonburrus/servo/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brandonburrus/servo/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/brandonburrus/servo/compare/v0.4.1...v0.5.0

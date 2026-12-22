@@ -1,0 +1,225 @@
+---
+title: Themes
+description: "The five built-in themes, how to choose one, how to write your own theme file, and what Servo draws on a terminal with 16 colours or none."
+order: 45
+---
+
+A theme is the set of colours Servo draws with. The terminal interface and the
+`servo run` stream use the same one, and so do the code blocks in a reply. Five
+themes are built in, and you can write your own by extending one of them.
+
+## Built-in themes
+
+| Theme | Page | What it is |
+|---|---|---|
+| `dark` | `#201d26` | The default. |
+| `light` | `#fdf6e3` | The same roles re-derived for a light page, which `SERVO_THEME=light` selected before themes existed. |
+| `dark-high-contrast` | `#000000` | Pure black page. Text holds at least 7:1 contrast against the page, the band behind your turns, and the selected row. Faint metadata holds 4.5:1. |
+| `light-high-contrast` | `#ffffff` | Pure white page, with the same contrast floors. |
+| `ansi` | none | Never asks for an exact colour. Every colour is one of your terminal's 16, even on a 24-bit terminal, and ordinary text is the terminal's default colour, so your terminal's own colour scheme decides every hue. It never paints a page. |
+
+The built-in names are reserved. `ansi` is the choice for a terminal you have
+already set up the way you want it. The other four paint a page, so on a 24-bit
+terminal Servo fills the whole screen with the theme's page colour instead of
+using your terminal's background.
+
+## Choose a theme
+
+The `theme` key in your user config holds the name of a built-in theme or of a
+theme file of your own (see [Write a theme](#write-a-theme)):
+
+```jsonc title="~/.servo/config.json"
+{
+  "theme": "dark-high-contrast"
+}
+```
+
+Set it from a shell, or from inside a session with [`/theme`](/reference/slash-commands/theme/):
+
+```sh
+servo config set theme dark-high-contrast
+```
+
+A running `servo` reads the theme once when it starts, so the change applies
+at the next start (`Applies: restart`). `/theme` is the live path: it redraws the
+screen and saves the same key.
+
+`theme` is user-only. A project `.servo.json` that sets it is refused with the
+standard error naming the file and key.
+
+Three layers decide the theme, lowest first:
+
+| Order | Source | Notes |
+|---|---|---|
+| 1 | The `theme` key in `~/.servo/config.json` | Unset means `dark`. |
+| 2 | The `SERVO_THEME` environment variable | Takes any theme name. An empty value counts as unset. `SERVO_THEME=light` still works. |
+| 3 | `-c theme=<name>` before the command | For one run. |
+
+A name that is neither a built-in theme nor a file in the themes directory, and a
+theme file that cannot be read, is a configuration error that exits with status 2.
+The hint lists the themes that are available. Servo never falls back to `dark`.
+
+## Page and colour support
+
+How a theme is drawn depends on the terminal:
+
+| Terminal | What Servo draws |
+|---|---|
+| 24-bit colour (`COLORTERM` is `truecolor` or `24bit`) | The theme's exact colours, and its page when it has one. `ansi` is the exception: it always uses the 16 colours. |
+| 16 colours | Each role goes to the terminal colour it belongs to, listed below. No page is painted, so your terminal's own background shows. The turn band is not drawn, so a turn is marked by its `◆` alone, and the selected row is drawn reversed. |
+| `NO_COLOR` set | No colour at all, and no page. Glyphs and text attributes carry the meaning, and the selected row is reversed. |
+| `servo run` on a stream that is not a terminal | No colour and no escape sequences, whatever the theme. |
+
+`servo run` writes lines instead of filling cells, so it uses the theme's colours
+for its stream and never paints a page, band, or selected row.
+
+Where a page is painted, text with no colour of its own is drawn in the theme's
+`prose` colour. A command's own colours are kept, except one that would be all
+but invisible on the page, such as black on a dark page: that text is drawn in
+the colour of the rest of the command's output.
+
+On 16 colours, the roles are:
+
+| Role | Terminal colour |
+|---|---|
+| Prose | bright white, black for `light` and `light-high-contrast`, your terminal's default for `ansi` |
+| Dim | gray |
+| Faint | dark gray |
+| Accent | cyan |
+| User | green |
+| Queued | yellow |
+| Steer | bright blue |
+| Alert | bright red |
+| Warn | bright yellow |
+| Heading | bright green |
+
+Code in a reply falls back the same way:
+
+| Group | Terminal colour | Group | Terminal colour |
+|---|---|---|---|
+| `keyword` (italic) | magenta | `constant` | bright magenta |
+| `string` | red | `regex` | cyan |
+| `function` | bright blue | `special` | blue |
+| `variable` | bright green | `preproc` | dark gray |
+| `comment` | green | `error` | bright red |
+| `delimiter` | gray | `title` | bright green |
+| `type` | cyan | `normal` | bright white, black on a light theme, your terminal's default for `ansi` |
+
+Gray is the terminal's normal white (colour 7), dark gray its bright black
+(colour 8), and bright white its colour 15. Italic keywords are a text attribute,
+so they survive every palette.
+
+## Write a theme
+
+A theme file is `~/.servo/themes/<name>.json`, or `$SERVO_HOME/themes/<name>.json`
+when `SERVO_HOME` is set. It is JSONC, so comments and trailing commas are fine.
+The file name without `.json` is the theme's name, and it is what you put in the
+`theme` key. A name is lower-case letters, digits, `-`, and `_`, starts with a
+letter or digit, and is at most 64 characters, so `dusk` and `my-theme` work.
+
+A theme extends a built-in and overrides only what you want to change:
+
+```jsonc title="~/.servo/themes/dusk.json"
+{
+  // Required: the built-in this theme starts from. Anything not set below is its.
+  "extends": "dark",
+
+  // The page behind everything, as "#rrggbb". `null` paints no page, so your
+  // terminal's own background shows. Leave the key out to keep the base's page.
+  "page": "#1b1b1f",
+
+  // Any of the roles below. Each value is "#rrggbb".
+  "roles": {
+    "prose": "#e6e1e8",
+    "accent": "#49c0b6",
+    "user": "#9ccc65",
+    "band": "#23232a",
+    "selected": "#34343f",
+  },
+
+  // Any of the code groups below.
+  "code": {
+    "keyword": "#da0caa",
+    "string": "#f2777a",
+    "comment": "#6c7a6c",
+  },
+}
+```
+
+Then choose it like any theme:
+
+```sh
+servo config set theme dusk
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `extends` | Yes | A built-in theme other than `ansi`. A theme cannot extend another theme file. |
+| `page` | No | `"#rrggbb"` paints that page, `null` paints none, and leaving it out keeps the base's. |
+| `roles` | No | An object of role names to `"#rrggbb"`. |
+| `code` | No | An object of code group names to `"#rrggbb"`. |
+
+The roles you can set:
+
+| Role | What it colours |
+|---|---|
+| `prose` | The model's words, your words, the model's name. |
+| `dim` | A command, a state word, the verb in a key hint, the prompt field's border. |
+| `faint` | Rules, counts, a link's target. |
+| `accent` | The `$` of a command, the spinner, inline code, the `?` of a question. |
+| `user` | The `◆` in front of your turn. |
+| `queued` | The docked `◆` of a queued line and the heading over it. |
+| `steer` | The `→` that sends or steers, the `Steering Messages` dock, and odd headings (H1, H3, H5). |
+| `alert` | A failure. |
+| `warn` | A warning, a stopped command, a retry. |
+| `heading` | Even headings in a reply (H2, H4, H6). |
+| `band` | The fill behind your turn. |
+| `selected` | The fill under the cursor in the completion list and in a picker. |
+
+The code groups you can set:
+
+| Group | What it colours |
+|---|---|
+| `keyword` | A control or storage word, drawn in italics. |
+| `string` | A string literal. |
+| `function` | A call or declaration: a function, a method, a macro. |
+| `variable` | A name the code introduces or reads. |
+| `comment` | A comment. |
+| `delimiter` | Punctuation and operators. |
+| `type` | A type, a primitive, a builtin. |
+| `constant` | A number or boolean. |
+| `regex` | A regular expression. |
+| `special` | Special punctuation, such as TypeScript's optional `?`. |
+| `preproc` | An annotation or decorator. |
+| `error` | Anything the grammar flags as wrong. |
+| `title` | A section name in a document. |
+| `normal` | A token with no colour of its own. |
+
+Some rules that apply to every theme file:
+
+- A colour is exactly `#rrggbb`: six hex digits behind a `#`. Shorthand such as
+  `#fff`, alpha values, and colour names are errors.
+- An unknown key at any level is an error naming the file and the key. The page is
+  its own field, so `page` inside `roles` is an unknown key.
+- A tone you do not set is the base's, including the base's ink on a 16-colour
+  terminal. A theme that extends `light` keeps `light`'s black prose slot there.
+- A file named like a built-in theme, such as `dark.json`, is ignored. `/theme`
+  lists it as shadowed.
+- A theme file is not a config key and does not go in `config.json`, and there is
+  no project-level theme file.
+
+Servo does not check a theme you write. It does not measure contrast, warn about
+low contrast, or refuse a theme: the file is yours and so is the call. The
+built-in themes hold their contrast in tests, and a theme of your own holds
+whatever you wrote.
+
+Open [`/theme`](/reference/slash-commands/theme/) with no argument to list every
+theme, yours included. A file that cannot be read shows its error on its row and
+cannot be chosen.
+
+## Related
+
+- [`/theme`](/reference/slash-commands/theme/)
+- [config.json](/reference/configuration/config-json/#theme)
+- [Environment Variables](/reference/configuration/environment-variables/)
+- [servo config](/reference/commands/config/)

@@ -15,12 +15,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
-    TurnId, TurnReason,
+    BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
+    ReasoningInfo, ReplyEnd, Result, SessionHandle, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, ReplyEnd,
-    Result, SessionHandle, Spawned, TurnOutcome,
+    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
+    TurnId, TurnReason,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -425,7 +425,7 @@ impl SharedContext {
                         let _ = writeln!(text, "result: {}", shortened(content));
                     }
                 }
-                Message::User { .. } | Message::Assistant { .. } => {
+                Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
                     reading = ids.contains(id);
                     if !reading {
                         continue;
@@ -436,6 +436,10 @@ impl SharedContext {
                     match message {
                         Message::User { .. } => {
                             let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Developer { .. } => {
+                            let _ =
+                                writeln!(text, "[{id} developer]\n{}", shortened(&message.text()));
                         }
                         Message::Assistant {
                             content,
@@ -470,6 +474,73 @@ fn shortened(text: &str) -> String {
     format!("{kept}[... {} more bytes]", text.len() - kept.len())
 }
 
+/// The background service slot shared by a session's handles and its children.
+#[derive(Clone, Default)]
+struct BackgroundSlot(Arc<Mutex<Option<Arc<dyn BackgroundProcesses>>>>);
+
+impl fmt::Debug for BackgroundSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackgroundSlot")
+            .field("installed", &self.get().is_some())
+            .finish()
+    }
+}
+
+impl BackgroundSlot {
+    fn get(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, background: Arc<dyn BackgroundProcesses>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(background);
+    }
+
+    fn from_option(background: Option<Arc<dyn BackgroundProcesses>>) -> Self {
+        Self(Arc::new(Mutex::new(background)))
+    }
+}
+
+/// The reentrant hook runner, shared with every handle built over this hosting.
+#[derive(Clone, Default)]
+pub(crate) struct HookService(Arc<Mutex<Option<Arc<dyn servo_agent_sdk::HookRunner>>>>);
+
+impl fmt::Debug for HookService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HookService")
+            .field(
+                "installed",
+                &self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_some(),
+            )
+            .finish()
+    }
+}
+
+impl HookService {
+    fn get(&self) -> Option<Arc<dyn servo_agent_sdk::HookRunner>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, runner: Arc<dyn servo_agent_sdk::HookRunner>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(runner);
+    }
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -477,6 +548,9 @@ pub struct Hosting {
     depth: u8,
     /// The directory this session runs in, which its children default to.
     cwd: PathBuf,
+    /// The session's own directory in the store, when it has one, which is where
+    /// a plugin's per-session state lives.
+    dir: Option<PathBuf>,
     /// The commands it hosts, which a child's filter narrows rather than replaces.
     /// Shared so a reload updates what later children inherit.
     commands: Arc<Mutex<Vec<String>>>,
@@ -499,6 +573,14 @@ pub struct Hosting {
     /// What confines this session's commands, filled in once the shell exists
     /// and replaced when a reload rebuilds the executor.
     posture: Option<Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>>,
+    /// The plugins whose hooks the session has turned off, written by its hook
+    /// chain and read here to answer `hooks_active`.
+    faults: crate::HookFaults,
+    /// The session-owned background process service, installed once the shell
+    /// exists and shared with every handle built over this hosting.
+    background: BackgroundSlot,
+    /// The session's reentrant hook runner, installed once the session exists.
+    hooks: HookService,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -578,6 +660,7 @@ impl Hosting {
             id,
             depth,
             cwd: cwd.into(),
+            dir: None,
             commands: Arc::new(Mutex::new(Vec::new())),
             model: ModelSelector::new(""),
             reasoning: ReasoningSelector::new(ReasoningInfo::default()),
@@ -585,7 +668,57 @@ impl Hosting {
             identity: Identity::pending(),
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
+            faults: crate::HookFaults::default(),
+            background: BackgroundSlot::default(),
+            hooks: HookService::default(),
         }
+    }
+
+    /// Install the background process service the session's shell owns.
+    pub fn set_background(&self, background: Arc<dyn BackgroundProcesses>) {
+        self.background.set(background);
+    }
+
+    /// The session's background process service, when it has one.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        if let Some(adopted) = crate::session::adopted_background(&self.id) {
+            return Some(adopted);
+        }
+        self.background.get()
+    }
+
+    /// The same session, reading hook faults from `faults`, which the session is
+    /// given with `Session::share_faults` so both name one set.
+    #[must_use]
+    pub fn with_faults(mut self, faults: crate::HookFaults) -> Self {
+        self.faults = faults;
+        self
+    }
+
+    /// The faults this record reads, to hand to the session that writes them.
+    #[must_use]
+    pub fn faults(&self) -> crate::HookFaults {
+        self.faults.clone()
+    }
+
+    /// Install the reentrant hook runner the session's chain exposes.
+    pub fn set_hook_runner(&self, runner: Arc<dyn servo_agent_sdk::HookRunner>) {
+        self.hooks.set(runner);
+    }
+
+    /// The same session, firing reentrant hooks through `runner`.
+    #[must_use]
+    pub fn with_hook_runner(self, runner: Arc<dyn servo_agent_sdk::HookRunner>) -> Self {
+        self.hooks.set(runner);
+        self
+    }
+
+    /// The same session, naming `dir` as its own directory in the store.
+    #[must_use]
+    pub fn with_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.dir = Some(dir.into());
+        self
     }
 
     /// The same session, reporting its posture from the slot its caller installs.
@@ -743,8 +876,58 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.model().get()
     }
 
+    fn cwd(&self) -> Option<PathBuf> {
+        Some(self.lineage.hosting.cwd.clone())
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        self.lineage.hosting.dir.clone()
+    }
+
+    fn hooks_active(&self, plugin: &str) -> bool {
+        !self.lineage.hosting.faults.is_off(plugin)
+    }
+
+    async fn fire_hook(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+    ) -> servo_agent_sdk::HookOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => {
+                if runner.runs_at(payload.point) {
+                    self.lineage
+                        .hosting
+                        .identity
+                        .ensure_created(&self.lineage.emitter);
+                }
+                runner.fire(payload).await
+            }
+            None => servo_agent_sdk::HookOutcome::Continue,
+        }
+    }
+
+    async fn elicit(
+        &self,
+        request: servo_agent_sdk::ElicitationRequest,
+    ) -> servo_agent_sdk::ElicitationOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => runner.elicit(request).await,
+            None => {
+                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            }
+        }
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.lineage.hosting.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.lineage.hosting.redaction().redact_text(text)
     }
 
     fn reasoning(&self) -> ReasoningInfo {
@@ -870,8 +1053,18 @@ impl CurrentSession {
     }
 }
 
-/// What a plugin asks a child it started for.
-type Ask = (String, oneshot::Sender<Result<String>>);
+/// A turn queued for a child: an ask from a plugin, or a developer turn a
+/// settled background job woke it for.
+enum Ask {
+    User {
+        task: String,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Wake {
+        input: String,
+        trigger: WakeTrigger,
+    },
+}
 
 /// A session a plugin started, driven one turn at a time by the task that owns it.
 pub struct ChildSession {
@@ -902,8 +1095,58 @@ impl SessionHandle for ChildSession {
         self.lineage.hosting.model().get()
     }
 
+    fn cwd(&self) -> Option<PathBuf> {
+        Some(self.lineage.hosting.cwd.clone())
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        self.lineage.hosting.dir.clone()
+    }
+
+    fn hooks_active(&self, plugin: &str) -> bool {
+        !self.lineage.hosting.faults.is_off(plugin)
+    }
+
+    async fn fire_hook(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+    ) -> servo_agent_sdk::HookOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => {
+                if runner.runs_at(payload.point) {
+                    self.lineage
+                        .hosting
+                        .identity
+                        .ensure_created(&self.lineage.emitter);
+                }
+                runner.fire(payload).await
+            }
+            None => servo_agent_sdk::HookOutcome::Continue,
+        }
+    }
+
+    async fn elicit(
+        &self,
+        request: servo_agent_sdk::ElicitationRequest,
+    ) -> servo_agent_sdk::ElicitationOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => runner.elicit(request).await,
+            None => {
+                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            }
+        }
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.lineage.hosting.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.lineage.hosting.redaction().redact_text(text)
     }
 
     fn reasoning(&self) -> ReasoningInfo {
@@ -928,7 +1171,10 @@ impl SessionHandle for ChildSession {
         }
         let (reply, answer) = oneshot::channel();
         self.asks
-            .send((task.to_owned(), reply))
+            .send(Ask::User {
+                task: task.to_owned(),
+                reply,
+            })
             .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?;
         answer
             .await
@@ -1049,10 +1295,12 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // one rather than to this session's. Its commands and model are its own too:
     // a grandchild inherits what this child ended up with, not what it asked for.
     let cwd = PathBuf::from(session.cwd());
+    let dir = session.session_dir().map(std::path::Path::to_path_buf);
     let commands = session.commands().to_vec();
     let model = session.shared_model();
     let reasoning = session.shared_reasoning();
     let identity = session.identity();
+    let faults = session.faults();
     // The child's handle commits to the child's log, so a grandchild is recorded
     // by the session that started it and not by this one.
     let emitter = session.emitter().clone();
@@ -1080,6 +1328,9 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         )));
     }
 
+    let background = session.background();
+    let child_redaction = session.redaction();
+    let hooks = session.hook_runner();
     // The opening turn runs inside the driver task, so that every turn of the
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
@@ -1088,14 +1339,15 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A shutdown cancels this, so the turn the child is running -- the opening one
     // included -- is interrupted rather than waited for.
     let interrupt = CancellationToken::new();
-    let driver = lineage.children.spawn_driver(drive(
+    let driver = lineage.children.spawn_driver(drive(ChildDriver {
         session,
-        spec.task.clone(),
-        opening,
-        rx,
-        lineage.children.clone(),
-        interrupt.clone(),
-    ));
+        opening: spec.task.clone(),
+        started: opening,
+        asks: rx,
+        wake_sender: asks.downgrade(),
+        children: lineage.children.clone(),
+        interrupt: interrupt.clone(),
+    }));
     // A caller that stops waiting (its hook timed out, its own turn was interrupted)
     // drops this future; the child's opening turn is then interrupted rather than
     // run to the end for an answer nobody will read.
@@ -1116,6 +1368,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     id,
                     depth,
                     cwd,
+                    dir,
                     // What the child resolved for itself: its own model, and the
                     // commands its own filter left it, which its children inherit.
                     commands: Arc::new(Mutex::new(commands)),
@@ -1125,9 +1378,15 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     // context through this handle, so nothing publishes here.
                     context: SharedContext::default(),
                     identity,
-                    redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
+                    redaction: Arc::new(Mutex::new(child_redaction)),
                     posture: None,
-                },
+                    faults,
+                    background: BackgroundSlot::from_option(
+                        background.map(|service| service as Arc<dyn BackgroundProcesses>),
+                    ),
+                    hooks: HookService::default(),
+                }
+                .with_hook_runner(hooks),
                 host,
                 emitter,
                 children: lineage.children.clone(),
@@ -1138,19 +1397,57 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     })
 }
 
+/// Clears a child's background wake listener on teardown, including an unwind.
+struct WakeListenerGuard(Arc<crate::Background>);
+
+impl Drop for WakeListenerGuard {
+    fn drop(&mut self) {
+        self.0.set_wake_listener(None);
+    }
+}
+
 /// Run the child's turns one at a time until every handle on it is gone.
 ///
 /// The task it was started with is the first turn, and its outcome goes to the
 /// caller waiting in `spawn`. Dropping the last handle ends the session, which is
 /// where its `session.end` hooks run.
-async fn drive(
-    mut session: Session,
+struct ChildDriver {
+    session: Session,
     opening: String,
     started: oneshot::Sender<Result<(String, ReplyEnd)>>,
-    mut asks: mpsc::UnboundedReceiver<Ask>,
+    asks: mpsc::UnboundedReceiver<Ask>,
+    wake_sender: mpsc::WeakUnboundedSender<Ask>,
     children: Children,
     interrupt: CancellationToken,
-) -> Option<Error> {
+}
+
+async fn drive(driver: ChildDriver) -> Option<Error> {
+    let ChildDriver {
+        mut session,
+        opening,
+        started,
+        mut asks,
+        wake_sender,
+        children,
+        interrupt,
+    } = driver;
+    // Background jobs a child starts can wake it into a developer turn too. The
+    // weak sender is what keeps the listener from holding the queue open after
+    // the last handle is dropped, so the child still ends when its plugin lets go.
+    let background = session.background();
+    let _wake_listener = background.as_ref().map(|background| {
+        let guard = WakeListenerGuard(Arc::clone(background));
+        background.set_wake_listener(Some(Arc::new(move |event| {
+            let Some(asks) = wake_sender.upgrade() else {
+                return;
+            };
+            let _ = asks.send(Ask::Wake {
+                input: crate::background::wake_prompt(&event),
+                trigger: event.trigger(),
+            });
+        })));
+        guard
+    });
     let mut last;
     {
         let cancel = interrupt.child_token();
@@ -1175,13 +1472,33 @@ async fn drive(
         if *stopping.borrow_and_update() {
             break;
         }
-        let (task, mut reply) = tokio::select! {
+        let ask = tokio::select! {
+            biased;
             // Between turns, so the last thing a child was asked is answered.
             _ = stopping.changed() => break,
             ask = asks.recv() => match ask {
                 Some(ask) => ask,
                 None => break,
             },
+        };
+        let (task, mut reply) = match ask {
+            Ask::User { task, reply } => (task, reply),
+            Ask::Wake { input, trigger } => {
+                // A wake has no caller to answer: its failure belongs in the
+                // child's own log, as it does when a frontend session wakes.
+                let cancel = interrupt.child_token();
+                last = match session.send_developer(&input, Some(trigger), &cancel).await {
+                    Ok(ran) => ran.reason,
+                    Err(error) => {
+                        session.emitter().commit(EventPayload::Warning {
+                            code: "turn.failed".to_owned(),
+                            message: error.to_string(),
+                        });
+                        TurnReason::Error
+                    }
+                };
+                continue;
+            }
         };
         // An ask given up on while it queued behind another turn is not started:
         // the turn would be run, and written to the log, for nobody.
@@ -1211,6 +1528,9 @@ async fn drive(
         };
         last = reason;
         let _ = reply.send(outcome);
+    }
+    if let Some(background) = &background {
+        background.set_wake_listener(None);
     }
     // A child whose last turn failed ended on an error, and its `session.end` hooks
     // are the one place that can see it: the plugin that asked already got the error.
@@ -1270,13 +1590,14 @@ pub(crate) fn answered(
 /// what a caller waiting on a session wants.
 ///
 /// Sliced at the length the transcript had before the turn was sent, and then at
-/// the message the turn asked: a turn a hook stopped asked nothing, so it has no
-/// answer -- and one it does not have must not be taken from an earlier turn.
+/// the message the turn asked: a user message or a developer wake, since both
+/// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
+/// one it does not have must not be taken from an earlier turn.
 pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String> {
     let asked = messages
         .get(before..)?
         .iter()
-        .rposition(|message| matches!(message, Message::User { .. }))?;
+        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))?;
     messages[before + asked + 1..]
         .iter()
         .rev()
@@ -1707,6 +2028,9 @@ mod tests {
                 dispatcher: None,
                 hooks,
                 hook_timeouts: std::collections::BTreeMap::new(),
+                // Every fake session has a directory of its own, so a test can
+                // tell whose a handle names.
+                session_dir: Some(cwd.join("session-dir")),
                 reasoning,
                 reasoning_effort: None,
             },
@@ -1812,6 +2136,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The handle a plugin keeps for its child names the child's own directory,
+    /// not its parent's: the child keeps its own plugin state.
+    #[tokio::test]
+    async fn a_spawned_childs_handle_names_the_childs_own_session_directory() {
+        let dir = tempdir("child-own-dir");
+        let (parent, _host) = handle(&dir, 0);
+        let spawned = parent
+            .spawn(servo_agent_sdk::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+        let child_cwd = dir.join("1");
+        assert_eq!(spawned.session.dir(), Some(child_cwd.join("session-dir")));
+        assert_eq!(
+            spawned.session.plugin_dir("checkpoints"),
+            Some(child_cwd.join("session-dir/plugins/checkpoints"))
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     fn tempdir(name: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1861,6 +2204,104 @@ mod tests {
         assert!(
             matches!(refused, Err(servo_agent_sdk::Error::Reentrant(_))),
             "{refused:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Running a command for a person is a frontend's call. The handle a command
+    /// runs with, and the one it gets for a child it started, keep the refusal the
+    /// trait gives, so nothing the model started can reach it.
+    #[tokio::test]
+    async fn the_handles_a_command_holds_refuse_to_run_a_command_for_a_person() {
+        let dir = tempdir("child-no-shell");
+        let (handle, _host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+            .await
+            .expect("the child starts");
+
+        for (name, held) in [("its own", &handle), ("a child's", &spawned.session)] {
+            let refused = held.run_shell("echo hi").await;
+            assert!(
+                matches!(&refused, Err(servo_agent_sdk::Error::Other(message)) if message.contains("cannot run a shell command")),
+                "{name} handle: {refused:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    struct Observed(Arc<AtomicBool>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for Observed {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            if matches!(event, servo_agent_sdk::HookEvent::Observed { .. }) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    struct HookHost {
+        cwd: std::path::PathBuf,
+        heard: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl ChildHost for HookHost {
+        async fn build(
+            self: Arc<Self>,
+            request: ChildRequest<'_>,
+        ) -> servo_agent_sdk::Result<Session> {
+            Ok(session_with(
+                &self.cwd.join(request.depth.to_string()),
+                vec![servo_agent_sdk::RegisteredHook::new(
+                    "recorder",
+                    Arc::new(Observed(Arc::clone(&self.heard))),
+                )],
+                Arc::new(DiscardEvents),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_spawned_child_handle_fires_reentrant_hooks() {
+        let dir = tempdir("child-hooks");
+        let heard = Arc::new(AtomicBool::new(false));
+        let host = Arc::new(HookHost {
+            cwd: dir.clone(),
+            heard: Arc::clone(&heard),
+        });
+        let children = Children::new();
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
+            host,
+            Emitter::new(Arc::new(DiscardEvents)),
+            children,
+        );
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+
+        spawned
+            .session
+            .fire_hook(servo_agent_sdk::HookPayload::new(
+                servo_agent_sdk::HookPoint::UserMessage,
+            ))
+            .await;
+
+        assert!(
+            heard.load(Ordering::SeqCst),
+            "the child handle has its hook runner"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2034,6 +2475,112 @@ mod tests {
         assert_eq!(created, 1);
         drop(spawned);
         drop(session);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A hook a worktree command fires before the first turn writes its
+    /// bookkeeping after the session is named, so the log can be folded.
+    #[tokio::test]
+    async fn a_reentrant_worktree_hook_is_named_before_it_writes() {
+        struct Bookkeeping(Emitter);
+
+        #[async_trait]
+        impl servo_agent_sdk::HookRunner for Bookkeeping {
+            async fn fire(
+                &self,
+                _payload: servo_agent_sdk::HookPayload,
+            ) -> servo_agent_sdk::HookOutcome {
+                self.0.commit(EventPayload::Warning {
+                    code: "bookkeeping".to_owned(),
+                    message: "hook ran".to_owned(),
+                });
+                servo_agent_sdk::HookOutcome::Continue
+            }
+
+            async fn elicit(
+                &self,
+                _request: servo_agent_sdk::ElicitationRequest,
+            ) -> servo_agent_sdk::ElicitationOutcome {
+                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            }
+        }
+
+        let dir = tempdir("child-hook-identity");
+        let record = Arc::new(Record::default());
+        let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+        let identity = Identity::pending();
+        session.share_identity(&identity);
+        let emitter = session.emitter().clone();
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(identity)
+                .with_hook_runner(Arc::new(Bookkeeping(emitter))),
+            Arc::new(Host {
+                cwd: dir.clone(),
+                asked: Mutex::new(Vec::new()),
+                ended: Arc::new(Mutex::new(Vec::new())),
+                reasoning: crate::config::ReasoningProfile::default(),
+            }),
+            session.emitter().clone(),
+            Children::new(),
+        );
+
+        handle
+            .fire_hook(servo_agent_sdk::HookPayload::new(
+                servo_agent_sdk::HookPoint::WorktreeCreate,
+            ))
+            .await;
+
+        let payloads = record.payloads();
+        assert!(
+            matches!(
+                payloads.first(),
+                Some(EventPayload::SessionCreated { session_id, .. })
+                    if session_id.as_str() == "sess_parent"
+            ),
+            "{payloads:?}"
+        );
+        assert!(
+            matches!(
+                payloads.get(1),
+                Some(EventPayload::Warning { code, .. }) if code == "bookkeeping"
+            ),
+            "{payloads:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Firing a hook point no registered hook listens at writes nothing, so a
+    /// deferred session is not named before its first prompt.
+    #[tokio::test]
+    async fn a_hook_point_with_nothing_to_run_does_not_name_the_session() {
+        let dir = tempdir("child-hook-empty");
+        let record = Arc::new(Record::default());
+        let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+        let identity = Identity::pending();
+        session.share_identity(&identity);
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(identity)
+                .with_hook_runner(session.hook_runner()),
+            Arc::new(Host {
+                cwd: dir.clone(),
+                asked: Mutex::new(Vec::new()),
+                ended: Arc::new(Mutex::new(Vec::new())),
+                reasoning: crate::config::ReasoningProfile::default(),
+            }),
+            session.emitter().clone(),
+            Children::new(),
+        );
+
+        let outcome = handle
+            .fire_hook(servo_agent_sdk::HookPayload::new(
+                servo_agent_sdk::HookPoint::WorktreeCreate,
+            ))
+            .await;
+
+        assert!(matches!(outcome, servo_agent_sdk::HookOutcome::Continue));
+        assert!(record.payloads().is_empty(), "{:?}", record.payloads());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3117,6 +3664,56 @@ mod tests {
         let _: Children = Children::default();
     }
 
+    /// A handle reads the faults the session's hook chain writes: a plugin whose
+    /// hooks were turned off is not active, and no other plugin is touched by it.
+    #[tokio::test]
+    async fn a_handle_says_which_plugins_hooks_the_session_has_turned_off() {
+        let dir = tempdir("child-faults");
+        let faults = crate::HookFaults::default();
+        let mut with = lineage(&dir);
+        with.hosting = with.hosting.with_faults(faults.clone());
+        let handle = CurrentSession { lineage: with };
+        assert!(handle.hooks_active("checkpoints"), "nothing has faulted");
+
+        faults.turn_off("checkpoints");
+
+        assert!(!handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("jobs"));
+        let unwired = CurrentSession {
+            lineage: lineage(&dir),
+        };
+        assert!(
+            unwired.hooks_active("checkpoints"),
+            "a handle over no chain has no faults to report"
+        );
+    }
+
+    /// A handle names the session's own directory only when the host gave it one,
+    /// and a plugin's directory is named under that one.
+    #[tokio::test]
+    async fn a_handle_names_the_session_directory_it_was_given_and_none_it_was_not() {
+        let dir = tempdir("child-dir");
+        let bare = CurrentSession {
+            lineage: lineage(&dir),
+        };
+        assert_eq!(bare.dir(), None);
+        assert_eq!(bare.plugin_dir("checkpoints"), None);
+
+        let mut named = lineage(&dir);
+        named.hosting = named.hosting.with_dir("/s/sessions/sess_parent");
+        let named = CurrentSession { lineage: named };
+        assert_eq!(
+            named.dir(),
+            Some(std::path::PathBuf::from("/s/sessions/sess_parent"))
+        );
+        assert_eq!(
+            named.plugin_dir("checkpoints"),
+            Some(std::path::PathBuf::from(
+                "/s/sessions/sess_parent/plugins/checkpoints"
+            ))
+        );
+    }
+
     /// A handle inside a command names the session it runs in and cannot drive it:
     /// every call that would need the session's own turn is the same reentrancy
     /// the ask is refused for.
@@ -3128,6 +3725,9 @@ mod tests {
         };
         assert_eq!(current.id().as_str(), "sess_parent");
         assert_eq!(current.depth(), 1);
+        // The directory is the session's own answer, so a surface can show where a
+        // session runs before it has committed anything to read it from.
+        assert_eq!(current.cwd(), Some(current.lineage.hosting.cwd.clone()));
         assert_eq!(
             format!("{current:?}"),
             "CurrentSession { id: SessionId(\"sess_parent\"), depth: 1, .. }"
@@ -3488,6 +4088,10 @@ mod tests {
         shared.sync_transcript(&[
             ("msg_2".into(), Message::user("go")),
             (
+                "msg_3".into(),
+                Message::developer("a background job settled"),
+            ),
+            (
                 "msg_4".into(),
                 Message::Assistant {
                     content: String::new(),
@@ -3516,10 +4120,14 @@ mod tests {
             },
         };
         let text = long
-            .context_text(&["msg_4".into()])
+            .context_text(&["msg_3".into(), "msg_4".into()])
             .await
             .expect("readable");
         assert!(text.len() < 10_000, "{}", text.len());
+        assert!(
+            text.contains("[msg_3 developer]\na background job settled"),
+            "{text}"
+        );
         assert!(text.contains("more bytes"), "says it cut: {text}");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3611,7 +4219,9 @@ mod tests {
             asks,
         };
         let answering = tokio::spawn(async move {
-            let (_task, reply) = rx.recv().await.expect("the ask arrives");
+            let super::Ask::User { reply, .. } = rx.recv().await.expect("the ask arrives") else {
+                panic!("an ask is queued as a user ask");
+            };
             drop(reply);
         });
         assert_eq!(

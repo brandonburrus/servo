@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::error::ConfigError;
 
 /// The top-level core domains. Anything else at the root is a plugin/built-in
-/// entry keyed by plugin id, except the documented legacy/planned roots, which
-/// get their own hints before plugin lookup.
+/// entry keyed by plugin id, except the documented legacy roots, which get their
+/// own hints before plugin lookup.
 pub(crate) const CORE_ROOTS: &[&str] = &[
     "model",
     "providers",
@@ -27,11 +27,8 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
     "trust",
     "permissions",
     "session",
+    "theme",
 ];
-
-/// Roots reserved for planned core slices so a plugin cannot claim them later.
-/// They are rejected today with hints instead of being mistaken for plugin ids.
-pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["theme"];
 
 /// Removed or renamed roots that get their relocation hint instead of a plugin
 /// lookup.
@@ -40,16 +37,13 @@ const LEGACY_ROOTS: &[&str] = &["prompt", "log", "reasoning", "keybinds", "execu
 /// Replaced wrapper forms that get a relocation hint in every config layer.
 const WRAPPER_ROOTS: &[&str] = &["plugin", "plugins"];
 
-/// Whether a top-level key belongs to core config (current, planned, or legacy)
-/// rather than a plugin id.
+/// Whether a top-level key belongs to core config (current or legacy) rather
+/// than a plugin id.
 ///
 /// The documented shared roots are `tui` and `sandbox`, which their plugins may
 /// claim while core keeps the settings each owns.
 pub(crate) fn is_reserved_root(key: &str) -> bool {
-    CORE_ROOTS.contains(&key)
-        || PLANNED_CORE_ROOTS.contains(&key)
-        || LEGACY_ROOTS.contains(&key)
-        || WRAPPER_ROOTS.contains(&key)
+    CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) || WRAPPER_ROOTS.contains(&key)
 }
 
 /// The allowed shape of one key's value.
@@ -61,6 +55,8 @@ pub(super) enum Node {
     String,
     /// A JSON number that is a non-negative integer.
     Integer,
+    /// A JSON number that is finite and not negative, whole or not.
+    Number,
     /// A JSON boolean.
     Bool,
     /// An array of strings.
@@ -99,6 +95,20 @@ const REQUEST: Node = Node::Object(&[
     ("seed", Node::Any),
 ]);
 
+/// What a provider or one of its models charges, in USD per million tokens.
+const PRICING: Node = Node::Object(&[
+    ("input_per_mtok", Node::Number),
+    ("output_per_mtok", Node::Number),
+]);
+
+/// How a provider's or one of its models' prompt cache is fed, and what its cache
+/// reads and writes charge, in USD per million tokens.
+const CACHING: Node = Node::Object(&[
+    ("mode", Node::String),
+    ("read_per_mtok", Node::Number),
+    ("write_per_mtok", Node::Number),
+]);
+
 static PROVIDER: Node = Node::Object(&[
     ("api", Node::String),
     ("base_url", Node::String),
@@ -106,8 +116,9 @@ static PROVIDER: Node = Node::Object(&[
     ("api_key_secret", Node::String),
     ("extra_body", Node::OpenObject(&[])),
     ("headers", Node::Map(&Node::String)),
+    ("pricing", PRICING),
     ("capabilities", CAPABILITIES),
-    ("caching", Node::Object(&[("mode", Node::String)])),
+    ("caching", CACHING),
     (
         "models",
         Node::Map(&Node::Object(&[
@@ -115,7 +126,8 @@ static PROVIDER: Node = Node::Object(&[
             ("request", REQUEST),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
-            ("caching", Node::Object(&[("mode", Node::String)])),
+            ("pricing", PRICING),
+            ("caching", CACHING),
         ])),
     ),
 ]);
@@ -180,6 +192,9 @@ static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
 static PERMISSIONS: Node =
     Node::Object(&[("approval", Node::Object(&[("headless", Node::String)]))]);
 
+/// The name of the theme to draw with; what it names is checked where it is read.
+static THEME: Node = Node::String;
+
 /// Every provider, keyed by name.
 static PROVIDERS: Node = Node::Map(&PROVIDER);
 
@@ -217,6 +232,7 @@ pub fn locate(key: &[String]) -> Result<KeyOwner, ConfigError> {
         "logging" => &LOGGING,
         "trust" => &TRUST,
         "permissions" => &PERMISSIONS,
+        "theme" => &THEME,
         // Opaque by design: nothing inside it is validated.
         "experimental" => return Ok(KeyOwner::Core),
         other if is_reserved_root(other) => return Err(not_a_key(key, &[])),
@@ -252,7 +268,7 @@ fn locate_in(
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
-        Node::String | Node::Integer | Node::Bool | Node::Strings | Node::Any => {
+        Node::String | Node::Integer | Node::Number | Node::Bool | Node::Strings | Node::Any => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -422,6 +438,7 @@ fn check_project_security(
                             "api",
                             "headers",
                             "capabilities",
+                            "pricing",
                             "caching",
                         ] {
                             if provider.contains_key(key) {
@@ -440,6 +457,7 @@ fn check_project_security(
                                         "request",
                                         "default_reasoning_effort",
                                         "context_window",
+                                        "pricing",
                                         "caching",
                                     ] {
                                         if profile.contains_key(key) {
@@ -493,7 +511,7 @@ fn check_project_security(
                     .unwrap_or_else(|| root_key.clone());
                 return Err(user_only_error(source, &key, false));
             }
-            "experimental" | "trust" | "permissions" => {
+            "experimental" | "trust" | "permissions" | "theme" => {
                 return Err(user_only_error(source, root_key, false));
             }
             key if is_project_plugin_root(key) => {
@@ -512,10 +530,7 @@ fn check_project_security(
 }
 
 fn is_project_plugin_root(key: &str) -> bool {
-    !CORE_ROOTS.contains(&key)
-        && !PLANNED_CORE_ROOTS.contains(&key)
-        && !LEGACY_ROOTS.contains(&key)
-        && !WRAPPER_ROOTS.contains(&key)
+    !CORE_ROOTS.contains(&key) && !LEGACY_ROOTS.contains(&key) && !WRAPPER_ROOTS.contains(&key)
 }
 
 fn user_only_error(source: &std::path::Path, key: &str, _user_only: bool) -> ConfigError {
@@ -551,13 +566,14 @@ fn walk_root(
             "session" => &SESSION,
             "trust" => &TRUST,
             "permissions" => &PERMISSIONS,
+            "theme" => &THEME,
             "experimental" => {
                 object(value, "experimental", source)?;
                 continue;
             }
-            // Planned core roots, keybinds, and a relocated reasoning root are
-            // rejected with hints, never treated as plugin ids.
-            key if PLANNED_CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) => {
+            // Keybinds and a relocated reasoning root are rejected with hints,
+            // never treated as plugin ids.
+            key if LEGACY_ROOTS.contains(&key) => {
                 return Err(unknown_key("", key, &[], source));
             }
             // Every other root is a plugin/built-in entry keyed by id.
@@ -622,6 +638,13 @@ fn walk(
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
+        }),
+        // JSON has no NaN or infinity, but a number is read through `f64` so the
+        // check is stated rather than assumed.
+        Node::Number => expect(value, path, source, "a non-negative number", |value| {
+            value
+                .as_f64()
+                .is_some_and(|number| number.is_finite() && number >= 0.0)
         }),
         Node::Strings => expect(value, path, source, "an array of strings", |value| {
             value
@@ -802,10 +825,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              providers.<name>.models.<id>.default_reasoning_effort (F87 / S277 / S278 / S301); \
              remove the top-level `reasoning` root",
         ),
-        "theme" => Some(
-            "set theme to the theme file name (stem, no .json) in ~/.servo/themes/<theme_name>.json \
-             ($SERVO_HOME/themes/ when set); theme selection is planned for S75 / S353",
-        ),
         "permissions.rules" => Some(
             "ordered command rules are planned for F38 / S107: \
              `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
@@ -813,8 +832,8 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "session" => Some(
             "`session.auto_title` is the only session setting this build reads; \
              `session.storage_limit` is planned for S443 as a size string with SI/IEC units \
-             such as \"32GiB\", \"10MB\", or \"100KiB\", and other session settings are planned \
-             for F101 / S342",
+             such as \"32GiB\", \"10MB\", or \"100KiB\", and bare byte numbers are rejected; \
+             worktree settings are `worktree.root` and `worktree.auto`",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "`roles` is not a capability: model roles are chosen with `model.default`, \
@@ -829,24 +848,34 @@ fn removed_hint(path: &str) -> Option<&'static str> {
             "credential references are planned for F13 / S362; use api_key_env or \
              api_key_secret for now",
         ),
-        "providers" if last == "pricing" => Some(
-            "explicit pricing is planned for F12 / S31; models.dev price inference is planned \
-             for F118 / S447",
-        ),
         "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
-            "cache rates are planned for F12 / S31 beside explicit pricing, and override \
-             models.dev inference (F118 / S447); `caching` reads only `mode` today",
+            "cache rates are set inside a `caching` block, as `caching.read_per_mtok` and \
+             `caching.write_per_mtok` in USD per million tokens: under `providers.<name>` for \
+             every model of a provider, or under `providers.<name>.models.<id>` for one",
         ),
+        // A model named `pricing` has a profile below it, not a rate block.
+        "providers"
+            if segments.len() >= 4
+                && segments[segments.len() - 2] == "pricing"
+                && segments[segments.len() - 3] != "models" =>
+        {
+            Some(
+                "a pricing block reads only `input_per_mtok` and `output_per_mtok`, in USD per \
+                 million tokens; cache rates are `caching.read_per_mtok` and \
+                 `caching.write_per_mtok`, beside `pricing` and not inside it",
+            )
+        }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
-             `capabilities`, `caching.mode` (F102), and `request` (F112: tool_choice, \
-             parallel_tool_calls, response_format, strict_tools, max_completion_tokens, \
-             seed); explicit pricing is planned for F12 / S31 and overrides models.dev \
-             inference (F118 / S447)",
+             `capabilities`, `pricing` (F12), `caching.mode` (F102), the cache rates \
+             `caching.read_per_mtok` and `caching.write_per_mtok` (F118), and `request` \
+             (F112: tool_choice, parallel_tool_calls, response_format, strict_tools, \
+             max_completion_tokens, seed)",
         ),
         _ if last == "pricing" => Some(
-            "explicit pricing, with cache rates, is planned for F12 / S31; models.dev \
-             inference is planned for F118 / S447",
+            "pricing is set per provider and per model: use `providers.<name>.pricing` or \
+             `providers.<name>.models.<id>.pricing`, each with `input_per_mtok` and \
+             `output_per_mtok` in USD per million tokens",
         ),
         _ if last == "api_key" => Some(
             "the key is read from a variable or the keychain; use `api_key_env` or \
@@ -895,6 +924,7 @@ mod tests {
             "budgets.system_prompt_warn_limit",
             "bash.env_strip",
             "experimental.whatever.below",
+            "theme",
         ] {
             assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
         }
@@ -1282,12 +1312,6 @@ mod tests {
 
     #[test]
     fn keys_the_build_defers_say_so_instead_of_only_being_unknown() {
-        let pricing = user(json!({
-            "providers": { "openai": { "pricing": { "input_per_mtok": 1.0 } } }
-        }))
-        .expect_err("pricing is not read yet");
-        assert!(pricing.hint().contains("F118") || pricing.hint().contains("models.dev"));
-
         let executor = user(json!({ "executor": "local" })).expect_err("renamed");
         assert!(executor.hint().contains("sandbox.mode"));
 
@@ -1299,6 +1323,286 @@ mod tests {
         }))
         .expect_err("a literal key is never allowed");
         assert!(literal.hint().contains("api_key_env"));
+    }
+
+    #[test]
+    fn pricing_is_read_for_a_provider_and_for_a_model() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
+                    "models": {
+                        "gpt-5": { "pricing": { "input_per_mtok": 0, "output_per_mtok": 0.5 } }
+                    }
+                }
+            }
+        }))
+        .expect("both levels take the two rates, and zero is a rate");
+
+        for key in [
+            "providers.openai.pricing",
+            "providers.openai.pricing.input_per_mtok",
+            r#"providers.openai.models."gpt-5".pricing.output_per_mtok"#,
+        ] {
+            assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_price_must_be_a_non_negative_number() {
+        for bad in [
+            json!(-0.5),
+            json!(-1),
+            json!("1.25"),
+            json!("NaN"),
+            json!(true),
+            json!(null),
+            json!([1]),
+            json!({}),
+        ] {
+            for config in [
+                json!({"providers": {"openai": {"pricing": {"input_per_mtok": bad.clone()}}}}),
+                json!({"providers": {"openai": {"models": {"m": {"pricing": {"output_per_mtok": bad.clone()}}}}}}),
+            ] {
+                let error = user(config).expect_err("not a price");
+                assert!(
+                    error.hint().ends_with("as a non-negative number"),
+                    "{bad}: {}",
+                    error.hint()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_rate_is_a_leaf_and_a_pricing_block_takes_only_the_two_rates() {
+        let leaf = located("providers.openai.pricing.input_per_mtok.deeper").unwrap_err();
+        assert_eq!(
+            leaf.problem(),
+            "`providers.openai.pricing.input_per_mtok.deeper` is not a key this build reads"
+        );
+
+        let provider = user(json!({
+            "providers": { "openai": { "pricing": { "cache_read_per_mtok": 0.1 } } }
+        }))
+        .expect_err("cache pricing is not read");
+        assert_eq!(
+            provider.problem(),
+            "sets providers.openai.pricing.cache_read_per_mtok, which this build does not read"
+        );
+        assert!(
+            provider.hint().contains("input_per_mtok")
+                && provider.hint().contains("output_per_mtok"),
+            "{}",
+            provider.hint()
+        );
+
+        let model = user(json!({
+            "providers": { "openai": { "models": { "m": { "pricing": { "cached": 1 } } } } }
+        }))
+        .expect_err("a model's pricing block takes the same two rates");
+        assert!(
+            model.hint().contains("input_per_mtok") && model.hint().contains("output_per_mtok"),
+            "{}",
+            model.hint()
+        );
+    }
+
+    #[test]
+    fn a_model_key_this_build_does_not_read_no_longer_says_pricing_is_planned() {
+        let error = user(json!({
+            "providers": { "openai": { "models": { "m": { "nickname": "x" } } } }
+        }))
+        .expect_err("not a model key");
+        assert!(!error.hint().contains("S31"), "{}", error.hint());
+    }
+
+    /// A model whose id happens to be `pricing` still has a profile, not a rate block.
+    #[test]
+    fn a_model_named_pricing_gets_the_model_hint_not_the_rate_hint() {
+        let error = user(json!({
+            "providers": { "openai": { "models": { "pricing": { "nickname": "x" } } } }
+        }))
+        .expect_err("not a model key");
+        assert!(!error.hint().contains("input_per_mtok"), "{}", error.hint());
+    }
+
+    #[test]
+    fn pricing_outside_a_provider_points_at_where_it_lives() {
+        let error = user(json!({ "model": { "pricing": { "input_per_mtok": 1.0 } } }))
+            .expect_err("pricing is a provider and model key");
+        assert!(
+            error.hint().contains("providers.<name>.pricing")
+                && error
+                    .hint()
+                    .contains("providers.<name>.models.<id>.pricing"),
+            "{}",
+            error.hint()
+        );
+    }
+
+    #[test]
+    fn cache_rates_are_read_beside_the_cache_mode_for_a_provider_and_for_a_model() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "caching": { "mode": "markers", "read_per_mtok": 0.125, "write_per_mtok": 1.5 },
+                    "models": {
+                        "gpt-5": { "caching": { "read_per_mtok": 0, "write_per_mtok": 0.0 } }
+                    }
+                }
+            }
+        }))
+        .expect("both levels take both rates, and zero is a rate");
+
+        for key in [
+            "providers.openai.caching.read_per_mtok",
+            "providers.openai.caching.write_per_mtok",
+            r#"providers.openai.models."gpt-5".caching.read_per_mtok"#,
+            r#"providers.openai.models."gpt-5".caching.write_per_mtok"#,
+        ] {
+            assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_cache_rate_must_be_a_non_negative_number() {
+        for bad in [
+            json!(-0.5),
+            json!("0.1"),
+            json!(true),
+            json!(null),
+            json!([1]),
+            json!({}),
+        ] {
+            for config in [
+                json!({"providers": {"openai": {"caching": {"read_per_mtok": bad.clone()}}}}),
+                json!({"providers": {"openai": {"models": {"m": {"caching": {"write_per_mtok": bad.clone()}}}}}}),
+            ] {
+                let error = user(config).expect_err("not a price");
+                assert!(
+                    error.hint().ends_with("as a non-negative number"),
+                    "{bad}: {}",
+                    error.hint()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_caching_block_takes_the_mode_and_the_two_rates_and_names_them_when_one_is_wrong() {
+        let provider = user(json!({
+            "providers": { "openai": { "caching": { "read_price": 0.1 } } }
+        }))
+        .expect_err("a typo in a caching block");
+        assert_eq!(
+            provider.problem(),
+            "sets providers.openai.caching.read_price, which this build does not read"
+        );
+        for key in ["mode", "read_per_mtok", "write_per_mtok"] {
+            assert!(
+                provider
+                    .hint()
+                    .contains(&format!("providers.openai.caching.{key}")),
+                "{}",
+                provider.hint()
+            );
+        }
+
+        let model = user(json!({
+            "providers": { "openai": { "models": { "m": { "caching": { "cache_read": 1 } } } } }
+        }))
+        .expect_err("the same block on a model");
+        assert!(
+            model.hint().contains("caching.read_per_mtok"),
+            "{}",
+            model.hint()
+        );
+    }
+
+    /// The rates are no longer planned, so no hint may say they are, and one set
+    /// outside a `caching` block points at where they live.
+    #[test]
+    fn hints_for_a_misplaced_cache_rate_or_a_pricing_typo_say_where_cache_rates_live() {
+        let misplaced = user(json!({
+            "providers": { "openai": { "pricing": {
+                "input_per_mtok": 1, "output_per_mtok": 2, "read_per_mtok": 0.1
+            } } }
+        }))
+        .expect_err("cache rates are not part of pricing");
+        let loose = user(json!({ "providers": { "openai": { "write_per_mtok": 1 } } }))
+            .expect_err("cache rates sit under caching");
+        let in_pricing = user(json!({
+            "providers": { "openai": { "pricing": { "cache_read_per_mtok": 0.1 } } }
+        }))
+        .expect_err("a pricing block takes two rates");
+        let model = user(json!({
+            "providers": { "openai": { "models": { "m": { "nickname": "x" } } } }
+        }))
+        .expect_err("not a model key");
+
+        for hint in [
+            misplaced.hint(),
+            loose.hint(),
+            in_pricing.hint(),
+            model.hint(),
+        ] {
+            assert!(
+                hint.contains("caching.read_per_mtok") && hint.contains("caching.write_per_mtok"),
+                "{hint}"
+            );
+            for stale in ["planned", "S468", "S447", "F118 /"] {
+                assert!(!hint.contains(stale), "{stale}: {hint}");
+            }
+        }
+        assert!(
+            in_pricing.hint().contains("input_per_mtok")
+                && in_pricing.hint().contains("output_per_mtok"),
+            "{}",
+            in_pricing.hint()
+        );
+    }
+
+    #[test]
+    fn a_project_file_may_not_set_a_cache_rate_at_either_level() {
+        for (config, key) in [
+            (
+                json!({"providers": {"openai": {"caching": {"read_per_mtok": 0}}}}),
+                "providers.openai.caching",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"caching": {"write_per_mtok": 0}}}}}}),
+                "providers.openai.models.gpt-5.caching",
+            ),
+        ] {
+            let error = check(config).expect_err("project cache rates are forbidden");
+            assert_eq!(
+                error.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+        }
+    }
+
+    /// A repository that could set a price could set it to zero and so lift a cost
+    /// cap the user wrote, so pricing is the user's alone, trusted project or not.
+    #[test]
+    fn a_project_file_may_not_set_pricing_at_either_level() {
+        for (config, key) in [
+            (
+                json!({"providers": {"openai": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}),
+                "providers.openai.pricing",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}}}),
+                "providers.openai.models.gpt-5.pricing",
+            ),
+        ] {
+            let error = check(config).expect_err("project pricing is forbidden");
+            assert_eq!(
+                error.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+        }
     }
 
     #[test]
@@ -1327,13 +1631,24 @@ mod tests {
 
     #[test]
     fn roots_after_providers_are_still_validated() {
-        let planned = user(json!({ "providers": {}, "theme": "dark" }))
-            .expect_err("a planned root after providers is still rejected");
+        let removed = user(json!({ "providers": {}, "keybinds": {} }))
+            .expect_err("a removed root after providers is still rejected");
         assert_eq!(
-            planned.problem(),
-            "sets theme, which this build does not read"
+            removed.problem(),
+            "sets keybinds, which this build does not read"
         );
-        assert!(planned.hint().contains("S75"), "{}", planned.hint());
+        assert!(
+            removed.hint().contains("keybinds.json"),
+            "{}",
+            removed.hint()
+        );
+
+        let theme = user(json!({ "providers": {}, "theme": 5 }))
+            .expect_err("a theme of the wrong type after providers is still rejected");
+        assert_eq!(
+            theme.problem(),
+            "sets theme to a number, where a string is expected"
+        );
 
         let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
             .expect_err("an unknown TUI key after providers is still rejected");
@@ -1347,6 +1662,59 @@ mod tests {
         assert_eq!(
             project.problem(),
             "sets tui to null, where an object is expected"
+        );
+    }
+
+    #[test]
+    fn theme_is_a_string_the_user_config_may_set() {
+        user(json!({ "theme": "dark" })).expect("a theme name is a string");
+
+        let wrong = user(json!({ "theme": ["dark"] })).expect_err("a theme is one name");
+        assert_eq!(
+            wrong.problem(),
+            "sets theme to an array, where a string is expected"
+        );
+
+        let below = located("theme.accent").unwrap_err();
+        assert_eq!(
+            below.problem(),
+            "`theme.accent` is not a key this build reads"
+        );
+    }
+
+    #[test]
+    fn a_project_file_may_not_choose_the_theme() {
+        let error = check(json!({ "theme": "light" })).expect_err("theme is user-only");
+        assert_eq!(
+            error.problem(),
+            "sets theme, which only user config may set"
+        );
+        assert_eq!(error.source(), Some("/repo/.servo.json"));
+        assert!(
+            error.hint().contains("~/.servo/config.json"),
+            "{}",
+            error.hint()
+        );
+    }
+
+    #[test]
+    fn an_unknown_session_key_points_at_storage_limit_and_worktree_settings() {
+        // `session` ships `auto_title` alone: the storage limit is still
+        // planned, and worktree settings shipped as the `worktree` plugin's
+        // entry instead, so the hint points there rather than claiming F101.
+        let unknown = user(json!({ "providers": {}, "session": { "storage_limit": "32GiB" } }))
+            .expect_err("an unknown session key after providers is still rejected");
+        assert_eq!(
+            unknown.problem(),
+            "sets session.storage_limit, which this build does not read"
+        );
+        assert!(unknown.hint().contains("S443"), "{}", unknown.hint());
+        assert!(!unknown.hint().contains("F101"), "{}", unknown.hint());
+        assert!(!unknown.hint().contains("S342"), "{}", unknown.hint());
+        assert!(
+            unknown.hint().contains("worktree.root") && unknown.hint().contains("worktree.auto"),
+            "{}",
+            unknown.hint()
         );
     }
 

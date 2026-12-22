@@ -7,18 +7,26 @@
 //! keyboard is crossterm's, the drawing is ratatui's, and the session is whatever
 //! `servo-agent-sdk` says a session is — nothing here reaches past the handle.
 
+mod adornments;
 mod ansi;
 mod app;
+mod aside;
+mod clipboard;
 mod commands;
 mod compose;
+mod editor;
+mod files;
 mod frontend;
 mod highlight;
 mod history;
 mod input;
+mod keybinds;
+mod keymap;
+mod keymap_file;
 mod list;
 mod markdown;
+mod mention;
 mod menu;
-mod neonchalk;
 mod notice;
 mod palette_style;
 mod picker;

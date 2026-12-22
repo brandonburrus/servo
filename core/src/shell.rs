@@ -11,21 +11,24 @@
 //! from the previous call except what a command wrote to disk.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::resolve_dir;
 use servo_agent_sdk::{
-    Capabilities, Denial, Error, ExecChild, Executor, ExitStatus, Grant, Reaped, Signal, SpawnSpec,
-    Stdin,
+    CallId, Capabilities, Denial, Error, ExecChild, Executor, ExitStatus, Grant, Reaped, Signal,
+    SpawnSpec, Stdin,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::background::Background;
 use crate::config::{BashConfig, Config};
 
 /// How long output keeps being collected once the shell has exited.
@@ -57,6 +60,244 @@ pub const SESSION_ENV: &str = "SESSION";
 /// guardrail, not containment: a command can still unset it before running
 /// `servo`, and the sandbox is what makes a boundary.
 pub const BASH_ENV: &str = "SERVO_BASH";
+
+/// The timeout clocks of the calls currently running, keyed by call id.
+#[derive(Default)]
+pub(crate) struct CallClocks {
+    clocks: Mutex<HashMap<CallId, Arc<CallClock>>>,
+}
+
+impl CallClocks {
+    /// Register the clock for a call that is starting.
+    pub(crate) fn register(self: &Arc<Self>, call_id: &CallId) -> ClockRegistration {
+        let clock = Arc::new(CallClock::new());
+        self.clocks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(call_id.clone(), Arc::clone(&clock));
+        ClockRegistration {
+            clocks: Arc::clone(self),
+            call_id: call_id.clone(),
+            clock,
+        }
+    }
+
+    pub(crate) fn clock(&self, call_id: &CallId) -> Option<Arc<CallClock>> {
+        self.clocks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(call_id)
+            .cloned()
+    }
+
+    /// Pause active timing on every running call, returning the guards that
+    /// resume them once dropped.
+    pub(crate) fn pause_all(&self) -> Vec<ClockPause> {
+        self.clocks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter_map(|clock| clock.pause())
+            .collect()
+    }
+}
+
+/// Keeps a call's clock registered until the call is over.
+pub(crate) struct ClockRegistration {
+    clocks: Arc<CallClocks>,
+    call_id: CallId,
+    clock: Arc<CallClock>,
+}
+
+impl ClockRegistration {
+    pub(crate) fn clock(&self) -> &CallClock {
+        &self.clock
+    }
+}
+
+impl Drop for ClockRegistration {
+    fn drop(&mut self) {
+        self.clocks
+            .clocks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.call_id);
+    }
+}
+
+/// A call's timeout budget, measured only while the call is not waiting on its
+/// owner.
+///
+/// A question pauses the clock; the shell deadline watches this clock instead
+/// of wall time so a call is not killed while the owner is deciding. Active
+/// timing excludes every pause, and re-arming for a rerun starts a fresh budget.
+pub(crate) struct CallClock {
+    state: Mutex<ClockState>,
+    changed: watch::Sender<u64>,
+}
+
+struct ClockState {
+    budget: Duration,
+    epoch: u64,
+    armed: bool,
+    expired: bool,
+    pauses: usize,
+    /// Active time accumulated before the current running stretch.
+    accumulated: Duration,
+    /// When the current active stretch began, if the clock is running.
+    running_since: Option<Instant>,
+}
+
+impl CallClock {
+    fn new() -> Self {
+        let (changed, _) = watch::channel(0);
+        Self {
+            state: Mutex::new(ClockState {
+                budget: Duration::ZERO,
+                epoch: 0,
+                armed: false,
+                expired: false,
+                pauses: 0,
+                accumulated: Duration::ZERO,
+                running_since: None,
+            }),
+            changed,
+        }
+    }
+
+    fn notify(&self) {
+        self.changed
+            .send_modify(|version| *version = version.wrapping_add(1));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ClockState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Start a fresh budget for this run.
+    pub(crate) fn arm(&self, budget: Duration) {
+        let mut state = self.lock();
+        state.budget = budget;
+        state.epoch = state.epoch.wrapping_add(1);
+        state.armed = true;
+        state.expired = false;
+        state.pauses = 0;
+        state.accumulated = Duration::ZERO;
+        state.running_since = Some(Instant::now());
+        drop(state);
+        self.notify();
+    }
+
+    /// Active time this run has taken so far, excluding time paused on a
+    /// question.
+    pub(crate) fn elapsed(&self) -> Duration {
+        let state = self.lock();
+        let active = state
+            .running_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        state.accumulated + active
+    }
+
+    /// Pause active timing, returning a guard that resumes it once.
+    ///
+    /// `None` when there is no armed run or it has already expired, so a
+    /// question asked outside a running call does not disturb the clock.
+    pub(crate) fn pause(self: &Arc<Self>) -> Option<ClockPause> {
+        let mut state = self.lock();
+        if !state.armed || state.expired {
+            return None;
+        }
+        if state.pauses == 0
+            && let Some(since) = state.running_since.take()
+        {
+            state.accumulated += since.elapsed();
+        }
+        state.pauses += 1;
+        let epoch = state.epoch;
+        drop(state);
+        self.notify();
+        Some(ClockPause {
+            clock: Arc::clone(self),
+            epoch,
+            resume: true,
+        })
+    }
+
+    fn resume(&self, epoch: u64) {
+        let mut state = self.lock();
+        if state.epoch != epoch || !state.armed || state.pauses == 0 {
+            return;
+        }
+        state.pauses -= 1;
+        if state.pauses == 0 && !state.expired {
+            state.running_since = Some(Instant::now());
+        }
+        drop(state);
+        self.notify();
+    }
+
+    /// Resolve when active time reaches the budget.
+    pub(crate) async fn wait_expired(&self) {
+        let mut changed = self.changed.subscribe();
+        loop {
+            let remaining = {
+                let mut state = self.lock();
+                if !state.armed {
+                    return;
+                }
+                if state.expired {
+                    return;
+                }
+                if state.pauses > 0 {
+                    None
+                } else {
+                    let active = state
+                        .running_since
+                        .map_or(Duration::ZERO, |since| since.elapsed());
+                    let used = state.accumulated + active;
+                    if used >= state.budget {
+                        state.expired = true;
+                        return;
+                    }
+                    Some(state.budget - used)
+                }
+            };
+            match remaining {
+                None => {
+                    if changed.changed().await.is_err() {
+                        return;
+                    }
+                }
+                Some(left) => {
+                    tokio::select! {
+                        () = tokio::time::sleep(left) => {}
+                        result = changed.changed() => {
+                            if result.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A pause on a call's timeout clock, resumed exactly once on drop.
+pub(crate) struct ClockPause {
+    clock: Arc<CallClock>,
+    epoch: u64,
+    resume: bool,
+}
+
+impl Drop for ClockPause {
+    fn drop(&mut self) {
+        if self.resume {
+            self.resume = false;
+            self.clock.resume(self.epoch);
+        }
+    }
+}
 
 /// The longest a piece of output waits before a frontend sees it.
 ///
@@ -326,6 +567,8 @@ pub struct Shell {
     env: Vec<(String, String)>,
     /// How many calls this shell has started, so two of them never share a record.
     calls: AtomicU64,
+    /// The session's background process service, when this shell belongs to a session.
+    background: Option<Arc<Background>>,
 }
 
 impl fmt::Debug for Shell {
@@ -348,6 +591,9 @@ impl Shell {
     pub(crate) fn withhold(&mut self, names: Vec<String>) {
         // The environment is already built, so it is what has to lose them.
         self.env.retain(|(name, _)| !names.contains(name));
+        if let Some(background) = &self.background {
+            background.withhold(&names);
+        }
         self.settings.strip.extend(names);
         self.settings.strip.sort();
         self.settings.strip.dedup();
@@ -377,11 +623,32 @@ impl Shell {
         }
         extra.push((BASH_ENV.to_owned(), "1".to_owned()));
         let env = command_env(base, &settings.strip, &extra);
+        let background = settings
+            .session_dir
+            .as_deref()
+            .map(|dir| Background::new(executor.clone(), env.clone(), settings.grace, dir));
         Self {
             executor,
             settings,
             env,
             calls: AtomicU64::new(0),
+            background,
+        }
+    }
+
+    /// The session's background process service, when this shell belongs to a
+    /// session.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<Background>> {
+        self.background.clone()
+    }
+
+    /// Adopt a background service that survived a reload, updating its
+    /// configuration from this shell without disturbing its live jobs.
+    pub(crate) fn adopt_background(&mut self, existing: Option<Arc<Background>>) {
+        if let Some(background) = existing {
+            background.reconfigure(self.executor.clone(), self.env.clone(), self.settings.grace);
+            self.background = Some(background);
         }
     }
 
@@ -431,6 +698,17 @@ impl Shell {
         cancel: &CancellationToken,
         live: Option<&dyn OutputTap>,
     ) -> Result<Outcome, ShellError> {
+        self.run_with_clock(call, cancel, live, None).await
+    }
+
+    /// Run one call with a timeout clock that pauses while a question waits.
+    pub(crate) async fn run_with_clock(
+        &self,
+        call: ShellCall<'_>,
+        cancel: &CancellationToken,
+        live: Option<&dyn OutputTap>,
+        clock: Option<&CallClock>,
+    ) -> Result<Outcome, ShellError> {
         let cwd = resolve_dir(
             &self.settings.workspace_root,
             call.dir,
@@ -477,16 +755,25 @@ impl Shell {
         };
         let mut output = child.output();
         let started = Instant::now();
+        if let Some(clock) = clock {
+            clock.arm(budget);
+        }
 
         let mut raw = Vec::new();
         let mut live = Live::new(live);
+        let deadline = async move {
+            match clock {
+                Some(clock) => clock.wait_expired().await,
+                None => tokio::time::sleep(budget).await,
+            }
+        };
         let (status, stopped) = match run_to_exit(
             child.as_mut(),
             output.as_mut(),
             &mut raw,
-            budget,
             cancel,
             &mut live,
+            deadline,
         )
         .await?
         {
@@ -508,7 +795,7 @@ impl Shell {
         // so it goes out before the call reports: a frontend that draws the result
         // after the output cannot end up with the output arriving behind it.
         live.flush(true);
-        let duration = started.elapsed();
+        let duration = clock.map_or_else(|| started.elapsed(), CallClock::elapsed);
 
         let view = view(
             &raw,
@@ -818,11 +1105,10 @@ async fn run_to_exit(
     child: &mut dyn ExecChild,
     output: &mut (dyn AsyncRead + Send + Unpin),
     raw: &mut Vec<u8>,
-    budget: Duration,
     cancel: &CancellationToken,
     live: &mut Live<'_>,
+    deadline: impl std::future::Future<Output = ()>,
 ) -> Result<Ended, ShellError> {
-    let deadline = tokio::time::sleep(budget);
     tokio::pin!(deadline);
     let mut chunk = [0u8; CHUNK];
     // Once the pipe ends there is nothing left to read; the shell may still be
@@ -2768,6 +3054,107 @@ mod tests {
             "a failure names the record it could not settle: {:?}",
             found.failed
         );
+    }
+
+    #[tokio::test]
+    async fn pausing_a_call_clock_holds_its_deadline_and_excludes_paused_time() {
+        let clocks = Arc::new(CallClocks::default());
+        let call_id = servo_agent_sdk::CallId::from("call_paused");
+        let registration = clocks.register(&call_id);
+        let clock = clocks.clock(&call_id).expect("registered");
+        clock.arm(Duration::from_millis(80));
+
+        let first = clock.pause().expect("armed clock pauses");
+        let second = clock.pause().expect("second pause is ref-counted");
+        assert!(!first.clock.state.lock().unwrap().expired);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), clock.wait_expired())
+                .await
+                .is_err(),
+            "a paused clock never fires"
+        );
+        assert!(
+            clock.elapsed() < Duration::from_millis(50),
+            "paused time is not active time: {:?}",
+            clock.elapsed()
+        );
+
+        drop(first);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), clock.wait_expired())
+                .await
+                .is_err(),
+            "one remaining pause still holds the clock"
+        );
+        drop(second);
+        tokio::time::timeout(Duration::from_secs(1), clock.wait_expired())
+            .await
+            .expect("the remaining budget expires after resume");
+        assert!(
+            clock.elapsed() < Duration::from_millis(300),
+            "elapsed excludes the paused stretch: {:?}",
+            clock.elapsed()
+        );
+        assert!(clock.pause().is_none(), "an expired clock does not pause");
+        drop(registration);
+        assert!(clocks.clock(&call_id).is_none(), "clock unregisters");
+    }
+
+    #[tokio::test]
+    async fn active_time_still_expires_and_a_fresh_run_ignores_a_stale_pause() {
+        let clock = Arc::new(CallClock::new());
+        clock.arm(Duration::from_millis(20));
+        tokio::time::timeout(Duration::from_secs(1), clock.wait_expired())
+            .await
+            .expect("active time reaches the budget");
+
+        clock.arm(Duration::from_secs(30));
+        let stale = clock.pause().expect("fresh clock pauses");
+        clock.arm(Duration::from_millis(20));
+        drop(stale);
+        tokio::time::timeout(Duration::from_secs(1), clock.wait_expired())
+            .await
+            .expect("a pause from an old run cannot stop the fresh budget");
+    }
+
+    #[tokio::test]
+    async fn a_paused_shell_is_not_killed_until_the_clock_resumes() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let shell = shell(dir.path());
+        let clocks = Arc::new(CallClocks::default());
+        let call_id = servo_agent_sdk::CallId::from("call_shell_pause");
+        let registration = clocks.register(&call_id);
+        let clock = clocks.clock(&call_id).expect("registered");
+        let task_clock = Arc::clone(&clock);
+        let cancel = CancellationToken::new();
+        let task_cancel = cancel.clone();
+        let mut running = tokio::spawn(async move {
+            shell
+                .run_with_clock(call("sleep 5", 1), &task_cancel, None, Some(&task_clock))
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let pause = clock.pause().expect("the running command's clock is armed");
+        let still_running = tokio::time::timeout(Duration::from_millis(1300), &mut running).await;
+        assert!(
+            still_running.is_err(),
+            "the call outlives its nominal budget while paused on a question"
+        );
+        drop(pause);
+        let outcome = tokio::time::timeout(Duration::from_secs(2), running)
+            .await
+            .expect("the resumed budget expires")
+            .expect("the task joins")
+            .expect("the command ran");
+        assert_eq!(outcome.stopped, Some(Stop::Timeout));
+        assert!(
+            outcome.duration < Duration::from_millis(1600),
+            "reported duration excludes the paused wait: {:?}",
+            outcome.duration
+        );
+        drop(registration);
     }
 
     /// Output held for a live view with no view to show it to is dropped rather

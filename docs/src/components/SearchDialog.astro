@@ -6,6 +6,7 @@ import { manifest } from '../lib/site';
 const releases = allReleases(manifest);
 ---
 
+<div class="liquid-root liquid-root--search">
 <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
   <div class="search-bar">
     <span class="search-icon-wrap" aria-hidden="true"><Icon name="search" size={18} class="search-icon" /></span>
@@ -17,6 +18,10 @@ const releases = allReleases(manifest);
       placeholder="Search documentation"
       autocomplete="off"
       spellcheck="false"
+      role="combobox"
+      aria-expanded="false"
+      aria-autocomplete="list"
+      aria-haspopup="listbox"
       aria-controls="search-results"
     />
     <button type="button" class="search-close" id="search-close" aria-label="Close search">
@@ -39,9 +44,10 @@ const releases = allReleases(manifest);
     </select>
     <span id="search-count" aria-live="polite"></span>
   </div>
-  <div class="search-results" id="search-results">
-    <p class="search-status">Type to search documentation, reference, and release notes.</p>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Search results">
+    <p class="search-status" role="status">Type to search documentation, reference, and release notes.</p>
   </div>
+  <button type="button" class="search-more" id="search-more" hidden>Load more results</button>
   <div class="search-footer" aria-hidden="true">
     <span class="search-hints">
       <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
@@ -51,3 +57,4 @@ const releases = allReleases(manifest);
     <span class="search-engine"><Icon name="search" size={12} /> Pagefind</span>
   </div>
 </dialog>
+</div>

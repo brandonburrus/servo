@@ -355,7 +355,7 @@ fn validate(sources: &Sources, source: &Path, candidate: &Value) -> Result<(), F
     let unwritten = |fail: Fail| fail.hint_more("; nothing was written");
     let setup = servo_agent_core::check_user_settings(sources, source, candidate)
         .map_err(|error| unwritten(error.into()))?;
-    plugins::check_settings(&setup.plugins, &setup.runtime, sources)
+    plugins::check_settings(&setup.plugins, &setup.runtime, &setup.pricing, sources)
         .map_err(|error| unwritten(app::fail_plugin(error)))
 }
 

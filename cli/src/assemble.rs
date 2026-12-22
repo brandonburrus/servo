@@ -26,7 +26,8 @@ use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
 };
 use servo_agent_sdk::{
-    Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
+    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle,
+    SlashCommand, StatusContribution,
 };
 
 use crate::app;
@@ -566,6 +567,8 @@ pub(crate) struct Request {
     pub(crate) forward: Arc<dyn EventSink>,
     /// Whether a person is there to answer an approval request.
     pub(crate) asks: bool,
+    /// Whether a person is attached to answer owner questions on this surface.
+    pub(crate) owner_questions: bool,
     /// `--approve`, over `permissions.approval.headless`.
     pub(crate) approve: Option<ApprovalPolicy>,
     /// The process's one OTLP handle, resolved lazily from the first config.
@@ -585,6 +588,8 @@ pub(crate) struct Installed {
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
     pub(crate) slash_commands: Vec<Arc<dyn SlashCommand>>,
+    pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
 }
 
 impl Installed {
@@ -594,6 +599,8 @@ impl Installed {
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            prompt_adornments: crate::plugins::adornments(&prepared.plugins),
+            statuses: crate::plugins::statuses(&prepared.plugins),
         }
     }
 
@@ -654,6 +661,31 @@ pub(crate) struct Built {
     /// A command hidden behind another binary of the same name: worth knowing
     /// about, and not worth refusing.
     pub(crate) shadowed: Vec<String>,
+    /// The models.dev refresh this session started, when it did. A surface that
+    /// outlives the fetch lets it go; a run that ends first settles it.
+    pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// How long a finished run waits for the catalog refresh it started: the fetch's
+/// own bound, so a run never waits on it longer than the fetch itself may take.
+const REFRESH_GRACE: Duration = Duration::from_secs(10);
+
+/// Let a catalog refresh the session started finish before the process ends.
+///
+/// The attempt is recorded when the fetch starts, so one the runtime drops at exit
+/// leaves nothing fetched and no retry for a day: a short `servo run` would then
+/// never price a model from the catalog. This runs after the answer is out and the
+/// session is closed, so no turn waits on it; only the process exit does, and only
+/// on a run that outlives the fetch by less than [`REFRESH_GRACE`].
+pub(crate) async fn settle_refresh(refresh: Option<tokio::task::JoinHandle<()>>) {
+    settle_refresh_within(refresh, REFRESH_GRACE).await;
+}
+
+async fn settle_refresh_within(refresh: Option<tokio::task::JoinHandle<()>>, grace: Duration) {
+    if let Some(refresh) = refresh {
+        // A fetch that fails or panics only leaves the cache as it was.
+        let _ = tokio::time::timeout(grace, refresh).await;
+    }
 }
 
 /// Build the session the request describes.
@@ -677,6 +709,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         telemetry: telemetry_cell,
         logging: logging_cell,
         asks,
+        owner_questions,
         approve,
         policy,
     } = request;
@@ -684,13 +717,19 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.headless));
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
-    let (telemetry, telemetry_warning) =
-        telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
+    let providers = prepared.providers();
+    let redaction = providers.redaction();
+    let (telemetry, telemetry_warning) = telemetry_cell.resolve_with_boundary(
+        &prepared.config.telemetry,
+        &sensitive,
+        Some(&redaction),
+    );
     warnings.extend(telemetry_warning);
-    let (local_log, logging_warning) = logging_cell.resolve(
+    let (local_log, logging_warning) = logging_cell.resolve_with_boundary(
         prepared.home.as_deref(),
         &prepared.config.logging,
         &sensitive,
+        Some(&redaction),
     );
     warnings.extend(logging_warning);
 
@@ -704,9 +743,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Some(resumed) => PromptMode::Child(resumed.base.clone()),
         None => PromptMode::Top,
     };
+    // A child session is never owner-capable: even when a surface reopens it,
+    // its model does not get to wait on a person through `ask-user`.
+    let owner = owner_questions && resumed.is_none();
     let allowed = resumed.as_ref().map(|resumed| resumed.allowed.clone());
     let hosted: Vec<String> = prepared
-        .command_names()
+        .command_names(owner)
         .into_iter()
         .filter(|name| {
             allowed
@@ -720,12 +762,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // started with.
     let prompt = match &resumed {
         Some(resumed) => prepared.child_prompt(&workspace, &hosted, resumed.base.as_deref()),
-        None => prepared.prompt_for(&workspace),
+        None => prepared.prompt_for(&workspace, owner),
     };
     // Redact before the prompt is stored and hashed, so the blob, its hash in
     // `session.created` / `session.resumed`, and the bytes sent to the model all
     // agree and no secret from a contribution reaches the session log.
-    let redaction = prepared.redaction();
     let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
     warnings.extend(ignored_effort_warnings(&prepared.config.providers));
@@ -793,6 +834,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let context = SharedContext::default();
     let posture = Arc::new(Mutex::new(None));
     let hosting = Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
+        .with_dir(open.dir())
         // What this session hosts and the model it asks: every child of it
         // inherits both, and the child's filter can only narrow the first.
         .with_commands(hosted)
@@ -818,7 +860,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &redaction,
     )?;
     let commands: Vec<RegisteredCommand> = prepared
-        .hosted_commands(executor.clone(), Some(&open.run_dir()))
+        .hosted_commands(executor.clone(), Some(&open.run_dir()), owner)
         .into_iter()
         .filter(|registered| {
             allowed
@@ -851,24 +893,16 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &extra_env,
     );
     hosting.set_posture(shell.posture());
+    if let Some(background) = shell.background() {
+        hosting.set_background(background);
+    }
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
     // cannot be rebuilt once the date or the directory changes, so this fails
     // before the first event is committed or any request is sent.
     store_prompt(&open, prompt.text())?;
-    let provider = prepared.provider()?;
-    if let Some(effort) = &effort {
-        provider.accepts_reasoning_effort(effort).map_err(|error| {
-            Fail::new(
-                format!(
-                    "provider `{}` cannot carry reasoning effort `{effort}`",
-                    prepared.config.model.provider
-                ),
-                error.to_string(),
-            )
-        })?;
-    }
+    let provider = prepared.lazy_provider(&providers)?;
 
     let blobs: Arc<dyn BlobStore> = open.clone();
     let workspace_for_reload = workspace.clone();
@@ -889,12 +923,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         params,
         reasoning: reasoning.clone(),
         reasoning_effort: effort,
-        providers: Some(Arc::new(prepared.providers())),
+        providers: Some(Arc::new(providers)),
         retry: servo_agent_core::RetryPolicy::default(),
         blobs: Some(blobs),
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
         hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+        session_dir: Some(open.dir().to_path_buf()),
     };
     let mut session = if resuming {
         Session::resume(
@@ -913,15 +948,19 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         Session::start(settings, prompt, provider, shell, emitter)
     };
-    if let Some((url, path)) = models_dev_refresh(&prepared, std::time::SystemTime::now()) {
-        // Never awaited: a failure leaves the cache as it was and the window unknown.
+    // A failure leaves the cache as it was, and what it lacks unknown. The turn never
+    // waits for it; a run that ends first does (see `settle_refresh`).
+    let refresh = models_dev_refresh(&prepared, std::time::SystemTime::now()).map(|(url, path)| {
         tokio::spawn(async move {
             let _ = servo_agent_core::refresh_models_dev(&url, &path, std::time::SystemTime::now())
                 .await;
-        });
-    }
+        })
+    });
     session.set_redaction(redaction);
     session.set_approvals(approval);
+    if owner {
+        session.enable_owner_questions();
+    }
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_context(&context);
@@ -929,6 +968,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         session.disable_tools();
     }
     session.set_session_handle(hosted_handle.clone());
+    hosting.set_hook_runner(session.hook_runner());
+    session.share_faults(&hosting.faults());
     session.share_identity(&identity);
     session.set_auto_title(prepared.config.session.auto_title);
     session.set_context_policy(prepared.plugins.context_policy());
@@ -938,6 +979,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         policy,
         open: Arc::clone(&open),
         workspace: workspace_for_reload,
+        owner_questions: owner,
         host,
         children: children.clone(),
         hosting,
@@ -972,6 +1014,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         installed,
         warnings,
         shadowed,
+        refresh,
     })
 }
 
@@ -996,6 +1039,7 @@ struct CliRefresher {
     /// What the run was started with, which a reload keeps: whether a person is
     /// asked, and the flag that outranks the config.
     asks: bool,
+    owner_questions: bool,
     approve: Option<ApprovalPolicy>,
     /// Read by the children this run starts.
     headless: HeadlessPolicy,
@@ -1030,17 +1074,18 @@ impl SessionRefresher for CliRefresher {
                 .is_none_or(|allowed| allowed.contains(&name.to_owned()))
         };
         let hosted_names: Vec<String> = prepared
-            .command_names()
+            .command_names(self.owner_questions)
             .into_iter()
             .filter(|name| allows(name))
             .collect();
         let prompt = match &self.prompt_mode {
-            PromptMode::Top => prepared.prompt_for(&self.workspace),
+            PromptMode::Top => prepared.prompt_for(&self.workspace, self.owner_questions),
             PromptMode::Child(base) => {
                 prepared.child_prompt(&self.workspace, &hosted_names, base.as_deref())
             }
         };
-        let redaction = prepared.redaction();
+        let providers = prepared.providers();
+        let redaction = providers.redaction();
         let prompt = redaction.redact_prompt(&prompt);
         // Everything a start on this config would have said; the session adds
         // what only it can see.
@@ -1048,7 +1093,7 @@ impl SessionRefresher for CliRefresher {
         warnings.extend(app::budget_warning(&prompt));
         warnings.extend(ignored_effort_warnings(&prepared.config.providers));
         let provider = prepared
-            .provider()
+            .lazy_provider(&providers)
             .map_err(|fail| Error::Other(fail.message()))?;
         let executor = prepared
             .create_executor_with_redaction(
@@ -1059,7 +1104,11 @@ impl SessionRefresher for CliRefresher {
             )
             .map_err(|fail| Error::Other(fail.message()))?;
         let commands: Vec<RegisteredCommand> = prepared
-            .hosted_commands(executor.clone(), Some(&self.open.run_dir()))
+            .hosted_commands(
+                executor.clone(),
+                Some(&self.open.run_dir()),
+                self.owner_questions,
+            )
             .into_iter()
             .filter(|registered| allows(&registered.spec().name))
             .collect();
@@ -1124,13 +1173,15 @@ impl SessionRefresher for CliRefresher {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
-            providers: Some(Arc::new(prepared.providers())),
+            providers: Some(Arc::new(providers)),
             redaction,
             api: prepared.config.endpoint.api.clone(),
             executor: prepared.config.sandbox.mode.clone(),
             commands,
             dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            prompt_adornments: crate::plugins::adornments(&prepared.plugins),
+            statuses: crate::plugins::statuses(&prepared.plugins),
             approval: Some(approval),
             warnings,
             on_commit: Some(on_commit),
@@ -1226,16 +1277,18 @@ pub(crate) fn hook_timeouts(
 }
 
 /// The catalog to fetch and the cache file to write, when this session should ask
-/// models.dev for a fresher list of context windows and capability facts.
+/// models.dev for a fresher list of context windows, prices, and capability facts.
 ///
-/// A configured `context_window` does not settle this: the facts the encoder
-/// reads (reasoning echo shape, audio input, tool and structured-output support)
-/// come from the same cache, so a model whose window is stated still needs the
-/// catalog, and a cache that is missing, empty, or predates the facts is stale
-/// whatever the config says. The fetch is skipped while the cache is fresh, within
-/// a day of the last attempt (a failed one included), when `SERVO_MODELS_DEV_URL`
-/// is empty, and, outside a release build's tests, when it is unset. What it
-/// fetches is read by the next session: this one never waits for it.
+/// A model needs it unless the config states everything the catalog would supply
+/// for it: its `context_window`, its `pricing`, and the capabilities the catalog
+/// has facts about (the reasoning echo, the input parts, and any request knob a
+/// fact could refuse). What is stated wins and settles that part; the rest is
+/// still the catalog's to supply. Cache rates alone do not price a model. The
+/// fetch is skipped while the cache is fresh and has prices and facts (one an
+/// older build wrote lacks them), within a day of the last attempt (a failed one
+/// included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
+/// build's tests, when it is unset. What it fetches is read by the next session:
+/// this one never waits for it.
 pub(crate) fn models_dev_refresh(
     prepared: &app::Prepared,
     now: std::time::SystemTime,
@@ -1246,12 +1299,18 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    let path = servo_agent_core::ContextWindows::cache_path(prepared.home.as_deref()?);
+    // Only what the config states is settled: a window, a price, or a fact the
+    // cache supplies is the very thing a refresh keeps current.
+    let model = &prepared.config.model;
+    let configured = prepared.config.configured_context_window(model).is_some()
+        && prepared.config.configured_pricing(model)
+        && prepared.config.configured_capabilities(model);
+    let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
     let due = prepared
         .config
-        .context_windows
+        .catalog
         .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
-    due.then_some((url, path))
+    (!configured && due).then_some((url, path))
 }
 
 /// Each plugin's hook timeout: what its manifest declares, then what the config
@@ -1297,7 +1356,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use servo_agent_core::StoreError;
     use servo_agent_core::{
-        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load, resolve_key,
+        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
     };
     use servo_agent_sdk::Error;
     use servo_agent_sdk::{Reaped, ReasoningEffort, ReasoningInfo, SessionId};
@@ -1308,7 +1367,8 @@ pub(crate) mod tests {
 
     use super::{
         NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
-        models_dev_refresh, scan, settle_below, settle_descendants, spec, workspace,
+        models_dev_refresh, scan, settle_below, settle_descendants, settle_refresh_within, spec,
+        workspace,
     };
 
     fn id() -> SessionId {
@@ -1357,8 +1417,10 @@ pub(crate) mod tests {
         )
         .expect("the required plugins");
         let store = plugins.secret_store();
-        let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
-            .expect("the test key resolves");
+        let redaction = plugins
+            .redaction()
+            .with_seeds(config.credential_values_from_env(&sources.env));
+        redaction.withhold(config.secret_env_names());
         Prepared {
             config,
             cwd: dir.to_path_buf(),
@@ -1367,8 +1429,7 @@ pub(crate) mod tests {
             user_config: Some(user_config),
             env: sources.env,
             store,
-            key,
-            secondary_keys: Vec::new(),
+            redaction,
             policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }
@@ -1398,6 +1459,7 @@ pub(crate) mod tests {
             effort: None,
             forward: Arc::new(DiscardEvents),
             asks: false,
+            owner_questions: false,
             approve: None,
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
@@ -2664,6 +2726,27 @@ pub(crate) mod tests {
         assert_eq!(built.hosted.reasoning(), expected);
     }
 
+    /// The handle a command and a surface hold names the session's own directory
+    /// in the store, which is what a plugin's per-session state is named under.
+    #[tokio::test]
+    async fn the_hosted_handle_names_the_directory_of_the_session_in_the_store() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let session_dir = open.dir().to_path_buf();
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            ..request(&store, prepared_with(dir.path(), LEVELS), open)
+        })
+        .await
+        .expect("a session");
+        assert_eq!(built.hosted.dir(), Some(session_dir.clone()));
+        assert_eq!(
+            built.hosted.plugin_dir("checkpoints"),
+            Some(session_dir.join("plugins").join("checkpoints"))
+        );
+    }
+
     /// With no flag the model's declared default is the level in force, and the
     /// model's levels are what the surface offers.
     #[tokio::test]
@@ -3040,11 +3123,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// A window the cache supplies is the one a refresh keeps current, so a stale
-    /// cache that lists the model is still refreshed; and an attempt that failed
+    /// A window or price the cache supplies is the one a refresh keeps current, so a
+    /// stale cache that lists the model is still refreshed; and an attempt that failed
     /// is not repeated by every session that starts within the day.
     #[tokio::test]
-    async fn a_cached_window_is_still_refreshed_and_a_failed_attempt_is_not_repeated() {
+    async fn a_cached_window_and_price_are_still_refreshed_and_a_failed_attempt_is_not_repeated() {
         let dir = tempfile::tempdir().expect("temp dir");
         let url = "http://127.0.0.1:1/api.json";
         let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
@@ -3052,8 +3135,9 @@ pub(crate) mod tests {
         prepared
             .env
             .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
-        prepared.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
-            r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 1000}}}}}"#,
+        prepared.config.catalog = servo_agent_core::ModelCatalog::from_catalog(
+            r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 1000},
+                "cost": {"input": 1, "output": 2}}}}}"#,
             10_000_000 - 90_000,
         )
         .expect("an old catalog");
@@ -3065,12 +3149,20 @@ pub(crate) mod tests {
             Some(1000),
             "the cache already gives the model a window"
         );
+        assert!(
+            prepared
+                .config
+                .price_table()
+                .get("openai", "gpt-5")
+                .is_some(),
+            "and a price"
+        );
         let (_, path) = models_dev_refresh(&prepared, now).expect("refreshed anyway");
 
         servo_agent_core::refresh_models_dev(url, &path, now)
             .await
             .expect_err("nothing listens there");
-        prepared.config.context_windows = servo_agent_core::ContextWindows::load(&path);
+        prepared.config.catalog = servo_agent_core::ModelCatalog::load(&path);
 
         assert!(
             models_dev_refresh(&prepared, now + Duration::from_secs(60)).is_none(),
@@ -3080,6 +3172,47 @@ pub(crate) mod tests {
             models_dev_refresh(&prepared, now + Duration::from_secs(2 * 24 * 3600)).is_some(),
             "tried again two days later"
         );
+    }
+
+    /// A short `servo run` ends while the catalog is still downloading; the fetch
+    /// recorded its attempt on starting, so dropping it would leave nothing cached
+    /// and no retry for a day.
+    #[tokio::test]
+    async fn a_finished_run_waits_for_a_refresh_that_is_still_fetching() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        let refresh = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            flag.store(true, Ordering::SeqCst);
+        });
+
+        settle_refresh_within(Some(refresh), Duration::from_secs(5)).await;
+
+        assert!(done.load(Ordering::SeqCst), "the fetch finished first");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_that_outlasts_the_grace_is_not_waited_for_past_it() {
+        let started = std::time::Instant::now();
+        let refresh = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+
+        settle_refresh_within(Some(refresh), Duration::from_millis(50)).await;
+
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(50), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[tokio::test]
+    async fn no_refresh_and_one_that_failed_settle_at_once() {
+        settle_refresh_within(None, Duration::from_secs(30)).await;
+
+        let failed = tokio::spawn(async { panic!("the fetch task fell over") });
+        settle_refresh_within(Some(failed), Duration::from_secs(30)).await;
     }
 
     /// The compaction plugin waits on a child session, so its manifest asks for
@@ -3128,19 +3261,20 @@ pub(crate) mod tests {
 
     const CATALOG_URL: &str = "http://catalog.test/api.json";
 
-    fn fetched_at(seconds_ago: u64) -> servo_agent_core::ContextWindows {
-        servo_agent_core::ContextWindows::from_catalog(
-            r#"{"other": {"models": {"m": {"limit": {"context": 1000}}}}}"#,
+    fn fetched_at(seconds_ago: u64) -> servo_agent_core::ModelCatalog {
+        servo_agent_core::ModelCatalog::from_catalog(
+            r#"{"other": {"models": {"m": {"limit": {"context": 1000},
+                "cost": {"input": 1, "output": 2}}}}}"#,
             10_000_000 - seconds_ago,
         )
         .expect("a catalog")
     }
 
-    /// The catalog is fetched once the cache is stale, to learn a window and the
-    /// capability facts, and never with the fetch turned off or while the cache is
-    /// fresh.
+    /// The catalog is fetched while the config leaves anything it would supply to
+    /// it, once the cache is stale, and never with the fetch turned off, while the
+    /// cache is fresh, or when the config states all of it.
     #[test]
-    fn the_catalog_is_fetched_with_a_stale_cache_and_never_when_off_or_fresh() {
+    fn the_catalog_is_fetched_only_for_an_unstated_value_with_a_stale_cache() {
         let dir = tempfile::tempdir().expect("temp dir");
         let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
 
@@ -3159,11 +3293,163 @@ pub(crate) mod tests {
         );
 
         let mut fresh = with_url(prepared(dir.path()), CATALOG_URL);
-        fresh.config.context_windows = fetched_at(60);
+        let priced = r#"{"other": {"models": {"m": {"limit": {"context": 1000},
+            "cost": {"input": 1, "output": 2}}}}}"#;
+        fresh.config.catalog =
+            servo_agent_core::ModelCatalog::from_catalog(priced, 10_000_000 - 60)
+                .expect("a catalog");
         assert!(
             models_dev_refresh(&fresh, now).is_none(),
             "a fresh cache is not asked again, even for a model it does not list"
         );
+
+        // What a build that kept no prices wrote: windows fetched a minute ago,
+        // and an attempt that has long since aged out.
+        let old_cache = dir.path().join("old-cache.json");
+        fs::write(
+            &old_cache,
+            json!({
+                "fetched_at": 10_000_000 - 60,
+                "attempted_at": 1,
+                "windows": {"other": {"m": 1000}}
+            })
+            .to_string(),
+        )
+        .expect("an old cache");
+        fresh.config.catalog = servo_agent_core::ModelCatalog::load(&old_cache);
+        assert!(
+            models_dev_refresh(&fresh, now).is_some(),
+            "a fresh cache without prices, as an older build wrote it, is asked once more"
+        );
+    }
+
+    /// A stated window and a stated price each settle one part of what the catalog
+    /// supplies; with the capabilities stated too, only both settle the fetch. A
+    /// cache rate is not a price, and a free price is one.
+    #[test]
+    fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let window = r#""context_window": 200000"#;
+        let price = r#""pricing": {"input_per_mtok": 1, "output_per_mtok": 2}"#;
+        let free = r#""pricing": {"input_per_mtok": 0, "output_per_mtok": 0}"#;
+        let cache_rates = r#""caching": {"read_per_mtok": 0.1, "write_per_mtok": 1}"#;
+        let config = |provider: &str, model: &str| {
+            format!(
+                r#"{{
+                    "model": {{"default": "openai/gpt-5"}},
+                    "providers": {{"openai": {{
+                        "base_url": "https://api.example.test/v1",
+                        "api_key_env": "PATH",
+                        "capabilities": {{"reasoning": {{"echo": "none"}}, "parts": ["text"]}},
+                        {provider}
+                        "models": {{"gpt-5": {{{model}}}}}
+                    }}}}
+                }}"#
+            )
+        };
+
+        for (provider, model, asks, why) in [
+            ("", "", true, "neither is stated"),
+            (
+                "",
+                window,
+                true,
+                "the window is stated and the price is not",
+            ),
+            ("", price, true, "the price is stated and the window is not"),
+            (
+                &format!("{price},"),
+                window,
+                false,
+                "the window on the model and the price on its provider",
+            ),
+            (
+                "",
+                &format!("{window}, {price}"),
+                false,
+                "both on the model",
+            ),
+            ("", &format!("{window}, {free}"), false, "free is a price"),
+            (
+                &format!("{cache_rates},"),
+                window,
+                true,
+                "cache rates alone price nothing",
+            ),
+        ] {
+            let mut prepared = prepared_with(dir.path(), &config(provider, model));
+            prepared.env.insert(
+                "SERVO_MODELS_DEV_URL".to_owned(),
+                "http://catalog.test/".to_owned(),
+            );
+            assert_eq!(models_dev_refresh(&prepared, now).is_some(), asks, "{why}");
+        }
+    }
+
+    /// The catalog also carries capability facts, so a stated window and price do
+    /// not settle the fetch while a capability it has a fact for is undeclared.
+    #[test]
+    fn a_stated_window_and_price_still_ask_the_catalog_for_an_undeclared_capability() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let echo = r#""reasoning": {"echo": "reasoning"}"#;
+        let parts = r#""parts": ["text"]"#;
+        let knob = r#""request": {"tool_choice": "auto"}"#;
+        let format = r#""request": {"response_format": "json_object"}"#;
+        let seed = r#""request": {"seed": 7}"#;
+
+        for (capabilities, request, asks, why) in [
+            (String::new(), "", true, "nothing is declared"),
+            (echo.to_owned(), "", true, "the parts are not"),
+            (parts.to_owned(), "", true, "the echo is not"),
+            (format!("{echo}, {parts}"), "", false, "both are"),
+            (
+                format!("{echo}, {parts}"),
+                seed,
+                false,
+                "the catalog has no fact about a seed",
+            ),
+            (
+                format!("{echo}, {parts}"),
+                knob,
+                true,
+                "the catalog can refuse a tool knob",
+            ),
+            (
+                format!("{echo}, {parts}"),
+                format,
+                true,
+                "the catalog can refuse a response format",
+            ),
+            (
+                format!(r#"{echo}, {parts}, "request_params": ["tool_choice"]"#),
+                knob,
+                false,
+                "a declared knob is not checked against the catalog",
+            ),
+        ] {
+            let request = match request {
+                "" => String::new(),
+                request => format!(", {request}"),
+            };
+            let config = format!(
+                r#"{{
+                    "model": {{"default": "openai/gpt-5"}},
+                    "providers": {{"openai": {{
+                        "base_url": "https://api.example.test/v1",
+                        "api_key_env": "PATH",
+                        "models": {{"gpt-5": {{
+                            "context_window": 200000,
+                            "pricing": {{"input_per_mtok": 1, "output_per_mtok": 2}},
+                            "capabilities": {{{capabilities}}}{request}
+                        }}}}
+                    }}}}
+                }}"#
+            );
+            let prepared = with_url(prepared_with(dir.path(), &config), CATALOG_URL);
+            assert_eq!(models_dev_refresh(&prepared, now).is_some(), asks, "{why}");
+        }
     }
 
     /// Capability facts come from the same cache as windows, so a model whose window
@@ -3186,7 +3472,7 @@ pub(crate) mod tests {
         assert_eq!(url, CATALOG_URL);
         assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
 
-        stated.config.context_windows = fetched_at(2 * 24 * 3600);
+        stated.config.catalog = fetched_at(2 * 24 * 3600);
         assert!(
             models_dev_refresh(&stated, now).is_some(),
             "a cache older than a day is stale whatever the config states"
@@ -3198,7 +3484,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
         let mut stated = with_configured_window(dir.path(), CATALOG_URL);
-        stated.config.context_windows = fetched_at(60);
+        stated.config.catalog = fetched_at(60);
         assert!(models_dev_refresh(&stated, now).is_none());
     }
 
@@ -3223,7 +3509,7 @@ pub(crate) mod tests {
             r#"{"fetched_at": 1, "attempted_at": 9999990, "windows": {}}"#,
         )
         .expect("a cache after a failed attempt");
-        tried.config.context_windows = servo_agent_core::ContextWindows::load(&cache);
+        tried.config.catalog = servo_agent_core::ModelCatalog::load(&cache);
         assert!(
             models_dev_refresh(&tried, now).is_none(),
             "an attempt ten seconds ago is not repeated"
@@ -3345,8 +3631,10 @@ pub(crate) mod tests {
         let plugins = PluginSet::load(&builtins, &config.plugins, plugins::REQUIRED, "servo")
             .expect("the required plugins");
         let store = plugins.secret_store();
-        let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
-            .expect("the test key resolves");
+        let redaction = plugins
+            .redaction()
+            .with_seeds(config.credential_values_from_env(&sources.env));
+        redaction.withhold(config.secret_env_names());
         Prepared {
             config,
             cwd: dir.to_path_buf(),
@@ -3355,8 +3643,7 @@ pub(crate) mod tests {
             user_config: Some(user_config),
             env: sources.env,
             store,
-            key,
-            secondary_keys: Vec::new(),
+            redaction,
             policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }

@@ -78,21 +78,40 @@ impl LoggingCell {
     /// missing home. A failed initialization still returns a handle over the
     /// failed sink so a visible session can claim the one warning; the warning
     /// stays pending until that claim or process shutdown.
+    #[cfg(test)]
     pub(crate) fn resolve(
         &self,
         home: Option<&Path>,
         config: &LoggingConfig,
         sensitive_values: &[String],
     ) -> (Option<LocalLogHandle>, Option<String>) {
+        self.resolve_with_boundary(home, config, sensitive_values, None)
+    }
+
+    pub(crate) fn resolve_with_boundary(
+        &self,
+        home: Option<&Path>,
+        config: &LoggingConfig,
+        sensitive_values: &[String],
+        boundary: Option<&servo_agent_core::RedactionBoundary>,
+    ) -> (Option<LocalLogHandle>, Option<String>) {
         if config.level == servo_agent_core::LogLevel::Off {
             return (None, None);
         }
         let policy = |log: &LocalLog| {
-            Some(log.session(
-                config.level,
-                config.include_content,
-                sensitive_values.to_vec(),
-            ))
+            Some(match boundary {
+                Some(boundary) => log.session_with_boundary(
+                    config.level,
+                    config.include_content,
+                    sensitive_values.to_vec(),
+                    boundary,
+                ),
+                None => log.session(
+                    config.level,
+                    config.include_content,
+                    sensitive_values.to_vec(),
+                ),
+            })
         };
         let mut state = self
             .inner

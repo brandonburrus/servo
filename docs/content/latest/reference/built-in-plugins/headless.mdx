@@ -1,16 +1,24 @@
 ---
 title: Headless
-description: "The headless built-in plugin: the non-interactive frontend used by servo run."
-order: 20
+description: "The headless built-in plugin: the non-interactive frontend a build has when it links no terminal frontend."
+order: 11
 ---
 
-`headless` is the non-interactive frontend behind [`servo run`](/reference/commands/run/). It is required and cannot be disabled. A build that links no terminal frontend still has this plugin, so one-shot tasks and scripts keep working.
+`headless` is the non-interactive frontend: the one a build has when it links no
+terminal frontend. It is required and cannot be disabled, so every build has a
+frontend that can drive a session. [`servo run`](/reference/commands/run/) is a
+command of its own and not this plugin: it has its own flags and event stream, and
+it works whether or not a terminal frontend is linked.
 
 ## Behavior
 
-- Creates or resumes a session, sends one task, waits for the turn to finish, prints the answer, and exits.
-- Honors `servo run` flags such as the model override, command verbosity, and JSON event output.
+- Creates or resumes a session, sends the one task it was started with, waits for the
+  turn to finish, prints the answer, and exits.
+- Closes with the reason the turn ended and the same exit codes as `servo run`, so a
+  build without a terminal frontend is scriptable the same way. A turn the budget
+  stopped exits `4` and says why on stderr first.
 - Reads the same configuration layers as the terminal surface.
+- Has no owner, so it never asks a question. The core `ask-user` command and any command requiring an owner are absent from its prompt, `PATH` shims, and dispatcher catalog, and a direct invocation is refused. `--approve` never answers a question.
 
 ## Configuration
 

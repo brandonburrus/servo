@@ -20,7 +20,9 @@ interface Props {
   noindex?: boolean;
   pagefind?: boolean;
   canonicalPath?: string;
-  hideHeader?: boolean;
+  backdrop?: boolean;
+  landingEntrance?: boolean;
+  chrome?: boolean;
 }
 
 const {
@@ -34,7 +36,9 @@ const {
   noindex = false,
   pagefind = true,
   canonicalPath,
-  hideHeader = false,
+  backdrop = true,
+  landingEntrance = false,
+  chrome = true,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://getservo.dev');
@@ -56,8 +60,8 @@ const ogImage = new URL('/og/default.png', site).toString();
     {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon-180.png" />
-    <meta name="theme-color" content="#e9edf3" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#151a22" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#dfe5ee" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Servo" />
     <meta property="og:title" content={pageTitle} />
@@ -76,27 +80,45 @@ const ogImage = new URL('/og/default.png', site).toString();
         }
         document.documentElement.dataset.theme = savedTheme;
       } catch (error) {}
+      document.documentElement.classList.add('js');
+      window.setTimeout(function () {
+        document.documentElement.classList.add('has-entrance-ready');
+      }, 1800);
     </script>
     <ClientRouter />
   </head>
-  <body class:list={[hideHeader && 'hide-header']}>
-    {hideHeader && (
+  <body class:list={[backdrop && 'has-backdrop', landingEntrance && 'has-landing-entrance', !chrome && 'has-no-chrome']}>
+    {backdrop && (
       <div class="ambient" aria-hidden="true">
-        <TopographyBackdrop />
+        <TopographyBackdrop sweep={landingEntrance} />
       </div>
     )}
-    <a class="skip-link" href="#main">Skip to content</a>
-    {!hideHeader && <SiteHeader activeArea={activeArea} navGroups={navGroups} activeSlug={activeSlug} />}
+    {chrome && <a class="skip-link" href="#main">Skip to content</a>}
+    {chrome && (
+      <SiteHeader
+        activeArea={activeArea}
+        navGroups={navGroups}
+        activeSlug={activeSlug}
+        version={version}
+        options={options}
+      />
+    )}
     <main
       id="main"
+      tabindex="-1"
       data-pagefind-body={pagefind ? '' : undefined}
       data-pagefind-filter={pagefind ? `version:${version}` : undefined}
       data-pagefind-meta={pagefind ? `version:${version}` : undefined}
     >
       <slot />
     </main>
-    {!hideHeader && <SiteFooter version={version} options={options} />}
+    {chrome && <SiteFooter version={version} options={options} />}
+    <div id="page-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     <SearchDialog />
+    <script>
+      import '../scripts/liquid-glass';
+      import '../scripts/scrollbars';
+    </script>
     <script type="module" src="/site.js"></script>
   </body>
 </html>

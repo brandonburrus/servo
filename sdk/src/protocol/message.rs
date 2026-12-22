@@ -60,7 +60,9 @@ pub struct ToolCall {
 /// A message in the canonical transcript.
 ///
 /// There is no system variant: the system prompt is a field of
-/// [`ModelRequest`] and never part of the message list.
+/// [`ModelRequest`] and never part of the message list. A developer message is
+/// instruction text the harness added on its own, such as a background job's
+/// wake-up: it is conversation the model reads, but not words a person typed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Message {
@@ -70,6 +72,9 @@ pub enum Message {
         /// Read through [`Message::name`], which treats a blank one as absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+    },
+    Developer {
+        content: String,
     },
     Assistant {
         content: String,
@@ -115,6 +120,13 @@ impl Message {
     }
 
     #[must_use]
+    pub fn developer(text: impl Into<String>) -> Self {
+        Self::Developer {
+            content: text.into(),
+        }
+    }
+
+    #[must_use]
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::Assistant {
             content: text.into(),
@@ -131,7 +143,7 @@ impl Message {
     pub fn reasoning(&self) -> Option<&str> {
         match self {
             Self::Assistant { reasoning, .. } => reasoning.as_deref(),
-            Self::User { .. } | Self::Tool { .. } => None,
+            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => None,
         }
     }
 
@@ -143,7 +155,7 @@ impl Message {
             Self::Assistant {
                 reasoning_details, ..
             } => reasoning_details.as_deref(),
-            Self::User { .. } | Self::Tool { .. } => None,
+            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => None,
         }
     }
 
@@ -151,14 +163,15 @@ impl Message {
     ///
     /// A blank name is absent: an endpoint refuses an empty one, and a name that
     /// is only whitespace says nothing a reader could use. A tool message never
-    /// has one, because the endpoint takes none there.
+    /// has one, because the endpoint takes none there, and a developer message is
+    /// the harness's own words, which have no speaker to name.
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         match self {
             Self::User { name, .. } | Self::Assistant { name, .. } => {
                 name.as_deref().filter(|name| !name.trim().is_empty())
             }
-            Self::Tool { .. } => None,
+            Self::Developer { .. } | Self::Tool { .. } => None,
         }
     }
 
@@ -177,6 +190,7 @@ impl Message {
                 })
                 .collect(),
             Self::Assistant { content, .. } => content.clone(),
+            Self::Developer { content } => content.clone(),
             Self::Tool { content, .. } => content.clone(),
         }
     }
@@ -566,6 +580,20 @@ mod tests {
                 "content": [{"type": "text", "text": "hi"}]
             })
         );
+    }
+
+    #[test]
+    fn developer_message_round_trips_as_its_own_role() {
+        let message = Message::developer("a job settled");
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "role": "developer",
+                "content": "a job settled"
+            })
+        );
+        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
     }
 
     /// Params are the only open-ended field in a request, so their order must

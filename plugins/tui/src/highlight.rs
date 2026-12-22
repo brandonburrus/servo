@@ -6,13 +6,14 @@
 //! made the old highlighter paint a function call's arguments as functions and
 //! leave TypeScript unhighlighted entirely. What a token is is decided here,
 //! from its scope stack and the little context the stack does not carry, and
-//! then handed to [`crate::neonchalk`] as one semantic group. That is the same
+//! then handed to the palette as one semantic group ([`Group`], the SDK's
+//! `Code`), which is what the active theme gives a tone. That is the same
 //! division nvim's tree-sitter highlighter makes, which is why the result
 //! matches the captures taken from the author's editor.
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
-use crate::neonchalk::Group;
+use servo_agent_sdk::palette::Code as Group;
 
 /// One run of a highlighted line, already grouped the way the scheme paints it.
 #[derive(Clone, Debug, PartialEq, Eq)]

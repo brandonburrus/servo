@@ -1,0 +1,55 @@
+---
+title: /branch
+description: "Show the session's git branch, or switch the session's checkout to another branch in place."
+order: 32
+---
+
+`/branch` reports or switches the git branch of the checkout the session works
+in. It comes from the [worktree plugin](/reference/built-in-plugins/worktree/) and
+exists only while that plugin is enabled. With `worktree.disabled: true`, `/branch`
+is an unknown command.
+
+```text
+/branch
+/branch <name>
+```
+
+What it prints goes to you and never to the model, and switching a branch never
+changes the transcript.
+
+## `/branch`
+
+With no argument, it names the branch, the worktree, and the branch's upstream.
+
+## `/branch <name>`
+
+Switches the session's checkout to `<name>` in place, without opening a new
+session or a new worktree. It takes the first of these that exists:
+
+1. the local branch `<name>`;
+2. the remote branch `origin/<name>`, checked out as a local branch that tracks it;
+3. neither, so a new branch `<name>` is created from HEAD.
+
+It then names the branch, the worktree, and the upstream it settled on. The title
+row of the terminal interface shows the new branch on the next frame.
+
+`<name>` is any name git accepts as a branch; the `servo/` naming rules of
+[`/worktree new`](/reference/slash-commands/worktree/#worktree-new-name) do not
+apply.
+
+## When it refuses
+
+`/branch <name>` changes nothing when:
+
+- a turn is running. Wait for it to finish, or press `Esc` to interrupt it.
+- tracked files have uncommitted changes, so the switch would strand them. It
+  names the files.
+- another worktree has the branch checked out. It names that worktree and any
+  session holding it.
+- git rejects the name.
+
+## Related
+
+- [`/worktree`](/reference/slash-commands/worktree/)
+- [Worktree plugin](/reference/built-in-plugins/worktree/)
+- [Slash commands](/reference/slash-commands/)

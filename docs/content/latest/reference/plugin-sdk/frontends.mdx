@@ -13,6 +13,8 @@ A frontend owns the interactive loop for a session. It receives the slash comman
 pub trait Frontend: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {}
+    fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
+    fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {}
     async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
 }
 
@@ -26,10 +28,16 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
     fn cancellable(&self) -> bool { false }
+    fn echoed(&self) -> bool { true }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
 ```
+
+`echoed` says whether the line that ran the command is shown in the conversation,
+where a typed line goes. A command whose answer is kept out of the conversation
+returns `false`, as `/btw` does, so nothing of it is left on screen. The line is
+still kept for recall.
 
 `cancellable` says a person may cancel the command with Esc or Ctrl-C while it runs.
 A frontend awaits a command, so one that waits on something slow would otherwise hold
@@ -42,23 +50,36 @@ end, as before.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
-`/name` lines can ignore it. `run` owns the process for the length of the call
+`/name` lines can ignore it. `Frontend::install_prompt_adornments` is called
+once before `run` with every prompt adornment the enabled plugins contributed;
+a surface with no prompt can ignore it. `Frontend::install_statuses` is called in the same
+place with the ordered live statuses; see
+[Live statuses](/reference/plugin-sdk/statuses/). `run` owns the process for the length of the call
 and returns the exit code written to the shell.
 
-`FrontendStart` carries `resume`, `model`, `task`, and the resolved `commands`
-verbosity (`CommandLevel::Command` by default).
+`FrontendStart` carries `resume`, `model`, `task`, the resolved `commands`
+verbosity (`CommandLevel::Command` by default), `transcript`, `submit_while_running`,
+and `theme`, the `Theme` the surface draws in. The theme is user-only and read once
+when the process starts, so it is the same in every workspace the surface opens
+(`Theme::dark()` by default).
 
 | `FrontendServices` method | Purpose |
 |---|---|
 | `print` | Write a line to the frontend's output. |
 | `warn` | Show bare text as a warning, drawn the way the frontend draws its own. The default prints it with a `Warning:` label. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
+| `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
+| `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
+| `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
+| `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
+| `replace_prompt_adornments` | Replace the surface's prompt adornments after a reload or session switch. The default is a no-op. |
+| `replace_statuses` | Replace the surface's live statuses after a session reload or session switch. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
 
 A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
@@ -75,6 +96,46 @@ returns an error sends nothing.
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values are
 lowercase names.
+
+## Prompt adornments
+
+A plugin adds prompt adornments around the input field with
+`Registry::prompt_adornment`. Each `PromptAdornment` renders styled spans into
+one of four slots from the live session state:
+
+| Type | Surface |
+|---|---|
+| `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
+| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. |
+| `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, and `tick`. |
+| `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), and `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`. |
+
+Rendering must be a pure function of the environment: the same environment
+renders the same spans, and drawing a frame changes nothing. `render` returns
+`None`, or an empty list, to draw nothing in that state.
+
+Within a slot, lower `order` draws first, to the left of higher orders, and ties
+keep registration order. Each adornment's spans draw contiguously as one piece,
+with at least one cell between separate pieces; left slots align to the left
+edge and right slots align to the right edge. A frontend may flatten control
+characters in span text to spaces.
+
+The terminal draws all four slots around the prompt. `above-left` follows the
+activity readout, `above-right` sits before the total session work clock so the
+clock is always visually last at the right edge, and the two below slots use the
+reserved blank row under the field, hidden while `/keybinds` is open. Its
+built-in `BackgroundJobs` adornment draws the accent wedge spinner and dim
+`Background Job(s): N` in `above-right` while background jobs run; the terminal
+merges it before plugin adornments. On a narrow terminal the clock sheds first,
+then whole right-edge pieces from the front, then trailing left-row pieces while
+more than one remains; the last left piece clips to the available cells rather
+than vanishing.
+
+`Frontend::install_prompt_adornments` installs the initial set before `run`.
+After `/reload`, the terminal replaces its set with
+`ReloadReport::prompt_adornments` through `replace_prompt_adornments`; when it
+switches sessions it asks `SessionManager::prompt_adornments` for the
+destination and replaces the set the same way.
 
 ## Session manager and handles
 
@@ -95,6 +156,17 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+    fn prompt_adornments(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>>;
+    fn statuses(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>>;
+    fn themes(&self) -> Result<ThemeList>;
+    fn theme(&self, name: &str) -> Result<Theme>;
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
     fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
 }
 ```
@@ -113,11 +185,53 @@ with no store.
 
 `slash_commands` returns the commands of the plugins an open session loaded, which
 the terminal installs when it switches sessions. It defaults to `None`, which
-leaves the frontend's commands as they are.
+leaves the frontend's commands as they are. `prompt_adornments` returns the
+prompt adornments of the plugins that session loaded for the same switch; it
+also defaults to `None`, leaving the frontend's adornments as they are.
+`statuses` does the same for the session's live statuses, leaving the
+frontend's statuses as they are when `None`.
+
+`themes` lists what a person can select: a `ThemeList` whose `entries` are the
+built-in themes in their own order, then the user theme files by name. Each
+`ThemeEntry` has the `name` it is selected by, the `path` of its file (`None` for a
+built-in), and an `error` saying why choosing it would fail, such as a file that
+does not load or one named like a built-in, which the built-in shadows.
+`ThemeList::overridden_by` names `SERVO_THEME` or `-c theme=...` when one of them,
+rather than the user config file, decides the theme a new `servo` starts on, so a
+frontend that saves a choice can say the saved value will not take effect. `theme` returns the
+resolved `Theme` for a name, and refuses a name nothing carries or a file that does
+not load instead of substituting a default. Both defaults know only the built-ins.
+
+The three worktree methods have defaults, so a manager that knows nothing of
+worktrees still compiles:
+
+- `before_first_send` says where a session belongs. A frontend calls it once,
+  just before it sends a new session's first prompt. A session created with
+  `WorktreeChoice::Auto` while `worktree.auto` is on may come back as
+  `Placed::Moved`: a replacement session in a new worktree. The frontend switches
+  to `opened.session`, closes the session it asked about (which recorded nothing),
+  sends the prompt to the replacement, and shows `note`. `Placed::Kept` leaves
+  the session where it is, and its `note`, when there is one, says why no
+  worktree was made, for the frontend to show. Only the first call for a session
+  can move it. The default answers `Kept` with no note.
+- `holder` names the process holding a stored session open, by a check of the
+  session's lock that never waits, so the answer is true only of the moment it
+  was asked. A holder that has not yet written its process id is reported as `0`.
+  The default answers `None`.
+- `remove_worktree` removes a worktree the manager created, never forced. A
+  worktree a live session holds, one with uncommitted changes, and one another
+  tool created are refused. The branch it had checked out is deleted only when
+  git agrees it is merged. The default returns an unsupported error.
+
+`CreateOpts` has a `worktree` field, so a struct literal of `CreateOpts` must name
+it; building one with `CreateOpts::none()` and the `with_*` methods avoids that.
 
 | Type | Surface |
 |---|---|
-| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)` |
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`; `worktree` is `WorktreeChoice::Auto` unless set |
+| `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
+| `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |
+| `WorktreeRemoved` | `path`, `branch` (the branch it had checked out, if any), `branch_deleted`, and `kept_because` (why the branch stayed, when it did) |
 | `ResumeOpts` | `new(ResumeTarget, PathBuf)`, `with_model(&str)` |
 | `ResumeTarget` | `Latest`, `Id(String)`, `from_arg(Option<&str>)` |
 | `ListFilter` | `all()`, `in_dir(path)`, `with_limit(n)`; directory and limit filtering |
@@ -136,6 +250,21 @@ pub trait SessionHandle: Send + Sync {
     fn id(&self) -> SessionId;
     fn depth(&self) -> u8;
     fn model(&self) -> String;
+    fn dir(&self) -> Option<PathBuf> {
+        None
+    }
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        None
+    }
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
+    fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.dir().map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
+    }
+    fn hooks_active(&self, _plugin: &str) -> bool {
+        true
+    }
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     async fn ask(&self, task: &str) -> Result<String>;
     async fn send(&self, input: &str) -> Result<TurnId>;
@@ -155,6 +284,9 @@ pub trait SessionHandle: Send + Sync {
         ))
     }
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        None
+    }
     fn approval_report(&self) -> Option<ApprovalReport> {
         None
     }
@@ -165,6 +297,15 @@ pub trait SessionHandle: Send + Sync {
     ) -> Result<()> {
         Err(Error::Invalid(format!(
             "this session handle cannot resolve approval {approval_id}"
+        )))
+    }
+    async fn resolve_question(
+        &self,
+        question_id: &QuestionId,
+        reply: QuestionReply,
+    ) -> Result<()> {
+        Err(Error::Invalid(format!(
+            "this session handle cannot resolve question {question_id}"
         )))
     }
     async fn reload(&self) -> Result<ReloadReport>;
@@ -188,8 +329,43 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot be renamed".to_owned(),
         ))
     }
+    async fn run_shell(&self, command: &str) -> Result<CallId> {
+        Err(Error::Other(
+            "this session handle cannot run a shell command for a person".to_owned(),
+        ))
+    }
 }
 ```
+
+`dir` is the session's own directory in the store, which holds its log and the
+host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
+(`PLUGIN_STATE_DIR` is `"plugins"`): where `plugin` keeps this session's state, the
+same path `SessionCtx::plugin_dir()` gives a [hook](/reference/plugin-sdk/hooks/).
+Neither creates anything, so a plugin makes the directory, mode `0700`, before it
+writes. A handle that cannot say, such as a test stub, answers `None`, and a child's
+handle names the child's own directory, never its parent's. The `macos` executor
+write-denies `plugins/`, so a command the model runs cannot change what a plugin
+kept there, and a fork does not copy it.
+
+`background` returns the host's session-owned background process service, or
+`None` on a handle that does not have one, such as a test stub or a handle
+reproducing a stored log. A plugin uses the service to start, inspect, wait for,
+kill, and stop a session's jobs, and can arm a non-blocking `wake` watch that
+calls the listener installed with `set_wake_listener` when the selected jobs
+settle; the host turns that wake into a developer message the model reads as a
+developer-role turn. The
+[background jobs concept](/docs/concepts/background-jobs/) describes the
+lifecycle. `redact_text` removes what the host would scrub from
+text a plugin read itself, such as a job log, before showing it to a person or
+the model. `sandbox` returns the selected executor's posture for a live session
+and `None` when the handle cannot say.
+
+`hooks_active(plugin)` says whether `plugin`'s hooks are still being called in this
+session. A hook that errors, panics, or runs past its timeout turns off every hook of
+its plugin for the rest of the session, and the host records a `plugin.error`. A slash
+command that depends on its plugin's hooks, such as one that leaves something for a
+hook to deliver, asks first and refuses when they are off. A handle that cannot say
+answers `true`, as one with no hooks of its own does.
 
 `ask` sends one turn and returns the reply text; `send` starts a turn and
 returns its `TurnId`. `steer` delivers input to the turn that is running instead
@@ -209,13 +385,18 @@ explicit refresh behind `/reload`: it is refused while a turn is running, rebuil
 config, plugins, prompt, dispatcher, provider, executor, hooks, commands, and
 context policy as one transaction, commits `session.reloaded` on success, and
 returns `ReloadReport` with the new prompt hash/blob, enabled plugins, rebuilt
-slash commands, and `warnings` for the person at the surface. Its default implementation returns an unsupported error so test
+slash commands, prompt adornments, and live statuses, and `warnings` for the person at the
+surface. Its default implementation returns an unsupported error so test
 and custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
-`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, `approvals`, and
+`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, `approvals`,
+`questions` (the `QuestionRecord`s, in log order), and
 `edits` (the `context.edit` records, in log order), plus `last_assistant_text()`.
+A question record carries its `question_id`, `call_id`, redacted question text,
+optional title, choices, multi-select flag, and optional outcome; it never
+carries the answer.
 
 `context` reports what the session's context holds: `entries` (each message an
 edit can name, with its id, `user` or `assistant` role, and size in bytes),
@@ -229,11 +410,41 @@ they work from the handle a command runs with, because a command cannot ask the
 session it runs inside; the handle a frontend drives delegates to it. A child
 handle uses the defaults, which return an error.
 
+`ephemeral_fork` returns a handle on a copy of the session that lives only in
+memory, for a question that must leave nothing behind (`/btw` uses it). The copy
+is cut from what the session has committed, at the last point a message can
+follow: a call that is still running, and the reply that made it, are left out. It
+is offered the same prompt, tool definition, model, and reasoning effort as the
+session's next request, so its request is that one plus the message it is asked,
+and every call the model makes is refused without running. It has no log, no
+hooks, and no session directory, inherits the session's redaction, works while a
+turn is running, and ends when the last handle on it drops, which cancels an answer
+still in flight. A session with nothing committed refuses. The default returns an
+error, so a handle that cannot fork says so.
+
 `rename` gives the session a name by committing a `session.renamed`. The name is
 trimmed and cut to 60 characters with a trailing ellipsis; an empty name or one
 with a control character is refused, and so is a session that has not had its
 first message yet. It does not wait for a running turn, and a resumed session
 keeps the name.
+
+`run_shell` runs `command` for the person driving the session, outside any turn,
+and returns its `shell_<n>` id once it has started. It goes through the
+session's own executor with the environment a `bash` call gets, so the sandbox
+applies to it as it does to the model's commands, and it is not a model call: no
+`ToolBefore` or `ToolAfter` hook sees it, though host redaction does. The session
+commits `shell.started` before the call returns, broadcasts `shell.output` while
+the command runs, and commits `shell.finished` when it ends; that record folds
+into a user message the model reads before its next turn (see
+[Servo Events](/reference/servo-events/#commands-a-person-ran)). It is refused
+while a turn is running or queued and while another such command is running. It
+counts as busy until it ends, so `wait_idle` covers it, `interrupt` stops it, and
+a `send` made meanwhile queues behind it. Only the handle a frontend drives
+implements it: the one a command runs with and a child's keep the default
+refusal, and the driven handle also refuses a caller running inside the session,
+so nothing the model started can reach it. A sandbox refusal raises the same
+`approval.requested`, with the command's `shell_id` as its `call_id`, and the
+frontend answers it with `resolve_approval`.
 
 
 `ApprovalReport` carries `asks`, whether a person is asked about a refused
@@ -243,6 +454,26 @@ with `resolve_approval` while the turn waits. An answer to a request that is not
 pending is refused, as is `AllowOnce` when no narrow grant was offered. The handle
 a hosted command receives keeps the defaults, so a command cannot approve its own
 rerun.
+
+`resolve_question` answers the separate owner question plane, not an approval: a
+frontend that draws a question box answers the `question.requested` event with a
+`QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) while the hosted
+command waits. A free-form question accepts only `Answered(String)` with a
+non-blank answer; a choice question accepts only `AnsweredChoices { choices,
+context }`, with exactly one offered choice for single-select or one or more
+distinct offered choices for multi-select, plus optional non-blank context.
+Unknown, already-resolved, wrong-surface question IDs, and invalid answers are
+refused. Only the handle a frontend drives on an
+owner-capable surface implements it; the handle a hosted command or child
+receives keeps the default refusal, and a non-owner surface such as headless has
+no questions at all. A question reply never resolves an approval and an approval
+decision never resolves a question. The question's own events
+(`question.requested`, `question.resolved`) record the redacted question,
+optional title, choices, multi-select flag, and outcome, never the answer or
+context, and fold to no transcript message: the answer and context reach the
+model only as the hosting
+command's ordinary output. A question that is interrupted, or left pending by a
+resume or copied into a fork, resolves `cancelled`.
 
 `ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
 request will carry, from the stored override or the model's configured default)
@@ -279,7 +510,11 @@ interrupts the turn it started and leaves the child usable, and an `ask` dropped
 it waits behind a running turn never starts. A top-level session's handle does not
 interrupt a dropped `ask`: its turn runs to the end and only the answer is discarded.
 
-`TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
+`TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), final `text`, and
+`stopped_by`, the plugin that ended the turn and the reason it gave, which is set
+only when `reason` is `Stopped`. Build one with `TurnOutcome::new(turn_id, reason,
+text)` and `with_stopped_by(StoppedBy)`: the struct is `#[non_exhaustive]`, so a
+literal does not compile outside the SDK.
 `EndReason` is `Completed`, `Interrupted`, or `Error`.
 
 ### Plugin setting edits

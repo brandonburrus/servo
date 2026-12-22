@@ -18,9 +18,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::context::ContextInfo;
+use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, SessionId, SessionSnapshot,
-    TurnId, TurnReason,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, QuestionId, QuestionReply,
+    SessionId, SessionSnapshot, StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -31,6 +32,16 @@ use crate::Result;
 /// child. The bound exists so a plugin that spawns on every turn cannot fork the
 /// process into a tree.
 pub const DEFAULT_MAX_DEPTH: u8 = 2;
+
+/// The name, inside a session's own directory, of the directory that holds each
+/// plugin's per-session state: `<session>/plugins/<plugin id>/`.
+///
+/// The name is a constant because three parties have to agree on it: the host that
+/// owns the session directory, the plugins that keep state under it, and the
+/// executor that decides whether a sandboxed command may write there. The `macos`
+/// executor write-protects it, so what a plugin keeps here cannot be rewritten by
+/// the commands the model runs.
+pub const PLUGIN_STATE_DIR: &str = "plugins";
 
 /// Which of the session's commands a child may see.
 ///
@@ -218,12 +229,86 @@ pub trait SessionHandle: Send + Sync {
         String::new()
     }
 
+    /// The directory the session works in, when the handle can say.
+    ///
+    /// Like [`model`](Self::model) it is the session's own answer: a session that
+    /// has not sent a turn has committed no `session.created` to read it from,
+    /// and a surface that just opened one in a new worktree has to show that
+    /// worktree. A handle that cannot say answers `None`.
+    fn cwd(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// The session's own directory in the store, when the handle can say.
+    ///
+    /// It holds the log and the host's files, so a plugin never writes at its top
+    /// level: [`plugin_dir`](Self::plugin_dir) is the place a plugin keeps its
+    /// own. A handle that cannot say, such as one that only reproduces a stored
+    /// log or a test's stub, answers `None`.
+    fn dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The session's background process service, when the host has one.
+    ///
+    /// A handle that only reproduces a stored log or a test's stub answers
+    /// `None`.
+    fn background(&self) -> Option<Arc<dyn crate::BackgroundProcesses>> {
+        None
+    }
+
+    /// `text` with what the host would scrub from it removed.
+    ///
+    /// A plugin reading its own files, such as a job log, passes what it read
+    /// through here before showing a person or the model. A handle without a
+    /// redactor returns the text unchanged.
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
+
+    /// Where `plugin` keeps this session's state: `<session>/plugins/<plugin>`.
+    ///
+    /// The directory is not created. The host write-protects the parent from the
+    /// commands the model runs, so a plugin may trust what it finds here, and
+    /// removes it with the session. A fork does not copy it, because a plugin's
+    /// state describes the session it was made in. `plugin` is the caller's own
+    /// id: a plugin reaching into another's directory is a plugin the host
+    /// already runs with full trust, and nothing here pretends otherwise.
+    fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.dir()
+            .map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
+    }
+
+    /// Whether `plugin`'s hooks are still being called in this session.
+    ///
+    /// A hook that errors, panics, or runs past its timeout turns off every hook of
+    /// its plugin for the rest of the session, and the host reports it as a plugin
+    /// error. A slash command that works with its plugin's hooks, such as one that
+    /// leaves something for a hook to deliver, asks first and refuses when they are
+    /// off. A handle that cannot say answers `true`, as one with no hooks of its
+    /// own does.
+    fn hooks_active(&self, _plugin: &str) -> bool {
+        true
+    }
+
     /// What confines this session's commands, when the handle can say.
     ///
     /// A handle that only reproduces a stored log, or a test stub, answers with
     /// nothing rather than guessing; a live session reports its executor's posture.
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
+    }
+
+    /// Fire a hook point from inside a plugin without going through the
+    /// session mailbox, which would refuse the reentrant call.
+    async fn fire_hook(&self, _payload: HookPayload) -> HookOutcome {
+        HookOutcome::Continue
+    }
+
+    /// Ask the session to resolve an MCP elicitation request from inside a
+    /// plugin hook without going through the session mailbox.
+    async fn elicit(&self, _request: ElicitationRequest) -> ElicitationOutcome {
+        ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
     }
 
     /// How this session answers approval requests, when the handle can say.
@@ -240,6 +325,21 @@ pub trait SessionHandle: Send + Sync {
     ) -> Result<()> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot resolve approval {approval_id}"
+        )))
+    }
+
+    /// Answer the pending owner question named `question_id`.
+    ///
+    /// A question that is not pending, already resolved, or was never asked on
+    /// an owner-capable surface is refused. The reply is information for the
+    /// waiting command, never an approval.
+    async fn resolve_question(
+        &self,
+        question_id: &QuestionId,
+        _reply: QuestionReply,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve question {question_id}"
         )))
     }
 
@@ -403,6 +503,52 @@ pub trait SessionHandle: Send + Sync {
             "this session cannot be reloaded from this handle".to_owned(),
         ))
     }
+
+    /// Run `command` for the person driving this session, outside any turn, and
+    /// return its id as soon as it has started.
+    ///
+    /// The command runs through the session's own executor with the environment a
+    /// `bash` call gets, so the sandbox applies to it exactly as it does to the
+    /// model's commands. It is not a model call: no `ToolBefore` or `ToolAfter`
+    /// hook sees it. The session commits `shell.started` before this returns,
+    /// broadcasts `shell.output` while it runs, and commits `shell.finished` when
+    /// it ends; that record folds into a message the model reads before its next
+    /// turn.
+    ///
+    /// Refused while a turn is running or queued, and while another command of
+    /// this kind is running. [`interrupt`](SessionHandle::interrupt) stops it, and
+    /// the `shell.finished` it commits says it was interrupted. A
+    /// [`send`](SessionHandle::send) made while it runs queues behind it.
+    ///
+    /// Only the handle a frontend drives implements this. The one a command runs
+    /// with, and a child's, keep this refusal, and the driven handle also refuses
+    /// a caller that is running inside the session, so a command the model started
+    /// can never reach it.
+    async fn run_shell(&self, _command: &str) -> Result<crate::protocol::CallId> {
+        Err(crate::Error::Other(
+            "this session handle cannot run a shell command for a person".to_owned(),
+        ))
+    }
+
+    /// A copy of this session as it has committed, kept in memory only.
+    ///
+    /// It is cut at the last point a new message can follow: a call still running,
+    /// and the reply that made it, are left out. It is offered the same prompt, tool
+    /// schema, model and effort as this session, so the request it sends is this
+    /// session's next request with one more message and shares its cached prefix,
+    /// and it refuses every call the model makes in answer, so nothing runs. Nothing
+    /// it does reaches this session's log, the store, or what observes either, and
+    /// it ends when the last handle on it drops.
+    ///
+    /// It works while a turn is running, answering from what the session has
+    /// committed so far. Refused for a session with nothing committed, because
+    /// there is nothing to fork. A handle that cannot fork, such as a child's,
+    /// answers with an error.
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be forked".to_owned(),
+        ))
+    }
 }
 
 /// What an explicit session reload refreshed.
@@ -415,6 +561,10 @@ pub struct ReloadReport {
     pub plugins: Vec<crate::PluginRef>,
     /// The rebuilt slash-command list for the active surface.
     pub slash_commands: Vec<std::sync::Arc<dyn crate::SlashCommand>>,
+    /// The rebuilt prompt adornments for the active surface.
+    pub prompt_adornments: Vec<std::sync::Arc<dyn crate::PromptAdornment>>,
+    /// The rebuilt live status list for the active surface.
+    pub statuses: Vec<std::sync::Arc<dyn crate::StatusContribution>>,
     /// What a person should be told about the reloaded session, one line each:
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
@@ -428,6 +578,8 @@ impl std::fmt::Debug for ReloadReport {
             .field("system_prompt_blob", &self.system_prompt_blob)
             .field("plugins", &self.plugins)
             .field("slash_commands", &self.slash_commands.len())
+            .field("prompt_adornments", &self.prompt_adornments.len())
+            .field("statuses", &self.statuses.len())
             .field("warnings", &self.warnings)
             .finish()
     }
@@ -479,7 +631,13 @@ pub enum Delivery {
 }
 
 /// How a turn ended, and what it said.
+///
+/// Build one with [`TurnOutcome::new`] and [`with_stopped_by`](TurnOutcome::with_stopped_by),
+/// not as a struct literal: the struct is `#[non_exhaustive]` so that a field added
+/// later, as `stopped_by` was, does not stop a frontend or a test double from
+/// compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TurnOutcome {
     /// The turn that just finished.
     pub turn_id: TurnId,
@@ -487,6 +645,30 @@ pub struct TurnOutcome {
     pub reason: TurnReason,
     /// The text of the last reply, which is empty for a turn that said nothing.
     pub text: String,
+    /// The plugin that ended the turn, and what it said. Set only when `reason` is
+    /// [`TurnReason::Stopped`]: every other ending has no plugin behind it.
+    pub stopped_by: Option<StoppedBy>,
+}
+
+impl TurnOutcome {
+    /// A turn that ended for `reason` with `text` as its last reply, and no plugin
+    /// behind it.
+    #[must_use]
+    pub fn new(turn_id: TurnId, reason: TurnReason, text: impl Into<String>) -> Self {
+        Self {
+            turn_id,
+            reason,
+            text: text.into(),
+            stopped_by: None,
+        }
+    }
+
+    /// Name the plugin that stopped the turn and the reason it gave.
+    #[must_use]
+    pub fn with_stopped_by(mut self, stopped_by: StoppedBy) -> Self {
+        self.stopped_by = Some(stopped_by);
+        self
+    }
 }
 
 /// The reasoning effort a session is asking for and what its model supports.
@@ -564,6 +746,93 @@ impl fmt::Debug for dyn SessionHandle {
 mod tests {
     use super::*;
 
+    /// A handle that can only say what the caller built it with: where its
+    /// session is, and which plugin's hooks, if any, have been turned off.
+    struct Rooted(Option<PathBuf>, Option<&'static str>);
+
+    #[async_trait]
+    impl SessionHandle for Rooted {
+        fn id(&self) -> SessionId {
+            SessionId::from("sess_1")
+        }
+        fn depth(&self) -> u8 {
+            0
+        }
+        fn dir(&self) -> Option<PathBuf> {
+            self.0.clone()
+        }
+        fn hooks_active(&self, plugin: &str) -> bool {
+            self.1 != Some(plugin)
+        }
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Ok(SessionSnapshot::default())
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(crate::Error::Invalid("no turn".to_owned()))
+        }
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+    }
+
+    #[test]
+    fn a_plugins_directory_is_named_under_the_session_directory() {
+        let handle = Rooted(Some(PathBuf::from("/s/sessions/01J")), None);
+        assert_eq!(
+            handle.plugin_dir("checkpoints"),
+            Some(PathBuf::from("/s/sessions/01J/plugins/checkpoints"))
+        );
+        assert_eq!(
+            handle.plugin_dir("other"),
+            Some(PathBuf::from("/s/sessions/01J/plugins/other")),
+            "each plugin has its own"
+        );
+    }
+
+    #[test]
+    fn a_handle_that_cannot_name_its_directory_names_no_plugin_directory() {
+        assert_eq!(Rooted(None, None).dir(), None);
+        assert_eq!(Rooted(None, None).plugin_dir("checkpoints"), None);
+    }
+
+    #[test]
+    fn a_handle_that_does_not_say_has_its_plugins_hooks_running() {
+        let handle = Rooted(None, None);
+        assert!(handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("anything"));
+    }
+
+    #[test]
+    fn a_handle_can_say_one_plugins_hooks_are_off_and_no_other() {
+        let handle = Rooted(None, Some("checkpoints"));
+        assert!(!handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("jobs"));
+    }
+
+    #[tokio::test]
+    async fn a_handle_has_no_pending_question_to_resolve() {
+        let error = Rooted(None, None)
+            .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot resolve question q_1"));
+    }
+
     #[test]
     fn reasoning_info_defaults_to_no_effort_and_no_levels() {
         let info = ReasoningInfo::default();
@@ -612,6 +881,80 @@ mod tests {
         );
     }
 
+    /// A handle that implements only what the trait requires, which is how a
+    /// command's `CurrentSession`, a child's handle, and most test stubs read.
+    struct Bare;
+
+    #[async_trait]
+    impl SessionHandle for Bare {
+        fn id(&self) -> SessionId {
+            SessionId::from("bare")
+        }
+        fn depth(&self) -> u8 {
+            0
+        }
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(crate::Error::Other("no children".to_owned()))
+        }
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(crate::Error::Other("no asking".to_owned()))
+        }
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(crate::Error::Other("no sending".to_owned()))
+        }
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(crate::Error::Other("no events".to_owned()))
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Err(crate::Error::Other("no snapshot".to_owned()))
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(crate::Error::Other("no turn".to_owned()))
+        }
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(crate::Error::Other("no models".to_owned()))
+        }
+    }
+
+    /// Running a command for a person is a frontend's call, so a handle that does
+    /// not drive a session says so instead of running anything: this is what keeps
+    /// a command's own handle, and a child's, from reaching it.
+    #[tokio::test]
+    async fn a_handle_that_does_not_drive_a_session_refuses_to_run_a_persons_command() {
+        let refused = Bare
+            .run_shell("echo hi")
+            .await
+            .expect_err("the default runs nothing");
+        assert!(
+            matches!(&refused, crate::Error::Other(message) if message.contains("cannot run a shell command")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_turn_outcome_names_no_plugin_until_told_one_stopped_it() {
+        let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Completed, "done");
+        assert_eq!(outcome.turn_id, TurnId::from("turn_1"));
+        assert_eq!(outcome.reason, TurnReason::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(outcome.stopped_by, None);
+    }
+
+    #[test]
+    fn a_turn_outcome_says_which_plugin_stopped_it_and_why() {
+        let stopped_by = StoppedBy {
+            plugin: "budgeting".to_owned(),
+            reason: "budget reached: 2 of 2 requests".to_owned(),
+        };
+        let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Stopped, "")
+            .with_stopped_by(stopped_by.clone());
+        assert_eq!(outcome.reason, TurnReason::Stopped);
+        assert_eq!(outcome.stopped_by, Some(stopped_by));
+    }
+
     #[test]
     fn a_child_spec_starts_with_every_command_and_the_default_depth() {
         let spec = ChildSpec::new("look at the tests");
@@ -620,5 +963,18 @@ mod tests {
         assert_eq!(spec.max_depth, DEFAULT_MAX_DEPTH);
         assert_eq!(spec.system_prompt, None);
         assert_eq!(spec.model, None);
+    }
+
+    /// A handle that never said it can fork answers with a refusal that says so,
+    /// rather than with a copy of itself that would write where it must not.
+    #[tokio::test]
+    async fn a_handle_that_cannot_fork_says_so() {
+        let Err(error) = Bare.ephemeral_fork().await else {
+            panic!("the default refuses");
+        };
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot be forked")),
+            "{error}"
+        );
     }
 }

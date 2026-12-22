@@ -1,24 +1,36 @@
 ---
 title: Hooks
-description: "Hook points, priorities, outcomes, per-session state, and failure handling."
+description: "Hook points, priorities, outcomes, configured handlers, per-session state, and failure handling."
 order: 40
 ---
 
-A plugin observes or changes a session by implementing the `Hook` trait and registering it with `Registry::hook`.
+A plugin observes or changes a session by implementing the `Hook` trait and registering it with `Registry::hook`. User-configured command and HTTP handlers use the same contract through the `hooks` plugin; see the [hooks plugin reference](/reference/built-in-plugins/hooks/).
 
 ## Hooks
 
 ```rust
+#[async_trait]
 pub trait Hook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
     fn priority(&self) -> i32 { 0 }
+    fn timeout(&self) -> Option<Duration> { None }
+    fn configured_handler(&self) -> bool { false }
+    fn handler_id(&self) -> Option<String> { None }
+    async fn call_payload(&self, payload: &HookPayload, ctx: &SessionCtx)
+        -> Result<HookOutcome> { Ok(HookOutcome::Continue) }
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx)
         -> Result<HookOutcome>;
 }
 ```
 
 A hook handles one `HookPoint` and is called in ascending priority, then by
-plugin id.
+plugin id. Internal plugin hooks run before configured user handlers. A
+configured handler answers from a read-only `HookPayload` copy through
+`call_payload` and never changes the event.
+
+`HookPoint` is `#[non_exhaustive]` with 21 snake_case points. Eighteen are
+configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
+`ModelResponse` are internal plugin points.
 
 | Point | Wire name | Fires |
 |---|---|---|
@@ -30,29 +42,85 @@ plugin id.
 | `ModelResponse` | `model_response` | After a reply is parsed. |
 | `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
 | `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
+| `Headless` | `headless` | When the session has no owner to ask, including `servo run` and child sessions. |
+| `InstructionsLoaded` | `instructions_loaded` | Once per loaded instruction source. |
+| `TurnEnd` | `turn_end` | After a turn's terminal record commits. |
+| `Interrupt` | `interrupt` | When a running turn is interrupted. |
+| `PreCompaction` | `pre_compaction` | Before manual or automatic compaction. |
+| `PostCompaction` | `post_compaction` | After a compaction commits a change. |
+| `PermissionRequest` | `permission_request` | Before an approval request reaches the owner or headless policy. |
+| `WorktreeCreate` | `worktree_create` | Before a session worktree is created. |
+| `WorktreeRemove` | `worktree_remove` | Before a worktree is removed. |
+| `PreModelSwitch` | `pre_model_switch` | Before a model switch is applied. |
+| `PostModelSwitch` | `post_model_switch` | After a model switch is applied. |
+| `McpElicitation` | `mcp_elicitation` | When an MCP server asks the session to elicit input. |
+| `McpElicitationResult` | `mcp_elicitation_result` | After an MCP elicitation resolves. |
 
-`HookOutcome` is `Continue`, `Stop { reason }` (ends the turn with reason
-`stopped`), or `Deny { reason }` (refuses the tool call; the `tool.vetoed`
-event carries the plugin and reason).
+`HookEvent` is `#[non_exhaustive]`. Its first eight points have typed variants
+(`SessionStart`, `SessionEnd`, `TurnStart`, `UserMessage`, `ModelRequest`,
+`ModelResponse`, `ToolBefore`, `ToolAfter`). Every other point arrives as
+`Observed { payload }`, an owned serializable `HookPayload` whose
+`hook_event_name` names the point. `HookEvent::point()` reports which point it
+is.
+
+`HookOutcome` is `#[non_exhaustive]`: `Continue`, `Stop { reason }` (ends the
+turn with reason `stopped`, naming the plugin and reason in `turn.finished`'s
+`stopped_by`), `Deny { reason }` (refuses the tool call, permission request, or
+elicitation), `Allow { reason }` (grants only the narrow offered capability once
+at a permission request), `Ask { reason }` (escalates to the owner at a
+permission or elicitation request), and `Block { reason }` (stops at an
+operation boundary without ending the turn). A point accepts only the outcomes
+it allows; an unsupported outcome is a fault.
 
 `SessionCtx` gives `session()` (the handle a command in the same session gets,
 when the host has one: `spawn`, `context`, `context_text`, and `edit_context`
 work from a hook; `ask` and the driving calls are refused), `warn(text)` (commits
 a `warning` event whose `code` is the plugin's id), `session_id()`, `cwd()`, `context_window()` (the context
 window of the model the session asks now, absent when
-`providers.<name>.models.<id>.context_window` is not set), `plugin()`, and
+`providers.<name>.models.<id>.context_window` is not set), `model()` (the
+`ModelRef` of the provider id and model id the session asks now, which is what a
+`PriceTable` is keyed by; absent until the host says, and it follows a `/model`
+switch), `plugin()`,
+`plugin_dir()`, `redact(text)`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type. The closure is synchronous; do not await inside it.
 
+
+`plugin_dir()` is where the plugin keeps files for this session on disk:
+`<session>/plugins/<plugin id>`, with the plugin id the context was made for, so a
+plugin is never handed another's. It is `None` when the host has no session
+directory to give, as in a unit test that never set one. Nothing creates the
+directory. Make it, with mode `0700`, before the first write. The `macos` executor
+write-denies the session's `plugins/` directory, so commands the model runs cannot
+change what a plugin keeps there, and a fork does not copy it. Keep a plugin's
+files under it and never at the top level of the session directory, which holds the
+log and the host's own files. `SessionHandle::dir` and `plugin_dir` name the same
+paths for a [command or slash command](/reference/plugin-sdk/frontends/#session-manager-and-handles).
+`servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
+
+`redact(text)` returns `text` with what the session's redaction boundary removes
+taken out: the session's secrets, and anything its redactor recognises as one. A hook
+sees a call's arguments as they will run, credentials included, and the host scrubs
+only the copy it records, so a plugin that keeps any of that text itself, such as a
+label in its own store, passes it through `redact` first. It is synchronous. When the
+host installed no redactor, it returns the text unchanged, so calling it is never a
+reason to refuse to work. The host sets the redactor with
+`SessionState::set_redactor`, taking a `servo_agent_sdk::RedactFn`.
+
 An error, panic, or timeout in a hook disables all hooks owned by that plugin
 for the rest of the session, records `plugin.error`, and lets the turn continue
-as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's own
-`Manifest::with_hook_timeout_s(seconds)` when its hooks need longer (the compaction
-plugin declares 120); the config key overrides it.
+as `Continue`. A panic or timeout in a configured handler disables only that
+handler until `/reload`, and an error from it fails open for that invocation;
+both record `hook.completed`. The timeout is `<plugin-id>.hook_timeout_s`,
+default 5 seconds, or the plugin's own `Manifest::with_hook_timeout_s(seconds)`
+when its hooks need longer (the compaction plugin declares 120, the checkpoints
+plugin 30, and the hooks plugin 600); the config key overrides it. A configured
+handler's `timeout_s` is capped by the hooks plugin timeout.
 
 A `/reload` keeps both: plugin state and disabled hooks belong to the session,
 not to the reloaded plugin set, and a plugin removed and added back finds the
-state it left. In a session that has started, a plugin the reload adds gets
+state it left. Configured handlers disabled by a panic or timeout can run again
+after `/reload`. In a session that has started, a plugin the reload adds gets
 `session_start`, and one it removes gets `session_end` with reason `completed`,
 so each plugin sees a matching pair.
 
@@ -67,6 +135,7 @@ line and byte counts unless the output is truncated or binary.
 
 ## Related
 
+- [Hooks plugin](/reference/built-in-plugins/hooks/)
 - [Plugin SDK](/reference/plugin-sdk/)
 - [Servo Events](/reference/servo-events/)
 - [Errors](/reference/plugin-sdk/errors/)

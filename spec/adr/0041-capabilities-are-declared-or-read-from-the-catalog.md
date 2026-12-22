@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0028: Capabilities are declared in config or read from the catalog, never probed"
+title: "ADR-0041: Capabilities are declared in config or read from the catalog, never probed"
 description: A model's capabilities come from config first, then the models.dev catalog cache per model, then a default that sends; Servo never probes an endpoint to learn them.
 tags: [spec, adr, providers, config]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
-# ADR-0028: Capabilities are declared in config or read from the catalog, never probed
+# ADR-0041: Capabilities are declared in config or read from the catalog, never probed
 
 **Status**: Proposed
 **Date**: 2026-12-18
@@ -81,10 +81,12 @@ sent. A declaration always wins.**
    whatever the cache says at replay time. This is the same route `cache_markers`
    takes.
 5. **The catalog cache gains per-model facts.** The cache keeps a `facts` map beside its
-   `windows`: the reasoning field, `tool_call`, `structured_output`, and audio input. A
+   `windows` and `prices` ([ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)): the reasoning field, `tool_call`, `structured_output`, and audio input. A
    cache written before the facts existed counts as stale and refreshes once, under the
    same once-a-day rule. A session still reads only the cache and never waits on the
-   network.
+   network. The fetch is skipped only when config states everything the catalog would
+   supply for the default model: its window, its price, and each capability the catalog
+   has a fact for.
 
 The catalog covers little of this surface: only the reasoning echo shape and the audio
 input kind have a catalog fact, `structured_output` is loosely defined, and the rest is

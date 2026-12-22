@@ -11,18 +11,24 @@ use crossterm::event::{
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
-    NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
+    InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion,
+    ToolCallDelta, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
-use std::path::Path;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
+use crate::files::Index;
 use crate::history::History;
-use crate::input::Input;
+use crate::input::{Draft, Input};
+use crate::keymap::{Context, KeyAction, Keymap};
+use crate::mention::{self, Mentioned};
 use crate::menu::{Candidate, Menu};
 use servo_agent_sdk::palette::Palette;
 
@@ -67,6 +73,8 @@ pub(crate) enum NoteKind {
     Question,
     /// Something to look twice at, where the surface carried on regardless.
     Warning,
+    /// The harness activated itself, such as when a background job settled.
+    Wake,
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -124,6 +132,9 @@ pub(crate) enum Block {
         /// the alert tone on its `◆`, so the mark cannot promise success over the
         /// failure printed under it.
         ran: bool,
+        /// The files the line named with `@`, which went to the model beside it and
+        /// which the reader gets one row each of instead of their text.
+        files: Vec<Mentioned>,
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
@@ -226,6 +237,23 @@ pub(crate) struct Tool {
     /// call once it is over, and a reader watching one wants the number moving now
     /// rather than the word `running` in the place the time goes.
     pub(crate) started: Option<Instant>,
+    /// Whether the person ran it with `!`, rather than the model asking for it.
+    ///
+    /// Such a command is headed by itself and shows its output, because both are
+    /// what the person asked for, and it is never folded into a summary of the
+    /// model's work.
+    pub(crate) person: bool,
+    /// How many owner questions this call asked.
+    ///
+    /// Counted from the `question.requested` events that name the call, so a
+    /// call that asks more than once counts each one and the summary can keep
+    /// questions apart from ordinary commands.
+    pub(crate) questions: usize,
+    /// How many background jobs this call started cleanly.
+    ///
+    /// Counted when the nested `job start` invocation records a zero exit, so a
+    /// failed or unclosed start is not rolled up as a job.
+    pub(crate) background_jobs: usize,
 }
 
 /// How a command ended.
@@ -242,6 +270,22 @@ pub(crate) enum ToolState {
 }
 
 impl Tool {
+    /// Whether the block draws the command under its description. A command the
+    /// person ran is its own description, so a second row would say it twice.
+    pub(crate) fn shows_command(&self, commands: CommandLevel) -> bool {
+        !self.person && (self.expanded || commands != CommandLevel::Description)
+    }
+
+    /// Whether the block draws what the command printed. Output is what a reader
+    /// opts into, except when there is something to answer for — a failure's
+    /// output is the failure — and what a person ran is what they came to see.
+    pub(crate) fn shows_output(&self, commands: CommandLevel) -> bool {
+        self.expanded
+            || self.person
+            || matches!(self.state, ToolState::Failed)
+            || commands == CommandLevel::Output
+    }
+
     /// The skill this command loaded, when loading one is all it did.
     ///
     /// The model loads a skill by running `skill load <name>`, and what that
@@ -261,6 +305,51 @@ impl Tool {
         };
         is_skill_name(name).then_some(name)
     }
+}
+
+/// Whether `sent`, the words of a message as the session committed it, is `line`, the
+/// words that were typed.
+///
+/// The session redacts what it is sent before it commits it, so a line with a
+/// secret in it comes back with each one written `[redacted]` and the count the host
+/// appends after the words. The line is what the person wrote and the message is
+/// what the session kept, and a warning about the first belongs under the second.
+fn accepted(line: &str, sent: &str) -> bool {
+    if line == sent {
+        return true;
+    }
+    let sent = match sent.rsplit_once("\n[redacted ") {
+        Some((words, count))
+            if count
+                .strip_suffix(" secret(s)]")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            words
+        }
+        _ => sent,
+    };
+    let mut pieces = sent.split("[redacted]");
+    let first = pieces.next().unwrap_or_default();
+    let Some(mut rest) = line.strip_prefix(first) else {
+        return false;
+    };
+    let pieces: Vec<&str> = pieces.collect();
+    let Some((last, middle)) = pieces.split_last() else {
+        return rest.is_empty();
+    };
+    // Each secret was at least a character, and the words between two of them are
+    // found where the first one ends.
+    for piece in middle {
+        let Some(skip) = rest.chars().next().map(char::len_utf8) else {
+            return false;
+        };
+        let Some(at) = rest[skip..].find(piece) else {
+            return false;
+        };
+        rest = &rest[skip + at + piece.len()..];
+    }
+    rest.strip_suffix(last)
+        .is_some_and(|secret| !secret.is_empty())
 }
 
 /// The skill a user turn loads, when the turn is one a slash command sent.
@@ -369,10 +458,13 @@ pub(crate) fn groupable(block: &Block) -> bool {
         Block::Reply {
             text, reasoning, ..
         } => text.trim().is_empty() && !reasoning.trim().is_empty(),
-        Block::Tool(tool) => matches!(
-            tool.state,
-            ToolState::Composing | ToolState::Running | ToolState::Ok
-        ),
+        Block::Tool(tool) => {
+            !tool.person
+                && matches!(
+                    tool.state,
+                    ToolState::Composing | ToolState::Running | ToolState::Ok
+                )
+        }
         Block::Skill { .. } => true,
         _ => false,
     }
@@ -445,8 +537,12 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill.
+    /// skill, asked the owner a question, or started background jobs.
     pub(crate) commands: usize,
+    /// How many questions the model asked the owner through finished calls.
+    pub(crate) questions: usize,
+    /// How many background jobs were started cleanly.
+    pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
 }
@@ -454,7 +550,11 @@ pub(crate) struct Summary {
 impl Summary {
     /// Whether there is anything to say.
     fn says_something(&self) -> bool {
-        self.thought.is_some() || self.commands > 0 || self.skills > 0
+        self.thought.is_some()
+            || self.commands > 0
+            || self.questions > 0
+            || self.background_jobs > 0
+            || self.skills > 0
     }
 }
 
@@ -480,7 +580,8 @@ pub(crate) fn group_summary_stats(
 }
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
-/// commands finished cleanly, and how many skills were loaded.
+/// commands finished cleanly, how many background jobs were started, how many
+/// questions were asked, and how many skills were loaded.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
@@ -490,10 +591,24 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
-            Block::Tool(tool) if tool.state == ToolState::Ok => match tool.skill_load() {
-                Some(_) => summary.skills += 1,
-                None => summary.commands += 1,
-            },
+            Block::Tool(tool) if tool.state == ToolState::Ok => {
+                let mut ordinary = true;
+                if tool.skill_load().is_some() {
+                    summary.skills += 1;
+                    ordinary = false;
+                }
+                if tool.questions > 0 {
+                    summary.questions += tool.questions;
+                    ordinary = false;
+                }
+                if tool.background_jobs > 0 {
+                    summary.background_jobs += tool.background_jobs;
+                    ordinary = false;
+                }
+                if ordinary {
+                    summary.commands += 1;
+                }
+            }
             Block::Skill { .. } => summary.skills += 1,
             _ => {}
         }
@@ -606,12 +721,20 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
+    /// Run this command for the person, without a turn: what follows a typed `!`.
+    Shell(String),
+    /// Write the line in the person's own editor.
+    Edit,
     /// Stop the turn that is running.
     Interrupt,
     /// Leave.
     Quit,
     /// Answer the approval request on screen.
     Resolve(ApprovalId, ApprovalDecision),
+    /// Answer or decline the owner question on screen.
+    ResolveQuestion(QuestionId, QuestionReply),
+    /// Stop every background job the session has running.
+    ForceStop,
 }
 
 /// The refusals an approval box names, at most.
@@ -625,6 +748,10 @@ const GRANT_ITEMS: usize = 3;
 
 /// The most characters of the command the box shows.
 const COMMAND_CELLS: usize = 100;
+
+/// How old what was read of the workspace may be before a mention that opens reads
+/// it again. A file made a moment ago is offered by the next mention after this.
+const FILES_FRESH: Duration = Duration::from_secs(5);
 
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
@@ -749,6 +876,65 @@ impl Approval {
     }
 }
 
+/// One owner question waiting for an answer.
+pub(crate) struct Question {
+    pub(crate) id: QuestionId,
+    pub(crate) text: String,
+    pub(crate) title: Option<String>,
+    pub(crate) choices: Vec<String>,
+    pub(crate) multiple: bool,
+    pub(crate) allow_blank: bool,
+    pub(crate) answer: Input,
+    pub(crate) context: Input,
+    /// Whether a choice question's optional context field has the keyboard.
+    pub(crate) context_focused: bool,
+    pub(crate) pick: usize,
+    pub(crate) selected: Vec<bool>,
+    /// Whether the person just tried to submit without an answer.
+    pub(crate) blank: bool,
+}
+
+impl Question {
+    pub(crate) fn new(
+        id: QuestionId,
+        text: String,
+        title: Option<String>,
+        choices: Vec<String>,
+        multiple: bool,
+        allow_blank: bool,
+    ) -> Self {
+        let selected = vec![false; choices.len()];
+        Self {
+            id,
+            text,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            answer: Input::default(),
+            context: Input::default(),
+            context_focused: false,
+            pick: 0,
+            selected,
+            blank: false,
+        }
+    }
+
+    pub(crate) fn is_choice(&self) -> bool {
+        !self.choices.is_empty()
+    }
+}
+
+/// A live question that is waiting for the one on screen to close.
+struct WaitingQuestion {
+    id: QuestionId,
+    text: String,
+    title: Option<String>,
+    choices: Vec<String>,
+    multiple: bool,
+    allow_blank: bool,
+}
+
 /// A surface's state for one session.
 pub(crate) struct App {
     pub(crate) blocks: Vec<Block>,
@@ -769,11 +955,19 @@ pub(crate) struct App {
     pub(crate) cwd: String,
     /// The branch the working tree at [`App::cwd`] is on, when it is a checkout.
     pub(crate) branch: Option<String>,
+    /// [`App::cwd`] as a path rather than as the title shows it, so the branch
+    /// can be read from it again.
+    checkout: Option<PathBuf>,
     /// The tones every mark is drawn from.
     pub(crate) palette: Palette,
     /// What the last reply said it cost, which the title row shows.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
+    /// The live status a plugin reports, ready to show above the prompt.
+    ///
+    /// Sampled from the installed statuses on every draw rather than held by the
+    /// loop: a status can begin and end inside a command the loop is awaiting.
+    pub(crate) plugin_status: Option<String>,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -815,6 +1009,12 @@ pub(crate) struct App {
     /// store discards when it closes, and a `resume` naming it would name a
     /// directory that is already gone.
     pub(crate) committed: bool,
+    /// Whether the manager has said where the session belongs, which it is asked
+    /// before the first prompt the session is sent and not again.
+    ///
+    /// It is the app's because a switch replaces the app: the session shown next
+    /// is asked about its own first prompt.
+    pub(crate) placed: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
     /// Lines steered into a turn that it has not committed yet, oldest first, each
@@ -827,6 +1027,11 @@ pub(crate) struct App {
     /// The Ctrl and Alt keys the terminal says are down right now, which only a
     /// terminal that reports a modifier key on its own ever fills in.
     pub(crate) held: Vec<ModifierKeyCode>,
+    /// The keys the surface answers, which a person's `keybinds.json` laid over the
+    /// defaults. The surface that owns this app hands it the one it loaded.
+    pub(crate) keymap: Arc<Keymap>,
+    /// The `/keybinds` screen, while it has the keyboard.
+    pub(crate) keybinds: Option<crate::keybinds::Editor>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// How much of the session's working the transcript folds into a summary.
@@ -835,29 +1040,62 @@ pub(crate) struct App {
     pub(crate) expanded_group: Option<usize>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// The files a mention can name, as the completion list offers them.
+    pub(crate) files: Index,
+    /// What the sandbox keeps from commands, which a mention is kept from too.
+    pub(crate) protected: Vec<PathBuf>,
+    /// The files the line just handed to the frontend named, to follow it to the
+    /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
+    attached: Option<String>,
+    /// What to say about the mentions of a line that were sent as typed, by the line
+    /// they were typed in, once that line shows in the transcript: a line that
+    /// queues behind a turn shows later, and another may be sent before it does.
+    mention_notes: Vec<(String, Vec<String>)>,
+    /// The draft a walk through the history was begun from, with what was pasted
+    /// into it, for the walk back to it.
+    unsent: Option<Draft>,
+    /// The command the person ran with `!` that has not finished, if one has not.
+    person: Option<CallId>,
+    /// The directory the session runs in, which is where mentions are read from.
+    /// Empty until the session says, and while it is nothing is scanned.
+    pub(crate) workspace: PathBuf,
+    /// A scan of the workspace that has not finished, and when the last one did.
+    scan: Option<crate::files::Slot>,
+    scanned: Option<Instant>,
     /// The row the completion list is on, the first row it shows, and the edit of
-    /// the line the two were made on.
+    /// the line the two were made on and where in it the list is for.
     ///
     /// The rows themselves are read from the line every time the list is asked
     /// for, so what the field says and what the list offers cannot disagree. Where
     /// the pick is does belong to the field, because keys moved it; an edit is a
-    /// different line, and a different line opens at its own top.
-    walk: Option<(u64, usize, usize)>,
-    /// The edit of the line that escape closed the list on, while that line is
-    /// still the one in the field.
+    /// different line, and a different line opens at its own top. So does another
+    /// mention in the same line, which the cursor can move to without an edit.
+    walk: Option<(u64, usize, usize, usize)>,
+    /// The edit of the line that escape closed the list on, and where in the line
+    /// it was, while that line is still the one in the field.
     ///
     /// Closing the list is how a reader keeps the rows for the transcript while
     /// the command they want is spelled out, and it is closed for that spelling
     /// only: the next edit is another line, and the list opens on it again. Being
     /// an edit rather than a flag is what makes that true of a paste, a history
-    /// walk and a deletion alike, without any of them knowing about the list.
-    closed: Option<u64>,
+    /// walk and a deletion alike, without any of them knowing about the list. It is
+    /// closed for the one mention it was closed on, so the next one still offers.
+    closed: Option<(u64, usize)>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
+    /// The answer floated over the transcript, while one is open.
+    pub(crate) aside: Option<crate::aside::Aside>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// The approval request on screen, if one is waiting.
     pub(crate) approval: Option<Approval>,
+    /// The owner question on screen, if one is waiting for an answer.
+    pub(crate) question: Option<Question>,
+    /// Owner questions that arrived behind the one on screen, oldest first.
+    questions: VecDeque<WaitingQuestion>,
+    /// Whether a resumed log is being replayed, which must not reopen a question
+    /// the live session already resolved or cancelled.
+    replaying: bool,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
     /// Where the warnings the session opened with sit in the transcript.
@@ -885,8 +1123,11 @@ pub(crate) struct App {
     pub(crate) dirty: usize,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
-    /// How many idle ticks the surface has seen, for the spinner's own cadence.
+    /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
+    /// How many ticks the surface has seen, for prompt adornments; unlike the
+    /// transcript's spinners, these advance while the session is idle.
+    pub(crate) adornment_ticks: u64,
     reply: Option<usize>,
     /// The calls of the round in flight, as the model writes them.
     ///
@@ -909,6 +1150,30 @@ pub(crate) struct App {
     /// function of numbers the surface already has: a snapshot of the screen is
     /// reproducible, and a test sets this to a value instead of waiting for one.
     pub(crate) turn_ms: Option<u64>,
+    /// How many background jobs the session has running, as last read from it.
+    pub(crate) background_jobs: usize,
+    /// Whether the pop-up asking to force-stop them is open.
+    pub(crate) force_stop: bool,
+    /// Whether the last draw actually showed the force-stop question, so Enter
+    /// cannot confirm a prompt the reader has not seen.
+    pub(crate) force_stop_shown: bool,
+    /// Nested `job start` invocations waiting for their completion, by call.
+    job_starts: HashMap<InvocationId, CallId>,
+}
+
+/// The transcript's words for what activated the harness.
+fn wake_caption(trigger: &WakeTrigger) -> String {
+    match trigger {
+        WakeTrigger::BackgroundJobs { count } => {
+            let jobs = if *count == 1 {
+                "background job"
+            } else {
+                "background jobs"
+            };
+            format!("Servo activated from {count} {jobs} completing")
+        }
+        WakeTrigger::Unknown { .. } => "Servo activated".to_owned(),
+    }
 }
 
 impl App {
@@ -922,9 +1187,11 @@ impl App {
             effort: None,
             cwd: cwd(),
             branch: branch(),
-            palette: Palette::detect(),
+            checkout: std::env::current_dir().ok(),
+            palette: Palette::default(),
             usage: None,
             status: Status::Idle,
+            plugin_status: None,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -936,19 +1203,35 @@ impl App {
             viewport: 0,
             command: None,
             committed: false,
+            placed: false,
             queued: Vec::new(),
             steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
             held: Vec::new(),
+            keymap: Arc::new(Keymap::default()),
+            keybinds: None,
             commands: CommandLevel::default(),
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
             candidates: Vec::new(),
+            files: Index::default(),
+            protected: Vec::new(),
+            person: None,
+            attached: None,
+            mention_notes: Vec::new(),
+            unsent: None,
+            workspace: PathBuf::new(),
+            scan: None,
+            scanned: None,
             walk: None,
             closed: None,
             picker: None,
+            aside: None,
             startup: None,
             approval: None,
+            question: None,
+            questions: VecDeque::new(),
+            replaying: false,
             startup_pick: 0,
             startup_warnings: 0..0,
             turn: None,
@@ -958,12 +1241,48 @@ impl App {
             dirty: 0,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
+            adornment_ticks: 0,
             reply: None,
             composing: Vec::new(),
             turn_since: None,
             thinking: None,
             turn_ms: None,
+            background_jobs: 0,
+            force_stop: false,
+            force_stop_shown: false,
+            job_starts: HashMap::new(),
         }
+    }
+
+    /// Record how many background jobs the session has running, closing the
+    /// force-stop pop-up when there is nothing left to stop.
+    pub(crate) fn set_background_jobs(&mut self, count: usize) {
+        self.background_jobs = count;
+        if count == 0 {
+            self.force_stop = false;
+            self.force_stop_shown = false;
+        }
+    }
+
+    /// Float a box for an answer that has not landed, in place of one that was open.
+    pub(crate) fn float(&mut self, title: &str) {
+        self.aside = Some(crate::aside::Aside::pending(title));
+    }
+
+    /// Show what the reply the box was waiting on came to.
+    ///
+    /// A box that was closed first has nothing to show it in: the loop drops the
+    /// reply with the box, so this is only reached by one that raced the close.
+    pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
+        if let Some(open) = &mut self.aside {
+            open.answer(reply);
+        }
+    }
+
+    /// Whether a box is floated over the transcript, which is what the loop keeps
+    /// the reply it is waiting on for.
+    pub(crate) fn aside_open(&self) -> bool {
+        self.aside.is_some()
     }
 
     /// Put `question` in the prompt slot until it is answered.
@@ -1002,6 +1321,74 @@ impl App {
         let path = Path::new(cwd);
         self.cwd = shorten(path);
         self.branch = branch_at(path);
+        self.checkout = Some(path.to_path_buf());
+        // Another workspace has other files: what was read of the last one is not
+        // offered in this one while the scan of it runs.
+        if self.workspace != path {
+            self.workspace = path.to_path_buf();
+            self.files = Index::default();
+            self.scan = None;
+            self.scanned = None;
+        }
+    }
+
+    /// Take the directory the surface was started in for the workspace, for a
+    /// session that has not committed anything to say where it runs: it runs
+    /// where the surface was started, which is also what the title row shows.
+    pub(crate) fn rooted(&mut self) {
+        if self.workspace.as_os_str().is_empty() {
+            self.workspace = std::env::current_dir().unwrap_or_default();
+        }
+    }
+
+    /// Take the scan of the workspace if it has finished.
+    ///
+    /// Whether anything changed is whether the surface has a list on screen that
+    /// should be drawn again, which is only ever a list that was waiting.
+    fn collect_files(&mut self) -> bool {
+        let Some(slot) = &self.scan else {
+            return false;
+        };
+        let Some(index) = slot.lock().ok().and_then(|mut held| held.take()) else {
+            return false;
+        };
+        self.files = index;
+        self.scan = None;
+        self.scanned = Some(Instant::now());
+        true
+    }
+
+    /// Start reading the workspace when a mention is open and what was read is
+    /// missing or old.
+    ///
+    /// Reading is on its own thread and the old answer is offered until the new one
+    /// lands. It starts on a mention rather than on a session, so a session that
+    /// never names a file never walks one.
+    fn refresh_files(&mut self) {
+        if self.scan.is_some() || self.workspace.as_os_str().is_empty() {
+            return;
+        }
+        let text = self.input.text();
+        let open = !text.starts_with(['/', '!'])
+            && crate::menu::mention_at(text, self.input.cursor())
+                .is_some_and(|mention| self.input.typed_at(mention.range.start));
+        if !open || self.scanned.is_some_and(|at| at.elapsed() < FILES_FRESH) {
+            return;
+        }
+        if self.files.is_empty() {
+            self.files = Index::scanning();
+        }
+        self.scan = Some(crate::files::scan_in_background(self.workspace.clone()));
+    }
+
+    /// Read the title row's branch again, from `dir` when the session can name
+    /// the directory it works in and from the one the title was opened on when
+    /// it cannot.
+    ///
+    /// A slash command or a turn can move the branch under the title: `/branch`
+    /// switches it, and so does a `git switch` the agent ran.
+    pub(crate) fn read_branch(&mut self, dir: Option<&Path>) {
+        self.branch = dir.or(self.checkout.as_deref()).and_then(branch_at);
     }
 
     /// Move the clocks and the marks that turn inside the transcript.
@@ -1012,8 +1399,18 @@ impl App {
     /// that turns every 120ms is as fast as a person reads a spinner, and a block
     /// built twice as often as it changes is a block built for nothing.
     pub(crate) fn spin(&mut self) {
+        self.collect_files();
+        // The box turns on its own count: the one below only moves while a turn is
+        // running, and an answer is pending just as often with the session idle.
+        if let Some(open) = &mut self.aside {
+            open.tick();
+        }
         self.clock();
+        self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if !self.status.busy() {
+            if self.plugin_status.is_some() {
+                self.ticks = self.ticks.wrapping_add(1);
+            }
             return;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -1126,6 +1523,39 @@ impl App {
         self.status = status;
     }
 
+    /// Whether a command the person ran with `!` is running, which is busy without
+    /// a turn behind it.
+    pub(crate) fn person_running(&self) -> bool {
+        self.person.is_some()
+    }
+
+    /// What the surface is doing once a command is over.
+    ///
+    /// A command the model asked for leaves the turn waiting on the model. One the
+    /// person ran has no turn behind it: the surface is idle again, unless a line
+    /// typed while it ran is waiting to become the turn that starts next.
+    fn after_command(&mut self, person: bool) {
+        if person {
+            self.person = None;
+        }
+        self.status = match (person, self.queued.is_empty()) {
+            (false, _) => Status::Working,
+            (true, true) => Status::Idle,
+            (true, false) => Status::Thinking,
+        };
+    }
+
+    /// Draw in `theme` from now on.
+    ///
+    /// Every block's lines were built with the old palette's styles, so all of
+    /// them are built again, and the frozen rows a reader scrolled back to are
+    /// dropped with them, since they are lines in the old styles too.
+    pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
+        self.palette = Palette::for_terminal(theme);
+        self.mark(0);
+        self.refresh_frozen();
+    }
+
     /// Say that the transcript changed from `from` on.
     fn mark(&mut self, from: usize) {
         self.dirty = self.dirty.min(from);
@@ -1168,6 +1598,7 @@ impl App {
             self.frozen_high = settled.high;
             self.unseen = settled.unseen;
         }
+        self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         self.dirty = self.blocks.len();
     }
 
@@ -1261,9 +1692,12 @@ impl App {
         items: impl IntoIterator<Item = StreamItem>,
         warnings: &[String],
     ) {
+        let replaying = self.replaying;
+        self.replaying = true;
         for item in items {
             self.apply(item);
         }
+        self.replaying = replaying;
         let first = self.blocks.len();
         for warning in warnings {
             self.push_block(Block::Note {
@@ -1323,7 +1757,65 @@ impl App {
     }
 
     fn event(&mut self, event: Event) -> bool {
-        match event.payload {
+        // A command the person ran with `!` is the same block as one the model ran,
+        // told by `person`: it starts, prints and finishes the same way, so it is
+        // folded as the one it is a copy of rather than by a second set of arms.
+        let (payload, person) = match event.payload {
+            EventPayload::ShellStarted {
+                shell_id,
+                command,
+                timeout_s,
+            } => (
+                EventPayload::ToolStarted {
+                    call_id: shell_id,
+                    description: command.clone(),
+                    command,
+                    timeout_s,
+                    shell: None,
+                },
+                true,
+            ),
+            EventPayload::ShellOutput { shell_id, data } => (
+                EventPayload::ToolOutput {
+                    call_id: shell_id,
+                    data,
+                },
+                true,
+            ),
+            EventPayload::ShellFinished {
+                shell_id,
+                exit_code,
+                signal,
+                timed_out,
+                interrupted,
+                duration_ms,
+                output_inline,
+                output_path,
+                output_bytes,
+                output_lines,
+                binary,
+                ..
+            } => (
+                EventPayload::ToolFinished {
+                    call_id: shell_id,
+                    exit_code,
+                    signal,
+                    timed_out,
+                    interrupted,
+                    shell_reset: false,
+                    cwd: None,
+                    duration_ms,
+                    output_inline,
+                    output_path,
+                    output_bytes,
+                    output_lines,
+                    binary,
+                },
+                true,
+            ),
+            other => (other, false),
+        };
+        match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
             // resume does. Absent, the one already shown is right.
@@ -1363,6 +1855,21 @@ impl App {
                 self.effort = None;
                 true
             }
+            EventPayload::DeveloperMessage {
+                content, trigger, ..
+            } => {
+                // A harness wake is not a line the person typed: it has no user
+                // mark, carries no attachments or slash commands, and is drawn
+                // as what activated the harness rather than as the full prompt
+                // the model received.
+                let (kind, text) = match trigger {
+                    Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
+                    None => (NoteKind::Remark, content),
+                };
+                self.push_block(Block::Note { kind, text });
+                self.reply = None;
+                true
+            }
             EventPayload::UserMessage {
                 content, steered, ..
             } => {
@@ -1376,21 +1883,36 @@ impl App {
                     .join(" ");
                 let attachments: Vec<Attachment> =
                     content.iter().filter_map(Attachment::of).collect();
+                let (typed, files) = match mention::split(&text) {
+                    Some((typed, files)) => (typed.into_owned(), files),
+                    None => (text.clone(), Vec::new()),
+                };
                 if steered {
-                    self.committed_steer(&text);
+                    self.committed_steer(&typed);
                 }
                 if let Some(name) = skill_turn(&text) {
                     self.push_block(Block::Skill {
                         name: name.to_owned(),
                     });
-                } else if !text.trim().is_empty() || !attachments.is_empty() {
+                } else if !typed.trim().is_empty() || !attachments.is_empty() {
                     // A message of files alone is still a turn: dropping it
                     // would leave the reply that answers it with nothing above.
+                    // What was said about the line goes under the line it is about.
+                    let notes = self
+                        .mention_notes
+                        .iter()
+                        .position(|(line, _)| accepted(line, &typed))
+                        .map(|at| self.mention_notes.remove(at).1)
+                        .unwrap_or_default();
                     self.push_block(Block::User {
-                        text,
+                        text: typed,
                         ran: true,
+                        files,
                         attachments,
                     });
+                    for note in notes {
+                        self.warning(note);
+                    }
                 }
                 self.reply = None;
                 true
@@ -1529,6 +2051,9 @@ impl App {
                 // composed into it running, in the place the reader watched it fill
                 // in. A call that arrives with nothing composed — a replay, or a
                 // provider that sent no fragments — opens its own row.
+                if person {
+                    self.person = Some(call_id.clone());
+                }
                 let tool = Tool {
                     call_id,
                     description,
@@ -1545,9 +2070,14 @@ impl App {
                     output_path: None,
                     output_whole: true,
                     binary: false,
-                    expanded: false,
+                    // What a person ran is what they asked to see, so it opens
+                    // with its output showing rather than behind a key.
+                    expanded: person,
                     phase: 0,
                     started: Some(Instant::now()),
+                    person,
+                    questions: 0,
+                    background_jobs: 0,
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -1556,7 +2086,9 @@ impl App {
                     }
                     None => self.push_block(Block::Tool(tool)),
                 }
-                self.finish_reply();
+                if !person {
+                    self.finish_reply();
+                }
                 true
             }
             EventPayload::ToolOutput { call_id, data } => {
@@ -1607,7 +2139,7 @@ impl App {
                             hint: None,
                         });
                     }
-                    self.set_status(Status::Working);
+                    self.after_command(person);
                     return true;
                 }
                 let Some(at) = self.tool(&call_id) else {
@@ -1618,7 +2150,12 @@ impl App {
                 };
                 tool.exit = exit_code;
                 tool.duration_ms = Some(duration_ms);
-                tool.output_path = output_path;
+                // The person's own command is drawn open from the first row, and what it
+                // printed was redacted on the way here: the capture on disk is the
+                // output as it was, so a block that read it back would show what the
+                // redaction had held out. Its inline text is the whole of what is
+                // drawn, and the capture stays for whoever opens it by name.
+                tool.output_path = if person { None } else { output_path };
                 tool.output_bytes = Some(output_bytes);
                 tool.output_lines = Some(output_lines);
                 tool.binary = binary;
@@ -1676,7 +2213,7 @@ impl App {
                 // even if the next response is slow to arrive. The turn's clock is
                 // the one that counts that wait; a reply's is the thought it spent,
                 // and is opened by the thought itself.
-                self.set_status(Status::Working);
+                self.after_command(person);
                 let from = group_start_at(&self.blocks, self.transcript, at);
                 self.mark(from);
                 true
@@ -1685,6 +2222,25 @@ impl App {
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
             // the workspace, and nothing else in this transcript says so.
+            EventPayload::CommandInvoked {
+                call_id: Some(call_id),
+                invocation_id,
+                name,
+                argv,
+            } if name == "job" && argv.first().is_some_and(|arg| arg == "start") => {
+                self.job_starts.insert(invocation_id, call_id);
+                false
+            }
+            EventPayload::CommandFinished {
+                invocation_id,
+                exit_code,
+                ..
+            } => {
+                let Some(call_id) = self.job_starts.remove(&invocation_id) else {
+                    return false;
+                };
+                exit_code == 0 && self.count_background_job(&call_id)
+            }
             EventPayload::CommandReaped {
                 pid,
                 outcome,
@@ -1752,6 +2308,7 @@ impl App {
                 stopped_by,
             } => {
                 self.approval = None;
+                self.clear_questions();
                 // What the turn did not read, the session runs next as turns of
                 // their own, ahead of what was queued behind it. The dock says the
                 // same: those lines are queued now, in the order they were typed.
@@ -1796,6 +2353,10 @@ impl App {
                 }
                 true
             }
+            EventPayload::SteerRefused { turn_id } => {
+                self.refused_steer(&turn_id);
+                true
+            }
             EventPayload::Warning { message, .. } => {
                 self.warning(message);
                 true
@@ -1813,12 +2374,132 @@ impl App {
                 self.approval = Some(Approval::new(approval_id, &detail, command.as_deref()));
                 true
             }
-            EventPayload::ApprovalResolved { approval_id, .. } => self
-                .approval
-                .take_if(|approval| approval.id == approval_id)
-                .is_some(),
+            EventPayload::ApprovalResolved { approval_id, .. } => {
+                let resolved = self
+                    .approval
+                    .take_if(|approval| approval.id == approval_id)
+                    .is_some();
+                if resolved {
+                    self.show_next_question();
+                }
+                resolved
+            }
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+                allow_blank,
+            } => {
+                let counted = self.count_question(&call_id);
+                if self.replaying {
+                    return counted;
+                }
+                if self.question.is_none() && self.approval.is_none() {
+                    self.question = Some(Question::new(
+                        question_id,
+                        question,
+                        title,
+                        choices,
+                        multiple,
+                        allow_blank,
+                    ));
+                } else {
+                    self.questions.push_back(WaitingQuestion {
+                        id: question_id,
+                        text: question,
+                        title,
+                        choices,
+                        multiple,
+                        allow_blank,
+                    });
+                }
+                true
+            }
+            EventPayload::QuestionResolved { question_id, .. } => {
+                if self.replaying {
+                    return false;
+                }
+                let mut changed = false;
+                if self
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| question.id == question_id)
+                {
+                    self.question = None;
+                    changed = true;
+                }
+                let queued = self.questions.len();
+                self.questions.retain(|question| question.id != question_id);
+                changed |= self.questions.len() != queued;
+                if changed {
+                    self.show_next_question();
+                }
+                changed
+            }
             _ => false,
         }
+    }
+
+    /// Count one question against the call running it, when that call has a row.
+    fn count_question(&mut self, call_id: &CallId) -> bool {
+        let Some(at) = self.tool(call_id) else {
+            return false;
+        };
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.questions += 1;
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
+    }
+
+    /// Put the next queued owner question on screen once nothing more urgent is
+    /// there, keeping its draft (if one was already started) untouched.
+    fn show_next_question(&mut self) {
+        if self.question.is_some() || self.approval.is_some() {
+            return;
+        }
+        if let Some(next) = self.questions.pop_front() {
+            self.question = Some(Question::new(
+                next.id,
+                next.text,
+                next.title,
+                next.choices,
+                next.multiple,
+                next.allow_blank,
+            ));
+        }
+    }
+
+    /// Drop every open and queued question, including the draft being typed.
+    fn clear_questions(&mut self) {
+        self.question = None;
+        self.questions.clear();
+    }
+
+    /// Count a nested `job start` invocation against the call that hosted it.
+    ///
+    /// The invocation can close just after its bash call has finished, so both a
+    /// running and a succeeded call are still eligible.
+    fn count_background_job(&mut self, call_id: &CallId) -> bool {
+        let Some(at) = self.blocks.iter().rposition(|block| {
+            matches!(block, Block::Tool(tool)
+                if &tool.call_id == call_id
+                    && matches!(tool.state, ToolState::Running | ToolState::Ok))
+        }) else {
+            return false;
+        };
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.background_jobs += 1;
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
     }
 
     /// The thought being written, started if the model has begun a reply.
@@ -1958,6 +2639,9 @@ impl App {
                     expanded: false,
                     phase: 0,
                     started: None,
+                    person: false,
+                    questions: 0,
+                    background_jobs: 0,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -2138,6 +2822,87 @@ impl App {
         Some(at)
     }
 
+    /// What a line that opens with `!` asks for: its words, run as a command.
+    ///
+    /// Only a `!` that was typed counts, and a space before it makes the line the
+    /// model's, which is how a line that really begins with one is sent. A command
+    /// runs between turns: the session is working for the model, or waiting for
+    /// it, and one command at a time is what it can run, so a line that cannot go
+    /// yet stays where it was typed.
+    ///
+    /// A command that has text behind a placeholder in it is not run on the Enter
+    /// that would have sent it: the line comes back with the text in full, so what
+    /// runs is what was read. Text pasted from a page is not always the text the page
+    /// showed, and a command is the one place that matters.
+    fn shell(&mut self, line: String, hides: bool) -> Action {
+        if hides {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full: read it, then press Enter to run it",
+            );
+            self.input.replace(line);
+            return Action::None;
+        }
+        let command = line.strip_prefix('!').unwrap_or(&line).trim();
+        if command.is_empty() {
+            self.report(
+                "there is no command after the `!`",
+                Some("type the command after it, as in `!ls`".to_owned()),
+            );
+            return Action::None;
+        }
+        if self.status.busy() {
+            self.warning("A turn is running: `!` runs a command between turns, once it has ended");
+            self.input.replace(line);
+            return Action::None;
+        }
+        let command = command.to_owned();
+        self.history.push(&line).ok();
+        Action::Shell(command)
+    }
+
+    /// Open the line in an editor, between turns.
+    ///
+    /// The editor shares the surface's process group, so a turn that is running
+    /// would be sent the Ctrl+C the person types into it.
+    fn edit(&mut self) -> Action {
+        if self.status.busy() {
+            self.warning("A turn is running: the editor opens between turns, once it has ended");
+            return Action::None;
+        }
+        Action::Edit
+    }
+
+    /// What the editor left in the line: the draft, from where it was.
+    pub(crate) fn edited(&mut self, text: String) {
+        self.input.replace(text);
+        self.history.reset();
+    }
+
+    /// Paste into the field.
+    ///
+    /// While the approval box is up it takes the field's place and its keys, and a
+    /// paste is not an answer to it: it is dropped as the typing it stands for is,
+    /// rather than landing in a field nobody can see. An owner question takes the
+    /// paste as its answer's draft; a floated answer alone is modal in the same way
+    /// as approval, and a paste is no more a key it answers to than a letter is.
+    pub(crate) fn paste(&mut self, text: &str) {
+        if self.approval.is_some() {
+            return;
+        }
+        if let Some(question) = &mut self.question {
+            if question.is_choice() {
+                if question.context_focused {
+                    question.context.paste(text);
+                }
+            } else {
+                question.answer.paste(text);
+                question.blank = false;
+            }
+        } else if self.aside.is_none() && !self.force_stop {
+            self.input.paste(text);
+        }
+    }
+
     /// Turn what is in the field into the next action, leaving the field empty.
     ///
     /// `alternate` is the key that does the other thing than the setting says. It
@@ -2147,11 +2912,27 @@ impl App {
         if self.input.is_empty() {
             return Action::None;
         }
-        let line = self.input.take();
+        let hides = !self.input.held().is_empty();
+        let draft = self.input.take_draft();
         // A line that opens with a slash is the surface's, not the model's:
-        // it runs here, and the session never hears about it.
-        if line.starts_with('/') {
-            return Action::Slash(line);
+        // it runs here, and the session never hears about it. A slash that was
+        // pasted is not a command the person typed: a path pasted into the field is
+        // text for the model, not a command that does not exist.
+        let typed = draft.typed_at(0);
+        if typed && draft.text.starts_with('/') {
+            return Action::Slash(draft.text);
+        }
+        if typed && draft.text.starts_with('!') {
+            return self.shell(draft.text, hides);
+        }
+        // The files the line names are read now, while the person is looking, and
+        // follow the line to the session. The line itself stays as typed: it is
+        // what the history keeps and what the docks show.
+        let named = mention::attach(&draft, &self.workspace, &self.protected);
+        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
+        let line = draft.text;
+        if !named.warnings.is_empty() {
+            self.mention_notes.push((line.clone(), named.warnings));
         }
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
@@ -2160,6 +2941,15 @@ impl App {
         match self.status.busy() && mode == SubmitWhileRunning::Steer {
             true => Action::Steer(line),
             false => Action::Send(line),
+        }
+    }
+
+    /// What goes to the session for `line`, the line the surface just handed to
+    /// the frontend: the line, and after it the files it named.
+    pub(crate) fn wire(&mut self, line: &str) -> String {
+        match self.attached.take() {
+            Some(files) => format!("{line}{files}"),
+            None => line.to_owned(),
         }
     }
 
@@ -2237,6 +3027,17 @@ impl App {
         }
     }
 
+    /// Take the line a `user_message` hook refused out of the dock.
+    ///
+    /// The turn consumed that line without committing it, so it is neither the
+    /// transcript's nor queued for a turn of its own. Only the oldest line that
+    /// turn took goes: the lines behind it were not judged yet and still are.
+    fn refused_steer(&mut self, turn: &TurnId) {
+        if let Some(at) = self.steering.iter().position(|line| &line.turn == turn) {
+            self.steering.remove(at);
+        }
+    }
+
     /// A block a command printed.
     pub(crate) fn said(&mut self, markdown: &str) {
         self.push_block(Block::Output(markdown.to_owned()));
@@ -2287,10 +3088,34 @@ impl App {
             // green diamond the failure just took away.
             self.mark(at);
         }
+        self.report(problem, hint);
+    }
+
+    /// A failure no turn of the person's is to blame for: a key that could do
+    /// nothing, a command that could not be started. It is drawn as every failure
+    /// is, and the turn above it keeps the mark it earned.
+    pub(crate) fn report(&mut self, problem: impl Into<String>, hint: Option<String>) {
         self.push_block(Block::Failure {
             problem: problem.into(),
             hint,
         });
+    }
+
+    /// A prompt the surface did not send, put back in the field with the reason
+    /// printed above it, so Enter tries it again.
+    ///
+    /// The failure is printed as [`App::failed`] prints one, but no line on screen
+    /// is marked with it: the prompt never became a turn, and the last line that
+    /// did run is not the one that failed.
+    pub(crate) fn unsent(&mut self, line: String, problem: impl Into<String>) {
+        // What was said about the line goes back with it: the next Enter reads it
+        // again and says it again, and a note left behind would be said twice.
+        self.mention_notes.retain(|(noted, _)| *noted != line);
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint: None,
+        });
+        self.input.replace(line);
     }
 
     /// The answer an ask was given, and the walk that recalled it.
@@ -2311,15 +3136,22 @@ impl App {
         self.history.reset();
     }
 
+    /// Keep a line to be recalled, showing nothing of it: what a command that
+    /// keeps its line off the screen is owed.
+    pub(crate) fn recall(&mut self, line: &str) {
+        self.history.push(line).ok();
+    }
+
     /// The line that ran a command, echoed where a typed line goes.
     ///
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
-        self.history.push(line).ok();
+        self.recall(line);
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
+            files: Vec::new(),
             attachments: Vec::new(),
         });
     }
@@ -2383,6 +3215,7 @@ impl App {
         self.mark(from);
         // A request nobody will answer, its resolution never having reached us.
         self.approval = None;
+        self.clear_questions();
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
@@ -2395,24 +3228,32 @@ impl App {
         self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
-        self.handle(key)
+        let action = self.handle(key);
+        self.refresh_files();
+        action
     }
 
-    /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
-    /// submit, so the send control can show what it would do now.
+    /// Whether `Enter` would be the alternate submit with what is held now: the
+    /// whole chord is asked of the keymap, so the send control shows what a press
+    /// would do. `Alt` alone is not the alternate when it was moved to `Alt+S`, and
+    /// `Ctrl` alone is not when it was moved to `Ctrl+Shift+Enter`.
     pub(crate) fn alternate_held(&self) -> bool {
-        !self.held.is_empty()
+        let chord = self
+            .held
+            .iter()
+            .fold(KeyModifiers::NONE, |chord, code| chord | modifier_of(*code));
+        !chord.is_empty()
+            && self.keymap.focus(&KeyEvent::new(KeyCode::Enter, chord))
+                == Some(KeyAction::SubmitAlternate)
     }
 
-    /// Follow the Ctrl and Alt keys going down and up.
+    /// Follow the modifier keys of the alternate submit going down and up.
     fn track_modifiers(&mut self, key: &KeyEvent) {
+        // Only the modifiers its keys carry are worth following: Ctrl and Alt on
+        // the defaults, and whatever a person moved it to otherwise.
+        let watched = self.keymap.alternate_modifiers();
         match key.code {
-            KeyCode::Modifier(
-                code @ (ModifierKeyCode::LeftControl
-                | ModifierKeyCode::RightControl
-                | ModifierKeyCode::LeftAlt
-                | ModifierKeyCode::RightAlt),
-            ) => {
+            KeyCode::Modifier(code) if watches(code, watched) => {
                 // The event says which key moved and the kind says which way: the
                 // modifiers it carries are no help on a release, because they name
                 // the key that was just let go.
@@ -2425,11 +3266,7 @@ impl App {
             // Any other key says what is down as it is pressed, which corrects a
             // release the terminal never sent: the window lost focus with a key
             // held, say, and the control would otherwise stay on the other mode.
-            _ if key.kind != KeyEventKind::Release
-                && !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
+            _ if key.kind != KeyEventKind::Release && !key.modifiers.intersects(watched) => {
                 self.held.clear();
             }
             _ => {}
@@ -2440,52 +3277,297 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return Action::None;
         }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // A handle of its own, so the map can be read while the app is changed.
+        let keymap = Arc::clone(&self.keymap);
+        // Approval takes precedence over a question, and a question over a floated
+        // answer: whichever modal is on top is the one that answers, and what it
+        // does not take is dropped rather than passed to the view behind it.
         if self.approval.is_some() {
-            // Interrupting, and moving the view, still do what they always do.
-            let passes = (ctrl && key.code == KeyCode::Char('c'))
-                || matches!(
-                    key.code,
-                    KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
-                );
-            if !passes {
-                return self.answer(key.code, key.modifiers);
+            if let Some(action) = keymap.approval(&key) {
+                return self.answer(action);
             }
+            // What is not an answer is the field's or the transcript's, and only
+            // the keys that interrupt or move the view still do what they always
+            // do: anything else is a line being written, which is not an answer.
+            return match keymap.focus(&key) {
+                Some(action) if holds_through_approval(action) => self.perform(action),
+                _ => Action::None,
+            };
         }
-        self.route(key, ctrl)
+        if self.question.is_some() {
+            return self.question_key(&keymap, &key);
+        }
+        if self.force_stop {
+            let action = keymap.force_stop(&key);
+            return match action {
+                Some(KeyAction::ForceStopConfirm) if self.force_stop_shown => {
+                    self.force_stop = false;
+                    self.force_stop_shown = false;
+                    Action::ForceStop
+                }
+                // A question that has not been drawn cannot be confirmed.
+                Some(KeyAction::ForceStopConfirm) => Action::None,
+                _ => {
+                    self.force_stop = false;
+                    self.force_stop_shown = false;
+                    Action::None
+                }
+            };
+        }
+        if let Some(open) = &mut self.aside {
+            if open.key(&keymap, &key) {
+                self.aside = None;
+            }
+            return Action::None;
+        }
+        self.route(&keymap, &key)
+    }
+
+    /// A key while an owner question is on screen. The answer is its own field,
+    /// so none of the prompt's commands, mentions, or history are reached from it.
+    fn question_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let choice = self.question.as_ref().is_some_and(Question::is_choice);
+        let context = self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.is_choice() && question.context_focused);
+        if choice
+            && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            if let Some(question) = &mut self.question {
+                question.context_focused = !question.context_focused;
+            }
+            return Action::None;
+        }
+        if choice
+            && !context
+            && key.modifiers.is_empty()
+            && let KeyCode::Char(pick @ ('j' | 'k')) = key.code
+        {
+            self.move_question_pick(pick == 'j');
+            return Action::None;
+        }
+        let editing = !choice || context;
+        match keymap.question(key) {
+            Some(KeyAction::QuestionNewline | KeyAction::Newline) => {
+                if editing {
+                    self.edit_question(|answer| answer.insert("\n"));
+                }
+                Action::None
+            }
+            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => self.submit_question(),
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.decline_question(),
+            Some(KeyAction::Interrupt) => {
+                if self.status.busy() {
+                    self.status = Status::Stopping;
+                    Action::Interrupt
+                } else {
+                    Action::None
+                }
+            }
+            Some(KeyAction::CursorUp) => {
+                if choice && !context {
+                    self.move_question_pick(false);
+                } else if editing {
+                    self.edit_question(|answer| {
+                        answer.up_line();
+                    });
+                }
+                Action::None
+            }
+            Some(KeyAction::CursorDown) => {
+                if choice && !context {
+                    self.move_question_pick(true);
+                } else if editing {
+                    self.edit_question(|answer| {
+                        answer.down_line();
+                    });
+                }
+                Action::None
+            }
+            Some(KeyAction::CursorLeft) if editing => {
+                self.edit_question(|answer| {
+                    answer.left();
+                });
+                Action::None
+            }
+            Some(KeyAction::CursorRight) if editing => {
+                self.edit_question(|answer| {
+                    answer.right();
+                });
+                Action::None
+            }
+            Some(KeyAction::LineStart) if editing => {
+                self.edit_question(|answer| {
+                    answer.line_start();
+                });
+                Action::None
+            }
+            Some(KeyAction::LineEnd) if editing => {
+                self.edit_question(|answer| {
+                    answer.line_end();
+                });
+                Action::None
+            }
+            Some(KeyAction::DeleteBackward) if editing => {
+                self.edit_question(|answer| {
+                    answer.backspace();
+                });
+                Action::None
+            }
+            Some(KeyAction::DeleteForward) if editing => {
+                self.edit_question(|answer| {
+                    answer.delete();
+                });
+                Action::None
+            }
+            Some(KeyAction::DeleteWord) if editing => {
+                self.edit_question(|answer| {
+                    answer.delete_word();
+                });
+                Action::None
+            }
+            Some(_) => Action::None,
+            None => match key.code {
+                KeyCode::Char(' ') if choice && !context => {
+                    self.toggle_question_choice();
+                    Action::None
+                }
+                KeyCode::Char(ch) if editing && !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    let text = ch.to_string();
+                    self.edit_question(|answer| answer.insert(&text));
+                    Action::None
+                }
+                _ => Action::None,
+            },
+        }
+    }
+
+    fn move_question_pick(&mut self, down: bool) {
+        let Some(question) = &mut self.question else {
+            return;
+        };
+        let count = question.choices.len();
+        if count == 0 {
+            return;
+        }
+        question.pick = if down {
+            (question.pick + 1) % count
+        } else {
+            (question.pick + count - 1) % count
+        };
+    }
+
+    fn toggle_question_choice(&mut self) {
+        let Some(question) = &mut self.question else {
+            return;
+        };
+        if !question.multiple {
+            return;
+        }
+        if let Some(selected) = question.selected.get_mut(question.pick) {
+            *selected = !*selected;
+            question.blank = false;
+        }
+    }
+
+    fn edit_question(&mut self, edit: impl FnOnce(&mut Input)) {
+        let Some(question) = &mut self.question else {
+            return;
+        };
+        if question.is_choice() {
+            if question.context_focused {
+                edit(&mut question.context);
+            }
+        } else {
+            edit(&mut question.answer);
+            question.blank = false;
+        }
+    }
+
+    fn submit_question(&mut self) -> Action {
+        let Some(question) = &self.question else {
+            return Action::None;
+        };
+        if !question.is_choice() {
+            if !question.allow_blank && question.answer.text().trim().is_empty() {
+                if let Some(question) = &mut self.question {
+                    question.blank = true;
+                }
+                return Action::None;
+            }
+            let answer = question.answer.draft().text;
+            return self.resolve_question(QuestionReply::Answered(answer));
+        }
+        let choices: Vec<String> = if question.multiple {
+            let selected: Vec<String> = question
+                .choices
+                .iter()
+                .zip(&question.selected)
+                .filter(|(_, picked)| **picked)
+                .map(|(choice, _)| choice.clone())
+                .collect();
+            if selected.is_empty() {
+                if let Some(question) = &mut self.question {
+                    question.blank = true;
+                }
+                return Action::None;
+            }
+            selected
+        } else {
+            let Some(choice) = question.choices.get(question.pick) else {
+                return Action::None;
+            };
+            vec![choice.clone()]
+        };
+        let draft = question.context.draft().text;
+        let context = (!draft.trim().is_empty()).then_some(draft);
+        self.resolve_question(QuestionReply::AnsweredChoices { choices, context })
+    }
+
+    fn decline_question(&mut self) -> Action {
+        self.resolve_question(QuestionReply::Declined)
+    }
+
+    /// Resolve the question on screen locally and bring the next one forward.
+    fn resolve_question(&mut self, reply: QuestionReply) -> Action {
+        let Some(question) = self.question.take() else {
+            return Action::None;
+        };
+        self.show_next_question();
+        Action::ResolveQuestion(question.id, reply)
     }
 
     /// The keys of the approval box, which takes the place of the field.
-    fn answer(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Action {
+    fn answer(&mut self, action: KeyAction) -> Action {
         let Some(approval) = &mut self.approval else {
             return Action::None;
         };
         // Only the choices that were drawn can be moved to or taken.
         let count = approval.decisions.len().min(approval.shown.get()).max(1);
-        // `Shift+Up` scrolls and `Shift+Enter` starts a line: what means
-        // something else on the field answers nothing here.
-        if !modifiers.is_empty() && code != KeyCode::Esc {
-            return Action::None;
-        }
-        let decision = match code {
-            // Letters and space are what a line is typed with, so none of them
-            // moves or takes a choice here.
-            KeyCode::Down => {
+        let decision = match action {
+            // Letters and space are what a line is typed with, so no binding can
+            // give one to the box (`keybinds.json` refuses it).
+            KeyAction::ApprovalNext => {
                 approval.pick = (approval.pick + 1) % count;
                 return Action::None;
             }
-            KeyCode::Up => {
+            KeyAction::ApprovalPrevious => {
                 approval.pick = (approval.pick + count - 1) % count;
                 return Action::None;
             }
-            KeyCode::Enter if approval.opened.elapsed() >= SETTLE => {
+            KeyAction::ApprovalChoose if approval.opened.elapsed() >= SETTLE => {
                 approval.decisions[approval.pick.min(count - 1)]
             }
-            KeyCode::Esc => ApprovalDecision::Deny,
+            KeyAction::ApprovalDeny => ApprovalDecision::Deny,
             _ => return Action::None,
         };
         let id = approval.id.clone();
         self.approval = None;
+        self.show_next_question();
         Action::Resolve(id, decision)
     }
 
@@ -2498,14 +3580,28 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
-        if self.closed == Some(self.input.edits()) {
+        let menu = Menu::of(
+            &self.candidates,
+            &self.files,
+            self.input.text(),
+            self.input.cursor(),
+        )?;
+        // A word read from the text can run into a placeholder, which is one
+        // character: what a row replaces stops at its edge.
+        let mut menu = menu;
+        menu.range = self.input.outside(menu.range.clone());
+        let anchor = menu.range.start;
+        // A pasted slash or `@` names nothing: it is text, and offers nothing.
+        if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
             return None;
         }
         let (picked, first) = match self.walk {
-            Some((at, picked, first)) if at == self.input.edits() => (picked, first),
+            Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                (picked, first)
+            }
             _ => (0, 0),
         };
-        Menu::of(&self.candidates, self.input.text()).map(|menu| menu.at(picked, first))
+        Some(menu.at(picked, first))
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2518,200 +3614,197 @@ impl App {
             first: menu.first,
         };
         window.step(menu.rows.len(), menu.height(), down);
-        self.walk = Some((self.input.edits(), window.picked, window.first));
+        self.walk = Some((
+            self.input.edits(),
+            menu.range.start,
+            window.picked,
+            window.first,
+        ));
     }
 
-    /// Take the row the list has picked, which is the name and the space its
-    /// arguments start after.
+    /// Take the row the list has picked: a command's name and the space its
+    /// arguments start after, or a path put where the mention was.
     fn complete(&mut self) {
-        if let Some(line) = self.list().as_ref().and_then(Menu::completed) {
-            self.input.replace(line);
+        let done = self
+            .list()
+            .and_then(|menu| menu.completed(self.input.text()));
+        if let Some(done) = done {
+            self.input.replace_range(done.range, &done.text);
         }
     }
 
-    fn route(&mut self, key: KeyEvent, ctrl: bool) -> Action {
-        // Whether the list answers this key is decided once, from the line: the
-        // guards below cannot ask for the list themselves, and a list with
-        // nothing to move through is not one that takes the keys of one.
-        let open = self.list().is_some();
-        let rows = self.list().is_some_and(|menu| !menu.rows.is_empty());
-        // Shift says the reader is moving the view rather than a pick, so a list
-        // standing over the field does not take those arrows from the transcript.
-        let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
-        match key.code {
-            // The list is in front of the field, so it takes the keys that move
-            // through it and the keys that take a row first. Escape comes before
-            // the interrupt it would otherwise be: closing a list is not how a
-            // turn is stopped.
-            KeyCode::Up if rows && !shifted => {
-                self.step(false);
-                Action::None
+    fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        // The list is in front of the field, so it takes the keys that move through
+        // it and the keys that take a row first. Closing it comes before the
+        // interrupt `Esc` would otherwise be: closing a list is not how a turn is
+        // stopped. A list with nothing to move through takes nothing but that, and
+        // the arrows walk the line's history instead.
+        if let Some(menu) = self.list() {
+            let rows = !menu.rows.is_empty();
+            match keymap.completion(key) {
+                Some(KeyAction::CompletionClose) => {
+                    self.closed = Some((self.input.edits(), menu.range.start));
+                    return Action::None;
+                }
+                Some(KeyAction::CompletionPrevious) if rows => {
+                    self.step(false);
+                    return Action::None;
+                }
+                Some(KeyAction::CompletionNext) if rows => {
+                    self.step(true);
+                    return Action::None;
+                }
+                // An open list only ever stands over a name that is not whole — a
+                // whole one closes it — so taking a row finishes the picked one. A
+                // line that already names its command has no list to take the key,
+                // and runs.
+                Some(KeyAction::Complete) if rows => {
+                    self.complete();
+                    return Action::None;
+                }
+                _ => {}
             }
-            KeyCode::Down if rows && !shifted => {
-                self.step(true);
-                Action::None
-            }
-            KeyCode::Tab => {
-                self.complete();
-                Action::None
-            }
-            KeyCode::Esc if open => {
-                self.closed = Some(self.input.edits());
-                Action::None
-            }
-            // Only an unmodified `Enter` takes a row. `Shift+Enter` and
-            // `Ctrl+Enter` mean what they mean everywhere else on this field — a
-            // newline, or a send — and a list standing open is not a reason for
-            // the keyboard to change under them.
-            KeyCode::Enter if rows && key.modifiers.is_empty() => {
-                // An open list only ever stands over a name that is not whole —
-                // a whole one closes it — so `Enter` here finishes the picked row.
-                // A line that already names its command has no list to take the
-                // key, and runs.
-                self.complete();
-                Action::None
-            }
-            KeyCode::Char('c') if ctrl => self.interrupt(),
-            KeyCode::Char('o') if ctrl => {
-                self.toggle_output();
-                Action::None
-            }
-            KeyCode::Char('a') if ctrl => {
-                self.input.line_start();
-                Action::None
-            }
-            KeyCode::Char('e') if ctrl => {
-                self.input.line_end();
-                Action::None
-            }
-            // A hand on the vim keys pages the transcript the same way the hand
-            // on the arrows does: `ctrl-f` and `ctrl-b` are a screen and
-            // `ctrl-d` and `ctrl-u` are half of one. `ctrl-u` emptied the field
-            // before this and the other three were unbound; a reader watching a
-            // turn run is reading, and a transcript that only scrolls once the
-            // draft is put down is one that cannot be read while writing.
-            // `ctrl-c` still throws a draft away when no turn is running.
-            KeyCode::Char('f') if ctrl => {
-                self.scroll_by(false, self.viewport.max(1));
-                Action::None
-            }
-            KeyCode::Char('b') if ctrl => {
-                self.scroll_by(true, self.viewport.max(1));
-                Action::None
-            }
-            KeyCode::Char('d') if ctrl => {
-                self.scroll_by(false, self.half());
-                Action::None
-            }
-            KeyCode::Char('u') if ctrl => {
-                self.scroll_by(true, self.half());
-                Action::None
-            }
-            KeyCode::Char('w') if ctrl => {
-                self.input.delete_word();
-                Action::None
-            }
-            KeyCode::Char(ch) if !ctrl => {
-                self.input.insert(&ch.to_string());
-                Action::None
-            }
-            // One key starts a new line: the shift-enter. `Ctrl+J` was a newline too
-            // and is not any more: it reaches no arm, so a mistyped key cannot hand
-            // a half-written line to the model.
-            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                self.input.insert("\n");
-                Action::None
-            }
+        }
+        match keymap.focus(key) {
+            Some(action) => self.perform(action),
+            // What no key claims is typed, unless Ctrl is held: a control
+            // character is never text, and `Ctrl+J` reaching no action is how a
+            // mistyped key cannot hand a half-written line to the model.
+            None => match key.code {
+                KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.input.insert(&ch.to_string());
+                    Action::None
+                }
+                _ => Action::None,
+            },
+        }
+    }
+
+    /// Do what a key of the field or the transcript is bound to.
+    fn perform(&mut self, action: KeyAction) -> Action {
+        match action {
+            KeyAction::Newline => self.input.insert("\n"),
             // The alternate submit: with a turn running, the other of steering and
-            // queueing than the setting chose. `ctrl` is only distinguishable on a
-            // terminal that reports the modifier, which is why `alt` does it too: it
+            // queueing than the setting chose. `Ctrl` is only distinguishable on a
+            // terminal that reports the modifier, which is why `Alt` does it too: it
             // reaches the surface as an escape and an Enter on terminals that cannot
             // tell Ctrl+Enter from Enter, and a terminal that can still sends it.
-            KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
-                self.submit(true)
-            }
-            KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
-            KeyCode::Backspace => {
-                self.input.backspace();
-                Action::None
-            }
-            KeyCode::Delete => {
-                self.input.delete();
-                Action::None
-            }
-            KeyCode::Left => {
-                self.input.left();
-                Action::None
-            }
-            KeyCode::Right => {
-                self.input.right();
-                Action::None
-            }
-            // Scrolling, in the three steps a reader reaches for: a page for the
-            // whole screen, half of one for the arrow with a shift, and a single
-            // row for the same gesture with a control. Keys reach the transcript
-            // before the field's own arrows do, because a shift says the reader is
-            // moving the view rather than the caret.
-            KeyCode::Up | KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                let up = key.code == KeyCode::Up;
-                self.scroll_by(up, if ctrl { 1 } else { self.half() });
-                Action::None
-            }
-            KeyCode::Home if ctrl => {
-                self.follow = false;
-                self.scroll = 0;
-                Action::None
-            }
-            KeyCode::End if ctrl => {
-                self.resume();
-                Action::None
-            }
-            KeyCode::Home => {
-                self.input.line_start();
-                Action::None
-            }
-            KeyCode::End => {
-                self.input.line_end();
-                Action::None
-            }
-            KeyCode::Up if self.input.on_first_line() => {
-                if let Some(previous) = self.history.previous(self.input.text()) {
+            KeyAction::SubmitAlternate => return self.submit(true),
+            KeyAction::Submit => return self.submit(false),
+            KeyAction::CursorUp if self.input.on_first_line() => {
+                // The draft is kept whole, so coming back to it brings back what a
+                // placeholder stood for rather than the placeholder's label.
+                let starting = !self.history.walking();
+                let draft = self.input.draft();
+                if let Some(previous) = self.history.previous(&draft.text) {
+                    if starting {
+                        self.unsent = Some(draft);
+                    }
                     self.input.replace(previous);
                 }
-                Action::None
             }
-            KeyCode::Down if self.input.on_last_line() => {
+            KeyAction::CursorDown if self.input.on_last_line() => {
                 if let Some(next) = self.history.next() {
-                    self.input.replace(next);
+                    // Back at the draft the walk began from: it returns with what was
+                    // pasted into it still marked as pasted, because text that was
+                    // not typed is not a command or a mention for walking away from
+                    // it. A prompt recalled from the history is plain text.
+                    match self.unsent.take() {
+                        Some(draft) if !self.history.walking() && draft.text == next => {
+                            self.input.restore(draft);
+                        }
+                        _ => self.input.replace(next),
+                    }
                 }
-                Action::None
             }
-            KeyCode::Up => {
+            KeyAction::CursorUp => {
                 self.input.up_line();
-                Action::None
             }
-            KeyCode::Down => {
+            KeyAction::CursorDown => {
                 self.input.down_line();
-                Action::None
             }
-            KeyCode::PageUp => {
-                // The draw leaves the row it settled on in `scroll`, so paging up
-                // counts from the row the reader is on: rows appended below do not
-                // move what they were reading.
-                self.scroll_by(true, self.viewport.max(1));
-                Action::None
+            KeyAction::CursorLeft => {
+                self.input.left();
             }
-            KeyCode::PageDown => {
-                self.scroll_by(false, self.viewport.max(1));
-                Action::None
+            KeyAction::CursorRight => {
+                self.input.right();
             }
-            KeyCode::Esc if self.status.busy() => self.interrupt(),
-            KeyCode::Esc => {
-                self.collapse();
-                Action::None
+            KeyAction::LineStart => {
+                self.input.line_start();
             }
-            _ => Action::None,
+            KeyAction::LineEnd => {
+                self.input.line_end();
+            }
+            KeyAction::DeleteBackward => {
+                self.input.backspace();
+            }
+            KeyAction::DeleteForward => {
+                self.input.delete();
+            }
+            KeyAction::DeleteWord => {
+                self.input.delete_word();
+            }
+            // The editor is the key `End` is not: the end of a line has `End`, and
+            // writing a long prompt somewhere with room is what this key is for.
+            KeyAction::Edit => return self.edit(),
+            KeyAction::Interrupt => return self.interrupt(),
+            KeyAction::Cancel if self.status.busy() => return self.interrupt(),
+            KeyAction::Cancel if self.background_jobs > 0 => {
+                self.force_stop = true;
+                self.force_stop_shown = false;
+            }
+            KeyAction::Cancel => self.collapse(),
+            KeyAction::ToggleOutput => self.toggle_output(),
+            // Scrolling, in the three steps a reader reaches for: a page for the
+            // whole screen, half of one for the arrow with a shift, and a single
+            // row for the same gesture with a control. A hand on the vim keys pages
+            // the same way the hand on the arrows does, so a reader watching a turn
+            // run can read while writing.
+            KeyAction::ScrollHalfPageUp => self.scroll_by(true, self.half()),
+            KeyAction::ScrollHalfPageDown => self.scroll_by(false, self.half()),
+            KeyAction::ScrollLineUp => self.scroll_by(true, 1),
+            KeyAction::ScrollLineDown => self.scroll_by(false, 1),
+            // The draw leaves the row it settled on in `scroll`, so paging up counts
+            // from the row the reader is on: rows appended below do not move what
+            // they were reading.
+            KeyAction::PageUp => self.scroll_by(true, self.viewport.max(1)),
+            KeyAction::PageDown => self.scroll_by(false, self.viewport.max(1)),
+            KeyAction::Top => {
+                self.follow = false;
+                self.scroll = 0;
+            }
+            KeyAction::Follow => self.resume(),
+            // The keys of the list, a box, an approval request, and a floated answer
+            // are read where they have the keyboard. Named one by one so that an
+            // action added to the field or the transcript without a handler does
+            // not compile.
+            KeyAction::CompletionPrevious
+            | KeyAction::CompletionNext
+            | KeyAction::Complete
+            | KeyAction::CompletionClose
+            | KeyAction::PickerPrevious
+            | KeyAction::PickerNext
+            | KeyAction::PickerChoose
+            | KeyAction::PickerCancel
+            | KeyAction::ApprovalPrevious
+            | KeyAction::ApprovalNext
+            | KeyAction::ApprovalChoose
+            | KeyAction::ApprovalDeny
+            | KeyAction::AsideCancel
+            | KeyAction::AsideClose
+            | KeyAction::AsideScrollUp
+            | KeyAction::AsideScrollDown
+            | KeyAction::AsidePageUp
+            | KeyAction::AsidePageDown
+            | KeyAction::AsideTop
+            | KeyAction::AsideBottom
+            | KeyAction::QuestionSubmit
+            | KeyAction::QuestionNewline
+            | KeyAction::QuestionDecline
+            | KeyAction::ForceStopConfirm
+            | KeyAction::ForceStopCancel => {}
         }
+        Action::None
     }
 
     /// What ctrl-c does, which depends on what is happening.
@@ -3063,6 +4156,33 @@ fn boundary(text: &str, at: usize) -> usize {
     at
 }
 
+/// The modifier a modifier key holds down, none for the ones a binding cannot name.
+fn modifier_of(code: ModifierKeyCode) -> KeyModifiers {
+    match code {
+        ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl => KeyModifiers::CONTROL,
+        ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt => KeyModifiers::ALT,
+        ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift => KeyModifiers::SHIFT,
+        _ => KeyModifiers::NONE,
+    }
+}
+
+/// Whether `code` is a key of one of the `watched` modifiers.
+fn watches(code: ModifierKeyCode, watched: KeyModifiers) -> bool {
+    let held = modifier_of(code);
+    !held.is_empty() && watched.contains(held)
+}
+
+/// The actions of the field and the transcript that still work while an approval
+/// request is up: the interrupt, every way of moving the view, and the ends of the
+/// line, which move nothing on screen.
+fn holds_through_approval(action: KeyAction) -> bool {
+    action.context() == Context::Transcript
+        || matches!(
+            action,
+            KeyAction::Interrupt | KeyAction::LineStart | KeyAction::LineEnd
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3202,11 +4322,11 @@ mod tests {
     #[test]
     fn a_request_whose_answer_never_arrived_is_dropped_with_its_turn() {
         for end in [App::unreported as fn(&mut App), |app| {
-            app.finished(&TurnOutcome {
-                turn_id: TurnId::from("turn_1"),
-                reason: TurnReason::Interrupted,
-                text: String::new(),
-            });
+            app.finished(&TurnOutcome::new(
+                TurnId::from("turn_1"),
+                TurnReason::Interrupted,
+                "",
+            ));
         }] {
             let mut app = app();
             app.apply(asked(narrow()));
@@ -3444,6 +4564,81 @@ mod tests {
         app.opened(&dir.display().to_string());
         assert_eq!(app.cwd, shorten(&dir));
         assert_eq!(app.branch.as_deref(), Some("another/project"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A checkout in a scratch directory whose `HEAD` says `head`.
+    fn checkout(name: &str, head: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("servo-agent-tui-{name}-{}", std::process::id()));
+        let git = dir.join(".git");
+        std::fs::create_dir_all(&git).expect("mkdir");
+        std::fs::write(git.join("HEAD"), head).expect("write");
+        dir
+    }
+
+    /// A `git switch` made after the session opened shows when the branch is read
+    /// again, rather than the branch the title was opened on.
+    #[test]
+    fn the_branch_is_read_again_from_the_workspace_it_opened_on() {
+        let dir = checkout("reread", "ref: refs/heads/main\n");
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature\n").expect("write");
+
+        app.read_branch(None);
+
+        assert_eq!(app.branch.as_deref(), Some("feature"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The directory the session names is the one read, not the one the title
+    /// was opened on: a session moved into a worktree is on the worktree's branch.
+    #[test]
+    fn the_branch_is_read_from_the_directory_the_session_names() {
+        let opened = checkout("reread-opened", "ref: refs/heads/main\n");
+        let worktree = checkout("reread-worktree", "ref: refs/heads/servo/fix\n");
+        let mut app = app();
+        app.opened(&opened.display().to_string());
+
+        app.read_branch(Some(&worktree));
+
+        assert_eq!(app.branch.as_deref(), Some("servo/fix"));
+        let _ = std::fs::remove_dir_all(&opened);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// A checkout that left its branch for a commit has no branch to show, and
+    /// the one it was on is not kept as though it still were.
+    #[test]
+    fn a_detached_head_read_again_shows_no_branch() {
+        let dir = checkout("reread-detached", "ref: refs/heads/main\n");
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        std::fs::write(
+            dir.join(".git/HEAD"),
+            "0123456789abcdef0123456789abcdef01234567\n",
+        )
+        .expect("write");
+
+        app.read_branch(None);
+
+        assert_eq!(app.branch, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory whose git directory is gone is not a checkout any more, so
+    /// the branch it was on goes with it rather than staying on the title.
+    #[test]
+    fn a_directory_that_stopped_being_a_checkout_shows_no_branch() {
+        let dir = checkout("reread-gone", "ref: refs/heads/main\n");
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        std::fs::remove_dir_all(dir.join(".git")).expect("rm");
+
+        app.read_branch(None);
+
+        assert_eq!(app.branch, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3720,6 +4915,62 @@ mod tests {
             app.reply.is_none(),
             "the next reply gets a block of its own"
         );
+        assert_eq!(app.dirty, 0, "every block is drawn again");
+    }
+
+    /// The rows a reader scrolled back to are frozen as they were drawn, so a new
+    /// theme drops them to be drawn again, without moving the reader or losing the
+    /// count of what arrived behind them.
+    #[test]
+    fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = App::new(String::new(), History::at(None));
+        for at in 0..12 {
+            app.blocks.push(Block::User {
+                text: format!("line {at}"),
+                ran: true,
+                files: Vec::new(),
+                attachments: Vec::new(),
+            });
+        }
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("terminal");
+        let mut draw = |app: &mut App| {
+            let mut settled = crate::view::Settled::default();
+            terminal
+                .draw(|frame| {
+                    settled = crate::view::draw(frame, &crate::view::View::from(&*app));
+                })
+                .expect("draw");
+            app.settle(settled);
+        };
+        draw(&mut app);
+        app.follow = false;
+        app.scroll = app.scroll.saturating_sub(3);
+        draw(&mut app);
+        assert!(app.frozen.is_some(), "scrolling back freezes the rows");
+        let (scroll, unseen) = (app.scroll, app.unseen);
+
+        app.set_theme(
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        );
+        assert!(app.frozen.is_none(), "the old styles are not drawn again");
+        assert_eq!(app.frozen_high, 0);
+        assert_eq!((app.scroll, app.unseen), (scroll, unseen));
+    }
+
+    /// Every block's lines were built in the old palette's styles, so a new theme
+    /// builds all of them again, and the surface draws in the new one from then on.
+    #[test]
+    fn a_new_theme_redraws_every_block_in_it() {
+        let mut app = App::new(String::new(), History::at(None));
+        assert_eq!(app.palette.theme().name(), "dark");
+        app.dirty = app.blocks.len();
+        app.set_theme(
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        );
+        assert_eq!(app.palette.theme().name(), "light-high-contrast");
         assert_eq!(app.dirty, 0, "every block is drawn again");
     }
 
@@ -4125,7 +5376,7 @@ mod tests {
     fn a_failure_marks_the_turn_it_followed_as_stale() {
         let mut app = app();
         app.slashed("/model");
-        app.slashed("/clear");
+        app.slashed("/nonesuch");
         let band = app.blocks.len() - 1;
         // Everything drawn, as it is after a frame at rest.
         app.settle(crate::view::Settled {
@@ -4138,10 +5389,11 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
-        app.failed("there is no `/clear`", None);
+        app.failed("there is no `/nonesuch`", None);
         assert!(
             app.dirty <= band,
             "the band at {band} keeps stale lines: the cache starts at {}",
@@ -4153,9 +5405,9 @@ mod tests {
     fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
         let mut app = app();
         app.slashed("/model");
-        app.slashed("/clear");
+        app.slashed("/nonesuch");
         app.failed(
-            "there is no `/clear`",
+            "there is no `/nonesuch`",
             Some("/help lists what this build has".to_owned()),
         );
         let turns: Vec<bool> = app
@@ -4171,7 +5423,7 @@ mod tests {
             matches!(
                 app.blocks.last(),
                 Some(Block::Failure { problem, hint: Some(hint) })
-                    if problem == "there is no `/clear`"
+                    if problem == "there is no `/nonesuch`"
                         && hint == "/help lists what this build has"
             ),
             "the problem and the next step are one block"
@@ -4284,6 +5536,7 @@ mod tests {
                 frozen: None,
                 unseen: 0,
                 high: 0,
+                force_stop_shown: false,
             });
             let built = app.blocks.len();
             add(app);
@@ -4562,6 +5815,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let settled = app.dirty;
         app.spin();
@@ -4949,6 +6203,55 @@ mod tests {
         })
     }
 
+    /// A background-job wake tells the person what activated the harness and
+    /// not the internal prompt the model was handed to resume itself.
+    #[test]
+    fn a_wake_is_shown_as_what_activated_the_harness() {
+        for (count, caption) in [
+            (1, "Servo activated from 1 background job completing"),
+            (2, "Servo activated from 2 background jobs completing"),
+        ] {
+            let mut app = app();
+            assert!(app.apply(event(EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("m_wake".to_owned()),
+                content: "Background jobs you asked to wake on settled: - build".to_owned(),
+                trigger: Some(WakeTrigger::BackgroundJobs { count }),
+            })));
+            assert_eq!(notes(&app), [caption]);
+            assert!(matches!(
+                app.blocks.as_slice(),
+                [Block::Note {
+                    kind: NoteKind::Wake,
+                    ..
+                }]
+            ));
+            assert!(user_blocks(&app).is_empty());
+        }
+    }
+
+    /// A wake trigger this build does not know still shows that Servo was
+    /// activated, rather than being refused or shown as nothing.
+    #[test]
+    fn an_unknown_wake_trigger_is_shown_generically() {
+        let mut app = app();
+        assert!(app.apply(event(EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("m_wake".to_owned()),
+            content: "A future wake prompt".to_owned(),
+            trigger: Some(WakeTrigger::Unknown {
+                kind: "future_trigger".to_owned(),
+                fields: std::collections::BTreeMap::new(),
+            }),
+        })));
+        assert_eq!(notes(&app), ["Servo activated"]);
+        assert!(matches!(
+            app.blocks.as_slice(),
+            [Block::Note {
+                kind: NoteKind::Wake,
+                ..
+            }]
+        ));
+    }
+
     fn user_blocks(app: &App) -> Vec<&str> {
         app.blocks
             .iter()
@@ -5042,6 +6345,22 @@ mod tests {
         app.apply(user_message("something else", true));
         assert_eq!(waiting(&app), ["for the next turn"]);
         assert_eq!(user_blocks(&app), ["something else"]);
+    }
+
+    #[test]
+    fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.sent("queued before".to_owned());
+        app.steered("refused".to_owned(), turn_id("t1"));
+        app.steered("after".to_owned(), turn_id("t1"));
+        app.apply(event(EventPayload::SteerRefused {
+            turn_id: turn_id("t1"),
+        }));
+        assert_eq!(waiting(&app), ["after"]);
+        finished_turn(&mut app, "t1", TurnReason::Stopped);
+        assert_eq!(app.queued, ["after", "queued before"]);
+        assert!(matches!(app.status, Status::Working));
     }
 
     #[test]
@@ -5340,6 +6659,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -5357,6 +6677,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
@@ -5378,6 +6699,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
         app.key(key('u'));
@@ -5414,6 +6736,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let notch = |kind| MouseEvent {
             kind,
@@ -5459,6 +6782,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta("the new reply"));
         assert_eq!(
@@ -5843,6 +7167,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
@@ -5895,6 +7220,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app.settle(crate::view::Settled {
@@ -5907,6 +7233,7 @@ last line\n",
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -5940,11 +7267,13 @@ last line\n",
                 name: "quit".to_owned(),
                 summary: String::new(),
                 aliases: vec!["exit".to_owned()],
+                ..Candidate::default()
             },
             Candidate {
                 name: "model".to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
             // A longer name that the first row also matches: the row order must
             // not decide what `Enter` does with `/model`.
@@ -5952,6 +7281,7 @@ last line\n",
                 name: "model-set".to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
         ];
         for ch in ['/', 'e', 'x', 'i', 't'] {
@@ -5977,6 +7307,7 @@ last line\n",
             name: "help".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
+            ..Candidate::default()
         }];
         for ch in ['/', 'h', 'e'] {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
@@ -6026,6 +7357,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app
@@ -6054,6 +7386,847 @@ last line\n",
         app.picker = None;
         chars(&mut app, "/q");
         assert_eq!(named(&app).as_deref(), Some(&["quit".to_owned()][..]));
+    }
+
+    /// A slash that was pasted is the model's text, and a slash that was typed
+    /// is the surface's: a path pasted into the field used to be refused as a
+    /// command that does not exist.
+    #[test]
+    fn a_pasted_slash_is_text_for_the_model_and_a_typed_one_is_a_command() {
+        let mut app = commands();
+        app.paste("/Users/me/project/src/main.rs");
+        assert_eq!(named(&app), None, "a pasted slash opens no list");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("/Users/me/project/src/main.rs".to_owned())
+        );
+
+        chars(&mut app, "/he");
+        assert!(named(&app).is_some(), "a typed one still does");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::None,
+            "and Enter finishes the name first"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/help ".to_owned())
+        );
+
+        // Pasting after typing a slash does not make the pasted words a command's
+        // arguments by sneaking past the check, and the line is still typed.
+        chars(&mut app, "/model ");
+        app.paste("some/model");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/model some/model".to_owned())
+        );
+    }
+
+    /// A paste lands in the field, and a large one is sent whole although the
+    /// field shows a placeholder for it.
+    #[test]
+    fn a_large_paste_is_sent_whole_behind_its_placeholder() {
+        let mut app = app();
+        chars(&mut app, "review ");
+        let pasted = (1..=30)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        assert_eq!(app.input.text(), "review [Pasted 30 lines]");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send(format!("review {pasted}"))
+        );
+        assert!(app.input.is_empty());
+    }
+
+    /// Walking the history away from a draft and back must give the draft back
+    /// whole, not the label that stood for part of it.
+    #[test]
+    fn a_draft_with_a_placeholder_survives_a_walk_through_the_history() {
+        let mut app = app();
+        app.history.push("earlier").ok();
+        let pasted = (1..=12)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        // The history walks from the first line of the field.
+        app.input.line_start();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        key(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.input.text(),
+            pasted,
+            "the text, not `[Pasted 12 lines]`"
+        );
+    }
+
+    /// While the approval box stands in the field's place a paste has nowhere to
+    /// go, and is dropped rather than landing in a field nobody can see.
+    #[test]
+    fn a_paste_while_the_approval_box_is_up_is_dropped() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        app.paste("rm -rf /");
+        assert!(app.input.is_empty());
+        read(&mut app);
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Enter);
+        assert!(app.approval.is_none());
+        app.paste("after");
+        assert_eq!(app.input.text(), "after", "and the field takes it again");
+    }
+
+    fn mentions() -> App {
+        let mut app = app();
+        app.files = crate::files::Index::new(
+            [
+                ("README.md", false),
+                ("src", true),
+                ("src/main.rs", false),
+                ("src/menu.rs", false),
+            ]
+            .map(|(path, dir)| (path.to_owned(), dir)),
+        );
+        app
+    }
+
+    /// An `@` anywhere in the line opens the files, a directory is walked into
+    /// with the same key that finishes a file, and a finished file closes the list.
+    #[test]
+    fn a_mention_opens_the_files_and_tab_walks_into_a_directory() {
+        let mut app = mentions();
+        chars(&mut app, "read @sr");
+        assert_eq!(
+            app.list().map(|menu| menu.source),
+            Some(crate::menu::Source::Files)
+        );
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(
+                &[
+                    "src/".to_owned(),
+                    "src/main.rs".to_owned(),
+                    "src/menu.rs".to_owned()
+                ][..]
+            ),
+            "the directory first: it is the shallowest path that begins with what was typed"
+        );
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "read @src/");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&["src/main.rs".to_owned(), "src/menu.rs".to_owned()][..]),
+            "inside the directory it is the list that goes on"
+        );
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.input.text(), "read @src/menu.rs ");
+        assert!(
+            app.list().is_none(),
+            "a finished file has nothing left to offer"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("read @src/menu.rs ".to_owned()),
+            "and Enter sends the line"
+        );
+    }
+
+    /// The cursor decides which mention the list is for, with no edit to say so, and
+    /// Escape closes the list for the one it was on.
+    #[test]
+    fn the_list_follows_the_cursor_between_mentions() {
+        let mut app = mentions();
+        chars(&mut app, "see @sr and @RE");
+        assert_eq!(named(&app).as_deref(), Some(&["README.md".to_owned()][..]));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(named(&app), None, "closed on the mention it was on");
+        for _ in 0..8 {
+            key(&mut app, KeyCode::Left);
+        }
+        assert_eq!(
+            named(&app).map(|rows| rows.len()),
+            Some(3),
+            "the other mention is not the one that was closed"
+        );
+        key(&mut app, KeyCode::Right);
+        key(&mut app, KeyCode::Right);
+        assert_eq!(
+            named(&app),
+            None,
+            "between the two there is nothing to name"
+        );
+        key(&mut app, KeyCode::Home);
+        assert_eq!(named(&app), None, "nor before the first");
+        chars(&mut app, "x");
+        assert_eq!(named(&app), None, "the first word is not a mention");
+        app.input.clear();
+        chars(&mut app, "@");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(
+                &[
+                    "README.md".to_owned(),
+                    "src/".to_owned(),
+                    "src/main.rs".to_owned(),
+                    "src/menu.rs".to_owned()
+                ][..]
+            ),
+            "a bare `@` offers the top of the workspace first"
+        );
+    }
+
+    /// Only a typed `@` is a mention, and a line that is a command or a shell line
+    /// is not read for them.
+    #[test]
+    fn a_pasted_at_and_a_command_line_offer_no_files() {
+        let mut app = mentions();
+        app.paste("@sr");
+        assert_eq!(named(&app), None, "a pasted mention is text");
+        app.input.clear();
+        chars(&mut app, "/model @sr");
+        assert_eq!(named(&app), None, "a command's arguments are its own");
+        app.input.clear();
+        chars(&mut app, "!ls @sr");
+        assert_eq!(named(&app), None, "a shell line is not read for mentions");
+        app.input.clear();
+        chars(&mut app, "@zzz");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&[][..0]),
+            "a path nothing matches says so, and Enter still sends it"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("@zzz".to_owned())
+        );
+    }
+
+    /// The workspace is read when a mention opens and not before, on its own thread,
+    /// and the list says it is reading until the answer lands.
+    #[test]
+    fn a_mention_reads_the_workspace_and_the_list_waits_for_it() {
+        let root = tempfile::tempdir().expect("a workspace");
+        std::fs::write(root.path().join("notes.txt"), "").expect("a file");
+        let mut app = app();
+        app.opened(&root.path().display().to_string());
+
+        chars(&mut app, "no mention yet ");
+        assert!(app.scan.is_none(), "words that name nothing read nothing");
+        chars(&mut app, "@no");
+        assert!(app.scan.is_some(), "a mention starts the read");
+        let menu = app.list().expect("the mention's list is open");
+        assert!(
+            menu.rows.is_empty() && menu.scanning,
+            "and says it is waiting"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.collect_files() {
+            assert!(Instant::now() < deadline, "the scan never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(named(&app).as_deref(), Some(&["notes.txt".to_owned()][..]));
+        assert!(app.scan.is_none());
+
+        // What was read a moment ago is offered again without reading it again, and
+        // the next mention after it has gone stale reads again.
+        chars(&mut app, " @n");
+        assert!(app.scan.is_none(), "fresh enough");
+        app.scanned = Some(Instant::now() - FILES_FRESH);
+        chars(&mut app, "o");
+        assert!(app.scan.is_some(), "stale, so it reads again");
+    }
+
+    /// A line that names no file reads none: a command, a shell line, a paste, and
+    /// a session that has not said where it runs.
+    #[test]
+    fn only_a_typed_mention_in_a_workspace_reads_it() {
+        let root = tempfile::tempdir().expect("a workspace");
+        let mut app = app();
+        chars(&mut app, "@no");
+        assert!(app.scan.is_none(), "no workspace, nothing to read");
+
+        app.opened(&root.path().display().to_string());
+        app.input.clear();
+        chars(&mut app, "/model @no");
+        assert!(app.scan.is_none(), "a command's arguments");
+        app.input.clear();
+        chars(&mut app, "!ls @no");
+        assert!(app.scan.is_none(), "a shell line");
+        app.input.clear();
+        app.paste("@no");
+        key(&mut app, KeyCode::Right);
+        assert!(app.scan.is_none(), "a pasted mention");
+    }
+
+    fn workspace_with(files: &[(&str, &str)]) -> (tempfile::TempDir, App) {
+        let root = tempfile::tempdir().expect("a workspace");
+        for (name, text) in files {
+            std::fs::write(root.path().join(name), text).expect("a file");
+        }
+        let mut app = app();
+        app.opened(&root.path().display().to_string());
+        (root, app)
+    }
+
+    /// A line that names a file is handed over as typed, and the file follows it to
+    /// the session exactly once: the history, the docks and the transcript are the
+    /// typed words, and only the session is sent the file.
+    #[test]
+    fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        chars(&mut app, "explain @notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(
+            line, "explain @notes.txt",
+            "what is handed over is what was typed"
+        );
+        assert_eq!(
+            app.wire(&line),
+            "explain @notes.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
+        );
+        assert_eq!(app.wire(&line), line, "the files went once");
+        app.sent(line);
+        assert_eq!(app.history.entries(), ["explain @notes.txt"]);
+        assert_eq!(app.queued, ["explain @notes.txt"]);
+    }
+
+    /// What the session committed is what the transcript is built from: the typed
+    /// line as the turn and one row per file, and a mention that could not be read
+    /// is said under the line it was in.
+    #[test]
+    fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        chars(&mut app, "see @notes.txt and @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        let wire = app.wire(&line);
+        app.apply(user_said(&wire));
+        let Some(Block::User { text, files, .. }) = app.blocks.first() else {
+            panic!("the line is a turn: {}", app.blocks.len());
+        };
+        assert_eq!(text, "see @notes.txt and @missing.txt");
+        assert_eq!(
+            files,
+            &[crate::mention::Mentioned {
+                path: "notes.txt".to_owned(),
+                lines: 2
+            }]
+        );
+        assert!(
+            matches!(
+                app.blocks.get(1),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the warning is under the line it is about"
+        );
+        assert_eq!(app.blocks.len(), 2);
+    }
+
+    /// The session redacts a line before it commits it, so the message that comes
+    /// back is not the words that were typed. What was said about the typed line is
+    /// still said under the message it became.
+    #[test]
+    fn a_warning_follows_a_line_the_session_redacted() {
+        let (_root, mut app) = workspace_with(&[]);
+        chars(&mut app, "use hunter2 and then @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        let wire = app.wire(&line);
+        app.sent(wire);
+        app.apply(user_said(
+            "use [redacted] and then @missing.txt\n[redacted 1 secret(s)]",
+        ));
+        assert_eq!(
+            user_blocks(&app),
+            ["use [redacted] and then @missing.txt\n[redacted 1 secret(s)]"]
+        );
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the warning is under the line it is about: {:?}",
+            app.blocks.len()
+        );
+        assert!(app.mention_notes.is_empty(), "and said once");
+    }
+
+    /// What decides that a message is a line is that the rest of it is the same
+    /// words, wherever the host put its markers.
+    #[test]
+    fn a_line_is_known_by_its_words_around_what_was_redacted() {
+        assert!(accepted("a b", "a b"));
+        assert!(accepted("key=hunter2 ok", "key=[redacted] ok"));
+        assert!(accepted(
+            "key=hunter2 ok",
+            "key=[redacted] ok\n[redacted 1 secret(s)]"
+        ));
+        assert!(accepted(
+            "é=sécret and x=y2z",
+            "é=[redacted] and x=[redacted]"
+        ));
+        assert!(!accepted("key=hunter2 ok", "key=[redacted] no"));
+        assert!(
+            !accepted("key= ok", "key=[redacted] ok"),
+            "a secret is not nothing"
+        );
+        assert!(!accepted("other", "key=[redacted]"));
+        assert!(!accepted("a", "a b"));
+    }
+
+    /// A line the session never took is back in the field, and what was said about
+    /// it goes with it rather than being said again with the next Enter.
+    #[test]
+    fn the_warnings_of_a_line_put_back_are_not_kept() {
+        let (_root, mut app) = workspace_with(&[]);
+        chars(&mut app, "see @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.mention_notes.len(), 1);
+        app.unsent(line, "the worktree could not be made");
+        assert!(app.mention_notes.is_empty());
+        assert_eq!(app.input.text(), "see @missing.txt");
+    }
+
+    /// What was said about a line's mentions goes under that line, whenever its turn
+    /// starts: a line that queued behind a turn shows after the one sent next to it.
+    #[test]
+    fn the_warnings_of_a_queued_line_wait_for_its_own_turn() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        app.submit_while_running = SubmitWhileRunning::Queue;
+        for line in ["see @first.txt", "see @second.txt"] {
+            chars(&mut app, line);
+            let Action::Send(sent) = pressed(&mut app, KeyCode::Enter) else {
+                panic!("a line is sent");
+            };
+            let wire = app.wire(&sent);
+            app.sent(sent);
+            assert_eq!(wire, line, "nothing was read");
+        }
+        app.apply(user_said("see @second.txt"));
+        let notes = |app: &App| -> Vec<String> {
+            app.blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Note { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(notes(&app).len(), 1);
+        assert!(notes(&app)[0].contains("@second.txt"), "{:?}", notes(&app));
+        app.apply(user_said("see @first.txt"));
+        assert_eq!(
+            notes(&app).len(),
+            2,
+            "each line has the note that is its own"
+        );
+        assert!(notes(&app)[1].contains("@first.txt"), "{:?}", notes(&app));
+        assert!(app.mention_notes.is_empty());
+    }
+
+    /// The status row says `Enter` runs a line only when the `!` was typed.
+    #[test]
+    fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
+        let mut app = app();
+        chars(&mut app, "!ls");
+        assert!(crate::view::View::from(&app).shell);
+        app.input.clear();
+        app.paste("!ls");
+        assert!(!crate::view::View::from(&app).shell);
+        app.input.clear();
+        chars(&mut app, "ls");
+        assert!(!crate::view::View::from(&app).shell);
+    }
+
+    /// A line steered into a running turn waits in its dock as typed, and leaves it
+    /// when the session commits it with its files after it.
+    #[test]
+    fn a_steered_line_with_a_file_leaves_the_dock_when_it_is_committed() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        started_turn(&mut app, "t1");
+        chars(&mut app, "use @notes.txt");
+        let Action::Steer(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is steered while a turn runs");
+        };
+        let wire = app.wire(&line);
+        app.steered(line, turn_id("t1"));
+        assert_eq!(waiting(&app), ["use @notes.txt"]);
+        app.apply(user_message(&wire, true));
+        assert!(waiting(&app).is_empty());
+        assert_eq!(user_blocks(&app), ["use @notes.txt"]);
+    }
+
+    /// A pasted `@` is read by nothing, and a line without a workspace is sent as
+    /// typed and says nothing.
+    #[test]
+    fn a_pasted_mention_and_an_unknown_workspace_attach_nothing() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        app.paste("@notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.wire(&line), "@notes.txt");
+        assert!(app.mention_notes.is_empty());
+
+        let mut app = super::tests::app();
+        chars(&mut app, "@notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.wire(&line), "@notes.txt");
+        assert!(app.mention_notes.is_empty());
+    }
+
+    fn shell_started(id: &str, command: &str) -> StreamItem {
+        event(EventPayload::ShellStarted {
+            shell_id: call(id),
+            command: command.to_owned(),
+            timeout_s: 120,
+        })
+    }
+
+    fn shell_finished(id: &str, command: &str, exit_code: i32, output: &str) -> StreamItem {
+        event(EventPayload::ShellFinished {
+            shell_id: call(id),
+            msg_id: MsgId::from("m9".to_owned()),
+            command: command.to_owned(),
+            exit_code: Some(exit_code),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 4,
+            output_inline: output.to_owned(),
+            output_path: None,
+            output_bytes: output.len() as u64,
+            output_lines: output.lines().count() as u64,
+            binary: false,
+        })
+    }
+
+    /// Only a typed `!` at the start of the line runs it as a command: a space in
+    /// front, or a paste, makes it the model's, and a `!` with nothing after it
+    /// says what is missing.
+    #[test]
+    fn a_typed_bang_runs_the_line_as_a_command_and_nothing_else_does() {
+        let mut app = app();
+        chars(&mut app, "!ls -la");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("ls -la".to_owned())
+        );
+        assert_eq!(app.history.entries(), ["!ls -la"], "recalled like any line");
+
+        chars(&mut app, " !ls");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send(" !ls".to_owned()),
+            "a space in front sends it to the model"
+        );
+        app.paste("!ls");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("!ls".to_owned()),
+            "a pasted one is somebody else's text"
+        );
+
+        chars(&mut app, "!  ");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Failure { problem, hint: Some(_) }) if problem.contains("no command")
+            ),
+            "a bare bang says what it wants"
+        );
+    }
+
+    /// A command with text behind a placeholder is shown in full before it runs: the
+    /// first Enter brings the line back expanded and the second runs what was read.
+    #[test]
+    fn a_command_with_a_hidden_paste_is_shown_before_it_runs() {
+        let mut app = app();
+        chars(&mut app, "!");
+        let pasted = (1..=12)
+            .map(|n| format!("echo {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        assert_eq!(app.input.text(), "![Pasted 12 lines]");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), format!("!{pasted}"), "the whole of it");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("shown in full")
+            ),
+            "the note says why"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell(pasted),
+            "and the second Enter runs what was shown"
+        );
+
+        // A paste small enough to be read in the field is already in full.
+        chars(&mut app, "!");
+        app.paste("ls -la");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("ls -la".to_owned())
+        );
+    }
+
+    /// Walking away from a draft and back again brings the draft back as it was,
+    /// pasted parts included: text that was not typed is still not a command, and
+    /// still not a mention.
+    #[test]
+    fn a_walk_away_from_a_draft_and_back_keeps_what_was_pasted_marked() {
+        let mut app = app();
+        chars(&mut app, "earlier");
+        assert!(matches!(pressed(&mut app, KeyCode::Enter), Action::Send(_)));
+        app.history.push("earlier").ok();
+
+        // A command that was pasted whole is somebody else's text however it is
+        // walked away from and back to.
+        app.paste("!rm -rf build");
+        pressed(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "!rm -rf build");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("!rm -rf build".to_owned()),
+            "a pasted command is the model's words, not a command that ran"
+        );
+
+        // One that was typed, with a large block pasted into it, comes back with the
+        // block written out, which is what the first Enter would have shown.
+        chars(&mut app, "!");
+        let pasted = (1..=12)
+            .map(|n| format!("echo {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        pressed(&mut app, KeyCode::Up);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), format!("!{pasted}"), "the draft, in full");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::Shell(pasted));
+
+        // A prompt recalled from the history is plain text of the same kind it was.
+        chars(&mut app, "x");
+        pressed(&mut app, KeyCode::Up);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "x");
+    }
+
+    /// The session runs one thing at a time, so a line that cannot run yet is kept
+    /// where it was typed and the surface says why.
+    #[test]
+    fn a_command_waits_for_the_turn_to_end() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        chars(&mut app, "!make test");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), "!make test", "still there to send again");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("A turn is running")
+            ),
+            "the note says why"
+        );
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("make test".to_owned())
+        );
+    }
+
+    /// A command the person ran is the same block a model's is, told apart: it
+    /// shows its output, is headed by itself, stays out of the summaries of the
+    /// model's work, and hands the surface back when it ends.
+    #[test]
+    fn a_command_the_person_ran_is_a_block_that_shows_what_it_printed() {
+        let mut app = app();
+        app.transcript = TranscriptVerbosity::Condensed;
+        app.apply(shell_started("shell_1", "echo hi"));
+        assert_eq!(
+            app.status,
+            Status::Executing,
+            "Ctrl+C has something to stop"
+        );
+        app.apply(event(EventPayload::ShellOutput {
+            shell_id: call("shell_1"),
+            data: "hi\n".to_owned(),
+        }));
+        let [Block::Tool(tool)] = &app.blocks[..] else {
+            panic!("one command block: {}", app.blocks.len());
+        };
+        assert!(tool.person && tool.expanded);
+        assert_eq!(
+            (tool.description.as_str(), tool.command.as_str()),
+            ("echo hi", "echo hi")
+        );
+        assert_eq!(tool.output, "hi\n");
+
+        app.apply(shell_finished("shell_1", "echo hi", 0, "hi\n"));
+        let Some(Block::Tool(tool)) = app.blocks.first() else {
+            panic!("the block stays");
+        };
+        assert!(tool.state == ToolState::Ok);
+        assert_eq!(tool.output, "hi\n");
+        assert_eq!(app.status, Status::Idle, "there is no turn to wait for");
+        assert!(
+            !groupable(&app.blocks[0]),
+            "it is not part of the model's working"
+        );
+    }
+
+    /// What the command printed was redacted on its way to the surface, and the
+    /// capture on disk is what it printed: the block it finishes in draws the first
+    /// and never reads the second, so a secret held out of the live output does not
+    /// come back when the command ends.
+    #[test]
+    fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let capture = dir.path().join("out.log");
+        std::fs::write(&capture, "token=hunter2\n".repeat(400)).expect("a capture");
+        let mut app = app();
+        app.apply(shell_started("shell_1", "env"));
+        app.apply(event(EventPayload::ShellFinished {
+            shell_id: call("shell_1"),
+            msg_id: MsgId::from("m9".to_owned()),
+            command: "env".to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 4,
+            output_inline: "[output omitted: 5600 bytes, kept in the capture]\ntoken=[redacted]\n"
+                .to_owned(),
+            output_path: Some(capture.display().to_string()),
+            output_bytes: 5600,
+            output_lines: 400,
+            binary: false,
+        }));
+        let Some(Block::Tool(tool)) = app.blocks.first() else {
+            panic!("the block stays");
+        };
+        assert!(tool.output_path.is_none(), "there is nothing to read back");
+        assert!(!tool.output.contains("hunter2"), "{}", tool.output);
+        assert!(tool.output.contains("token=[redacted]"), "{}", tool.output);
+        assert!(
+            !tool.output_head.contains("hunter2"),
+            "{}",
+            tool.output_head
+        );
+    }
+
+    /// A line typed while the command ran waits for the turn it becomes, so the
+    /// surface does not say it is idle with a turn owed.
+    #[test]
+    fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
+        let mut app = app();
+        app.apply(shell_started("shell_1", "sleep 1"));
+        app.queued.push("then fix it".to_owned());
+        app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
+        assert_eq!(app.status, Status::Thinking);
+
+        let mut failed = super::tests::app();
+        failed.apply(shell_started("shell_2", "false"));
+        failed.apply(shell_finished("shell_2", "false", 1, ""));
+        let Some(Block::Tool(tool)) = failed.blocks.first() else {
+            panic!("a block");
+        };
+        assert!(
+            tool.state == ToolState::Failed,
+            "a nonzero exit is a failure"
+        );
+        assert_eq!(failed.status, Status::Idle);
+    }
+
+    /// `Ctrl+E` is the editor, between turns: the line is the editor's to change and
+    /// is not touched here, and `End` is the key that reaches the end of a line.
+    #[test]
+    fn ctrl_e_asks_for_the_editor_and_only_between_turns() {
+        let mut app = app();
+        chars(&mut app, "a draft");
+        key(&mut app, KeyCode::Home);
+        assert_eq!(ctrl(&mut app, 'e'), Action::Edit);
+        assert_eq!(app.input.text(), "a draft", "asking changes nothing");
+        assert_eq!(app.input.cursor(), 0, "and does not move the cursor");
+
+        started_turn(&mut app, "t1");
+        assert_eq!(ctrl(&mut app, 'e'), Action::None);
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("between turns")
+            ),
+            "a turn is running, and the note says what to do"
+        );
+        assert_eq!(app.input.text(), "a draft");
+    }
+
+    /// What the editor left is the draft, from where it was, and the history walk
+    /// that was under way is over.
+    #[test]
+    fn the_editor_leaves_a_draft_to_send() {
+        let mut app = app();
+        app.history.push("earlier").ok();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        app.edited("rewritten\nover two lines".to_owned());
+        assert_eq!(app.input.text(), "rewritten\nover two lines");
+        assert_eq!(app.input.cursor(), app.input.text().len());
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("rewritten\nover two lines".to_owned())
+        );
+        // A failure the editor had does not mark the turn above it as failed.
+        app.apply(user_said("an earlier turn"));
+        app.report("neither `$VISUAL` nor `$EDITOR` names an editor", None);
+        assert!(
+            app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::User { ran: true, .. })),
+            "the turn above kept its mark"
+        );
+    }
+
+    /// Taking a row beside a placeholder replaces the word and not the paste: the
+    /// placeholder's label has spaces in it, and a word read from the text ends in
+    /// the middle of it.
+    #[test]
+    fn completing_a_mention_never_cuts_a_paste() {
+        let mut app = mentions();
+        chars(&mut app, "@sr");
+        let pasted = (1..=12)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        key(&mut app, KeyCode::Left);
+        assert!(app.list().is_some(), "the mention is still being typed");
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "@src/[Pasted 12 lines]");
+        assert_eq!(app.input.draft().text, format!("@src/{pasted}"));
     }
 
     /// A line that names nothing keeps its hint, and does not take the keys a
@@ -6163,8 +8336,8 @@ last line\n",
 
         ctrl(&mut app, 'a');
         assert_eq!(app.input.cursor(), 0, "ctrl-a is the start of the line");
-        ctrl(&mut app, 'e');
-        assert_eq!(app.input.cursor(), 7, "ctrl-e is the end of it");
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.input.cursor(), 7, "end is the end of it");
 
         ctrl(&mut app, 'w');
         assert_eq!(
@@ -6257,6 +8430,7 @@ last line\n",
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         key(&mut app, KeyCode::PageUp);
         assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -6374,6 +8548,9 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
+            questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -6479,6 +8656,9 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
+            questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -6520,6 +8700,9 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
+            questions: 0,
+            background_jobs: 0,
         };
         let finish = || {
             event(EventPayload::TurnFinished {
@@ -6594,6 +8777,9 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
+            questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -6642,6 +8828,7 @@ last line\n",
             .map(|at| Block::User {
                 text: format!("line {at}"),
                 ran: true,
+                files: Vec::new(),
                 attachments: Vec::new(),
             })
             .chain(std::iter::once(Block::Reply {
@@ -6665,6 +8852,7 @@ last line\n",
                 frozen: app.frozen.clone(),
                 unseen: app.unseen,
                 high: app.frozen_high,
+                force_stop_shown: false,
             };
             terminal
                 .draw(|frame| {
@@ -6685,6 +8873,7 @@ last line\n",
         app.blocks.push(Block::User {
             text: "arrived later".to_owned(),
             ran: true,
+            files: Vec::new(),
             attachments: Vec::new(),
         });
         draw(&mut app);
@@ -6920,6 +9109,8 @@ last line\n",
             Some(Summary {
                 thought: Some(Duration::from_millis(6_576)),
                 commands: 5,
+                questions: 0,
+                background_jobs: 0,
                 skills: 0,
             })
         );
@@ -6931,6 +9122,176 @@ last line\n",
                 ..
             }) if *thought == Duration::from_millis(576)
         ));
+    }
+
+    #[test]
+    fn questions_are_counted_apart_from_the_commands_that_asked_them() {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(reply_event(Some("weigh it"), "", Some(6_600)));
+        for index in 0..6 {
+            let id = format!("c{index}");
+            app.apply(started(&id));
+            app.apply(finished(&id, Some(0), "ok\n"));
+        }
+        app.apply(started("call_q"));
+        app.apply(owner_question("q1", "First?"));
+        app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(owner_question("q2", "Second?"));
+        app.apply(question_resolved(
+            "q2",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(finished("call_q", Some(0), "both answers\n"));
+        app.apply(turn_finished("t1"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+            Some(Summary {
+                thought: Some(Duration::from_millis(6_600)),
+                commands: 6,
+                questions: 2,
+                background_jobs: 0,
+                skills: 0,
+            }),
+            "questions have their own count and the asking call is not a command"
+        );
+    }
+
+    fn command_started(host: Option<&str>, invocation: &str, argv: &[&str]) -> StreamItem {
+        event(EventPayload::CommandInvoked {
+            call_id: host.map(call),
+            invocation_id: InvocationId::from(invocation),
+            name: "job".to_owned(),
+            argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        })
+    }
+
+    fn command_finished(invocation: &str, exit_code: i32) -> StreamItem {
+        event(EventPayload::CommandFinished {
+            invocation_id: InvocationId::from(invocation),
+            exit_code,
+            duration_ms: 1,
+        })
+    }
+
+    #[test]
+    fn a_group_counts_only_successful_background_job_starts() {
+        let mut app = app();
+        app.apply(turn_started("t1"));
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(finished("c1", Some(0), "job-1\n"));
+
+        app.apply(started("c2"));
+        app.apply(command_started(Some("c2"), "j2", &["start", "missing"]));
+        app.apply(command_finished("j2", 1));
+        app.apply(finished("c2", Some(1), "no such command\n"));
+
+        app.apply(started("c3"));
+        app.apply(command_started(Some("c3"), "j3", &["list"]));
+        app.apply(command_finished("j3", 0));
+        app.apply(finished("c3", Some(0), "job-1 running\n"));
+
+        app.apply(started("c4"));
+        app.apply(command_started(Some("c4"), "j4", &["start", "lost"]));
+        app.apply(finished("c4", Some(0), "job-4\n"));
+
+        app.apply(started("c5"));
+        app.apply(command_started(Some("c5"), "j5", &["start", "one"]));
+        app.apply(command_started(Some("c5"), "j6", &["start", "two"]));
+        app.apply(command_finished("j5", 0));
+        app.apply(command_finished("j6", 0));
+        app.apply(finished("c5", Some(0), "job-5\njob-6\n"));
+
+        app.apply(command_started(None, "j7", &["start", "standalone"]));
+        app.apply(command_finished("j7", 0));
+        app.apply(started("c6"));
+        app.apply(finished("c6", Some(0), "ok\n"));
+        app.apply(turn_finished("t1"));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 3);
+        assert_eq!(
+            summary.commands, 3,
+            "list, the unclosed start, and the unaffected call stay commands"
+        );
+        assert_eq!(summary.questions, 0);
+        assert_eq!(summary.skills, 0);
+    }
+
+    #[test]
+    fn a_job_start_counts_when_its_invocation_closes_after_the_call() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "late"]));
+        app.apply(finished("c1", Some(0), "job-1\n"));
+        app.apply(command_finished("j1", 0));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 1);
+        assert_eq!(summary.commands, 0);
+    }
+
+    #[test]
+    fn a_call_that_starts_a_job_and_asks_a_question_counts_both() {
+        let mut app = app();
+        app.apply(started("call_q"));
+        app.apply(command_started(Some("call_q"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(owner_question("q1", "Run the rest too?"));
+        app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(finished("call_q", Some(0), "job-1\n"));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 1);
+        assert_eq!(summary.questions, 1);
+        assert_eq!(
+            summary.commands, 0,
+            "a call that both started a job and asked a question is neither kind of command"
+        );
+    }
+
+    #[test]
+    fn a_successful_invocation_inside_a_failed_call_is_not_a_job_start() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(finished("c1", Some(1), "trailing failure\n"));
+        assert_eq!(summary_stats(&app.blocks), None);
+    }
+
+    #[test]
+    fn replay_keeps_the_questions_a_settled_call_asked() {
+        let mut app = app();
+        app.replay(
+            [
+                started("call_q"),
+                owner_question("q1", "Which target?"),
+                question_resolved("q1", servo_agent_sdk::QuestionOutcome::Answered),
+                finished("call_q", Some(0), "Staging\n"),
+            ],
+            &[],
+        );
+        assert!(app.question.is_none());
+        assert_eq!(
+            summary_stats(&app.blocks),
+            Some(Summary {
+                thought: None,
+                commands: 0,
+                questions: 1,
+                background_jobs: 0,
+                skills: 0,
+            })
+        );
     }
 
     #[test]
@@ -7134,6 +9495,18 @@ last line\n",
         );
     }
 
+    /// While a question hides the timers, a settled thought loses its duration and
+    /// keeps its token count, which is not a clock.
+    #[test]
+    fn a_hidden_timer_keeps_the_token_count_on_the_thought_line() {
+        let mut app = titled_app();
+        app.apply(thought_event(Some(420)));
+        app.apply(owner_question("q1", "Name?"));
+        let frame = frame_of(&app);
+        assert!(frame.contains("Thought, 420 tokens"), "{frame}");
+        assert!(!frame.contains("Thought for"), "{frame}");
+    }
+
     /// A retry redoes the thought, so the count the attempt before it reported
     /// goes with the clock that measured it.
     #[test]
@@ -7169,5 +9542,1124 @@ last line\n",
                 ..
             }
         ));
+    }
+
+    /// An app whose keys are the defaults with `file` laid over them.
+    fn keyed(file: &str) -> App {
+        let (keymap, warnings) = crate::keymap_file::from_text(file);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut app = app();
+        app.keymap = Arc::new(keymap);
+        app
+    }
+
+    fn keyed_press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    /// A key a person gave an action does what the action does, and the key the
+    /// action had before is not a newline or a send: giving it up means giving it
+    /// up.
+    #[test]
+    fn a_moved_key_does_what_its_action_does_and_the_old_key_does_nothing() {
+        let mut app = keyed(r#"{ "prompt": { "newline": "alt+j" } }"#);
+        app.input.insert("first");
+        let moved = keyed_press(KeyCode::Char('j'), KeyModifiers::ALT);
+        assert_eq!(app.key(moved), Action::None);
+        assert_eq!(app.input.text(), "first\n");
+        let old = keyed_press(KeyCode::Enter, KeyModifiers::SHIFT);
+        assert_eq!(
+            app.key(old),
+            Action::None,
+            "it neither sends nor starts a line"
+        );
+        assert_eq!(app.input.text(), "first\n");
+    }
+
+    #[test]
+    fn an_action_with_no_key_cannot_be_run() {
+        let mut app = keyed(r#"{ "prompt": { "delete_word": [] } }"#);
+        app.input.insert("one two");
+        app.key(keyed_press(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.input.text(), "one two");
+    }
+
+    #[test]
+    fn a_moved_scroll_key_moves_the_view_and_the_old_key_does_not() {
+        let mut app = keyed(r#"{ "transcript": { "page_up": "ctrl+k" } }"#);
+        app.viewport = 10;
+        app.bottom = 40;
+        app.scroll = 40;
+        app.key(keyed_press(KeyCode::PageUp, KeyModifiers::NONE));
+        assert!(app.follow, "PageUp was given up");
+        app.key(keyed_press(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert!(!app.follow, "the moved key pages");
+        assert_eq!(app.scroll, 30);
+    }
+
+    /// A reader deciding on an approval has to read what was refused, so the keys
+    /// that move the view work while the box is up, and none of them answers it.
+    #[test]
+    fn the_view_scrolls_while_a_request_waits_and_the_choice_stays_put() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        read(&mut app);
+        app.viewport = 10;
+        app.bottom = 40;
+        app.scroll = 40;
+        for press in [
+            keyed_press(KeyCode::Up, KeyModifiers::SHIFT),
+            keyed_press(KeyCode::Char('b'), KeyModifiers::CONTROL),
+            keyed_press(KeyCode::PageUp, KeyModifiers::NONE),
+        ] {
+            let before = app.scroll;
+            assert_eq!(app.key(press), Action::None);
+            assert!(app.scroll < before, "{press:?} moved the view");
+        }
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+    }
+
+    #[test]
+    fn the_approval_box_moves_on_the_keys_the_map_gives_it() {
+        let mut app = keyed(r#"{ "approval": { "next": "ctrl+n", "previous": "ctrl+p" } }"#);
+        app.apply(asked(narrow()));
+        read(&mut app);
+        app.key(keyed_press(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 1);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.approval.as_ref().expect("a box").pick,
+            1,
+            "the arrow was given up"
+        );
+        app.key(keyed_press(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+    }
+
+    #[test]
+    fn the_list_moves_on_the_keys_the_map_gives_it() {
+        let mut app = keyed(r#"{ "completion": { "next": "ctrl+n" } }"#);
+        app.candidates = ["help", "model", "new"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                ..Candidate::default()
+            })
+            .collect();
+        app.key(keyed_press(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.key(keyed_press(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(app.list().map(|menu| menu.picked), Some(1));
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.list().map(|menu| menu.picked),
+            Some(1),
+            "the arrow was given up, so it no longer moves the pick"
+        );
+    }
+
+    /// Only the modifiers the alternate submit is on are worth following: a person
+    /// who moved it to Alt+Enter has no use for Ctrl changing the send control.
+    #[test]
+    fn only_the_modifiers_of_the_alternate_submit_are_followed() {
+        let mut app = keyed(r#"{ "prompt": { "submit_alternate": ["alt+enter"] } }"#);
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        assert!(!app.alternate_held(), "Ctrl is not a key of the alternate");
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        assert!(app.alternate_held());
+
+        let mut sent = keyed(r#"{ "prompt": { "submit_alternate": ["alt+enter"] } }"#);
+        sent.input.insert("x");
+        assert_eq!(
+            sent.key(keyed_press(KeyCode::Enter, KeyModifiers::CONTROL)),
+            Action::None,
+            "Ctrl+Enter was given up"
+        );
+        assert_eq!(sent.input.text(), "x");
+    }
+
+    /// The send control shows what `Enter` would do with what is held, so it asks
+    /// the keymap about the whole chord: a modifier that belongs to a key the
+    /// alternate submit no longer has changes nothing.
+    #[test]
+    fn the_send_control_follows_the_whole_chord_held_with_enter() {
+        let down = |app: &mut App, codes: &[ModifierKeyCode]| {
+            for code in codes {
+                app.key(modifier(*code, KeyEventKind::Press));
+            }
+        };
+
+        // Moved to Alt+S: holding Alt makes Enter nothing at all, not the alternate.
+        let mut moved = keyed(r#"{ "prompt": { "submit_alternate": ["alt+s"] } }"#);
+        down(&mut moved, &[ModifierKeyCode::LeftAlt]);
+        assert!(!moved.alternate_held(), "Alt+Enter was given up");
+
+        // Moved to Ctrl+Shift+Enter: Ctrl alone is a plain Ctrl+Enter, which is not
+        // bound, and the control turns only when both are down.
+        let mut chord = keyed(r#"{ "prompt": { "submit_alternate": ["ctrl+shift+enter"] } }"#);
+        down(&mut chord, &[ModifierKeyCode::LeftControl]);
+        assert!(!chord.alternate_held(), "Ctrl alone is not the chord");
+        down(&mut chord, &[ModifierKeyCode::LeftShift]);
+        assert!(chord.alternate_held(), "Ctrl and Shift are");
+        chord.key(modifier(ModifierKeyCode::LeftShift, KeyEventKind::Release));
+        assert!(!chord.alternate_held(), "and Shift going up ends it");
+
+        // The defaults still turn on either key, and a key of the other kind is
+        // still only that key.
+        for code in [ModifierKeyCode::LeftControl, ModifierKeyCode::RightAlt] {
+            let mut plain = app();
+            down(&mut plain, &[code]);
+            assert!(plain.alternate_held(), "{code:?}");
+        }
+    }
+
+    /// `Super+Enter` is not `Enter`: a key nothing names must not send a line or
+    /// answer a request.
+    #[test]
+    fn a_key_held_with_super_neither_sends_nor_answers() {
+        let mut sending = app();
+        sending.input.insert("hi");
+        assert_eq!(
+            sending.key(keyed_press(KeyCode::Enter, KeyModifiers::SUPER)),
+            Action::None
+        );
+        assert_eq!(sending.input.text(), "hi");
+
+        let mut asked = app();
+        asked.apply(self::asked(narrow()));
+        read(&mut asked);
+        for code in [KeyCode::Enter, KeyCode::Down] {
+            assert_eq!(
+                asked.key(keyed_press(code, KeyModifiers::SUPER)),
+                Action::None
+            );
+        }
+        assert_eq!(asked.approval.as_ref().expect("a box").pick, 0);
+    }
+
+    /// A reader's Ctrl+Alt+C still stops the turn, and Alt+Shift+Up still scrolls:
+    /// what is held beyond what a binding names does not take the key away.
+    #[test]
+    fn a_key_held_with_more_than_a_binding_names_still_does_what_it_holds() {
+        let mut busy = app();
+        busy.status = Status::Working;
+        assert_eq!(
+            busy.key(keyed_press(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT
+            )),
+            Action::Interrupt
+        );
+
+        let mut reading = app();
+        reading.viewport = 10;
+        reading.bottom = 40;
+        reading.scroll = 40;
+        reading.key(keyed_press(
+            KeyCode::Up,
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+        ));
+        assert!(!reading.follow);
+        assert_eq!(reading.scroll, 35, "half a page up");
+    }
+
+    /// Ctrl+Up is not Up, so with the list open it does not move the pick: it walks
+    /// the line's history like the arrow does when nothing is open.
+    #[test]
+    fn a_modified_arrow_leaves_the_list_and_walks_the_history() {
+        let mut app = app();
+        app.history.push("older prompt").unwrap();
+        app.candidates = ["help", "model"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                ..Candidate::default()
+            })
+            .collect();
+        app.key(keyed_press(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert!(app.list().is_some());
+        app.key(keyed_press(KeyCode::Up, KeyModifiers::CONTROL));
+        assert_eq!(app.input.text(), "older prompt");
+    }
+
+    /// What an aside leaves of the conversation: nothing is added to it, and the
+    /// box is a pending one until its reply lands.
+    #[test]
+    fn floating_an_aside_adds_no_block_to_the_transcript() {
+        let mut app = app();
+        app.sent("what is a mutex".to_owned());
+        let before = app.blocks.len();
+
+        app.float("btw");
+
+        assert_eq!(app.blocks.len(), before, "the box is not a block");
+        let open = app.aside.as_ref().expect("a box is open");
+        assert_eq!(open.title, "btw");
+        assert_eq!(open.state, crate::aside::State::Pending);
+    }
+
+    /// One aside at a time: asking another while one is open puts the new one up
+    /// in its place, pending, with nothing left of the old answer.
+    #[test]
+    fn a_second_aside_replaces_the_first() {
+        let mut app = app();
+        app.float("one");
+        app.landed(Ok("first answer".to_owned()));
+
+        app.float("two");
+
+        let open = app.aside.as_ref().expect("a box is open");
+        assert_eq!(open.title, "two");
+        assert_eq!(open.state, crate::aside::State::Pending);
+    }
+
+    /// The reply that lands is shown in the box, and a failure is shown there
+    /// too, as the problem it ended in.
+    #[test]
+    fn a_reply_that_lands_is_shown_in_the_box() {
+        let mut app = app();
+        app.float("btw");
+        app.landed(Ok("because".to_owned()));
+        assert_eq!(
+            app.aside.as_ref().map(|open| open.state.clone()),
+            Some(crate::aside::State::Answered("because".to_owned()))
+        );
+
+        app.float("btw");
+        app.landed(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+        assert!(matches!(
+            app.aside.as_ref().map(|open| &open.state),
+            Some(crate::aside::State::Failed { problem, .. }) if problem == "no route"
+        ));
+    }
+
+    /// A reply with no box left to land in is dropped on the floor, not turned into
+    /// a block: the box was closed, and a closed box is what nobody wanted.
+    #[test]
+    fn a_reply_with_no_box_open_shows_nowhere() {
+        let mut app = app();
+        app.landed(Ok("late".to_owned()));
+        assert!(app.aside.is_none());
+        assert!(app.blocks.is_empty(), "nothing is said in the transcript");
+    }
+
+    /// The box is modal: what is typed while it is up does not reach the field.
+    #[test]
+    fn typing_while_the_box_is_up_does_not_reach_the_field() {
+        let mut app = app();
+        app.float("btw");
+
+        chars(&mut app, "abc");
+        app.paste("pasted");
+
+        assert_eq!(app.input.text(), "");
+        assert!(app.aside.is_some(), "no letter closes it");
+    }
+
+    /// Closing leaves the view as it was: no block, the field empty, and the keys
+    /// are the field's again.
+    #[test]
+    fn closing_the_box_leaves_the_view_as_it_was() {
+        let mut app = app();
+        app.sent("what is a mutex".to_owned());
+        let before = app.blocks.len();
+        app.float("btw");
+        app.landed(Ok("because".to_owned()));
+
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+
+        assert!(app.aside.is_none());
+        assert_eq!(app.blocks.len(), before);
+        chars(&mut app, "ok");
+        assert_eq!(app.input.text(), "ok", "the field has the keys back");
+    }
+
+    /// Enter closes the box rather than sending whatever the field holds.
+    #[test]
+    fn enter_closes_the_box_and_sends_nothing() {
+        let mut app = app();
+        app.input.insert("a draft");
+        app.float("btw");
+
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+
+        assert!(app.aside.is_none());
+        assert_eq!(
+            app.input.text(),
+            "a draft",
+            "the draft is still in the field"
+        );
+    }
+
+    /// Ctrl+C closes the box and nothing more: it does not interrupt the turn
+    /// running behind it, and once the box is gone it is Ctrl+C again.
+    #[test]
+    fn ctrl_c_closes_the_box_and_does_not_interrupt_the_turn() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn_1"),
+        }));
+        app.float("btw");
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+        assert_eq!(app.key(ctrl_c), Action::None);
+        assert!(app.aside.is_none(), "the box is closed");
+
+        assert_eq!(
+            app.key(ctrl_c),
+            Action::Interrupt,
+            "the next one is the turn's"
+        );
+    }
+
+    /// The box has its own frame counter, advanced on the tick while the reply is
+    /// pending, because the readout's only turns while a turn is running.
+    #[test]
+    fn the_tick_turns_the_spinner_only_while_the_reply_is_pending() {
+        let mut app = app();
+        app.float("btw");
+        app.spin();
+        app.spin();
+        let pending = app.aside.as_ref().expect("a box").frame();
+        assert_eq!(pending, 2, "idle surface, pending box: it still turns");
+
+        app.landed(Ok("because".to_owned()));
+        app.spin();
+        assert_eq!(app.aside.as_ref().expect("a box").frame(), pending);
+    }
+
+    /// An idle session with background jobs still running opens a force-stop
+    /// pop-up on Esc: Enter asks for the stop and every other key leaves the jobs
+    /// running. A busy session still stops its turn instead, and an idle one with
+    /// no jobs has nothing to ask about.
+    #[test]
+    fn escape_with_running_jobs_asks_before_force_stopping_them() {
+        let mut app = app();
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(!app.force_stop, "no jobs, no question");
+
+        app.set_background_jobs(2);
+        app.input.insert("draft");
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(app.force_stop, "Esc asks while the session is idle");
+        assert_eq!(app.input.text(), "draft", "the draft is not thrown away");
+
+        app.paste("more");
+        assert_eq!(app.input.text(), "draft", "a paste waits for the answer");
+        for code in [
+            KeyCode::Char('x'),
+            KeyCode::Backspace,
+            KeyCode::Tab,
+            KeyCode::Esc,
+            KeyCode::Char('c'),
+        ] {
+            app.force_stop = true;
+            let event = if code == KeyCode::Char('c') {
+                KeyEvent::new(code, KeyModifiers::CONTROL)
+            } else {
+                KeyEvent::new(code, KeyModifiers::NONE)
+            };
+            assert_eq!(app.key(event), Action::None, "{code:?}");
+            assert!(!app.force_stop, "{code:?} closes the question");
+            assert_eq!(app.input.text(), "draft", "{code:?} is not typed");
+        }
+
+        app.force_stop = true;
+        app.force_stop_shown = true;
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ForceStop,
+            "Enter is the way to stop them"
+        );
+        assert!(!app.force_stop, "the question closes on its answer");
+        assert!(!app.force_stop_shown, "the shown state closes with it");
+
+        app.force_stop = true;
+        app.status = Status::Thinking;
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(!app.force_stop);
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::Interrupt);
+    }
+
+    /// Enter confirms the force-stop question only after a frame drew it, so a
+    /// terminal too small to show the pop-up cannot stop jobs unseen.
+    #[test]
+    fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
+        let mut app = app();
+        app.set_background_jobs(1);
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(app.force_stop, "an idle Esc asks to stop the running job");
+
+        app.settle(crate::view::Settled {
+            top: 0,
+            bottom: 0,
+            window: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+            force_stop_shown: false,
+        });
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::None,
+            "a question no frame showed cannot be confirmed"
+        );
+        assert!(app.force_stop, "the unseen question stays open");
+        assert_eq!(app.input.text(), "", "Enter is not typed while it waits");
+
+        app.settle(crate::view::Settled {
+            top: 0,
+            bottom: 0,
+            window: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+            force_stop_shown: true,
+        });
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ForceStop,
+            "once drawn, Enter stops the jobs"
+        );
+        assert!(!app.force_stop);
+        assert!(!app.force_stop_shown);
+    }
+
+    /// Prompt adornments advance on every tick, including while the session is
+    /// idle with background jobs, while the transcript's spinner and clocks only
+    /// turn during a turn.
+    #[test]
+    fn prompt_adornments_turn_while_idle_and_the_transcript_waits_for_a_turn() {
+        let mut app = app();
+        let resting = app.ticks;
+        let resting_adornments = app.adornment_ticks;
+        app.spin();
+        assert_eq!(app.ticks, resting, "an idle transcript rests");
+        assert_eq!(
+            app.adornment_ticks,
+            resting_adornments + 1,
+            "an idle surface still advances prompt adornments"
+        );
+
+        app.set_background_jobs(1);
+        app.spin();
+        assert_eq!(
+            app.ticks, resting,
+            "a running job does not turn the idle transcript"
+        );
+        assert_eq!(
+            app.adornment_ticks,
+            resting_adornments + 2,
+            "the job's adornment spinner keeps moving while idle"
+        );
+
+        app.set_background_jobs(0);
+        app.spin();
+        assert_eq!(app.ticks, resting);
+        assert_eq!(app.adornment_ticks, resting_adornments + 3);
+
+        app.apply(turn_started("t1"));
+        app.spin();
+        assert_eq!(app.ticks, resting + 1, "a busy transcript turns");
+        assert_eq!(app.adornment_ticks, resting_adornments + 4);
+        app.set_background_jobs(1);
+        app.spin();
+        assert_eq!(app.ticks, resting + 2, "both turn while busy with jobs");
+        assert_eq!(app.adornment_ticks, resting_adornments + 5);
+    }
+
+    /// When the last job settles while the question is up there is nothing left
+    /// to stop, so the pop-up closes with the count.
+    #[test]
+    fn the_force_stop_popup_closes_when_the_last_job_settles() {
+        let mut app = app();
+        app.set_background_jobs(1);
+        app.force_stop = true;
+        app.set_background_jobs(0);
+        assert!(!app.force_stop);
+    }
+
+    #[test]
+    fn an_idle_spinner_turns_while_the_keychain_waits_only() {
+        let mut app = app();
+        let before = app.ticks;
+        app.spin();
+        assert_eq!(app.ticks, before, "an idle surface is still");
+
+        app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+        app.spin();
+        assert_eq!(
+            app.ticks,
+            before.wrapping_add(1),
+            "a plugin status turns the mark without a busy turn"
+        );
+
+        app.plugin_status = None;
+        app.spin();
+        assert_eq!(app.ticks, before.wrapping_add(1), "it settles when done");
+    }
+
+    /// What a frame drew of the answer reaches the box, so the keys scroll through
+    /// the rows that were really there.
+    #[test]
+    fn a_frame_tells_the_box_how_much_it_drew() {
+        let mut app = app();
+        app.float("btw");
+        app.landed(Ok("a long answer".to_owned()));
+        // As a frame with room for ten of its thirty rows would have said.
+        app.aside
+            .as_ref()
+            .expect("a box")
+            .drew(crate::aside::Shown { rows: 30, page: 10 });
+
+        key(&mut app, KeyCode::End);
+
+        assert_eq!(app.aside.as_ref().expect("a box").top(), 20);
+    }
+
+    /// The box answers to the keymap, not to keys of its own: the key a person gave
+    /// the close action closes it, and the one it replaced no longer does.
+    #[test]
+    fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
+        let mut app = keyed(r#"{ "aside": { "close": "q" } }"#);
+        app.float("btw");
+
+        assert_eq!(
+            app.key(keyed_press(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.aside.is_some(), "Enter was moved off closing it");
+        assert_eq!(
+            app.key(keyed_press(KeyCode::Char('q'), KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.aside.is_none(), "the moved key closes it");
+        assert_eq!(app.input.text(), "", "and neither went to the field");
+
+        app.float("btw");
+        app.key(keyed_press(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(
+            app.aside.is_none(),
+            "the keys that cannot be moved still close it"
+        );
+    }
+
+    /// A key given to the field, the transcript, or a picker is that place's: with
+    /// the box up it is dropped, so the field is not typed into and the transcript
+    /// is not scrolled through the box.
+    #[test]
+    fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
+        let mut app = keyed(
+            r#"{ "prompt": { "newline": "alt+n" },
+                 "transcript": { "toggle_output": "ctrl+t" },
+                 "picker": { "next": "n" } }"#,
+        );
+        app.input.insert("draft");
+        app.float("btw");
+        for event in [
+            keyed_press(KeyCode::Char('n'), KeyModifiers::ALT),
+            keyed_press(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            keyed_press(KeyCode::Char('n'), KeyModifiers::NONE),
+            keyed_press(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            keyed_press(KeyCode::Backspace, KeyModifiers::NONE),
+            keyed_press(KeyCode::Tab, KeyModifiers::NONE),
+        ] {
+            assert_eq!(app.key(event), Action::None, "{event:?}");
+            assert!(app.aside.is_some(), "{event:?} does not close it");
+            assert_eq!(
+                app.input.text(),
+                "draft",
+                "{event:?} does not reach the field"
+            );
+        }
+    }
+
+    fn owner_question(id: &str, text: &str) -> StreamItem {
+        owner_question_with(id, text, None, &[], false)
+    }
+
+    fn owner_question_with(
+        id: &str,
+        text: &str,
+        title: Option<&str>,
+        choices: &[&str],
+        multiple: bool,
+    ) -> StreamItem {
+        owner_question_full(id, text, title, choices, multiple, false)
+    }
+
+    fn owner_question_full(
+        id: &str,
+        text: &str,
+        title: Option<&str>,
+        choices: &[&str],
+        multiple: bool,
+        allow_blank: bool,
+    ) -> StreamItem {
+        event(EventPayload::QuestionRequested {
+            question_id: QuestionId::from(id.to_owned()),
+            call_id: "call_q".into(),
+            question: text.to_owned(),
+            title: title.map(str::to_owned),
+            choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+            multiple,
+            allow_blank,
+        })
+    }
+
+    fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
+        event(EventPayload::QuestionResolved {
+            question_id: QuestionId::from(id.to_owned()),
+            outcome,
+        })
+    }
+
+    fn question_answer(app: &App) -> &str {
+        app.question.as_ref().expect("a question").answer.text()
+    }
+
+    /// Enter submits, Shift+Enter writes a new line, a remapped prompt newline
+    /// does the same, and the explicit alternate submit still answers.
+    #[test]
+    fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
+        let mut app = keyed(r#"{ "prompt": { "newline": "alt+j" } }"#);
+        app.apply(owner_question_with(
+            "q1",
+            "What should the title be?",
+            Some("Title"),
+            &[],
+            false,
+        ));
+        let open = app.question.as_ref().expect("open");
+        assert_eq!(open.text, "What should the title be?");
+        assert_eq!(open.title.as_deref(), Some("Title"));
+
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+            Action::None
+        );
+        assert_eq!(question_answer(&app), "a\n");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT)),
+            Action::None
+        );
+        assert_eq!(question_answer(&app), "a\n\n");
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+                if id == QuestionId::from("q1".to_owned()) && answer == "a\n\nb"
+        ));
+        assert!(app.question.is_none());
+
+        app.apply(owner_question("q2", "Second?"));
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+                if id == QuestionId::from("q2".to_owned()) && answer == "x"
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// A single-select question moves its pointer, ignores editing keys and
+    /// submits exactly the offered choice.
+    #[test]
+    fn a_single_choice_question_submits_the_picked_offered_choice() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests"],
+            false,
+        ));
+        app.paste("ignored");
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(question_answer(&app), "");
+        assert_eq!(app.question.as_ref().expect("open").pick, 0);
+
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 0);
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Tests".to_owned()]
+                    && context.is_none()
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// A multi-select question needs at least one checked choice and answers
+    /// in choice order regardless of the order they were checked.
+    #[test]
+    fn a_multi_select_question_requires_and_orders_its_selected_choices() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests", "Docs"],
+            true,
+        ));
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [false, false, false]
+        );
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [false, false, true]
+        );
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [true, true, true]
+        );
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [true, false, true]
+        );
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Lint".to_owned(), "Docs".to_owned()]
+                    && context.is_none()
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// Choice questions move with j and k, and Tab moves focus to an optional
+    /// context field where typing, pasting, and Shift+Enter edit a note that
+    /// travels with the selected choice.
+    #[test]
+    fn a_choice_question_moves_with_j_k_and_submits_optional_context() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests"],
+            false,
+        ));
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 0);
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert!(app.question.as_ref().expect("open").context_focused);
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        assert_eq!(app.question.as_ref().expect("open").context.text(), "jk");
+        app.paste("\r\nnote");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Tests".to_owned()]
+                    && context.as_deref() == Some("jk\nnote\nx")
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// Moving focus to the context field and typing there never clears the
+    /// missing-selection alert, whitespace-only context is omitted, and BackTab
+    /// returns to the choices.
+    #[test]
+    fn a_multi_select_question_keeps_its_alert_while_editing_context() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests"],
+            true,
+        ));
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.paste("   ");
+        assert!(app.question.as_ref().expect("open").blank);
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").context_focused);
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Lint".to_owned()]
+                    && context.is_none()
+        ));
+    }
+
+    /// A queued question keeps its title, choices, and multiplicity when it
+    /// comes forward.
+    #[test]
+    fn a_queued_choice_question_restores_its_metadata() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "First?",
+            Some("First"),
+            &["Yes", "No"],
+            false,
+        ));
+        app.apply(owner_question_with(
+            "q2",
+            "Second?",
+            Some("Second"),
+            &["Lint", "Tests"],
+            true,
+        ));
+        assert!(matches!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Action::ResolveQuestion(id, QuestionReply::Declined)
+                if id == QuestionId::from("q1".to_owned())
+        ));
+        let second = app.question.as_ref().expect("second");
+        assert_eq!(second.id, QuestionId::from("q2".to_owned()));
+        assert_eq!(second.title.as_deref(), Some("Second"));
+        assert_eq!(second.choices, ["Lint".to_owned(), "Tests".to_owned()]);
+        assert!(second.multiple);
+        assert_eq!(second.pick, 0);
+        assert_eq!(second.selected, [false, false]);
+    }
+
+    /// Whitespace alone is not an answer: the modal stays up and says so until
+    /// editing clears the hint, and the prompt draft is never touched.
+    #[test]
+    fn a_blank_question_submit_is_refused_and_keeps_the_prompt_draft() {
+        let mut app = app();
+        app.input.insert("prompt draft");
+        app.apply(owner_question("q1", "Name?"));
+        for ch in [' ', '\t'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+        assert_eq!(app.input.text(), "prompt draft");
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        assert_eq!(question_answer(&app), " \tx");
+    }
+
+    #[test]
+    fn a_question_that_allows_blank_submits_an_empty_answer() {
+        let mut app = app();
+        app.apply(owner_question_full(
+            "q1",
+            "Optional note?",
+            None,
+            &[],
+            false,
+            true,
+        ));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+                if id == QuestionId::from("q1".to_owned()) && answer.is_empty()
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// Esc declines the front question and the next queued one takes its place
+    /// with a fresh draft, in arrival order.
+    #[test]
+    fn declining_a_question_advances_the_queue_in_order() {
+        let mut app = app();
+        app.apply(owner_question("q1", "First?"));
+        app.apply(owner_question("q2", "Second?"));
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(matches!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Action::ResolveQuestion(id, QuestionReply::Declined)
+                if id == QuestionId::from("q1".to_owned())
+        ));
+        let second = app.question.as_ref().expect("second");
+        assert_eq!(second.id, QuestionId::from("q2".to_owned()));
+        assert_eq!(second.answer.text(), "");
+    }
+
+    /// A resolution from outside closes the modal it names and promotes what is
+    /// waiting; an unknown id changes nothing.
+    #[test]
+    fn an_external_question_resolution_advances_the_queue() {
+        let mut app = app();
+        app.apply(owner_question("q1", "First?"));
+        app.apply(owner_question("q2", "Second?"));
+        assert!(!app.apply(question_resolved(
+            "other",
+            servo_agent_sdk::QuestionOutcome::Cancelled
+        )));
+        assert_eq!(
+            app.question.as_ref().expect("open").id,
+            QuestionId::from("q1".to_owned())
+        );
+        assert!(app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Cancelled
+        )));
+        assert_eq!(
+            app.question.as_ref().expect("next").id,
+            QuestionId::from("q2".to_owned())
+        );
+    }
+
+    /// An approval is more urgent than a pending question: it hides the question
+    /// without losing its draft, takes its own keys, and gives the draft back
+    /// once resolved.
+    #[test]
+    fn an_approval_stands_in_front_of_a_question_and_restores_its_draft() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Name?"));
+        for ch in "draft".chars() {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.apply(asked(narrow()));
+        read(&mut app);
+        assert!(app.approval.is_some());
+        let shown = crate::view::View::from(&app);
+        assert!(shown.question.is_none(), "approval hides the question");
+        assert!(!shown.hide_timers, "approval shows the timers again");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        assert_eq!(question_answer(&app), "draft");
+        let answer = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(answer, Action::Resolve(_, _)));
+        assert!(app.approval.is_none());
+        assert_eq!(question_answer(&app), "draft");
+        let shown = crate::view::View::from(&app);
+        assert!(shown.question.is_some());
+        assert!(shown.hide_timers);
+    }
+
+    /// A startup question also stands in front of an owner question, so neither
+    /// the question nor its timer suppression is shown until startup resolves.
+    #[test]
+    fn a_startup_question_stands_in_front_of_a_question_and_its_timers() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Name?"));
+        app.asking(StartupQuestion::new(
+            "Project `/tmp/x` is not trusted.",
+            "Trust this project?",
+            vec!["Trust".to_owned(), "Decline".to_owned()],
+        ));
+        let shown = crate::view::View::from(&app);
+        assert!(shown.startup.is_some());
+        assert!(shown.question.is_none());
+        assert!(!shown.hide_timers);
+    }
+
+    /// Replaying a log never pops up an old question, while its resolution also
+    /// stays inert rather than changing live state.
+    #[test]
+    fn replaying_never_opens_a_question_modal() {
+        let mut app = app();
+        app.replay(
+            [
+                owner_question("q1", "Old?"),
+                question_resolved("q1", servo_agent_sdk::QuestionOutcome::Cancelled),
+            ],
+            &[],
+        );
+        assert!(app.question.is_none());
+        assert!(app.questions.is_empty());
+    }
+
+    /// Pasting into the question fills its answer and pasted controls are
+    /// sanitized; the cursor and backspace edit the multiline draft.
+    #[test]
+    fn a_question_accepts_sanitized_multiline_paste_and_editing() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Details?"));
+        app.input.insert("prompt");
+        app.paste("line one\r\nline two");
+        let pasted = question_answer(&app).to_owned();
+        assert_eq!(pasted, "line one\nline two");
+        assert!(!pasted.contains('\r'));
+        assert_eq!(app.input.text(), "prompt");
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(question_answer(&app).len(), pasted.len() - 1);
+    }
+
+    /// Ctrl+C interrupts a running turn without answering or closing the
+    /// question; an idle surface ignores it rather than declining.
+    #[test]
+    fn ctrl_c_interrupts_a_busy_turn_without_answering_the_question() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Still there?"));
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Action::None
+        );
+        assert!(app.question.is_some());
+        app.status = Status::Working;
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Action::Interrupt
+        );
+        assert!(app.question.is_some());
     }
 }

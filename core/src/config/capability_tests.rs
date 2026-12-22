@@ -1,5 +1,5 @@
 //! The F112 capability and request keys: how they are read, checked, and resolved
-//! into the profile a session sends with (ADR-0028).
+//! into the profile a session sends with (ADR-0041).
 
 use std::collections::BTreeSet;
 
@@ -58,9 +58,9 @@ fn config_with_catalog(model: Value, catalog: &str) -> Result<Config, ConfigErro
     });
     std::fs::write(&path, value.to_string()).expect("write");
     let home = dir.path().join("servo");
-    ContextWindows::from_catalog(catalog, 1)
+    ModelCatalog::from_catalog(catalog, 1)
         .expect("a catalog")
-        .save(&ContextWindows::cache_path(&home))
+        .save(&ModelCatalog::cache_path(&home))
         .expect("cache");
     let sources = Sources::new(dir.path())
         .with_user_config(path)
@@ -634,7 +634,7 @@ mod resolution {
             "default"
         );
 
-        config.context_windows = ContextWindows::from_catalog(
+        config.catalog = ModelCatalog::from_catalog(
             &catalog_of(&json!({"interleaved": {"field": "reasoning_details"}})),
             1,
         )
@@ -649,7 +649,7 @@ mod resolution {
             json!({}),
             json!({"capabilities": {"reasoning": {"echo": "reasoning"}}}),
         );
-        declared.context_windows = config.context_windows.clone();
+        declared.catalog = config.catalog.clone();
         assert_eq!(
             profile(&declared).dialect.reasoning_echo,
             ReasoningEcho::Reasoning,
@@ -660,7 +660,7 @@ mod resolution {
             json!({"capabilities": {"reasoning": {"echo": "none"}}}),
             json!({}),
         );
-        none.context_windows = config.context_windows.clone();
+        none.catalog = config.catalog.clone();
         assert_eq!(
             profile(&none).dialect.reasoning_echo,
             ReasoningEcho::None,
@@ -671,7 +671,7 @@ mod resolution {
     #[test]
     fn the_catalog_never_changes_the_system_role_or_strict_tools() {
         let mut config = loaded(json!({}), json!({}));
-        config.context_windows = ContextWindows::from_catalog(
+        config.catalog = ModelCatalog::from_catalog(
             &catalog_of(&json!({
                 "tool_call": true, "structured_output": true,
                 "interleaved": {"field": "reasoning_content"}
@@ -687,7 +687,7 @@ mod resolution {
     #[test]
     fn a_catalog_entry_without_a_reasoning_field_leaves_the_default_echo() {
         let mut config = loaded(json!({}), json!({}));
-        config.context_windows = ContextWindows::from_catalog(
+        config.catalog = ModelCatalog::from_catalog(
             &catalog_of(&json!({"interleaved": true, "tool_call": true})),
             1,
         )
@@ -703,7 +703,7 @@ mod resolution {
     #[test]
     fn an_endpoint_with_no_provider_block_still_reads_the_catalogs_echo() {
         let mut config = loaded(json!({}), json!({}));
-        config.context_windows = ContextWindows::from_catalog(
+        config.catalog = ModelCatalog::from_catalog(
             &json!({"envonly": {"models": {"gpt-5": {
                 "interleaved": {"field": "reasoning_details"}
             }}}})
@@ -766,7 +766,7 @@ mod resolution {
     }
 }
 
-/// The catalog's audio input fact decides an undeclared `parts` (ADR-0028): a
+/// The catalog's audio input fact decides an undeclared `parts` (ADR-0041): a
 /// listing without audio refuses a recording, a listing with it or without a
 /// word on it sends as before, and a declaration always wins.
 mod audio_from_the_catalog {
@@ -782,7 +782,7 @@ mod audio_from_the_catalog {
 
     fn cataloged(provider: Value, model: Value, catalog: &str) -> Config {
         let mut config = loaded(provider, model);
-        config.context_windows = ContextWindows::from_catalog(catalog, 1).unwrap();
+        config.catalog = ModelCatalog::from_catalog(catalog, 1).unwrap();
         config
     }
 
@@ -895,7 +895,7 @@ mod audio_from_the_catalog {
     #[test]
     fn an_endpoint_with_no_provider_block_reads_the_catalogs_audio_fact() {
         let mut config = loaded(json!({}), json!({}));
-        config.context_windows = ContextWindows::from_catalog(
+        config.catalog = ModelCatalog::from_catalog(
             &json!({"envonly": {"models": {"gpt-5": {
                 "modalities": {"input": ["text"]}
             }}}})
@@ -910,4 +910,63 @@ mod audio_from_the_catalog {
 
         assert!(!config.reasoning_profile(&env_only).accepts(Part::Audio));
     }
+}
+
+/// What a config states about the facts the catalog carries: the echo and the
+/// parts, at either level, and every configured knob a fact could refuse.
+#[test]
+fn capabilities_are_stated_only_when_the_catalog_has_nothing_left_to_supply() {
+    let echo_and_parts = json!({"reasoning": {"echo": "none"}, "parts": ["text"]});
+    let stated = |provider: Value, model: Value| {
+        let config = config_of(provider, model).expect("loads");
+        config.configured_capabilities(&config.model)
+    };
+
+    assert!(stated(
+        json!({"capabilities": echo_and_parts.clone()}),
+        json!({})
+    ));
+    assert!(stated(
+        json!({}),
+        json!({"capabilities": echo_and_parts.clone()})
+    ));
+    assert!(stated(
+        json!({"capabilities": {"parts": ["text"]}}),
+        json!({"capabilities": {"reasoning": {"echo": "none"}}})
+    ));
+    assert!(!stated(json!({}), json!({})));
+    assert!(!stated(
+        json!({"capabilities": {"parts": ["text"]}}),
+        json!({})
+    ));
+    assert!(!stated(
+        json!({"capabilities": {"reasoning": {"echo": "none"}}}),
+        json!({})
+    ));
+    assert!(
+        !stated(
+            json!({"capabilities": echo_and_parts.clone()}),
+            json!({"request": {"tool_choice": "auto"}})
+        ),
+        "the catalog could refuse the knob"
+    );
+    assert!(stated(
+        json!({"capabilities": echo_and_parts.clone()}),
+        json!({"request": {"seed": 1, "max_completion_tokens": 10}})
+    ));
+    assert!(stated(
+        json!({"capabilities": {
+            "reasoning": {"echo": "none"}, "parts": ["text"],
+            "request_params": ["response_format"]
+        }}),
+        json!({"request": {"response_format": "text"}})
+    ));
+
+    let env_only = config_of(json!({}), json!({})).expect("loads");
+    let mut elsewhere = env_only.model.clone();
+    elsewhere.provider = "not-configured".to_owned();
+    assert!(
+        !env_only.configured_capabilities(&elsewhere),
+        "a provider with no block states nothing"
+    );
 }

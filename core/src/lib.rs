@@ -12,7 +12,10 @@
 
 mod actor;
 pub mod admin;
+mod aside;
+mod ask_user;
 mod attachment;
+mod background;
 mod child;
 mod clock;
 mod config;
@@ -49,24 +52,27 @@ pub use actor::{Closer, Started, start};
 pub use attachment::{
     Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
+pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
     ReasoningSelector, SharedContext, commands_from, granted_from,
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config, ConfigEdit,
-    ConfigError, ContextWindows, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config,
+    ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
+    ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
     LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
-    ModelCapabilities, ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol,
-    PARTS_CAPABILITIES_HINT, Part, ProjectConfigPolicy, ProjectTrustGate, PromptSetup,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
-    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RuntimeSelection,
-    SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, edit_plugin_setting,
-    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles, OtlpConfig,
+    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, ProjectConfigPolicy, ProjectTrustGate,
+    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
+    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
+    SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice, TrustConfig,
+    TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, in_repository, list_themes, load, load_prompt_config,
+    load_prompt_config_report, load_sandbox_config, load_theme, load_tui_config, load_with,
+    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
@@ -83,14 +89,14 @@ pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
 pub use hash::sha256_hex;
-pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
+pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, HookFaults, Verdict};
 pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
 pub use plugins::{
-    CorePlugin, Installed, PluginError, PluginSet, PluginSettings, RedactionBoundary,
-    SUMMARY_MAX_WORDS, plugin_config,
+    CorePlugin, Installed, PluginDiagnosis, PluginDiagnosisEntry, PluginError, PluginSet,
+    PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,

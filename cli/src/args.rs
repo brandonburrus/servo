@@ -10,9 +10,11 @@ use std::path::PathBuf;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
+use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
@@ -29,8 +31,10 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
+    Doctor(DoctorArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
+    Usage(UsageArgs),
     Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -110,6 +114,15 @@ impl Access {
             }) => Some(Fail::new(
                 "`--approve always` is not available from a bash tool call",
                 "drop the flag; refused commands are not rerun",
+            )),
+            // A checkout outside the workspace is host-side work the sandbox
+            // refuses, and the flag is how a command would reach around it.
+            Command::Run(RunArgs {
+                worktree: WorktreeChoice::New(_),
+                ..
+            }) => Some(Fail::new(
+                "`--worktree` is not available from a bash tool call",
+                "drop the flag; the run works in this directory",
             )),
             Command::Trust(_) => Some(Fail::new(
                 "`servo trust` is not available from a bash tool call",
@@ -249,10 +262,29 @@ pub(crate) enum SkillArgs {
     Load { name: String },
 }
 
+/// `servo usage`: what stored sessions say they used.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UsageArgs {
+    /// `--session`: one session, by a unique prefix of its id. Without it the
+    /// report covers the session this command runs inside, if any, else all.
+    pub(crate) session: Option<String>,
+    /// `--since`: count only requests sent on this UTC day or later.
+    pub(crate) since: Option<Day>,
+    pub(crate) json: bool,
+}
+
 /// `servo sandbox`: what so far confines a session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SandboxArgs {
     Status { json: bool },
+}
+
+/// `servo doctor`: render format for environment diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DoctorArgs {
+    Human,
+    Json,
+    Diagnostic,
 }
 
 /// `servo config`: read and write the user config file.
@@ -301,6 +333,7 @@ pub(crate) enum HelpTopic {
     PluginDisable,
     Sandbox,
     SandboxStatus,
+    Doctor,
     Mcp,
     McpLs,
     McpTools,
@@ -310,6 +343,7 @@ pub(crate) enum HelpTopic {
     Skill,
     SkillLs,
     SkillLoad,
+    Usage,
     Config,
     ConfigGet,
     ConfigSet,
@@ -390,6 +424,9 @@ pub(crate) struct RunArgs {
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
     pub approve: Option<ApprovalPolicy>,
+    /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
+    /// to decide.
+    pub worktree: WorktreeChoice,
     /// `--attach <path>`, repeatable: files that go to the model ahead of the
     /// task, in the order given.
     pub attach: Vec<PathBuf>,
@@ -549,7 +586,9 @@ fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail>
         Some("trust") => trust_args(parser),
         Some("plugin") => plugin_args(parser),
         Some("sandbox") => sandbox_args(parser),
+        Some("doctor") => doctor_args(parser),
         Some("skill") => skill_args(parser),
+        Some("usage") => usage_args(parser),
         Some("config") => config_args(parser),
         Some("mcp") => mcp_args(parser),
         Some("help") => help_args(parser),
@@ -571,6 +610,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         effort: None,
         resume: None,
         approve: None,
+        worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
     };
     while let Some(arg) = parser.next()? {
@@ -666,6 +706,28 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                     None => Resume::Latest,
                 });
             }
+            Long("worktree") => {
+                if args.worktree == WorktreeChoice::Off {
+                    return Err(worktree_conflict());
+                }
+                // On `=` like `--resume`'s id: the word after the flag is the task.
+                let name = match parser.optional_value() {
+                    Some(value) => Some(value.into_string().map_err(|_| {
+                        Fail::new(
+                            "the worktree name has to be text",
+                            "use lowercase letters, digits, `.`, `_`, and `-`",
+                        )
+                    })?),
+                    None => None,
+                };
+                args.worktree = WorktreeChoice::New(name);
+            }
+            Long("no-worktree") => {
+                if matches!(args.worktree, WorktreeChoice::New(_)) {
+                    return Err(worktree_conflict());
+                }
+                args.worktree = WorktreeChoice::Off;
+            }
             Value(value) => {
                 if args.task != Task::Missing {
                     return Err(Fail::new(
@@ -685,7 +747,21 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             other => return Err(other.unexpected().into()),
         }
     }
+    if args.resume.is_some() && matches!(args.worktree, WorktreeChoice::New(_)) {
+        return Err(Fail::new(
+            "`--worktree` cannot be used with `--resume`",
+            "a resumed session keeps the directory it was started in; drop `--worktree`",
+        ));
+    }
     Ok(Command::Run(args))
+}
+
+/// The refusal for asking for a worktree and for none in one run.
+fn worktree_conflict() -> Fail {
+    Fail::new(
+        "`--worktree` and `--no-worktree` cannot be used together",
+        "pass one of them",
+    )
 }
 
 fn session_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
@@ -1123,6 +1199,35 @@ fn mcp_fail(error: McpError) -> Fail {
 }
 
 /// `servo sandbox <cmd>`: reporting status is the only command, and the default.
+fn doctor_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut mode = DoctorArgs::Human;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Doctor)),
+            Long("json") => {
+                if mode == DoctorArgs::Diagnostic {
+                    return Err(Fail::new(
+                        "`--json` and `--diagnostic` cannot be used together",
+                        "choose one output format",
+                    ));
+                }
+                mode = DoctorArgs::Json;
+            }
+            Short('d') | Long("diagnostic") => {
+                if mode == DoctorArgs::Json {
+                    return Err(Fail::new(
+                        "`--json` and `--diagnostic` cannot be used together",
+                        "choose one output format",
+                    ));
+                }
+                mode = DoctorArgs::Diagnostic;
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Doctor(mode))
+}
+
 fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Sandbox(SandboxArgs::Status { json: false }));
@@ -1222,6 +1327,55 @@ fn skill_load_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         ));
     };
     Ok(Command::Skill(SkillArgs::Load { name }))
+}
+
+/// `servo usage [--session <id>] [--since <date>] [--json]`.
+fn usage_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut args = UsageArgs {
+        session: None,
+        since: None,
+        json: false,
+    };
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Usage)),
+            Long("json") => args.json = true,
+            Long("session") => {
+                let id = parser.value()?.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see `servo session ls`")
+                })?;
+                if args.session.replace(id).is_some() {
+                    return Err(Fail::new(
+                        "`--session` was given twice",
+                        "report on one session, or leave it out for all of them",
+                    ));
+                }
+            }
+            Long("since") => {
+                let text = parser.value()?.into_string().unwrap_or_default();
+                let day = Day::parse(&text).ok_or_else(|| {
+                    Fail::new(
+                        format!("`--since {text}` is not a date"),
+                        "write it as YYYY-MM-DD, such as `--since 2026-12-18`",
+                    )
+                })?;
+                if args.since.replace(day).is_some() {
+                    return Err(Fail::new(
+                        "`--since` was given twice",
+                        "pass the one day to count from",
+                    ));
+                }
+            }
+            Value(_) => {
+                return Err(Fail::new(
+                    "`usage` takes no arguments",
+                    "name one session with `--session <id>`; see `servo usage --help`",
+                ));
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Usage(args))
 }
 
 /// `servo trust <cmd>`: status is the default.
@@ -1624,6 +1778,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
+        HelpTopic::Doctor => DOCTOR_HELP,
         HelpTopic::Mcp => MCP_HELP,
         HelpTopic::McpLs => MCP_LS_HELP,
         HelpTopic::McpTools => MCP_TOOLS_HELP,
@@ -1633,6 +1788,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::Skill => SKILL_HELP,
         HelpTopic::SkillLs => SKILL_LS_HELP,
         HelpTopic::SkillLoad => SKILL_LOAD_HELP,
+        HelpTopic::Usage => USAGE_HELP,
         HelpTopic::Config => CONFIG_HELP,
         HelpTopic::ConfigGet => CONFIG_GET_HELP,
         HelpTopic::ConfigSet => CONFIG_SET_HELP,
@@ -1661,6 +1817,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
             ),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
+            HelpTopic::Run => without_options(text, &["--worktree", "--no-worktree"]),
             HelpTopic::Mcp => without_lines(text, &["add <name>", "rm <name>", "login <name>"]),
             _ => text.to_owned(),
         },
@@ -1684,6 +1841,32 @@ fn without_lines(text: &str, prefixes: &[&str]) -> String {
     kept
 }
 
+/// A help page with the options that begin with one of `flags` removed, along
+/// with the lines that continue their descriptions.
+///
+/// A description that wraps continues on lines indented deeper than its flag, so
+/// a filter by line prefix alone would leave the wrapped half behind.
+fn without_options(text: &str, flags: &[&str]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut dropping: Option<usize> = None;
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if let Some(depth) = dropping {
+            if indent > depth && !line.trim().is_empty() {
+                continue;
+            }
+            dropping = None;
+        }
+        if flags.iter().any(|flag| line.trim_start().starts_with(flag)) {
+            dropping = Some(indent);
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
+}
+
 const ROOT_HELP: &str = "\
 Usage: servo [options] [command]
 
@@ -1691,13 +1874,15 @@ Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, fork, or inspect a session
-  secret <cmd>           Store, list, and remove secrets from the OS keychain
-  trust <cmd>            Show, grant, or revoke trust for this project root
-  plugin <cmd>           List, enable, or disable plugins
-  mcp <cmd>              List, add, or remove MCP servers, or log in to one
-  sandbox <cmd>          Show how commands would be confined
   skill <cmd>            List the skills a session here can load, or print one
+  mcp <cmd>              List, add, or remove MCP servers, or log in to one
+  usage [options]        Report the tokens and cost stored sessions used
+  plugin <cmd>           List, enable, or disable plugins
+  sandbox <cmd>          Show how commands would be confined
+  trust <cmd>            Show, grant, or revoke trust for this project root
+  secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
+  doctor [options]       Diagnose the installation and environment
   help [command]         Show this text, or one command's
 
 Options:
@@ -1706,6 +1891,34 @@ Options:
   -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
+";
+
+const USAGE_HELP: &str = "\
+Usage: servo usage [options]
+
+Report the turns, requests, tokens, and cost that stored sessions recorded. It
+reads the sessions' own logs and contacts no provider.
+
+Options:
+  --session <id>   One session, by a unique prefix of its id. Without it, the
+                   session this command runs inside (SERVO_SESSION_ID) when
+                   there is one, else every stored session, children included
+  --since <date>   Count only requests sent on this UTC day or later, written
+                   YYYY-MM-DD
+  --json           Write one JSON object (schema_version, scope, rows, total,
+                   unpriced_requests) instead of a table
+
+The first line says what the report covers. The table has a row for each UTC day
+and model, then a TOTAL. Cost uses the prices known now: the config's, under
+`providers.<name>.pricing` or `providers.<name>.models.<id>.pricing`, with
+`caching.read_per_mtok` and `caching.write_per_mtok` for cached and written
+input, else the models.dev catalog's for a model the config does not price; a
+model with no known price shows `-` and is counted below the table. CACHE READ,
+CACHE WRITE, and HIT RATE show what the providers reported; `-` means no request
+in the row reported it. Run from the model's bash tool, CACHE READ, CACHE WRITE,
+and HIT RATE show `-` (`null` in JSON) and cost counts all input at the input
+rate, so that nothing the model reads depends on a cache hit. Needs the
+`budgeting` plugin, which `servo plugin enable budgeting` turns on.
 ";
 
 const RUN_HELP: &str = "\
@@ -1735,13 +1948,18 @@ Options:
                         started in this directory by a person, not a child
                         session (a child resumes by its id while the session
                         that started it is still stored)
+      --worktree[=<name>]
+                        Work in a new git worktree on branch `servo/<name>`,
+                        branched from this directory's HEAD (default name:
+                        random)
+      --no-worktree     Work in this directory even when worktree.auto is set
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
                         `always` rerun it once with the narrow grant (default:
                         permissions.approval.headless, else never)
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn
-completed, 1 on a model or tool failure, 2 on a usage or config problem, and 3
-when interrupted.
+completed, 1 on a model or tool failure, 2 on a usage or config problem, 3 when
+interrupted, and 4 when a budget limit stopped the turn.
 ";
 
 const SESSION_HELP: &str = "\
@@ -1920,6 +2138,20 @@ commands run outside containment, and the egress broker when one is used.
 
 Options:
   --json    Print one versioned JSON object (schema_version 1)
+";
+
+const DOCTOR_HELP: &str = "\
+Usage: servo doctor [options]
+
+Check the installation, configuration, plugins, credentials, trust, terminal,
+Git, and diagnostic log without changing anything. It never reads secret values
+or keychain entries.
+
+Options:
+  --json                 Print one versioned JSON object (schema_version 1)
+  -d, --diagnostic       Print a bounded diagnostic bundle for a bug report
+
+Exit status is 1 when any check fails, and 0 otherwise.
 ";
 
 const SKILL_HELP: &str = "\
@@ -2288,6 +2520,10 @@ mod tests {
             &["plugin"][..],
             &["skill"][..],
             &["skill", "load", "review"][..],
+            &["usage"][..],
+            &["usage", "--json", "--since", "2026-12-01"][..],
+            &["usage", "--session", "01ABC"][..],
+            &["help", "usage"][..],
             &["--version"][..],
             &["--help"][..],
         ] {
@@ -2904,6 +3140,143 @@ mod tests {
         assert!(help(HelpTopic::SkillLoad, Access::Human).contains("first 200 lines"));
     }
 
+    fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
+        Command::Usage(UsageArgs {
+            session: session.map(str::to_owned),
+            since: since.map(|day| Day::parse(day).expect("a valid day")),
+            json,
+        })
+    }
+
+    #[test]
+    fn usage_with_no_options_reports_every_session_as_text() {
+        assert_eq!(parse_args(&["usage"]).unwrap(), usage(None, None, false));
+    }
+
+    #[test]
+    fn usage_takes_a_session_a_since_date_and_json_in_any_order() {
+        for argv in [
+            &[
+                "usage",
+                "--session",
+                "01ABC",
+                "--since",
+                "2026-12-18",
+                "--json",
+            ][..],
+            &[
+                "usage",
+                "--json",
+                "--since",
+                "2026-12-18",
+                "--session",
+                "01ABC",
+            ][..],
+            &["usage", "--session=01ABC", "--since=2026-12-18", "--json"][..],
+        ] {
+            assert_eq!(
+                parse_args(argv).unwrap(),
+                usage(Some("01ABC"), Some("2026-12-18"), true),
+                "{argv:?}"
+            );
+        }
+        assert_eq!(
+            parse_args(&["usage", "--json"]).unwrap(),
+            usage(None, None, true)
+        );
+    }
+
+    #[test]
+    fn usage_takes_the_global_overrides_before_it_like_any_command() {
+        let invocation =
+            invoke(&["-c", "providers.mock.pricing.input_per_mtok=1", "usage"]).unwrap();
+        assert_eq!(invocation.overrides.len(), 1);
+        assert_eq!(invocation.command, usage(None, None, false));
+    }
+
+    #[test]
+    fn a_since_that_is_not_a_date_is_refused_with_the_form_to_write() {
+        for bad in [
+            "yesterday",
+            "2026-13-01",
+            "2026-02-30",
+            "2026-12-8",
+            "12/18/2026",
+            "",
+        ] {
+            let fail = parse_args(&["usage", "--since", bad]).unwrap_err();
+            assert_eq!(fail.problem, format!("`--since {bad}` is not a date"));
+            assert!(
+                fail.hint.contains("YYYY-MM-DD") && fail.hint.contains("--since 2026-12-18"),
+                "{}",
+                fail.hint
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_usage_command_line_is_a_usage_error() {
+        for argv in [
+            &["usage", "extra"][..],
+            &["usage", "--bogus"][..],
+            &["usage", "--session"][..],
+            &["usage", "--since"][..],
+            &["usage", "--session", "a", "--session", "b"][..],
+            &["usage", "--since", "2026-12-18", "--since", "2026-12-19"][..],
+        ] {
+            assert!(parse_args(argv).is_err(), "{argv:?}");
+        }
+        let positional = parse_args(&["usage", "01ABC"]).unwrap_err();
+        assert_eq!(positional.problem, "`usage` takes no arguments");
+        assert!(positional.hint.contains("--session"), "{}", positional.hint);
+    }
+
+    #[test]
+    fn usage_asks_for_its_help_page_and_the_index_lists_it_for_a_person_and_an_agent() {
+        for argv in [
+            &["usage", "--help"][..],
+            &["usage", "-h"][..],
+            &["help", "usage"][..],
+        ] {
+            assert_eq!(
+                parse_args(argv).unwrap(),
+                Command::Help(HelpTopic::Usage),
+                "{argv:?}"
+            );
+        }
+        for access in [Access::Human, Access::AgentBash] {
+            assert!(
+                help(HelpTopic::Root, access).contains("usage [options]"),
+                "{access:?}: a read-only report is open to an agent"
+            );
+        }
+        let page = help(HelpTopic::Usage, Access::AgentBash);
+        for word in [
+            "--session",
+            "--since",
+            "--json",
+            "SERVO_SESSION_ID",
+            "YYYY-MM-DD",
+        ] {
+            assert!(page.contains(word), "{word}: {page}");
+        }
+    }
+
+    #[test]
+    fn the_usage_help_says_a_bash_tool_call_gets_no_cache_figures_and_why() {
+        let page = help(HelpTopic::Usage, Access::Human);
+
+        let flat = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "Run from the model's bash tool, CACHE READ, CACHE WRITE, and HIT RATE \
+                 show `-` (`null` in JSON) and cost counts all input at the input rate, so \
+                 that nothing the model reads depends on a cache hit."
+            ),
+            "{page}"
+        );
+    }
+
     #[test]
     fn every_trust_help_topic_is_reachable() {
         assert_eq!(
@@ -3006,6 +3379,7 @@ mod tests {
                 effort: None,
                 resume: None,
                 approve: None,
+                worktree: WorktreeChoice::Auto,
                 attach: Vec::new(),
             })
         );
@@ -3305,6 +3679,94 @@ mod tests {
         );
     }
 
+    fn run_of(argv: &[&str]) -> RunArgs {
+        match parse_args(argv).unwrap() {
+            Command::Run(args) => args,
+            other => panic!("expected run, got {other:?}"),
+        }
+    }
+
+    /// The name rides on `=` like `--resume`'s id, because the word after the
+    /// flag is the task.
+    #[test]
+    fn worktree_takes_its_name_on_the_flag() {
+        let bare = run_of(&["run", "--worktree", "fix"]);
+        assert_eq!(bare.worktree, WorktreeChoice::New(None));
+        assert_eq!(bare.task, Task::Text("fix".to_owned()));
+        assert_eq!(
+            run_of(&["run", "--worktree=fix", "do it"]).worktree,
+            WorktreeChoice::New(Some("fix".to_owned()))
+        );
+        assert_eq!(
+            run_of(&["run", "--no-worktree", "do it"]).worktree,
+            WorktreeChoice::Off
+        );
+        assert_eq!(
+            run_of(&["run", "do it"]).worktree,
+            WorktreeChoice::Auto,
+            "no flag leaves worktree.auto to decide"
+        );
+    }
+
+    /// Asking for a worktree and for none at once, or for a worktree on a
+    /// resumed session that keeps its own, is a usage error rather than a guess.
+    #[test]
+    fn worktree_conflicts_are_usage_errors() {
+        for argv in [
+            &["run", "--worktree", "--no-worktree", "x"][..],
+            &["run", "--no-worktree", "--worktree=fix", "x"][..],
+        ] {
+            let fail = parse_args(argv).expect_err("conflict");
+            assert!(
+                fail.to_string().contains("--no-worktree"),
+                "{argv:?}: {fail}"
+            );
+        }
+        for argv in [
+            &["run", "--worktree", "-r", "x"][..],
+            &["run", "--resume=01ABC", "--worktree=fix", "x"][..],
+        ] {
+            let fail = parse_args(argv).expect_err("resume");
+            assert!(fail.to_string().contains("--resume"), "{argv:?}: {fail}");
+            assert!(fail.message().contains("keeps"), "{}", fail.message());
+        }
+        let resumed = run_of(&["run", "--no-worktree", "-r", "x"]);
+        assert_eq!(
+            resumed.worktree,
+            WorktreeChoice::Off,
+            "staying put is no conflict"
+        );
+    }
+
+    /// A checkout made outside the workspace is host-side work the sandbox
+    /// refuses, so a bash tool call cannot ask for one or read about it.
+    #[test]
+    fn an_agent_bash_call_cannot_ask_for_a_worktree() {
+        for argv in [
+            &["run", "--worktree", "x"][..],
+            &["run", "--worktree=fix", "x"][..],
+        ] {
+            let command = parse_args(argv).unwrap();
+            let fail = Access::AgentBash.denied(&command).expect("refused");
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{fail}"
+            );
+            assert!(Access::Human.denied(&command).is_none());
+        }
+        let staying = parse_args(&["run", "--no-worktree", "x"]).unwrap();
+        assert!(Access::AgentBash.denied(&staying).is_none());
+
+        let agent = help(HelpTopic::Run, Access::AgentBash);
+        assert!(!agent.contains("worktree"), "{agent}");
+        assert!(agent.contains("--resume"), "{agent}");
+        assert!(agent.contains("--approve POLICY"), "{agent}");
+        let human = help(HelpTopic::Run, Access::Human);
+        assert!(human.contains("--worktree[=<name>]"), "{human}");
+        assert!(human.contains("--no-worktree"), "{human}");
+    }
+
     #[test]
     fn resume_is_a_session_sub_command() {
         assert_eq!(
@@ -3411,6 +3873,29 @@ mod tests {
             assert!(!index.contains(flag), "root help mentions {flag}");
         }
         assert!(!index.contains("a small coding agent with one tool"));
+    }
+
+    /// A script reads the exit code before it reads anything else, so the help
+    /// names every one `run` can give, the budget's included.
+    #[test]
+    fn run_help_names_every_exit_code_a_run_can_give() {
+        let run = help(HelpTopic::Run, Access::Human);
+        let exits = run
+            .split_once("Exits ")
+            .map(|(_, exits)| exits.split_whitespace().collect::<Vec<_>>().join(" "))
+            .expect("run help says what it exits with");
+        for code in [
+            "0 when the turn completed",
+            "1 on a model or tool failure",
+            "2 on a usage or config problem",
+            "3 when interrupted",
+            "4 when a budget limit stopped the turn",
+        ] {
+            assert!(
+                exits.contains(code),
+                "run help is missing `{code}`: {exits}"
+            );
+        }
     }
 
     #[test]

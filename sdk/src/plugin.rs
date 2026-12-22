@@ -9,13 +9,15 @@ use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
-use crate::frontend::{Frontend, SlashCommand};
+use crate::frontend::{Frontend, PromptAdornment, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
+use crate::pricing::PriceTable;
 use crate::prompt::PromptContribution;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::status::StatusContribution;
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -51,6 +53,52 @@ pub struct HostContext {
     project_trusted: bool,
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
+    pricing: PriceTable,
+    build_info: Option<BuildInfo>,
+}
+
+/// What a plugin may know about the host build without reading process globals.
+///
+/// The version line is the exact line the CLI prints for itself. The embedded
+/// changelog is `None` when this build has no snapshot for its version.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildInfo {
+    version_line: Option<String>,
+    changelog: Option<String>,
+}
+
+impl BuildInfo {
+    /// An empty build description.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the exact version line, such as `0.9.0 (aarch64-apple-darwin)`.
+    #[must_use]
+    pub fn with_version_line(mut self, line: impl Into<String>) -> Self {
+        self.version_line = Some(line.into());
+        self
+    }
+
+    /// Set the embedded changelog snapshot for this build.
+    #[must_use]
+    pub fn with_changelog(mut self, changelog: impl Into<String>) -> Self {
+        self.changelog = Some(changelog.into());
+        self
+    }
+
+    /// The exact version line, when the host provided one.
+    #[must_use]
+    pub fn version_line(&self) -> Option<&str> {
+        self.version_line.as_deref()
+    }
+
+    /// The embedded changelog, when this build shipped one.
+    #[must_use]
+    pub fn changelog(&self) -> Option<&str> {
+        self.changelog.as_deref()
+    }
 }
 
 impl HostContext {
@@ -96,6 +144,20 @@ impl HostContext {
         self
     }
 
+    /// The prices the user's config states.
+    #[must_use]
+    pub fn with_pricing(mut self, pricing: PriceTable) -> Self {
+        self.pricing = pricing;
+        self
+    }
+
+    /// The host build description.
+    #[must_use]
+    pub fn with_build_info(mut self, build_info: BuildInfo) -> Self {
+        self.build_info = Some(build_info);
+        self
+    }
+
     /// The directory the session runs in.
     #[must_use]
     pub fn cwd(&self) -> Option<&Path> {
@@ -124,6 +186,18 @@ impl HostContext {
     #[must_use]
     pub fn servo_home(&self) -> Option<&Path> {
         self.servo_home.as_deref()
+    }
+
+    /// The prices the config states, empty when it states none.
+    #[must_use]
+    pub fn pricing(&self) -> &PriceTable {
+        &self.pricing
+    }
+
+    /// The host build description, when a host provided one.
+    #[must_use]
+    pub fn build_info(&self) -> Option<&BuildInfo> {
+        self.build_info.as_ref()
     }
 }
 
@@ -331,6 +405,9 @@ impl Registry {
         for policy in &mut self.contributions.context_policies {
             policy.priority = priority;
         }
+        for status in &mut self.contributions.statuses {
+            status.priority = priority;
+        }
         for command in &mut self.contributions.external_commands {
             command.priority = priority;
         }
@@ -353,10 +430,12 @@ impl Registry {
         // are what the index, the validation passes, and `--help` all describe, so
         // they have to be the same answer every time they are asked for.
         let spec = command.spec();
+        let requires_owner = command.requires_owner();
         self.contributions.commands.push(RegisteredCommand {
             plugin: self.plugin.clone(),
             priority: self.priority,
             spec,
+            requires_owner,
             command,
         });
     }
@@ -407,6 +486,20 @@ impl Registry {
                 plugin: self.plugin.clone(),
                 priority: self.priority,
                 command,
+            });
+    }
+
+    /// Install an adornment a prompt surface draws around its input field.
+    ///
+    /// Adornments are ordered by [`PromptAdornmentSlot`], then by
+    /// [`PromptAdornment::order`], with ties kept in registration order.
+    pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>) {
+        self.contributions
+            .prompt_adornments
+            .push(RegisteredPromptAdornment {
+                plugin: self.plugin.clone(),
+                priority: self.priority,
+                adornment,
             });
     }
 
@@ -480,6 +573,18 @@ impl Registry {
             });
     }
 
+    /// Install a live status shown in the surface's activity row.
+    ///
+    /// The status is polled while the surface draws, so it must only report state
+    /// the plugin already holds and must not block.
+    pub fn status(&mut self, status: Arc<dyn StatusContribution>) {
+        self.contributions.statuses.push(RegisteredStatus {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            status,
+        });
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -512,11 +617,13 @@ pub struct Contributions {
     hooks: Vec<RegisteredHook>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
+    prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
     providers: Vec<RegisteredProvider>,
     context_policies: Vec<RegisteredContextPolicy>,
+    statuses: Vec<RegisteredStatus>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -530,11 +637,13 @@ impl Contributions {
             hooks,
             frontends,
             slash_commands,
+            prompt_adornments,
             secret_stores,
             redactors,
             executors,
             providers,
             context_policies,
+            statuses,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -543,11 +652,13 @@ impl Contributions {
         self.hooks.extend(hooks);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
+        self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
         self.executors.extend(executors);
         self.providers.extend(providers);
         self.context_policies.extend(context_policies);
+        self.statuses.extend(statuses);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -582,6 +693,12 @@ impl Contributions {
     #[must_use]
     pub fn slash_commands(&self) -> &[RegisteredSlashCommand] {
         &self.slash_commands
+    }
+
+    /// Every prompt adornment, in the order the plugins registered them.
+    #[must_use]
+    pub fn prompt_adornments(&self) -> &[RegisteredPromptAdornment] {
+        &self.prompt_adornments
     }
 
     /// Keep only the slash commands `keep` accepts.
@@ -633,6 +750,15 @@ impl Contributions {
     #[must_use]
     pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
         &self.external_commands
+    }
+
+    /// Every live status a plugin registered, in plugin registration order.
+    ///
+    /// A frontend selects the first non-empty status ordered by priority ascending,
+    /// then registration order.
+    #[must_use]
+    pub fn statuses(&self) -> &[RegisteredStatus] {
+        &self.statuses
     }
 }
 
@@ -736,6 +862,7 @@ pub struct RegisteredCommand {
     plugin: String,
     priority: i32,
     spec: CommandSpec,
+    requires_owner: bool,
     command: Arc<dyn Command>,
 }
 
@@ -750,10 +877,12 @@ impl RegisteredCommand {
         spec: CommandSpec,
         command: Arc<dyn Command>,
     ) -> Self {
+        let requires_owner = command.requires_owner();
         Self {
             plugin: plugin.into(),
             priority,
             spec,
+            requires_owner,
             command,
         }
     }
@@ -768,6 +897,13 @@ impl RegisteredCommand {
     #[must_use]
     pub fn priority(&self) -> i32 {
         self.priority
+    }
+
+    /// Whether this command is only visible where a person can answer for the
+    /// session.
+    #[must_use]
+    pub fn requires_owner(&self) -> bool {
+        self.requires_owner
     }
 
     /// The command itself.
@@ -791,6 +927,7 @@ impl fmt::Debug for RegisteredCommand {
             .field("plugin", &self.plugin)
             .field("priority", &self.priority)
             .field("name", &self.spec.name)
+            .field("requires_owner", &self.requires_owner)
             .finish_non_exhaustive()
     }
 }
@@ -884,6 +1021,52 @@ impl fmt::Debug for RegisteredSlashCommand {
     }
 }
 
+/// A [`PromptAdornment`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredPromptAdornment {
+    plugin: String,
+    priority: i32,
+    adornment: Arc<dyn PromptAdornment>,
+}
+
+impl RegisteredPromptAdornment {
+    /// The id of the plugin that added this adornment.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The adornment itself.
+    #[must_use]
+    pub fn adornment(&self) -> &dyn PromptAdornment {
+        self.adornment.as_ref()
+    }
+
+    /// The adornment, ready to be handed to a surface that keeps it.
+    #[must_use]
+    pub fn into_adornment(self) -> Arc<dyn PromptAdornment> {
+        self.adornment
+    }
+}
+
+impl fmt::Debug for RegisteredPromptAdornment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredPromptAdornment")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.adornment.id())
+            .field("slot", &self.adornment.slot())
+            .field("order", &self.adornment.order())
+            .finish()
+    }
+}
+
 /// A [`PromptContribution`] and the plugin that registered it.
 #[derive(Clone)]
 pub struct RegisteredPrompt {
@@ -921,6 +1104,50 @@ impl fmt::Debug for RegisteredPrompt {
             .field("priority", &self.priority)
             .field("order", &self.contribution.order())
             .finish_non_exhaustive()
+    }
+}
+
+/// A [`StatusContribution`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredStatus {
+    plugin: String,
+    priority: i32,
+    status: Arc<dyn StatusContribution>,
+}
+
+impl RegisteredStatus {
+    /// The id of the plugin that added this status.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The status itself.
+    #[must_use]
+    pub fn status(&self) -> &dyn StatusContribution {
+        self.status.as_ref()
+    }
+
+    /// Take the status out, for installation on a frontend.
+    #[must_use]
+    pub fn into_status(self) -> Arc<dyn StatusContribution> {
+        self.status
+    }
+}
+
+impl fmt::Debug for RegisteredStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredStatus")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.status.id())
+            .finish()
     }
 }
 
@@ -1027,8 +1254,8 @@ impl fmt::Debug for RegisteredRedactor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SlashCommand;
     use crate::protocol::PromptEnv;
+    use crate::{PriceTable, Pricing, SlashCommand};
     use serde::Deserialize;
 
     struct Fixed {
@@ -1376,6 +1603,29 @@ mod tests {
         assert!(!host.project_trusted(), "no project is trusted by default");
         assert_eq!(host.home(), None);
         assert_eq!(host.servo_home(), None);
+        assert!(
+            host.pricing().is_empty(),
+            "no prices unless the config has some"
+        );
+    }
+
+    #[test]
+    fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
+        let price = Pricing::per_mtok(3.0, 15.0).unwrap();
+        let table = PriceTable::new().with_model("anthropic", "sonnet", price.clone());
+        let host = HostContext::new().with_pricing(table.clone());
+        assert_eq!(host.pricing(), &table);
+        assert_eq!(host.pricing().get("anthropic", "sonnet"), Some(price));
+        assert_ne!(host, HostContext::new(), "the table is part of what it is");
+    }
+
+    #[test]
+    fn the_price_table_travels_with_the_plugin_settings() {
+        let price = Pricing::per_mtok(0.0, 0.0).unwrap();
+        let host = HostContext::new()
+            .with_pricing(PriceTable::new().with_provider("local", price.clone()));
+        let config = PluginConfig::default().with_host(host);
+        assert_eq!(config.host().pricing().get("local", "any"), Some(price));
     }
 
     #[test]

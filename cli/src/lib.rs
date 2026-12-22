@@ -6,8 +6,10 @@
 mod app;
 mod args;
 mod assemble;
+mod changelog;
 mod child;
 mod config;
+mod doctor;
 mod headless;
 mod hint;
 mod inspect;
@@ -26,8 +28,10 @@ mod style;
 mod table;
 mod telemetry;
 mod trust;
+mod usage;
 mod verbs;
 mod version;
+mod worktree;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -96,7 +100,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Run(run_args) => match runtime() {
-            Ok(runtime) => match runtime.block_on(run::run(run_args)) {
+            Ok(runtime) => match runtime.block_on(run::run(run_args, access)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             },
@@ -149,7 +153,15 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Doctor(mode) => match doctor::run(mode) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Skill(skill_args) => match skills::run(skill_args, access) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Usage(usage_args) => match usage::run(usage_args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -251,7 +263,9 @@ fn inspect_prompt(json: bool) -> ExitCode {
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
-    tokio::runtime::Builder::new_current_thread()
+    // The terminal surface draws and polls while commands run. A blocking
+    // keychain read on the session must not hold the thread that drives it.
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|error| {
@@ -330,6 +344,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     start.commands = app::commands_at_policy(cwd, policy);
     start.transcript = app::transcript_at_policy(cwd, policy);
     start.submit_while_running = app::submit_at_policy(cwd, policy);
+    start.theme = app::theme_at_policy(cwd, policy);
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
@@ -337,6 +352,10 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
     chosen.frontend.install(chosen.commands);
+    chosen
+        .frontend
+        .install_prompt_adornments(chosen.prompt_adornments);
+    chosen.frontend.install_statuses(chosen.statuses);
     let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,

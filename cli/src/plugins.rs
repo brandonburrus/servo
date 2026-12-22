@@ -16,8 +16,9 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Map;
 use servo_agent_core::{CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
-    Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, RegisteredSlashCommand,
-    Registry, Result, SlashCommand,
+    Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
+    PromptAdornment, PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand,
+    RegisteredStatus, Registry, Result, SlashCommand, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -85,12 +86,18 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         secrets_plugin(),
         servo_agent_plugin_context::plugin(),
         servo_agent_plugin_compaction::plugin(),
+        servo_agent_plugin_worktree::plugin(),
+        servo_agent_plugin_checkpoints::plugin(),
+        servo_agent_plugin_jobs::plugin(),
+        servo_agent_plugin_btw::plugin(),
     ];
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
     plugins.push(servo_agent_plugin_skills::plugin());
     plugins.push(servo_agent_plugin_mcp::plugin());
+    plugins.push(servo_agent_plugin_budgeting::plugin());
+    plugins.push(servo_agent_plugin_hooks::plugin());
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {
@@ -153,6 +160,10 @@ pub(crate) struct Surface {
     pub(crate) frontend: Arc<dyn Frontend>,
     /// Every slash command the build's plugins registered, in load order.
     pub(crate) commands: Vec<Arc<dyn SlashCommand>>,
+    /// Every prompt adornment the build's plugins registered, in load order.
+    pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    /// Every live status the build's plugins registered, in load order.
+    pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
 }
 
 /// The surface this build has under `id`, when it linked one.
@@ -170,6 +181,8 @@ pub(crate) struct Surface {
 pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let contributions = plugins.contributions();
     let commands = commands(plugins);
+    let prompt_adornments = adornments(plugins);
+    let statuses = statuses(plugins);
     contributions
         .frontends()
         .iter()
@@ -179,6 +192,8 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             id: id.to_owned(),
             frontend: registered.into_frontend(),
             commands,
+            prompt_adornments,
+            statuses,
         })
 }
 
@@ -190,6 +205,27 @@ pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommand>> {
         .iter()
         .cloned()
         .map(RegisteredSlashCommand::into_command)
+        .collect()
+}
+
+/// Every prompt adornment the loaded plugins registered, in load order.
+pub(crate) fn adornments(plugins: &PluginSet) -> Vec<Arc<dyn PromptAdornment>> {
+    plugins
+        .contributions()
+        .prompt_adornments()
+        .iter()
+        .cloned()
+        .map(RegisteredPromptAdornment::into_adornment)
+        .collect()
+}
+
+/// Every live status the loaded plugins registered, in load order.
+pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> {
+    let mut registered = plugins.contributions().statuses().to_vec();
+    registered.sort_by_key(RegisteredStatus::priority);
+    registered
+        .into_iter()
+        .map(RegisteredStatus::into_status)
         .collect()
 }
 
@@ -230,6 +266,10 @@ struct Row {
     prompts: Vec<(String, i32)>,
     /// Slash-command names, in registration order.
     slash_commands: Vec<String>,
+    /// Prompt-adornment id, slot and order, in registration order.
+    prompt_adornments: Vec<(String, PromptAdornmentSlot, i32)>,
+    /// Status ids and owner priority, in registration order.
+    statuses: Vec<(String, i32)>,
     /// Frontend ids.
     frontends: Vec<String>,
     /// Secret-store ids.
@@ -267,6 +307,16 @@ impl From<PluginListing> for Row {
                 .map(|prompt| (prompt.id, prompt.order))
                 .collect(),
             slash_commands: contributions.slash_commands,
+            prompt_adornments: contributions
+                .prompt_adornments
+                .into_iter()
+                .map(|adornment| (adornment.id, adornment.slot, adornment.order))
+                .collect(),
+            statuses: contributions
+                .statuses
+                .into_iter()
+                .map(|status| (status.id, status.priority))
+                .collect(),
             frontends: contributions.frontends,
             secret_stores: contributions.secret_stores,
             redactors: contributions.redactors,
@@ -361,7 +411,7 @@ pub(crate) fn load_unvalidated(
         &setup.plugins,
         REQUIRED,
         program(),
-        &crate::app::host_context(sources),
+        &crate::app::host_context(sources).with_pricing(setup.pricing.clone()),
     )
 }
 
@@ -371,7 +421,13 @@ pub(crate) fn load_set(
     sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
-    load_settings(&setup.plugins, &setup.runtime, sources, enabling)
+    load_settings(
+        &setup.plugins,
+        &setup.runtime,
+        &setup.pricing,
+        sources,
+        enabling,
+    )
 }
 
 /// Check plugin settings a config edit would produce: every plugin's own
@@ -386,9 +442,10 @@ pub(crate) fn load_set(
 pub(crate) fn check_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
+    pricing: &PriceTable,
     sources: &Sources,
 ) -> Result<(), PluginError> {
-    let set = load_settings(settings, runtime, sources, false)?;
+    let set = load_settings(settings, runtime, pricing, sources, false)?;
     match runtime.stored_key(None) {
         Some(key) if set.contributions().secret_stores().is_empty() => Err(PluginError::new(
             format!(
@@ -411,6 +468,7 @@ pub(crate) fn check_settings(
 fn load_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
+    pricing: &PriceTable,
     sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
@@ -419,7 +477,7 @@ fn load_settings(
     } else {
         PluginSet::load_for_administration_in
     };
-    let host = crate::app::host_context(sources);
+    let host = crate::app::host_context(sources).with_pricing(pricing.clone());
     let set = load(&builtins(), settings, REQUIRED, program(), &host)?;
     set.validate_runtime(runtime)?;
     Ok(set)
@@ -459,7 +517,7 @@ pub(crate) fn validate_candidate(
             .or_default()
             .insert("disabled".to_owned(), serde_json::Value::Bool(true));
     }
-    load_settings(&settings, &setup.runtime, sources, enabled).map(|_| ())
+    load_settings(&settings, &setup.runtime, &setup.pricing, sources, enabled).map(|_| ())
 }
 
 fn toggle_json(toggle: &PluginToggle) -> String {
@@ -514,6 +572,8 @@ fn render_table(rows: &[Row]) -> String {
         "HOOKS",
         "PROMPTS",
         "SLASH",
+        "ADORNMENTS",
+        "STATUSES",
         "FRONTENDS",
         "STORES",
         "REDACTORS",
@@ -546,6 +606,18 @@ fn render_table(rows: &[Row]) -> String {
                         .collect::<Vec<_>>(),
                 ),
                 column(&row.slash_commands),
+                column(
+                    &row.prompt_adornments
+                        .iter()
+                        .map(|(id, slot, order)| format!("{id}@{slot}:{order}"))
+                        .collect::<Vec<_>>(),
+                ),
+                column(
+                    &row.statuses
+                        .iter()
+                        .map(|(id, priority)| format!("{id}@{priority}"))
+                        .collect::<Vec<_>>(),
+                ),
                 column(&row.frontends),
                 column(&row.secret_stores),
                 column(&row.redactors),
@@ -591,6 +663,18 @@ impl Row {
             .iter()
             .map(|(id, order)| serde_json::json!({ "id": id, "order": order }))
             .collect();
+        let prompt_adornments: Vec<serde_json::Value> = self
+            .prompt_adornments
+            .iter()
+            .map(|(id, slot, order)| {
+                serde_json::json!({ "id": id, "slot": slot.as_str(), "order": order })
+            })
+            .collect();
+        let statuses: Vec<serde_json::Value> = self
+            .statuses
+            .iter()
+            .map(|(id, priority)| serde_json::json!({ "id": id, "priority": priority }))
+            .collect();
         serde_json::json!({
             "id": self.id,
             "version": self.version,
@@ -601,6 +685,8 @@ impl Row {
             "hooks": hooks,
             "prompts": prompts,
             "slash_commands": self.slash_commands,
+            "prompt_adornments": prompt_adornments,
+            "statuses": statuses,
             "frontends": self.frontends,
             "secret_stores": self.secret_stores,
             "redactors": self.redactors,
@@ -642,6 +728,48 @@ mod tests {
         for id in REQUIRED {
             assert!(ids().contains(id), "`{id}` is required but not installed");
         }
+    }
+
+    /// The worktree plugin is linked like the other shipped plugins, so its
+    /// settings are validated and its slash commands registered in every build.
+    #[test]
+    fn the_build_links_the_worktree_plugin() {
+        assert!(
+            ids().contains(&servo_agent_plugin_worktree::ID),
+            "{:?}",
+            ids()
+        );
+    }
+
+    /// The checkpoints plugin is linked like the other shipped plugins, so `/undo`
+    /// exists and its settings are validated in every build, and it loads right
+    /// after the worktree plugin whose checkouts it snapshots.
+    #[test]
+    fn the_build_links_the_checkpoints_plugin_after_the_worktree_plugin() {
+        let ids = ids();
+        let worktree = ids
+            .iter()
+            .position(|id| *id == servo_agent_plugin_worktree::ID)
+            .expect("worktree is linked");
+        assert_eq!(
+            ids.get(worktree + 1),
+            Some(&servo_agent_plugin_checkpoints::ID),
+            "{ids:?}"
+        );
+    }
+
+    /// The jobs plugin is linked like the other shipped plugins, so the `job`
+    /// command and `/jobs` exist in every build and `jobs.disabled` works.
+    #[test]
+    fn the_build_links_the_jobs_plugin() {
+        assert!(ids().contains(&servo_agent_plugin_jobs::ID), "{:?}", ids());
+    }
+
+    /// The side-question plugin is linked like the other shipped plugins, so
+    /// `/btw` exists in every build and `servo plugin` can switch it off.
+    #[test]
+    fn the_build_links_the_btw_plugin() {
+        assert!(ids().contains(&servo_agent_plugin_btw::ID), "{:?}", ids());
     }
 
     #[test]
@@ -734,7 +862,7 @@ mod tests {
         assert!(core.required);
         assert_eq!(core.state(), "on (required)");
         assert_eq!(core.prompts, [("base".to_owned(), 0)]);
-        assert!(core.commands.is_empty(), "core installs no command");
+        assert_eq!(core.commands, ["ask-user"]);
 
         let headless = row(&rows, "headless");
         assert!(
@@ -762,6 +890,8 @@ mod tests {
                 "HOOKS",
                 "PROMPTS",
                 "SLASH",
+                "ADORNMENTS",
+                "STATUSES",
                 "FRONTENDS",
                 "STORES",
                 "REDACTORS",
@@ -848,7 +978,7 @@ mod tests {
         assert_eq!(value["id"], "core");
         assert_eq!(value["enabled"], true);
         assert_eq!(value["required"], true);
-        assert_eq!(value["commands"], serde_json::json!([]));
+        assert_eq!(value["commands"], serde_json::json!(["ask-user"]));
         assert_eq!(
             value["prompts"],
             serde_json::json!([{ "id": "base", "order": 0 }])
@@ -1019,6 +1149,15 @@ mod tests {
                 }],
                 frontends: vec!["tui".to_owned()],
                 slash_commands: vec!["thing".to_owned()],
+                prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
+                    id: "jobs".to_owned(),
+                    slot: servo_agent_sdk::PromptAdornmentSlot::AboveRight,
+                    order: 5,
+                }],
+                statuses: vec![servo_agent_sdk::PluginStatusListing {
+                    id: "waiting".to_owned(),
+                    priority: 2,
+                }],
                 secret_stores: vec!["store".to_owned()],
                 redactors: vec!["redactor".to_owned()],
                 executors: vec!["mode".to_owned()],
@@ -1042,6 +1181,14 @@ mod tests {
             serde_json::json!([{"id": "block", "order": 10}])
         );
         assert_eq!(value["slash_commands"], serde_json::json!(["thing"]));
+        assert_eq!(
+            value["prompt_adornments"],
+            serde_json::json!([{"id": "jobs", "slot": "above-right", "order": 5}])
+        );
+        assert_eq!(
+            value["statuses"],
+            serde_json::json!([{"id": "waiting", "priority": 2}])
+        );
         assert_eq!(value["frontends"], serde_json::json!(["tui"]));
         assert_eq!(value["secret_stores"], serde_json::json!(["store"]));
         assert_eq!(value["redactors"], serde_json::json!(["redactor"]));
@@ -1135,5 +1282,63 @@ mod tests {
         load_set(&setup, &sources, true).expect("registered ids validate");
         validate_candidate(&sources, "tui", false).expect("disabling tui keeps the build valid");
         validate_candidate(&sources, "tui", true).expect("enabling tui is valid");
+    }
+
+    struct Reported(&'static str);
+
+    impl StatusContribution for Reported {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+
+        fn status(&self) -> Option<String> {
+            Some(self.0.to_owned())
+        }
+    }
+
+    struct Reporter {
+        id: &'static str,
+        priority: i32,
+        states: &'static [&'static str],
+    }
+
+    impl Plugin for Reporter {
+        fn manifest(&self) -> Manifest {
+            let mut manifest = Manifest::new(self.id, "1.0.0", "reports a live status");
+            manifest.priority = self.priority;
+            manifest
+        }
+
+        fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+            for id in self.states {
+                registry.status(Arc::new(Reported(id)));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn statuses_are_ordered_by_plugin_priority_then_load_order() {
+        let plugins: Vec<Arc<dyn Plugin>> = vec![
+            Arc::new(Reporter {
+                id: "first",
+                priority: 5,
+                states: &["first"],
+            }),
+            Arc::new(Reporter {
+                id: "urgent",
+                priority: -5,
+                states: &["urgent"],
+            }),
+            Arc::new(Reporter {
+                id: "last",
+                priority: 5,
+                states: &["last"],
+            }),
+        ];
+        let set = PluginSet::load(&plugins, &PluginSettings::default(), &[], "servo")
+            .expect("the set loads");
+        let ids: Vec<&'static str> = statuses(&set).iter().map(|status| status.id()).collect();
+        assert_eq!(ids, ["urgent", "first", "last"]);
     }
 }
