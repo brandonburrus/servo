@@ -9,14 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Named shells
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F34`) · **Decisions**: [ADR-0060](../adr/0060-named-shells-are-saved-state.md)
 
 Each `bash` command starts clean, so a model that needs a virtual environment activates it again on
 every command. A named shell keeps the folder and the exported variables from one command to the
 next. Only commands that name it are affected.
 
-The parameter and the event fields below are a proposal until the owner approves this spec.
+The owner approved the parameter and the event fields below. A change to one goes back to the owner
+before it is built.
 
 ## The parameter
 

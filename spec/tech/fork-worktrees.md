@@ -9,14 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, but today the copy keeps editing the same files. This spec gives
 each fork files of its own, so two attempts at a problem can run side by side.
 [Sessions](sessions.md#forks) covers how the conversation is copied, which does not change.
 
-Every command, flag, field, and event below is a proposal until the owner approves this spec.
+The owner approved the commands, flags, fields, and events below. A change to one goes back to the
+owner before it is built.
 
 ## Commands
 
@@ -90,8 +91,11 @@ record files and one to restore them.
 - **It runs in the session's sandbox**, able to write only to that store. Git runs the repository's
   configured filters, and one could be a script in the project that the model has changed.
 - The next command waits for it. After 10 seconds it is given up, and that turn is not known.
-- Only top-level sessions take them. The last 200 are kept. A fork copies those of the turns it
-  keeps, so it can be forked at an old turn too.
+- Only top-level sessions take them. A fork copies those of the turns it keeps, so it can be forked at
+  an old turn too.
+- **`worktree.snapshots` sets how many are kept**, 100 by default, and `0` turns them off. One adds at
+  most 100 MiB, and old ones are trimmed. [Storage](storage.md) has the rules.
+- The store uses the repository's own hash format, or nothing could be borrowed.
 
 ## What the fork is told
 
@@ -186,7 +190,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F8`.
 |---|---|
 | Where | A worktree by default; a source in a subfolder; `--here`, also with `--files turn`; each reason to work in place; a fork of a fork; a source in its own worktree; from a `bash` call |
 | Files | Now, with staged, unstaged, and untracked files; as of a turn, before and after a later commit, a plain `git commit`, an `/undo`, and a hand edit; a source running a turn; a fork forked at a turn it inherited; no difference; each reason a turn is not known; the flag missing in a script |
-| Snapshots | A submodule, a tracked and ignored file, and a file with a filter survive a merge of the fork's branch; a filter in the project runs in the sandbox; nothing is written in the repository; after `git gc --prune=now` |
+| Snapshots | The count, and `0`; a repository that uses SHA-256; A submodule, a tracked and ignored file, and a file with a filter survive a merge of the fork's branch; a filter in the project runs in the sandbox; nothing is written in the repository; after `git gc --prune=now` |
 | Told | The first request names the folders; a write to the source is refused by the sandbox |
 | Take | Committed and uncommitted work; from and to a subfolder; twice; undone and taken again; a conflict changes nothing; binary, renamed, linked, and deleted files; the owner's `diff` settings; after a merge from the source; either session running, in another process |
 | Cleanup | Unused; unused with an ignored file; unused with another session in it; used; the branch checked out elsewhere; resumed after each kind of removal; a crash |
