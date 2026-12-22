@@ -1373,6 +1373,23 @@ body.has-no-chrome {
   gap: 3px;
 }
 
+.docs-sidebar[data-section='reference'] .sidebar-body > .sidebar-group > ul {
+  gap: 1px;
+}
+
+.docs-sidebar[data-section='reference'] .sidebar-body > .sidebar-group > ul > li > .sidebar-row > a {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.docs-sidebar[data-section='reference'] .sidebar-body > .sidebar-group > ul > li > .sidebar-row > .sidebar-disclosure {
+  height: 24px;
+}
+
+.docs-sidebar[data-section='reference'] .sidebar-children[data-collapsed='true'] > ul {
+  margin-top: 0;
+}
+
 .sidebar-item {
   min-width: 0;
 }
