@@ -19,6 +19,9 @@
   `ReplyEnd::Refused` (a breaking SDK change), so compaction keeps the history instead
   of committing a refusal as its summary. Updated
   [plugin system](tech/plugin-system.md) and [providers](tech/providers.md).
+- `request.tool_choice: "required"` goes only on the first model request of a turn,
+  so a turn can end. Updated [config](tech/config.md) and
+  [providers](tech/providers.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between

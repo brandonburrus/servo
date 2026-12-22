@@ -254,8 +254,10 @@ A request that offers no tool, such as one from a child session started without
 tools, leaves out `tool_choice` and `parallel_tool_calls`, which an endpoint
 refuses without tools. A [side question](/reference/built-in-plugins/btw/) leaves
 out `tool_choice: "required"`, because it refuses every call. In an ordinary
-session `"required"` makes the model call a tool in every reply, so a turn does
-not end on its own.
+session `"required"` goes only on the first model request of a turn, so the model
+starts the turn with a tool call; the later requests of that turn carry no
+`tool_choice`, and the turn ends when the model answers. A retry of the first
+request keeps it. `"auto"` and `"none"` go on every request.
 
 A knob is refused when the config loads, naming the key, if the model's
 `request_params` is declared without it, or if the catalog lists the model without

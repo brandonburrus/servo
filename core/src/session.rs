@@ -2932,6 +2932,9 @@ impl Session {
             });
         };
         let mut preparation = Some(preparation);
+        // True until the turn's first request is built, which is the one that may
+        // force a tool call.
+        let mut opening = true;
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -2948,7 +2951,13 @@ impl Session {
                 return Ok(self.finish_stopped(&turn_id, &verdict).await);
             }
 
-            let reply = match self.round(&turn_id, cancel, preparation.take()).await {
+            let round = self.round(
+                &turn_id,
+                cancel,
+                preparation.take(),
+                std::mem::take(&mut opening),
+            );
+            let reply = match round.await {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
                     // A cancelled round that produced nothing is not a reply: the
@@ -3184,12 +3193,15 @@ impl Session {
     /// none leaves out the tool knobs, which an endpoint rejects without tools, and
     /// a session that refuses every call, such as a side question's copy, leaves out
     /// a forced `tool_choice`, which it could never satisfy with an answer.
-    fn request_params(&self) -> serde_json::Map<String, serde_json::Value> {
+    ///
+    /// A forced `tool_choice` also goes only on the request that opens a turn
+    /// (`opening`): forced on every round, no reply could be the turn's last.
+    fn request_params(&self, opening: bool) -> serde_json::Map<String, serde_json::Value> {
         let mut params = self.settings.reasoning.request.clone();
         if self.tools_disabled {
             params.remove("tool_choice");
             params.remove("parallel_tool_calls");
-        } else if self.tools_refused
+        } else if (self.tools_refused || !opening)
             && params
                 .get("tool_choice")
                 .and_then(serde_json::Value::as_str)
@@ -3208,6 +3220,7 @@ impl Session {
         turn_id: &TurnId,
         cancel: &CancellationToken,
         preparation: Option<Result<()>>,
+        opening: bool,
     ) -> Round {
         if let Some(Err(error)) = preparation {
             let redacted = self.redaction.redact_error(error);
@@ -3231,7 +3244,7 @@ impl Session {
             } else {
                 ToolDefinition::bash()
             },
-            params: self.request_params(),
+            params: self.request_params(opening),
             reasoning_effort: self.effective_effort().cloned(),
             cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
             media: servo_agent_sdk::Media::default(),
@@ -6425,6 +6438,86 @@ mod tests {
 
         let sent = params_sent_by(tool_knob_profile("none"), Session::refuse_tools).await;
         assert_eq!(sent["tool_choice"], "none", "only a forced call is dropped");
+    }
+
+    /// A call forced on every round would never let a turn end: only the request
+    /// that opens the turn forces one, a retry of it included, and the record of
+    /// each request says what it carried.
+    #[tokio::test]
+    async fn a_forced_call_is_asked_only_by_the_request_that_opens_a_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![Err(super::Error::Connect("no route".to_owned()))],
+            running("true"),
+            saying("done", FinishReason::STOP),
+            saying("again", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.reasoning = tool_knob_profile("required");
+        set.retry = crate::retry::RetryPolicy::immediate();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn ends");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn ends");
+
+        let sent: Vec<Option<String>> = provider
+            .asked()
+            .iter()
+            .map(|request| {
+                request
+                    .params
+                    .get("tool_choice")
+                    .map(|choice| choice.as_str().expect("a string").to_owned())
+            })
+            .collect();
+        let forced = Some("required".to_owned());
+        assert_eq!(
+            sent,
+            [forced.clone(), forced.clone(), None, forced],
+            "the opening request, its retry, the round after the call, the next turn"
+        );
+        assert_eq!(
+            provider.asked()[2].params["parallel_tool_calls"],
+            false,
+            "only the forced call is left out of a later round"
+        );
+        let recorded: Vec<bool> = recorded_requests(&keeps)
+            .iter()
+            .map(|payload| {
+                matches!(payload, servo_agent_sdk::EventPayload::ModelRequest { params, .. }
+                    if params.contains_key("tool_choice"))
+            })
+            .collect();
+        assert_eq!(recorded, [true, true, false, true]);
+    }
+
+    /// `auto` and `none` do not keep a turn from ending, so every round sends them.
+    #[tokio::test]
+    async fn a_choice_that_forces_nothing_is_sent_on_every_round_of_a_turn() {
+        for choice in ["auto", "none"] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([running("true"), saying("done", FinishReason::STOP)]);
+            let mut set = settings(&cwd);
+            set.reasoning = tool_knob_profile(choice);
+            let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+            session
+                .send("go", &CancellationToken::new())
+                .await
+                .expect("the turn ends");
+
+            let asked = provider.asked();
+            assert_eq!(asked[0].params["tool_choice"], choice);
+            assert_eq!(asked[1].params["tool_choice"], choice);
+        }
     }
 
     #[tokio::test]
