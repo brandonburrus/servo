@@ -24,6 +24,7 @@ mod hook;
 mod log;
 mod message;
 mod pick;
+mod plugin_host;
 mod prompt;
 mod question;
 mod session;
@@ -56,6 +57,13 @@ pub use message::{
     SystemRole, ToolCall, Usage, WireRequest,
 };
 pub use pick::PickItem;
+pub use plugin_host::{
+    AskParams, AskResult, ContextResult, ContextTextParams, ContextTextResult, EditContextParams,
+    EmptyResult, HookCallParams, METHOD_HOOK_CALL, METHOD_SESSION_CONTEXT,
+    METHOD_SESSION_CONTEXT_TEXT, METHOD_SESSION_EDIT_CONTEXT, METHOD_SESSION_WARN, METHOD_UI_ASK,
+    METHOD_UI_PICK, METHOD_UI_SUBMIT, METHOD_UI_WARN, PickParams, PickResult, SessionContextParams,
+    SubmitParams, WarnParams,
+};
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
 pub use session::{

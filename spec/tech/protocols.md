@@ -250,7 +250,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 | `initialize` | `{api_version, config}` | `{manifest, commands: [CommandSpec], hooks: [{point, priority}], prompt: [{order}], slash_commands: [{name, summary}]}` |
 | `prompt.render` | `{order, env}` | `{text?}` |
 | `command.invoke` | `{invocation_id, session_id, argv, cwd, env, stdin_b64?}` | `{exit_code}`. Output arrives as `command.output` notifications from the plugin, same shape as the dispatcher. |
-| `hook.call` | `{session_id, point, event}` | `{outcome: "continue"\|"stop"\|"deny"\|"allow"\|"ask"\|"block", reason?, mutated?}`. Most points allow only `continue`, `stop`, or `deny`; `block` is accepted on block-capable points and `allow`/`ask` only at permission requests. `mutated` replaces the mutable part of the event. |
+| `hook.call` | `{session_id, point, event, view: SessionView}` | `{outcome: "continue"\|"stop"\|"deny"\|"allow"\|"ask"\|"block", reason?, mutated?}`. Most points allow only `continue`, `stop`, or `deny`; `block` is accepted on block-capable points and `allow`/`ask` only at permission requests. `mutated` replaces the mutable part of the event. |
 | `slash.run` | `{session_id, name, args}` | `{}` |
 | `shutdown` | `{}` | `{}` |
 
@@ -263,5 +263,18 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 | `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
 | `session.request_approval` | Pending `S248`; `SessionHandle` reports the policy and resolves a pending request but has no method that makes one |
 | `ui.print` | `FrontendServices::print` during `slash.run` |
+| `session.context` | `SessionHandle::context` → `{context}` |
+| `session.context_text` (`msg_ids`) | `SessionHandle::context_text` → `{text}` |
+| `session.edit_context` (`edit`) | `SessionHandle::edit_context` → `{}` |
+| `session.warn` (`message`) | `SessionCtx::warn` → `{}` |
+| `ui.warn` (`message`) | `FrontendServices::warn` → `{}` |
+| `ui.submit` (`text`) | `FrontendServices::submit` → `{}` |
+| `ui.ask` (`question`) | `FrontendServices::ask` → `{answer}` |
+| `ui.pick` (`title`, `items`) | `FrontendServices::pick` → `{index?}`, absent when the person backed out |
+
+The parameters of `hook.call`, and the parameters and results of the last eight
+methods, exist as data types with their method-name constants in
+`sdk/src/protocol/plugin_host.rs`; each of the eight takes a `session_id` beside
+what is listed. No transport carries them.
 
 Timeouts: `hook.call` 5s, `initialize` 10s. Other calls have no host timeout because commands carry the model's bash timeout. If the plugin crashes, the host disables its contributions for the process lifetime. In-flight command invocations get exit 1 with `servo: plugin <id> exited`.
