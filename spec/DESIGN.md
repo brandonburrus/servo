@@ -163,7 +163,7 @@ the row under the completion cursor.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Motion is one 120 ms wedge on a 60 ms tick, and nothing else moves.
+- Motion is one wedge that turns every 132 ms, four 33 ms ticks, and nothing else moves.
 
 ## Colors
 
