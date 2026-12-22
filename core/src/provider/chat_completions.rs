@@ -4607,8 +4607,14 @@ mod tests {
                 ("tool_choice", json!(true)),
                 ("tool_choice", json!({"type": "function"})),
                 ("tool_choice", json!({"type": "function", "function": {}})),
-                ("tool_choice", json!({"type": "function", "function": {"name": ""}})),
-                ("tool_choice", json!({"type": "function", "function": "bash"})),
+                (
+                    "tool_choice",
+                    json!({"type": "function", "function": {"name": ""}}),
+                ),
+                (
+                    "tool_choice",
+                    json!({"type": "function", "function": "bash"}),
+                ),
                 ("tool_choice", json!({})),
                 ("tool_choice", json!({"type": ""})),
                 ("tool_choice", json!({"type": 7})),
@@ -5391,8 +5397,7 @@ mod tests {
                 "param": "p".repeat(400),
             }});
 
-            let error =
-                api_error_of(&body.to_string(), "sk-test").expect("the envelope is read");
+            let error = api_error_of(&body.to_string(), "sk-test").expect("the envelope is read");
 
             assert_eq!(error.kind.as_deref(), Some("insufficient_quota"));
             assert_eq!(error.code.as_deref(), Some("context_length_exceeded"));

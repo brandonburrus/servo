@@ -101,8 +101,7 @@ async fn generate_within(
                 // A refusal arrives as text, and its words are not a title. One the
                 // endpoint's filter cut ends `content_filter` instead.
                 ModelDelta::Finish { finish_reason, .. }
-                    if finish_reason.is_refusal()
-                        || finish_reason.as_str() == "content_filter" =>
+                    if finish_reason.is_refusal() || finish_reason.as_str() == "content_filter" =>
                 {
                     return Err("the summarizer declined to give a title".to_owned());
                 }

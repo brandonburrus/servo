@@ -4769,9 +4769,16 @@ mod tests {
         let entry = &details.as_ref().unwrap()[0];
         assert_eq!(entry["type"], "reasoning.text");
         let nested = entry["nested"][0].as_object().unwrap();
-        assert_eq!(nested.len(), 3, "two keys redacted alike both stay: {written}");
+        assert_eq!(
+            nested.len(),
+            3,
+            "two keys redacted alike both stay: {written}"
+        );
         assert_eq!(nested["kept"], true);
-        let mut values: Vec<u64> = nested.values().filter_map(serde_json::Value::as_u64).collect();
+        let mut values: Vec<u64> = nested
+            .values()
+            .filter_map(serde_json::Value::as_u64)
+            .collect();
         values.sort_unstable();
         assert_eq!(values, [1, 2]);
 
@@ -4804,7 +4811,10 @@ mod tests {
         };
 
         for mut message in named("pattern-secret") {
-            assert!(pass.message(&mut message), "a name alone counts as a change");
+            assert!(
+                pass.message(&mut message),
+                "a name alone counts as a change"
+            );
             let name = message.name().expect("the speaker is still named");
             assert!(!name.contains("pattern-secret"), "{name}");
         }
