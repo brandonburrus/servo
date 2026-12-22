@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0051: Plugins tag a stop with a kind and declare their own CLI verbs"
-description: "A hook stop carries an open stop kind that servo run maps to an exit code, and a plugin declares CLI verbs as manifest data served by a command handler, so the composition root stops knowing plugins by name."
+title: "ADR-0051: Plugins tag a stop with a kind; CLI verbs stay built in"
+description: "A hook stop carries an open stop kind that servo run maps to an exit code; plugin-declared CLI verbs are not built, and the built-in verb table stays the only gate on what the model may run."
 tags: [spec, adr, plugins, cli, protocol]
-status: draft
+status: stable
 generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 ---
 
-# ADR-0051: Plugins tag a stop with a kind and declare their own CLI verbs
+# ADR-0051: Plugins tag a stop with a kind; CLI verbs stay built in
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md)
@@ -59,41 +59,15 @@ two optional fields and a `stop_for(kind, reason, hint)` constructor.
 | `hook_fault` | 1 |
 | none or unknown | 0 |
 
-### CLI verbs
+### CLI verbs are not moved behind a plugin seam
 
-A plugin declares verbs as static manifest data, readable before any plugin
-registers, and serves them with the `Command` trait it already uses.
+A `Registry::cli_verb` seam was designed, with verbs declared as manifest data
+and served by a `Command`. It is not built. Only `servo skill` would have used
+it, and it would have let plugin-declared entries into the table that decides
+what the model's bash may run. The verb table in the CLI stays the single,
+build-time source for verbs and their access, and `servo skill` stays in it.
 
-```rust
-// sdk/src/manifest.rs
-#[non_exhaustive]
-pub struct CliVerb {
-    pub name: &'static str,
-    pub aliases: &'static [&'static str],
-    pub summary: &'static str,
-    pub help: &'static str,
-    pub access: CliAccess,
-    pub subs: &'static [CliVerb],
-    pub bare: Option<&'static str>,
-}
-pub enum CliAccess { Everyone, PersonOnly }
-// Manifest gains `cli_verbs: &'static [CliVerb]` and `with_cli_verbs(..)`
-
-// sdk/src/plugin.rs
-pub fn cli_verb(&mut self, name: &'static str, handler: Arc<dyn Command>);
-
-// sdk/src/command.rs
-pub enum Caller { #[default] Agent, Person }
-// Invocation gains `caller: Caller` and `with_caller(..)`
-```
-
-Core verbs are matched first, so a plugin cannot shadow one and weaken its
-access. `Caller` defaults to `Agent`, so a missed assignment withholds rather
-than exposes.
-
-Only `servo skill` moves to this seam. `usage` needs core's session listing,
-`mcp` edits config and records approvals, `sandbox` reports host config,
-`secret` owns terminal input, and `--worktree` is a flag of `run`.
+Revisit when a second plugin needs a CLI verb of its own.
 
 ## Consequences
 
@@ -103,9 +77,8 @@ Only `servo skill` moves to this seam. `usage` needs core's session listing,
   change.
 - A hook fault that stops a turn exits 1, where today most exit 0. A script that
   relied on 0 changes.
-- `servo skill` argument errors and its plugin-off message change wording.
-- The seam has one consumer. It was chosen over a smaller fix in the budgeting
-  crate alone.
+- The CLI still names `skill`, `usage`, `mcp`, `sandbox`, `secret`, and
+  `worktree`: that part of `ARCH-24` is an accepted limit.
 
 ## Related
 
