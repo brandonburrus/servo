@@ -4909,3 +4909,61 @@ mod replayed_version_four {
         assert!(missing.contains("sha256:a"), "{missing}");
     }
 }
+
+#[tokio::test]
+async fn a_reply_body_that_stalls_past_the_request_timeout_is_a_retryable_timeout() {
+    let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 500\r\n\r\n";
+    let (base_url, server) = hanging_response(head.to_owned(), Some(b"{".to_vec())).await;
+    let mut provider = served(&base_url);
+    provider.timeouts = short_timeouts();
+    let mut req = request();
+    req.params.insert("stream".to_owned(), json!(false));
+    let wire = provider.encode(&req).expect("encodes");
+
+    let error = match provider.send(wire, CancellationToken::new()).await {
+        Err(error) => error,
+        Ok(mut stream) => loop {
+            match futures::StreamExt::next(&mut stream).await {
+                Some(Err(error)) => break error,
+                Some(Ok(_)) => continue,
+                None => panic!("the stalled body ended without an error"),
+            }
+        },
+    };
+
+    assert!(matches!(error, Error::Timeout(_)), "{error:?}");
+    assert!(error.is_retryable());
+    server.abort();
+}
+
+#[test]
+fn an_error_of_any_kind_is_cleared_of_the_endpoint_key_before_it_leaves() {
+    let secrets = test_secrets();
+    let leak = || "rejected sk-test".to_owned();
+    for error in [
+        Error::Connect(leak()),
+        Error::Timeout(leak()),
+        Error::Stream(leak()),
+        Error::Decode(leak()),
+        Error::Process(leak()),
+        Error::Invalid(leak()),
+        Error::Reentrant(leak()),
+        Error::Locked(leak()),
+        Error::Other(leak()),
+        Error::Secret {
+            problem: leak(),
+            hint: leak(),
+        },
+        Error::Plugin {
+            plugin: "p".to_owned(),
+            point: Some(leak()),
+            message: leak(),
+        },
+    ] {
+        let kind = std::mem::discriminant(&error);
+        let cleaned = redact_error(error, &secrets);
+        assert_eq!(std::mem::discriminant(&cleaned), kind, "{cleaned:?}");
+        let text = format!("{cleaned:?}");
+        assert!(!text.contains("sk-test"), "{text}");
+    }
+}

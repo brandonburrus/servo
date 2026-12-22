@@ -1771,3 +1771,45 @@ proptest! {
         prop_assert_eq!(results, calls);
     }
 }
+
+fn log_of(payloads: Vec<CommittedPayload>) -> Vec<Event> {
+    payloads
+        .into_iter()
+        .enumerate()
+        .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+        .collect()
+}
+
+/// A person's `!` command that was waiting on a question when the process died
+/// closes the question once, and says nobody answered it.
+#[test]
+fn a_shell_command_left_asking_closes_its_question_once_and_says_so() {
+    let events = log_of(vec![
+        created(),
+        CommittedPayload::ShellStarted {
+            shell_id: CallId::from("shell_1"),
+            command: "ask".to_owned(),
+            timeout_s: 120,
+        },
+        question_requested("q_2", "shell_1"),
+    ]);
+
+    let repair = recovery(&events).repair;
+
+    assert_eq!(
+        repair
+            .iter()
+            .filter(|payload| matches!(payload, CommittedPayload::QuestionResolved { .. }))
+            .count(),
+        1,
+        "{repair:?}"
+    );
+    let note = repair
+        .iter()
+        .find_map(|payload| match payload {
+            CommittedPayload::ShellFinished { outcome, .. } => Some(outcome.output_inline.as_str()),
+            _ => None,
+        })
+        .expect("the command is closed");
+    assert_eq!(note, UNANSWERED_QUESTION_NOTE);
+}

@@ -37,3 +37,38 @@ fn the_posture_reports_the_network_the_executor_actually_enforces() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_built_in_executor_factory_is_always_available_and_runs_commands() {
+    let factory = LocalExecutorFactory;
+    assert_eq!(factory.id(), crate::config::DEFAULT_SANDBOX_MODE);
+    factory.availability().expect("nothing to install");
+
+    let executor = factory
+        .create(&ExecutorContext::new(
+            std::env::temp_dir(),
+            None,
+            None,
+            None,
+            std::env::temp_dir(),
+        ))
+        .expect("an executor");
+    let mut child = executor
+        .spawn(SpawnSpec {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), "exit 3".to_owned()],
+            cwd: std::env::temp_dir(),
+            env: Vec::new(),
+            stdin: servo_agent_sdk::Stdin::Null,
+            command_id: None,
+            grant: None,
+        })
+        .expect("spawns");
+
+    assert_eq!(child.wait().await.expect("waits").code, Some(3));
+    assert_eq!(
+        LocalExecutor::default().id(),
+        executor.id(),
+        "one executor behind both"
+    );
+}

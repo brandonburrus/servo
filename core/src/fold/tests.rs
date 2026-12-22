@@ -1073,3 +1073,38 @@ fn a_length_is_measured_as_the_text_would_render() {
         assert_eq!(text_len(&message), message.text().len(), "{message:?}");
     }
 }
+
+/// An escalation's text comes from a sandboxed program and is later drawn in a
+/// terminal, so no control sequence it wrote may reach the snapshot.
+#[test]
+fn an_escalation_is_stripped_of_terminal_control_sequences_when_folded() {
+    use servo_agent_sdk::{Capabilities, Denial, Escalation, NetworkGrant};
+
+    let hostile = "\u{1b}[2J\u{1b}]0;title\u{7}evil";
+    let asked = CommittedPayload::ApprovalRequested {
+        approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+        call_id: CallId::from("call_1"),
+        detail: Escalation::new(
+            Some(1),
+            vec![
+                Denial::new(hostile, hostile),
+                Denial::new("write", "/tmp/clean"),
+            ],
+            Some(Capabilities::new(
+                vec![hostile.to_owned()],
+                Some(NetworkGrant::Hosts(vec![hostile.to_owned()])),
+            )),
+        ),
+    };
+
+    let mut live = SessionSnapshot::default();
+    record(&mut live, asked);
+
+    let detail = format!("{:?}", live.approvals[0].detail);
+    assert!(
+        !detail.contains("\\u{1b}") && !detail.contains("\\u{7}"),
+        "{detail}"
+    );
+    assert!(detail.contains("evil"), "{detail}");
+    assert!(detail.contains("/tmp/clean"), "{detail}");
+}
