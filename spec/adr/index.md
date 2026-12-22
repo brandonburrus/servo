@@ -61,3 +61,6 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0047 | [Feature-gated SDK crate](0047-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
 | 0048 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0048-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0049 | 2026-12-21 |
 | 0049 | [A faulting redaction hook does not deny a tool result, and schema v4 stores the reply inline](0049-tool-after-redaction-faults-and-inline-replies.md) | Accepted, amends 0045, 0048 | 2026-12-22 |
+| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted | 2026-12-22 |
+| 0051 | [Plugins tag a stop with a kind and declare their own CLI verbs](0051-stop-kind-and-plugin-cli-verbs.md) | Proposed, amends 0046 | 2026-12-22 |
+| 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Proposed, amends 0046, 0048 | 2026-12-22 |

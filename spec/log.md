@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- [ADR-0050](adr/0050-accepted-review-risks.md) records the review findings left
+  as they are, each with its trigger. [ADR-0051](adr/0051-stop-kind-and-plugin-cli-verbs.md)
+  (stop kind and plugin CLI verbs) and [ADR-0052](adr/0052-sdk-contract-shape.md)
+  (SDK contract shape) are proposed and not yet built.
 - Merged `main` into the review remediation branch. `main` holds ADR-0041, so the
   branch's records are renumbered 0042 to 0049.
 - [ADR-0049](adr/0049-tool-after-redaction-faults-and-inline-replies.md) amends
