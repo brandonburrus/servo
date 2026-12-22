@@ -69,3 +69,7 @@ harness = false
 [[bench]]
 name = "sessions"
 harness = false
+
+[[bench]]
+name = "stream"
+harness = false

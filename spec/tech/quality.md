@@ -40,11 +40,16 @@ in either. The trace holds only lines written under the `servo_agent_tui` target
 at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
 harness does not cover it.
 
-The two storage criterion benches are in `task bench`. On a local macOS release build
-(`cargo bench -p servo-agent-core --bench resume --locked` and `--bench sessions`) the
-1k-event resume estimate was 3.46ms (3.29–3.62ms) and the 1k-session listing estimate was
-132ms (115–154ms), both inside their targets; this is one local measurement, not a CI
-record.
+The storage and stream criterion benches are in `task bench`. On a local macOS release build
+(`cargo bench -p servo-agent-core --bench resume --locked`, `--bench stream`, and
+`--bench sessions`) the 1k-event resume estimate was 2.8ms and the 1k-session listing estimate was
+132ms (115–154ms), both inside their targets. Three scenarios have no target and are there to
+compare a change against the run before it: `resume/10k_rows` (55ms), which resumes a
+10,000-message session of about 500 bytes a message the way the CLI wires one, with its event
+fanout, edit policy, redaction, and published context; `stream/1k_deltas` (2.1ms), one turn
+of a new session whose scripted provider streams 1,000 deltas; and `stream/turn_over_10k_rows`
+(46ms), one turn over that 10,000-message session. These are local measurements, not CI
+records.
 
 The CLI reports the model-facing prompt budget (base prompt ≤100 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
@@ -130,8 +135,8 @@ Wiring the base budget into `task verify` is separate work.
 - **TUI under a pty:** the surface is the one thing that only works under a real terminal, so `testing/e2e/tests/tui.rs` runs the real binary behind a pty and asserts on what a person would read. Terminal output carries frame *differences*, not screens, so `common/screen.rs` replays the cursor moves and erases onto a grid and the assertions are made against that grid. Covered there: a typed line reaching the model and the reply rendering, ctrl-c stopping a turn within two seconds, ctrl-c at an idle prompt leaving, a `/<name>` line running the command a plugin registered without the model hearing about it, a skill typed by name reaching the model as the turn with its arguments and giving way to a command of the same name, `/help` listing what the build has, and `/effort` changing the level the next request carries, surviving a model switch and a resume, and being refused during a turn.
 - **Benches:** the Performance Targets above, run with `task bench`. The terminal rows are
   measured by `scripts/tui-bench.py` (`S175`), and storage rows by the criterion benches in
-  `core/benches/resume.rs` and `core/benches/sessions.rs` (`S178`); each is run by hand and
-  is in no gate. The fresh-shell, hosted-command, and persistent-shell rows remain planned
+  `core/benches/resume.rs` and `core/benches/sessions.rs` (`S178`), with the scripted-stream
+  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate. The fresh-shell, hosted-command, and persistent-shell rows remain planned
   (`F64`, `S177`, `S444`). Criterion output is compared against the target budget and,
   once a prior measurement is kept, against that prior estimate: a change that regresses
   a measured row by more than 20% is reverted or justified in the commit message, the same

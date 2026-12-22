@@ -1,39 +1,21 @@
 //! Resume benchmarks: opening a session whose log holds a thousand events and
-//! running recovery over what was read. The scenarios are listed in
-//! `spec/tech/quality.md` under Performance targets.
+//! running recovery over what was read, and resuming a ten-thousand-row one the
+//! way the CLI does. The scenarios are listed in `spec/tech/quality.md` under
+//! Performance targets.
+
+mod common;
 
 use std::fs;
 use std::io::Write as _;
+use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use servo_agent_core::{EVENTS_FILE, SessionStore, fold, recovery};
-use servo_agent_sdk::{BlobRef, CommittedPayload, ContentPart, Event, MsgId, SessionId, Sha256Hex};
+use servo_agent_sdk::{CommittedPayload, ContentPart, Event, MsgId, SessionId};
+
+use common::{Scripted, created, fanout, long_log, resumed};
 
 const EVENTS: usize = 1_000;
-
-fn created(id: &SessionId) -> Event {
-    Event::committed(
-        1,
-        "2026-12-09T10:00:00.000Z",
-        CommittedPayload::SessionCreated {
-            schema_version: 1,
-            session_id: id.clone(),
-            parent_id: None,
-            depth: 0,
-            cwd: "/work".to_owned(),
-            model: "m".to_owned(),
-            provider: "p".to_owned(),
-            api: "chat_completions".to_owned(),
-            executor: "none".to_owned(),
-            servo_version: "0.9.0".to_owned(),
-            plugins: Vec::new(),
-            system_prompt_sha256: Sha256Hex::new("abc"),
-            system_prompt_blob: BlobRef::new("sha256:abc"),
-            reasoning_effort: None,
-            forked_from: None,
-        },
-    )
-}
 
 fn user(seq: u64) -> Event {
     Event::committed(
@@ -49,17 +31,15 @@ fn user(seq: u64) -> Event {
     )
 }
 
-fn fixture() -> (tempfile::TempDir, SessionStore, SessionId) {
+fn stored(events: &[Event]) -> (tempfile::TempDir, SessionStore, SessionId) {
     let home = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::new(home.path());
     let id = SessionId::from("01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned());
     let dir = store.dir(&id).expect("session path");
     fs::create_dir_all(&dir).expect("session directory");
     let mut log = Vec::new();
-    serde_json::to_writer(&mut log, &created(&id)).expect("encode created");
-    log.push(b'\n');
-    for seq in 2..=EVENTS as u64 {
-        serde_json::to_writer(&mut log, &user(seq)).expect("encode user");
+    for event in events {
+        serde_json::to_writer(&mut log, event).expect("encode event");
         log.push(b'\n');
     }
     let mut file = fs::File::create(dir.join(EVENTS_FILE)).expect("create log");
@@ -68,7 +48,11 @@ fn fixture() -> (tempfile::TempDir, SessionStore, SessionId) {
 }
 
 fn resume(c: &mut Criterion) {
-    let (_home, store, id) = fixture();
+    let id = SessionId::from("01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned());
+    let small: Vec<Event> = std::iter::once(created(&id))
+        .chain((2..=EVENTS as u64).map(user))
+        .collect();
+    let (_home, store, id) = stored(&small);
     let mut group = c.benchmark_group("resume");
     group.bench_function("1k_events", |b| {
         b.iter(|| {
@@ -76,6 +60,19 @@ fn resume(c: &mut Criterion) {
             let recovered = recovery(open.events());
             let snapshot = fold(open.events().iter().cloned());
             std::hint::black_box((open, recovered, snapshot))
+        });
+    });
+    let long = long_log(&id);
+    let (_home, store, id) = stored(&long);
+    group.sample_size(20);
+    group.bench_function("10k_rows", |b| {
+        b.iter(|| {
+            let mut open = store.open(&id).expect("resume");
+            let log = open.take_log();
+            let surface = fanout(Vec::new());
+            let session = resumed(&id, &log, surface.clone(), Arc::new(Scripted { deltas: 0 }));
+            surface.restore_history(log.events);
+            std::hint::black_box((open, surface, session))
         });
     });
     group.finish();
