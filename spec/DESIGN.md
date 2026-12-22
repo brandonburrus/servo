@@ -17,7 +17,7 @@ colors:
   user-green-paper: "#2f6e1c"
   queued-orange: "#ff8c00"
   queued-orange-paper: "#a84700"
-  steer-blue: "#02a7ff"
+  steer-blue: "#24adff"
   steer-blue-paper: "#0d5f8f"
   alert-red: "#ff5050"
   alert-red-paper: "#b3261e"
@@ -184,7 +184,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command in the prompt, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
-| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt and an `@` in inline code |
+| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
@@ -197,7 +197,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 
 **Contrast.** Against the page, `dark` (`#201d26`) / `light` (`#fdf6e3`): prose
 13.55 / 15.39, dim 5.75 / 6.20, faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 /
-5.78, queued 7.12 / 5.46, steer 6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
+5.78, queued 7.12 / 5.46, steer 6.72 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
 heading 6.91 / 5.71, key 9.45 / 5.60, paste 6.40 / 5.99,
 shell 7.99 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.38 / 4.75 on the band). Prose on the band is 12.70 / 14.72 and on the

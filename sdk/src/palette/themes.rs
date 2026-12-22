@@ -41,7 +41,7 @@ pub(super) const DARK: Table = Table {
         rgb(0x49_c0_b6), // accent
         rgb(0x82_cb_4d), // user
         rgb(0xff_8c_00), // queued
-        rgb(0x02_a7_ff), // steer
+        rgb(0x24_ad_ff), // steer
         rgb(0xff_50_50), // alert
         rgb(0xe0_b0_50), // warn
         rgb(0x70_b9_50), // heading
