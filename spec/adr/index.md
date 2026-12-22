@@ -64,4 +64,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted | 2026-12-22 |
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Proposed, amends 0046, 0048 | 2026-12-22 |
-| 0053 | [Background job logs are redacted as they are written](0053-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |
+| 0057 | [Background job logs are redacted as they are written](0057-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |

@@ -972,7 +972,7 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
   exclusive, and `--from` past the log's end is an error naming the requested and
   actual sizes. Displayed output has terminal escapes removed and session redaction
   applied. The log on disk was already redacted as it was written
-  ([ADR-0053](../adr/0053-redact-job-logs-as-written.md)): it holds only what the
+  ([ADR-0057](../adr/0057-redact-job-logs-as-written.md)): it holds only what the
   pass released, or the command's own bytes when no redactor is installed.
 - `job wake` does not block: it arms a watch on running jobs and prints `wake armed
   for <ids>`. No selector or `all` selects every running job, `any` selects the first

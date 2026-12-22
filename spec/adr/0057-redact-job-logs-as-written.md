@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0053: Background job logs are redacted as they are written"
+title: "ADR-0057: Background job logs are redacted as they are written"
 description: A job's log holds only what the session's redaction released, the same rule spilled command output follows, instead of the raw bytes redacted on each read.
 tags: [spec, adr, sessions, jobs, security]
 status: stable
 generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 ---
 
-# ADR-0053: Background job logs are redacted as they are written
+# ADR-0057: Background job logs are redacted as they are written
 
 **Status**: Accepted
 **Date**: 2026-12-22
