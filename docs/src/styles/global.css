@@ -1932,6 +1932,11 @@ body.has-no-chrome {
   color: var(--steer);
 }
 
+[data-theme='dark'] .code-token--file,
+.prompt-block-field .code-token--file {
+  color: #24adff;
+}
+
 .code-token--shell {
   color: var(--queued);
 }
