@@ -258,16 +258,9 @@ a:hover {
   scrollbar-color: transparent transparent;
 }
 
-@media (hover: hover) and (min-width: 721px) {
-  :hover {
-    scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
-  }
-}
-
-@media (hover: none), (max-width: 720px) {
-  * {
-    scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
-  }
+/* Only reveal the thumb while a container is actively scrolling. */
+.is-scrolling {
+  scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
 }
 
 img,
