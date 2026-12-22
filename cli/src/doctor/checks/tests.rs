@@ -313,3 +313,558 @@ fn install_check_passes_when_readable_and_fails_with_a_problem() {
     });
     assert_eq!(fail.status, Status::Fail);
 }
+
+fn layer(state: ConfigLayerState, skipped_keys: &[&str]) -> ConfigLayerDiagnosis {
+    ConfigLayerDiagnosis {
+        scope: ConfigScope::User,
+        path: PathBuf::from("/tmp/config.json"),
+        state,
+        skipped_keys: skipped_keys.iter().map(|key| (*key).to_owned()).collect(),
+    }
+}
+
+fn gate(keys: &[&str]) -> ProjectTrustGate {
+    ProjectTrustGate::new(
+        ProjectRoot::resolve(std::env::temp_dir().as_path()).unwrap(),
+        keys.iter().map(|key| (*key).to_owned()).collect(),
+    )
+}
+
+#[test]
+fn config_names_each_layer_state_and_the_keys_an_untrusted_layer_held_back() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.layers = vec![
+        layer(ConfigLayerState::Missing, &[]),
+        layer(ConfigLayerState::SkippedUntrusted, &["sandbox.mode"]),
+        layer(
+            ConfigLayerState::Invalid {
+                problem: "expected a comma".to_owned(),
+                hint: "fix the JSON".to_owned(),
+            },
+            &[],
+        ),
+    ];
+
+    let result = config_check(&diagnosis);
+
+    let layers = result.data["layers"].as_array().unwrap();
+    assert_eq!(layers[0]["state"], "missing");
+    assert_eq!(layers[0].get("skipped_keys"), None);
+    assert_eq!(layers[1]["state"], "skipped_untrusted");
+    assert_eq!(layers[1]["skipped_keys"][0], "sandbox.mode");
+    assert_eq!(layers[2]["state"], "invalid");
+    assert_eq!(layers[2]["problem"], "expected a comma");
+    assert_eq!(layers[2]["hint"], "fix the JSON");
+}
+
+#[test]
+fn config_counts_several_errors_and_leads_with_the_first() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.errors = vec![
+        ConfigError::global("no provider is configured", "add one"),
+        ConfigError::file(Path::new("/tmp/config.json"), "bad key", "fix the key"),
+    ];
+
+    let result = config_check(&diagnosis);
+
+    assert_eq!(result.status, Status::Fail);
+    assert_eq!(
+        result.summary,
+        "2 configuration errors: no provider is configured"
+    );
+    assert_eq!(result.hint.as_deref(), Some("add one"));
+    assert_eq!(result.data["errors"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        result.data["details"][1], "/tmp/config.json: bad key",
+        "a file error names its file"
+    );
+}
+
+#[test]
+fn an_untrusted_project_with_no_gated_keys_is_still_a_warning() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.skipped = vec![gate(&[])];
+
+    let result = config_check(&diagnosis);
+
+    assert_eq!(result.status, Status::Warn);
+    assert_eq!(
+        result.summary,
+        "project configuration was skipped because the project is untrusted"
+    );
+    let detail = result.data["details"][0].as_str().unwrap();
+    assert!(
+        detail.ends_with("skipped: all trust-gated settings"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn config_without_settings_or_a_model_reports_no_providers_and_no_sandbox() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.settings = None;
+    diagnosis.model = None;
+
+    let result = config_check(&diagnosis);
+
+    assert_eq!(result.summary, "configuration loaded");
+    assert_eq!(result.data["settings_loaded"], false);
+    assert_eq!(result.data["sandbox_mode"], Value::Null);
+    assert_eq!(result.data["providers"], json!([]));
+}
+
+#[test]
+fn plugin_errors_outrank_plugin_issues_and_are_all_counted() {
+    let diagnosis = PluginDiagnosis {
+        plugins: vec![PluginDiagnosisEntry {
+            id: "mcp".to_owned(),
+            version: "1".to_owned(),
+            enabled: true,
+            issues: vec![PluginError::new("bad server", "fix the server")],
+        }],
+        errors: vec![PluginError::new("two secret stores", "disable one")],
+        warnings: Vec::new(),
+        secret_store_id: None,
+    };
+
+    let result = plugins_check(Some(&diagnosis));
+
+    assert_eq!(result.status, Status::Fail);
+    assert_eq!(result.summary, "2 plugin problems: two secret stores");
+    assert_eq!(result.hint.as_deref(), Some("disable one"));
+    assert_eq!(
+        result.data["details"],
+        json!(["two secret stores", "mcp: bad server"])
+    );
+}
+
+#[test]
+fn several_plugin_warnings_are_counted_and_disabled_plugins_reported() {
+    let entry = |id: &str, enabled: bool| PluginDiagnosisEntry {
+        id: id.to_owned(),
+        version: "1".to_owned(),
+        enabled,
+        issues: Vec::new(),
+    };
+    let mut diagnosis = PluginDiagnosis {
+        plugins: vec![entry("a", true), entry("b", false)],
+        ..PluginDiagnosis::default()
+    };
+    assert_eq!(
+        plugins_check(Some(&diagnosis)).summary,
+        "1 plugins enabled; 1 disabled"
+    );
+
+    diagnosis.warnings = vec!["first".to_owned(), "second".to_owned()];
+    let warned = plugins_check(Some(&diagnosis));
+
+    assert_eq!(warned.status, Status::Warn);
+    assert_eq!(warned.summary, "2 plugin warnings: first");
+    assert_eq!(
+        warned.data["details"],
+        json!(["warning: first", "warning: second"])
+    );
+}
+
+fn secret_role(role: &str, provider: &str) -> RoleDiagnosis {
+    RoleDiagnosis {
+        role: role.to_owned(),
+        provider: provider.to_owned(),
+        model: "m".to_owned(),
+        key: None,
+    }
+}
+
+#[test]
+fn credentials_are_skipped_when_there_is_nothing_to_check() {
+    let mut unloaded = passing_diagnosis();
+    unloaded.settings = None;
+    let skipped = credentials_check(&unloaded, None, &BTreeMap::new());
+    assert_eq!(skipped.status, Status::Skip);
+    assert_eq!(skipped.data["reason"], "config unavailable");
+
+    let mut empty = passing_diagnosis();
+    empty.settings.as_mut().unwrap().providers.clear();
+    empty.roles.clear();
+    let nothing = credentials_check(&empty, None, &BTreeMap::new());
+    assert_eq!(nothing.status, Status::Skip);
+    assert_eq!(
+        nothing.summary,
+        "no providers or model roles are configured"
+    );
+    assert_eq!(nothing.data["secret_store"]["diagnosed"], false);
+    assert_eq!(nothing.data["secret_store"]["available"], false);
+}
+
+#[test]
+fn a_provider_no_role_uses_needs_no_credential() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.roles.clear();
+
+    let result = credentials_check(&diagnosis, None, &BTreeMap::new());
+
+    assert_eq!(result.status, Status::Pass);
+    assert_eq!(
+        result.summary,
+        "no model roles resolved; no credentials required"
+    );
+    assert_eq!(result.data["key_checks"], json!([]));
+}
+
+#[test]
+fn roles_sharing_a_key_are_checked_once_and_every_key_must_be_present() {
+    let mut diagnosis = passing_diagnosis();
+    let role = diagnosis.roles[0].clone();
+    diagnosis.roles.push(role.clone());
+    let env = BTreeMap::from([("OPENAI_API_KEY".to_owned(), "k".to_owned())]);
+    let shared = credentials_check(&diagnosis, None, &env);
+    assert_eq!(shared.summary, "the environment credential is set");
+    assert_eq!(shared.data["key_checks"].as_array().unwrap().len(), 1);
+
+    let mut other = role;
+    other.key = Some(KeySource::Env("OTHER_KEY".to_owned()));
+    diagnosis.roles.push(other);
+    let both = BTreeMap::from([
+        ("OPENAI_API_KEY".to_owned(), "k".to_owned()),
+        ("OTHER_KEY".to_owned(), "k".to_owned()),
+    ]);
+    assert_eq!(
+        credentials_check(&diagnosis, None, &both).summary,
+        "all 2 environment credentials are set"
+    );
+
+    let empty = BTreeMap::from([("OPENAI_API_KEY".to_owned(), String::new())]);
+    let missing = credentials_check(&diagnosis, None, &empty);
+    assert_eq!(missing.status, Status::Fail);
+    assert_eq!(
+        missing.summary,
+        "2 credential problems: environment variable `OPENAI_API_KEY` is missing or empty"
+    );
+}
+
+#[test]
+fn a_secret_that_cannot_be_read_says_why() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.roles = vec![secret_role("default", "openai")];
+    let why = |plugins: Option<&PluginDiagnosis>| {
+        credentials_check(&diagnosis, plugins, &BTreeMap::new()).summary
+    };
+
+    assert!(why(None).ends_with("plugin diagnosis is unavailable"));
+    assert!(
+        why(Some(&plugin_diagnosis(None, false)))
+            .ends_with("the `secrets` plugin is disabled or not present")
+    );
+    assert!(why(Some(&plugin_diagnosis(None, true))).ends_with("no secret store is registered"));
+}
+
+#[test]
+fn several_unverified_secrets_are_counted() {
+    let mut diagnosis = passing_diagnosis();
+    diagnosis.roles = vec![secret_role("default", "a"), secret_role("summary", "b")];
+
+    let result = credentials_check(
+        &diagnosis,
+        Some(&plugin_diagnosis(Some("keychain"), true)),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(result.status, Status::Warn);
+    assert!(
+        result
+            .summary
+            .starts_with("2 unverified secret-backed credentials: secret `provider/a`"),
+        "{}",
+        result.summary
+    );
+}
+
+#[test]
+fn terminal_color_is_off_for_no_color_a_dumb_term_or_a_pipe() {
+    let facts = |stdout_tty, no_color, dumb_term| TerminalFacts {
+        stdin_tty: false,
+        stdout_tty,
+        stderr_tty: false,
+        no_color,
+        dumb_term,
+        truecolor: false,
+        size: None,
+    };
+    let summary = |facts: TerminalFacts| terminal_check(&facts).summary;
+
+    assert!(summary(facts(true, false, false)).contains("(color on)"));
+    assert!(summary(facts(true, false, true)).contains("(color off (TERM=dumb))"));
+    assert!(summary(facts(true, true, true)).contains("(color off (NO_COLOR))"));
+    let piped = summary(facts(false, false, false));
+    assert!(piped.contains("stdout pipe (color off)"), "{piped}");
+    assert!(piped.contains("no truecolor; size unavailable"), "{piped}");
+}
+
+#[test]
+fn terminal_facts_read_color_settings_from_the_given_environment() {
+    let env = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect::<BTreeMap<_, _>>()
+    };
+
+    let loud = capture_terminal(&env(&[
+        ("NO_COLOR", "1"),
+        ("TERM", "dumb"),
+        ("COLORTERM", "24BIT"),
+    ]));
+    assert!(loud.no_color && loud.dumb_term && loud.truecolor);
+
+    let quiet = capture_terminal(&env(&[("NO_COLOR", ""), ("TERM", "xterm")]));
+    assert!(!quiet.no_color && !quiet.dumb_term && !quiet.truecolor);
+}
+
+fn git_output(success: bool, stdout: &str, stderr: &str) -> GitOutcome {
+    GitOutcome::Output {
+        success,
+        stdout: stdout.to_owned(),
+        stderr: stderr.to_owned(),
+    }
+}
+
+#[test]
+fn a_git_that_cannot_report_its_version_names_the_reason() {
+    let summary = |version: GitOutcome| {
+        let probe = GitProbe {
+            version,
+            toplevel: GitOutcome::TimedOut,
+        };
+        git_check(&probe, None).summary
+    };
+
+    assert_eq!(
+        summary(git_output(true, "\n", "")),
+        "Git could not be checked: `git --version` printed no version"
+    );
+    assert_eq!(
+        summary(git_output(false, "out", "\n  broken install\nmore")),
+        "Git could not be checked: `git --version` failed: broken install"
+    );
+    assert_eq!(
+        summary(git_output(false, "said on stdout", "  ")),
+        "Git could not be checked: `git --version` failed: said on stdout"
+    );
+    assert_eq!(
+        summary(git_output(false, "", "")),
+        "Git could not be checked: `git --version` failed: git exited unsuccessfully"
+    );
+    assert_eq!(
+        summary(GitOutcome::TimedOut),
+        "Git could not be checked: `git --version` timed out"
+    );
+}
+
+#[test]
+fn a_repository_check_that_fails_is_a_failure_only_inside_a_repository() {
+    let check = |toplevel: GitOutcome, root: Option<&Path>| {
+        let probe = GitProbe {
+            version: git_output(true, "git version 2.1\n", ""),
+            toplevel,
+        };
+        git_check(&probe, root)
+    };
+    let inside = Some(Path::new("/work"));
+
+    let blank = check(git_output(true, "\n", ""), None);
+    assert_eq!(blank.status, Status::Fail);
+    assert!(blank.summary.ends_with("printed no repository root"));
+
+    let slow = check(GitOutcome::TimedOut, None);
+    assert_eq!(slow.status, Status::Warn);
+    assert!(
+        slow.summary
+            .ends_with("`git rev-parse --show-toplevel` timed out")
+    );
+    assert_eq!(slow.data["inside_repository"], false);
+
+    let gone = check(GitOutcome::Unavailable("gone".to_owned()), inside);
+    assert_eq!(gone.status, Status::Fail);
+    assert!(gone.summary.ends_with("git could not be run: gone"));
+}
+
+#[test]
+fn a_git_version_line_in_an_unknown_shape_is_kept_whole() {
+    assert_eq!(git_version("git version 2.45.0 (Apple)"), "2.45.0 (Apple)");
+    assert_eq!(git_version("  jit 1.0 "), "jit 1.0");
+}
+
+#[test]
+fn git_output_past_the_limit_is_dropped_and_an_interrupted_read_is_retried() {
+    struct Interrupted {
+        interrupted: bool,
+        rest: io::Cursor<Vec<u8>>,
+    }
+    impl Read for Interrupted {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.rest.read(buffer)
+        }
+    }
+
+    let kept = read_limited(Interrupted {
+        interrupted: false,
+        rest: io::Cursor::new(vec![b'a'; GIT_OUTPUT_LIMIT + 10]),
+    });
+
+    assert_eq!(kept.len(), GIT_OUTPUT_LIMIT);
+}
+
+#[test]
+fn the_git_probe_reads_a_real_repository_and_a_plain_directory() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let plain = git_check(&git_probe(dir.path()), None);
+    assert_eq!(plain.status, Status::Pass, "{}", plain.summary);
+    assert_eq!(plain.data["inside_repository"], false);
+
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).expect("repo dir");
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .status()
+        .expect("git runs");
+    assert!(init.success());
+    let inside = git_check(&git_probe(&repo), Some(&repo));
+
+    assert_eq!(inside.status, Status::Pass, "{}", inside.summary);
+    let root = inside.data["repository_root"].as_str().expect("root");
+    assert_eq!(
+        std::fs::canonicalize(root).expect("root exists"),
+        std::fs::canonicalize(&repo).expect("repo exists")
+    );
+}
+
+#[test]
+fn the_git_probe_in_a_missing_directory_is_unavailable() {
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    let probe = git_probe(&dir.path().join("gone"));
+
+    assert!(
+        matches!(probe.version, GitOutcome::Unavailable(_)),
+        "{probe:?}"
+    );
+    assert_eq!(git_check(&probe, None).status, Status::Warn);
+}
+
+fn home_sources(cwd: &Path, home: &Path) -> Sources {
+    Sources::new(cwd).with_env("SERVO_HOME", home.to_str().expect("utf8 path"))
+}
+
+#[test]
+fn the_trust_probe_follows_the_repository_from_untrusted_to_trusted() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).expect("git dir");
+    let sources = home_sources(&project, &dir.path().join("home"));
+    assert_eq!(
+        trust_probe(&home_sources(dir.path(), dir.path())),
+        TrustProbe::Outside
+    );
+
+    let before = trust_probe(&sources);
+    assert!(
+        matches!(before, TrustProbe::Resolved { trusted: false, .. }),
+        "{before:?}"
+    );
+
+    let content = ProjectContent::resolve(&project).expect("content");
+    TrustStore::for_env(&sources.env)
+        .expect("store")
+        .grant(&content)
+        .expect("granted");
+
+    let after = trust_probe(&sources);
+    assert!(
+        matches!(after, TrustProbe::Resolved { trusted: true, .. }),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn a_trust_store_that_cannot_be_read_fails_the_trust_check() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir(dir.path().join(".git")).expect("git dir");
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).expect("home");
+    std::fs::write(home.join("trust.json"), "{nope").expect("write");
+
+    let corrupt = trust_probe(&home_sources(dir.path(), &home));
+    let TrustProbe::Failed { root, store, .. } = &corrupt else {
+        panic!("{corrupt:?}");
+    };
+    assert!(root.is_some());
+    assert!(store.as_ref().expect("store").ends_with("trust.json"));
+    assert_eq!(trust_check(corrupt).status, Status::Fail);
+
+    let homeless = trust_probe(&Sources::new(dir.path()));
+    let TrustProbe::Failed { store: None, .. } = &homeless else {
+        panic!("{homeless:?}");
+    };
+}
+
+#[test]
+fn the_log_probe_reports_the_active_log_without_creating_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let home = dir.path().join("home");
+    let sources = home_sources(dir.path(), &home);
+    assert_eq!(
+        log_probe(&Sources::new(dir.path())),
+        LogProbe::UnresolvedHome
+    );
+
+    let LogProbe::Ready {
+        path, size_bytes, ..
+    } = log_probe(&sources)
+    else {
+        panic!("a set home resolves");
+    };
+    assert!(path.starts_with(&home), "{path:?}");
+    assert_eq!(size_bytes, 0);
+    assert!(!home.exists(), "a probe creates nothing");
+
+    std::fs::create_dir_all(path.parent().expect("logs dir")).expect("logs");
+    std::fs::write(&path, "12345").expect("log");
+    let LogProbe::Ready { size_bytes, .. } = log_probe(&sources) else {
+        panic!("a set home resolves");
+    };
+    assert_eq!(size_bytes, 5);
+}
+
+#[test]
+fn a_home_that_cannot_be_resolved_fails_the_log_check() {
+    let result = log_check(LogProbe::InvalidHome {
+        home: PathBuf::from("state"),
+        reason: "no current directory".to_owned(),
+    });
+
+    assert_eq!(result.status, Status::Fail);
+    assert_eq!(
+        result.summary,
+        "the Servo home `state` could not be resolved: no current directory"
+    );
+    assert_eq!(result.data["error"], "no current directory");
+}
+
+#[test]
+fn the_running_executable_passes_the_install_check() {
+    let facts = current_install();
+
+    let result = install_check(&facts);
+
+    assert_eq!(result.status, Status::Pass, "{}", result.summary);
+    assert_eq!(
+        facts.executable.as_deref(),
+        std::env::current_exe().ok().as_deref()
+    );
+    assert!(facts.size_bytes.expect("size") > 0);
+}

@@ -6,7 +6,7 @@ mod report;
 
 use std::io::Write;
 
-use servo_agent_core::{ConfigOverride, ProjectRoot, diagnose_config, diagnose_plugins};
+use servo_agent_core::{ConfigOverride, ProjectRoot, Sources, diagnose_config, diagnose_plugins};
 
 use crate::args::{DoctorArgs, Fail};
 use crate::doctor::checks::{
@@ -20,14 +20,22 @@ use crate::verbs::Verb;
 /// Run the requested doctor output format and return the process exit code.
 pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
     let sources = crate::app::sources_for(verb.needs, overrides)?;
-    let config = diagnose_config(&sources);
+    let (output, exit_code) = report_on(mode, &sources)?;
+    write_output(&output)?;
+    Ok(exit_code)
+}
+
+/// The report over sources that are already read, rendered as `mode` asks, with
+/// the exit code it calls for.
+fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> {
+    let config = diagnose_config(sources);
     let plugin_diagnosis = config.settings.as_ref().map(|settings| {
         diagnose_plugins(
             &crate::plugins::builtins(),
             &settings.plugins,
             crate::plugins::REQUIRED,
             crate::plugins::program(),
-            &crate::app::host_context(&sources),
+            &crate::app::host_context(sources),
         )
     });
     let repository_root = if servo_agent_core::in_repository(&sources.cwd) {
@@ -43,10 +51,10 @@ pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -
         config_check(&config),
         plugins_check(plugin_diagnosis.as_ref()),
         credentials_check(&config, plugin_diagnosis.as_ref(), &sources.env),
-        trust_check(trust_probe(&sources)),
+        trust_check(trust_probe(sources)),
         terminal_check(&capture_terminal(&sources.env)),
         git_check(&git_probe(&sources.cwd), repository_root.as_deref()),
-        log_check(log_probe(&sources)),
+        log_check(log_probe(sources)),
     ];
     let report = DoctorReport::new(crate::version::line(), checks);
     let output = match mode {
@@ -57,12 +65,9 @@ pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -
                 "this is a bug in servo; report it with the command you ran",
             )
         })?,
-        DoctorArgs::Diagnostic => {
-            render_bundle(&report, &HomeNormalization::from_sources(&sources))
-        }
+        DoctorArgs::Diagnostic => render_bundle(&report, &HomeNormalization::from_sources(sources)),
     };
-    write_output(&output)?;
-    Ok(report.exit_code())
+    Ok((output, report.exit_code()))
 }
 
 fn write_output(text: &str) -> Result<(), Fail> {
@@ -74,3 +79,6 @@ fn write_output(text: &str) -> Result<(), Fail> {
         )
     })
 }
+
+#[cfg(test)]
+mod tests;
