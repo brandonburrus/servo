@@ -645,6 +645,12 @@ impl Transcript {
         self.session.as_ref()
     }
 
+    /// The turns the log records, oldest first, without building a snapshot.
+    #[must_use]
+    pub fn turns(&self) -> &[TurnRecord] {
+        &self.turns
+    }
+
     #[must_use]
     pub fn entries(&self) -> &[TranscriptEntry] {
         &self.entries
@@ -959,4 +965,36 @@ fn safe_escalation(mut detail: Escalation) -> Escalation {
         }
     }
     detail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{TurnId, TurnReason};
+
+    #[test]
+    fn the_turns_are_read_without_a_snapshot() {
+        let mut transcript = Transcript::new();
+        assert!(transcript.turns().is_empty(), "nothing has run");
+
+        transcript.apply(&EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        });
+        assert_eq!(
+            transcript.turns().last().and_then(|turn| turn.reason),
+            None,
+            "a running turn has no reason yet"
+        );
+        transcript.apply(&EventPayload::TurnFinished {
+            turn_id: TurnId::from("t1".to_owned()),
+            reason: TurnReason::Stopped,
+            stopped_by: None,
+        });
+
+        assert_eq!(transcript.turns(), transcript.snapshot().turns);
+        assert_eq!(
+            transcript.turns().last().and_then(|turn| turn.reason),
+            Some(TurnReason::Stopped)
+        );
+    }
 }

@@ -28,7 +28,7 @@ use servo_agent_sdk::{
     SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion,
     StatusContribution, StreamItem, TurnOutcome,
 };
-use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
+use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
@@ -325,11 +325,6 @@ impl Interactive {
         // session's own plugins are what its first frame must show.
         let handoff = adopt(handoff, caps.surfaces.as_deref(), session);
 
-        // One read of the session says both what model it is on and where it
-        // runs, and the second is the one a resume of another project's session
-        // needs: the title belongs to the session, not to the directory `servo`
-        // was typed in.
-        let info = info_of(&**session).await;
         let model = asked(&**session, start.model.as_deref());
 
         // The view is rebuilt from the committed events, because the transcript
@@ -340,16 +335,19 @@ impl Interactive {
         let mut app = App::new(model, History::load());
         app.keymap = Arc::clone(&handoff.keymap);
         app.set_theme(start.theme.clone());
-        match &info {
-            Some(info) => app.opened(&info.cwd),
+        let folded = Instant::now();
+        app.replay(drain(&mut stream), &warnings);
+        // The replayed log says where the session runs, which a resume of
+        // another project's session needs: the title belongs to the session,
+        // not to the directory `servo` was typed in.
+        match app.canonical.session().map(|info| info.cwd.clone()) {
+            Some(cwd) => app.opened(&cwd),
             None => app.rooted(),
         }
         app.protected = protected(&**session);
         app.commands = start.presentation.commands;
         app.transcript = start.presentation.transcript;
         app.submit_while_running = start.presentation.submit_while_running;
-        let folded = Instant::now();
-        app.replay(drain(&mut stream), &warnings);
         app.effort = session.reasoning().effort;
         app.set_background_jobs(
             session
@@ -1484,7 +1482,6 @@ async fn switch(
     said: Vec<Block>,
     caps: &Capabilities,
 ) -> Result<EventStream> {
-    let info = info_of(&*next).await;
     let model = asked(&*next, None);
     let mut stream = next.subscribe(Some(0)).await?;
     // Taken off the app being replaced rather than loaded: a prompt typed into
@@ -1495,10 +1492,12 @@ async fn switch(
     // The theme is the person's and the process's, not the workspace's: a `/theme`
     // typed in this session is still in force in the one that replaces it.
     app.palette = shared.app().palette.clone();
+    app.replay(drain(&mut stream), &[]);
     // A session that has run no turn has no log to say where it works, and one
     // made in a new worktree does not work where the surface was started.
-    let cwd = info
-        .as_ref()
+    let cwd = app
+        .canonical
+        .session()
         .map(|info| info.cwd.clone())
         .or_else(|| next.cwd().map(|dir| dir.display().to_string()));
     match &cwd {
@@ -1507,7 +1506,6 @@ async fn switch(
     }
     app.protected = protected(&*next);
     apply_presentation(&mut app, caps.surfaces.as_deref(), cwd.as_deref());
-    app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
     app.set_background_jobs(
         next.background()
@@ -1528,6 +1526,12 @@ async fn switch(
         }
     }
     let old = std::mem::replace(session, next);
+    let logged = shared
+        .app()
+        .canonical
+        .turns()
+        .last()
+        .and_then(|turn| turn.reason);
     shared.replace(app);
     // Drawn before the old session is closed: closing it runs its `session.end`
     // hooks and stops its children, and all of that happens while a person who
@@ -1538,7 +1542,7 @@ async fn switch(
     // running is lost to a switch that served nothing. It is closed the way it
     // ended: a `/new` typed after a turn failed is not that session completing,
     // and its `session.end` hooks are told what happened.
-    let reason = ended_as(&*old).await;
+    let reason = ended_as(&*old, logged).await;
     // A switch that served something is not undone by failing to close what it
     // left, but the replacement is where anyone would look for the failure: the
     // old session's hooks or its log did not finish, and the new one is running.
@@ -1642,12 +1646,6 @@ fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
     items
 }
 
-/// What the session's log says about the session itself: its model, and the
-/// workspace it runs in.
-async fn info_of(session: &dyn SessionHandle) -> Option<SessionInfo> {
-    session.snapshot().await.ok()?.session
-}
-
 /// The model a session would ask, for the row that shows it.
 ///
 /// The session answers for itself rather than the log: a session that has been
@@ -1711,8 +1709,9 @@ fn last_turn(left: bool, busy: bool, last: Option<TurnReason>) -> TurnReason {
     last.unwrap_or(TurnReason::Completed)
 }
 
-/// How a session being left ended, for the hooks it still has to run.
-async fn ended_as(session: &dyn SessionHandle) -> EndReason {
+/// How a session being left ended, for the hooks it still has to run. `logged`
+/// is the reason of the last turn its log records, as the surface replayed it.
+async fn ended_as(session: &dyn SessionHandle, logged: Option<TurnReason>) -> EndReason {
     if commands::running(session).await {
         // A turn still going is abandoned by the switch, so it is not a completion.
         return EndReason::Interrupted;
@@ -1725,14 +1724,7 @@ async fn ended_as(session: &dyn SessionHandle) -> EndReason {
     // the log already had.
     match session.wait_idle().await {
         Ok(outcome) => end_reason(outcome.reason),
-        Err(_) => {
-            let reason = session
-                .snapshot()
-                .await
-                .ok()
-                .and_then(|snapshot| snapshot.turns.last().and_then(|turn| turn.reason));
-            reason.map_or(EndReason::Completed, end_reason)
-        }
+        Err(_) => logged.map_or(EndReason::Completed, end_reason),
     }
 }
 

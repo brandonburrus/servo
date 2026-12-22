@@ -396,18 +396,20 @@ fn a_quit_mid_turn_is_an_interrupted_turn() {
 async fn a_switch_closes_on_the_turn_that_ended_not_the_log() {
     let ended =
         |outcome: Option<TurnReason>, logged: Option<TurnReason>| Finished::ended(outcome, logged);
+    let completed = Some(TurnReason::Completed);
     assert_eq!(
-        ended_as(&ended(Some(TurnReason::Error), Some(TurnReason::Completed))).await,
+        ended_as(&ended(Some(TurnReason::Error), completed), completed).await,
         EndReason::Error,
         "the log did not get the finish, and the turn still failed"
     );
+    let stopped = Some(TurnReason::Stopped);
     assert_eq!(
-        ended_as(&ended(None, Some(TurnReason::Stopped))).await,
+        ended_as(&ended(None, stopped), stopped).await,
         EndReason::Completed,
         "a resume that ran no turn closes on the last one it had"
     );
     assert_eq!(
-        ended_as(&ended(None, None)).await,
+        ended_as(&ended(None, None), None).await,
         EndReason::Completed,
         "a session with no turn at all has nothing to call a failure"
     );
@@ -845,26 +847,6 @@ async fn a_subscription_is_drained_of_what_it_already_has() {
     assert!(
         drain(&mut quiet).is_empty(),
         "an empty replay is read as empty rather than waited on"
-    );
-}
-
-/// The surface asks the session what it is on rather than assuming the start:
-/// a resume opens on the model its log records, in the workspace the session
-/// runs in. A session that cannot say leaves the start's own answer in place,
-/// which is why the ask gives back nothing instead of guessing.
-#[tokio::test]
-async fn a_session_is_asked_what_it_is_on_before_anything_else() {
-    let info = info_of(&Finished::on("a/model"))
-        .await
-        .expect("a session whose log says what it is on answers with it");
-    assert_eq!(info.model, "a/model");
-    assert_eq!(
-        info.cwd, "/work",
-        "the workspace is the session's, not the caller's"
-    );
-    assert!(
-        info_of(&Finished::quiet()).await.is_none(),
-        "a log with nothing to say is not guessed at"
     );
 }
 
@@ -1569,6 +1551,10 @@ struct Taking {
     sent: std::sync::Mutex<Vec<String>>,
     steered: std::sync::Mutex<Vec<String>>,
     delivery: std::sync::Mutex<Option<Delivery>>,
+    /// What a subscription replays before it goes quiet.
+    log: Vec<servo_agent_sdk::Event>,
+    /// How often the whole history was asked for.
+    snapshots: std::sync::atomic::AtomicUsize,
 }
 
 impl Taking {
@@ -1583,7 +1569,39 @@ impl Taking {
             sent: std::sync::Mutex::new(Vec::new()),
             steered: std::sync::Mutex::new(Vec::new()),
             delivery: std::sync::Mutex::new(None),
+            log: Vec::new(),
+            snapshots: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// A session whose log says it was created in `cwd`.
+    fn created_in(id: &'static str, cwd: &str) -> Arc<Self> {
+        let mut session = Self::named(id);
+        let created = servo_agent_sdk::Event::committed(
+            1,
+            "1970-01-01T00:00:00.000Z",
+            servo_agent_sdk::CommittedPayload::SessionCreated {
+                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                session_id: SessionId::new(id),
+                parent_id: None,
+                depth: 0,
+                cwd: cwd.to_owned(),
+                model: "m".to_owned(),
+                provider: "p".to_owned(),
+                api: "chat_completions".to_owned(),
+                executor: "host".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+                plugins: Vec::new(),
+                system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new(""),
+                reasoning_effort: None,
+                forked_from: None,
+            },
+        );
+        Arc::get_mut(&mut session)
+            .expect("nothing else holds it yet")
+            .log = vec![created];
+        session
     }
 
     /// A session that says a steered input was delivered as `delivery`.
@@ -1658,10 +1676,20 @@ impl SessionOps for Taking {
 #[async_trait]
 impl SessionDriver for Taking {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-        Ok(Box::pin(futures::stream::pending()))
+        use futures::StreamExt as _;
+
+        let replayed = self.log.clone().into_iter().map(|event| StreamItem::Event {
+            event: Box::new(event),
+            queued_at: None,
+        });
+        Ok(Box::pin(
+            futures::stream::iter(replayed).chain(futures::stream::pending()),
+        ))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
+        self.snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(SessionSnapshot::default())
     }
 
@@ -1735,6 +1763,28 @@ fn a_refresh_falls_back_to_the_directory_the_title_was_opened_on() {
 /// A session that has run no turn has no log to say where it works, so the
 /// title is opened on what the handle says: a session just made in a worktree
 /// is titled with the worktree and its branch, not the checkout it left.
+/// The log a switch replays already says where the session works, so the
+/// surface does not ask for a copy of the whole history to read one field of it.
+#[tokio::test]
+async fn a_switch_reads_the_workspace_from_the_log_it_replays() {
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    let logged = Taking::created_in("logged", "/work/logged");
+    let next: Arc<dyn SessionHandle> = logged.clone();
+
+    let _stream = switch(&shared, &mut session, next, Vec::new(), &caps(&manager))
+        .await
+        .expect("the switch is made");
+
+    assert_eq!(shared.app().cwd, "/work/logged");
+    assert_eq!(
+        logged.snapshots.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no snapshot was taken"
+    );
+}
+
 #[tokio::test]
 async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
     let main = checkout("switch-main", "main");
