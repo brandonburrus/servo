@@ -156,7 +156,9 @@ streaming reply. A slow stream that keeps producing is never cut for its total
 length. A reply that is not streamed has 600 seconds.
 
 An error the endpoint sends inside a stream is treated like the matching HTTP
-error, and one Servo does not recognize is not retried. A stream that ends
+error. A numeric `code` from 400 to 599 counts as that status, and an error that
+carries only a message is retried as a broken stream. One that names a type or
+code Servo does not recognize is not retried. A stream that ends
 without saying why it finished counts as broken, not as a completed reply.
 
 If the model still fails, the turn ends with an error. The session remains

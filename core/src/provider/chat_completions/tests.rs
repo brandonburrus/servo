@@ -646,10 +646,6 @@ fn a_malformed_reply_is_a_decode_error_not_a_stream_error() {
         decode_body(br#"{"choices":[]}"#),
         Err(Error::Decode(_))
     ));
-    assert!(matches!(
-        decode_body(br#"{"error":{"message":"overloaded"}}"#),
-        Err(Error::Decode(message)) if message.contains("overloaded")
-    ));
 }
 
 /// A fixed reading of the clock, so a date's wait is a number a test can name.
@@ -1821,7 +1817,11 @@ async fn a_credentialed_endpoint_does_not_leak_through_transport_errors() {
 
 #[tokio::test]
 async fn a_credentialed_endpoint_does_not_leak_through_decode_errors() {
-    let body = format!(r#"{{"error":{{"message":"{}"}}}}"#, credential_echo());
+    // A type this build does not know keeps the failure a decode error.
+    let body = format!(
+        r#"{{"error":{{"type":"gateway_error","message":"{}"}}}}"#,
+        credential_echo()
+    );
     let (address, server) = serve_once(post(&body)).await;
     let base_url = format!(
         "http://endpoint-user:endpoint-url-password@{}/v1?api-key=endpoint-query-secret-123#endpoint-fragment-secret-123",
@@ -2233,7 +2233,7 @@ async fn a_whole_reply_error_body_does_not_echo_the_key_back() {
     let wire = provider.encode(&request).expect("encodes");
     let error = expect_error(provider.send(wire, CancellationToken::new()).await);
     let shown = format!("{error}");
-    assert!(matches!(error, Error::Decode(_)), "{shown}");
+    assert!(matches!(error, Error::Stream(_)), "{shown}");
     assert!(!shown.contains("sk-test"), "{shown}");
     assert!(shown.contains("[redacted]"), "{shown}");
     server.await.expect("the server finishes");
@@ -2311,6 +2311,76 @@ async fn a_server_error_chunk_is_a_typed_retryable_status() {
     assert_eq!(error.code(), Some("500"));
     assert!(error.is_retryable());
     server.await.expect("the server finishes");
+}
+
+/// The error an in-band `error` object is reported as, streamed or whole.
+async fn in_band(error: &str) -> (Error, Error) {
+    let body = format!(r#"{{"error":{error}}}"#);
+    let (base_url, _server) = serve_once(sse(&[body.as_str()])).await;
+    let provider = served(&base_url);
+    let wire = provider.encode(&request()).expect("encodes");
+    let mut stream = provider
+        .send(wire, CancellationToken::new())
+        .await
+        .expect("sends");
+    let streamed = futures::StreamExt::next(&mut stream)
+        .await
+        .expect("an error")
+        .expect_err("the endpoint reported an error");
+    let whole = decode_body(body.as_bytes()).expect_err("the endpoint reported an error");
+    (streamed, whole)
+}
+
+/// A gateway often says only what went wrong. With nothing to say it will not
+/// pass, the request is tried again, within the retry limit.
+#[tokio::test]
+async fn an_in_band_error_with_only_a_message_is_retryable() {
+    let (streamed, whole) = in_band(r#"{"message":"upstream overloaded"}"#).await;
+    for error in [streamed, whole] {
+        assert!(
+            matches!(&error, Error::Stream(text) if text.contains("upstream overloaded")),
+            "{error:?}"
+        );
+        assert!(error.is_retryable());
+    }
+}
+
+#[tokio::test]
+async fn an_in_band_numeric_code_is_its_http_status() {
+    for (error, status, retryable) in [
+        (r#"{"code":502,"message":"bad gateway"}"#, 502, true),
+        (r#"{"code":429,"message":"slow down"}"#, 429, true),
+        (r#"{"code":"503"}"#, 503, true),
+        (r#"{"type":"upstream_error","code":502}"#, 502, true),
+        (r#"{"code":400,"message":"bad request"}"#, 400, false),
+    ] {
+        let (streamed, whole) = in_band(error).await;
+        for found in [streamed, whole] {
+            assert!(
+                matches!(found, Error::Status { status: got, .. } if got == status),
+                "{error}: {found:?}"
+            );
+            assert_eq!(found.is_retryable(), retryable, "{error}");
+        }
+    }
+}
+
+/// A type or code that is named and not one this build knows, and a number that
+/// is no error status, are still not retried blindly.
+#[tokio::test]
+async fn an_unrecognised_in_band_error_is_still_not_retried() {
+    for error in [
+        r#"{"type":"content_policy","message":"no"}"#,
+        r#"{"code":"invalid_api_key","message":"no"}"#,
+        r#"{"code":1311,"message":"no"}"#,
+        r#"{"code":200,"message":"no"}"#,
+    ] {
+        let (streamed, whole) = in_band(error).await;
+        for found in [streamed, whole] {
+            assert!(matches!(found, Error::Decode(_)), "{error}: {found:?}");
+            assert!(!found.is_retryable(), "{error}");
+        }
+    }
 }
 
 #[test]

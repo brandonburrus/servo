@@ -1505,8 +1505,21 @@ where
 
 /// Give an endpoint's in-band error the same typed status classification as an
 /// HTTP error, retaining its envelope fields for the caller.
+///
+/// A gateway often names no type: a numeric `code` is then the HTTP status it
+/// stands for, and an error with neither is a broken stream, which is tried
+/// again within the retry limit. A type or code this build does not know stays
+/// a decode failure, because a guess there could repeat a request the endpoint
+/// refused for good.
 fn in_band_error(error: WireError) -> ProviderError {
+    let message = format!(
+        "the endpoint reported an error: {}",
+        error.message.as_deref().unwrap_or("no detail")
+    );
     let code = error.code.as_deref();
+    let numbered = code
+        .and_then(|code| code.parse::<u16>().ok())
+        .filter(|status| (400..=599).contains(status));
     let status = match (error.error_type.as_deref(), code) {
         (_, Some("context_length_exceeded")) => 400,
         (Some("context_length_exceeded"), _) => 400,
@@ -1520,19 +1533,15 @@ fn in_band_error(error: WireError) -> ProviderError {
         (Some("authentication_error"), _) => 401,
         (Some("permission_error"), _) => 403,
         (Some("not_found_error"), _) => 404,
-        _ => {
-            return ProviderError::Decode(format!(
-                "the endpoint reported an error: {}",
-                error.message.as_deref().unwrap_or("no detail")
-            ));
-        }
+        (kind, code) => match numbered {
+            Some(status) => status,
+            None if kind.is_none() && code.is_none() => return ProviderError::Stream(message),
+            None => return ProviderError::Decode(message),
+        },
     };
     ProviderError::Status {
         status,
-        message: format!(
-            "the endpoint reported an error: {}",
-            error.message.as_deref().unwrap_or("no detail")
-        ),
+        message,
         retry_after_ms: None,
         error_type: error.error_type,
         code: error.code,
