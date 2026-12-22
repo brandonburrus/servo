@@ -20,6 +20,7 @@ mod approval;
 mod dispatch;
 mod event;
 mod hook;
+mod log;
 mod message;
 mod prompt;
 mod question;
@@ -45,6 +46,7 @@ pub use event::{
     StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger, log_schema,
 };
 pub use hook::HookPoint;
+pub use log::{LogReadError, visit_committed};
 pub use message::{
     AssistantBlock, ContentPart, FinishReason, Media, Message, ModelDelta, ModelReply,
     ModelRequest, ProviderOpaque, ReasoningEffort, ToolCall, Usage, WireRequest,

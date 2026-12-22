@@ -7,14 +7,11 @@
 //! a report over stored sessions can reuse it unchanged.
 
 use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::{self, BufReader};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use servo_agent_sdk::protocol::{
-    EVENT_SCHEMA_VERSION, Event, EventPayload, MIN_EVENT_SCHEMA_VERSION, ReqId, TurnId, Usage,
-};
+use servo_agent_sdk::protocol::{EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage};
 
 /// The requests one session sent, in the order it sent them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,74 +89,57 @@ impl LedgerError {
 /// directory named for the session id under `<servo_home>/sessions`.
 pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
     servo_home
-        .join("sessions")
+        .join(servo_agent_sdk::SESSIONS_DIR)
         .join(session_id)
-        .join("events.jsonl")
+        .join(servo_agent_sdk::EVENTS_FILE)
 }
 
 /// Read the log at `path`.
 ///
 /// This reads and parses the whole file synchronously; callers on an async
-/// runtime run it through `spawn_blocking` (see `hooks::seed`).
-///
-/// The log is opened without following a link, as the store opens it: a link in
-/// its place would otherwise count another session's records as this one's.
+/// runtime run it through `spawn_blocking` (see `hooks::seed`). The SDK log
+/// reader owns the store's committed-line framing, no-follow open, and schema
+/// gate, so this reader cannot drift from the host's layout.
 ///
 /// # Errors
 ///
-/// The file cannot be read, is a link, or has a committed line that is not a record.
+/// The file cannot be read, is a link, names an unsupported schema, or has a
+/// committed line that is not a record.
 pub(crate) fn read(path: &Path) -> Result<Ledger, LedgerError> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
-    }
-    let file = options.open(path).map_err(|error| {
-        // A link opened with `O_NOFOLLOW` fails with the errno for a loop, which
-        // says nothing about what is wrong, and a dangling one must not read as a
-        // log that does not exist yet.
-        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            LedgerError::Link
-        } else {
-            LedgerError::Io(error)
+    let mut parser = Parser::new();
+    match servo_agent_sdk::visit_committed(path, |line, bytes| parser.accept(line, bytes)) {
+        Ok(()) => parser.finish(),
+        Err(servo_agent_sdk::LogReadError::Io(error)) => Err(LedgerError::Io(error)),
+        Err(servo_agent_sdk::LogReadError::Link(_)) => Err(LedgerError::Link),
+        Err(servo_agent_sdk::LogReadError::NewerLog {
+            schema_version,
+            written_by,
+        }) => Err(LedgerError::NewerLog {
+            schema_version,
+            written_by,
+        }),
+        Err(servo_agent_sdk::LogReadError::UnsupportedSchema { schema_version }) => {
+            Err(LedgerError::Line {
+                line: 1,
+                reason: format!("unsupported event schema version {schema_version}"),
+            })
         }
-    })?;
-    parse_reader(BufReader::new(file))
+        Err(servo_agent_sdk::LogReadError::Corrupt { line, reason }) => {
+            Err(LedgerError::Line { line, reason })
+        }
+        Err(servo_agent_sdk::LogReadError::Visitor(error)) => Err(error),
+    }
 }
 
 /// The records of one log, as bytes: the tail of a log a crash cut short need not
 /// be valid UTF-8, so it is not read as text.
 ///
-/// The store's rule for what is committed: a record is one only once its newline is
-/// written. What follows the last newline is a write a crash cut short, or one still
-/// in flight, and is ignored whether or not it happens to parse. A complete line
-/// that does not parse is corruption wherever it sits, the last line included, since
-/// no crash writes a newline after half a record.
+/// Used by tests and by `read` through the SDK visitor; both follow the same
+/// committed-line rule, so a complete line that does not parse is corruption
+/// wherever it sits.
+#[cfg(test)]
 fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
-    /// The envelope every line has, parsed for types this reader ignores. Everything
-    /// else is ignored without allocating it, so a tool result's payload is not
-    /// retained just to be dropped.
-    #[derive(serde::Deserialize)]
-    struct Header {
-        #[serde(rename = "type")]
-        kind: Option<String>,
-        ts: Option<Value>,
-    }
-
-    let mut ledger = Ledger::default();
-    // Where each attempt's reply will find its round: a retry has an id of its own.
-    let mut rounds: HashMap<ReqId, usize> = HashMap::new();
-    // Requests whose own record had no timestamp. A report needs a day, so
-    // their day comes from the nearest event that has one. A request with no
-    // timestamp anywhere cannot be checked against the cap and fails closed.
-    let mut missing_ts: Vec<bool> = Vec::new();
-    let mut undated: Vec<(usize, usize)> = Vec::new();
-    let mut last_day: Option<String> = None;
-    // A fork starts with a copy of its source's records, `seq` kept, and says where
-    // the copy ends. Nothing at or before that point was sent by this session.
-    let mut copied_through = 0;
+    let mut parser = Parser::new();
     let mut line = Vec::new();
     let mut index = 0usize;
     loop {
@@ -172,22 +152,81 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
             break;
         }
         if !line.ends_with(b"\n") {
-            // No newline: the write was cut off, or has not finished.
             break;
         }
         line.pop();
+        index += 1;
+        match servo_agent_sdk::protocol::log_schema(&line) {
+            Ok(Some(schema)) if schema.version > EVENT_SCHEMA_VERSION => {
+                return Err(LedgerError::NewerLog {
+                    schema_version: schema.version,
+                    written_by: schema.written_by,
+                });
+            }
+            Ok(Some(schema))
+                if schema.version < servo_agent_sdk::protocol::MIN_EVENT_SCHEMA_VERSION =>
+            {
+                return Err(LedgerError::Line {
+                    line: index,
+                    reason: format!("unsupported event schema version {}", schema.version),
+                });
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return Err(LedgerError::Line {
+                    line: index,
+                    reason: error.to_string(),
+                });
+            }
+        }
+        parser.accept(index, &line)?;
+    }
+    parser.finish()
+}
+
+struct Parser {
+    ledger: Ledger,
+    rounds: HashMap<ReqId, usize>,
+    missing_ts: Vec<bool>,
+    undated: Vec<(usize, usize)>,
+    last_day: Option<String>,
+    copied_through: u64,
+}
+
+impl Parser {
+    fn new() -> Self {
+        Self {
+            ledger: Ledger::default(),
+            rounds: HashMap::new(),
+            missing_ts: Vec::new(),
+            undated: Vec::new(),
+            last_day: None,
+            copied_through: 0,
+        }
+    }
+
+    fn accept(&mut self, line_no: usize, line: &[u8]) -> Result<(), LedgerError> {
+        /// The envelope every line has, parsed for types this reader ignores. Everything
+        /// else is ignored without allocating it, so a tool result's payload is not
+        /// retained just to be dropped.
+        #[derive(serde::Deserialize)]
+        struct Header {
+            #[serde(rename = "type")]
+            kind: Option<String>,
+            ts: Option<Value>,
+        }
         let bad = |reason: String| LedgerError::Line {
-            line: index + 1,
+            line: line_no,
             reason,
         };
-        let scanned = fast_kind(&line);
+        let scanned = fast_kind(line);
         let mut fallback_kind = None;
         if !matches!(
             scanned,
             Some("session.created" | "model.request" | "model.response")
         ) {
             let header: Header =
-                serde_json::from_slice(&line).map_err(|error| bad(error.to_string()))?;
+                serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
             if matches!(
                 header.kind.as_deref(),
                 Some("session.created" | "model.request" | "model.response")
@@ -200,7 +239,7 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
                 // before the resume, so fail closed at the boundary instead of borrowing
                 // a later one.
                 if header.kind.as_deref() == Some("session.resumed")
-                    && let Some(&(_, line)) = undated.first()
+                    && let Some(&(_, line)) = self.undated.first()
                 {
                     return Err(LedgerError::Line {
                         line,
@@ -209,45 +248,27 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
                 }
                 let header_day = header.ts.as_ref().and_then(Value::as_str).and_then(day_of);
                 if let Some(day) = header_day {
-                    last_day = Some(day.clone());
-                    for (index, _) in undated.drain(..) {
-                        ledger.requests[index].day = day.clone();
+                    self.last_day = Some(day.clone());
+                    for (index, _) in self.undated.drain(..) {
+                        self.ledger.requests[index].day = day.clone();
                     }
                 }
-                index += 1;
-                continue;
+                return Ok(());
             }
         }
-        let kind = scanned.or(fallback_kind.as_deref());
-        if kind == Some("session.created") {
-            if let Ok(Some(schema)) = servo_agent_sdk::log_schema(&line) {
-                if schema.version > EVENT_SCHEMA_VERSION {
-                    return Err(LedgerError::NewerLog {
-                        schema_version: schema.version,
-                        written_by: schema.written_by,
-                    });
-                }
-                if schema.version < MIN_EVENT_SCHEMA_VERSION {
-                    return Err(bad(format!(
-                        "unsupported event schema version {}",
-                        schema.version
-                    )));
-                }
-            }
-        }
+        let _ = scanned.or(fallback_kind.as_deref());
         // One parse reads both the envelope and the payload of a record this reader
         // uses.
-        let event: Event = serde_json::from_slice(&line).map_err(|error| bad(error.to_string()))?;
+        let event: Event = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
         if let Some(seq) = event.seq
-            && seq <= copied_through
+            && seq <= self.copied_through
         {
-            index += 1;
-            continue;
+            return Ok(());
         }
         let header_day = event.ts.as_deref().and_then(day_of);
         match event.payload {
             EventPayload::SessionCreated { forked_from, .. } => {
-                copied_through = forked_from.map_or(0, |from| from.seq);
+                self.copied_through = forked_from.map_or(0, |from| from.seq);
             }
             EventPayload::ModelRequest {
                 turn_id,
@@ -261,29 +282,30 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
                 // is told apart from a new round by its attempt number, and its reply
                 // arrives under the id of the attempt that worked.
                 let retry = attempt > 1
-                    && ledger
+                    && self
+                        .ledger
                         .requests
                         .last()
                         .is_some_and(|last| last.turn_id == turn_id);
                 if retry {
-                    rounds.insert(req_id, ledger.requests.len() - 1);
+                    self.rounds.insert(req_id, self.ledger.requests.len() - 1);
                 } else {
                     let day = match event.ts.as_deref() {
                         Some(ts) => day_of(ts)
                             .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?,
-                        None => last_day.clone().unwrap_or_default(),
+                        None => self.last_day.clone().unwrap_or_default(),
                     };
-                    let round = ledger.requests.len();
+                    let round = self.ledger.requests.len();
                     if event.ts.is_none() {
-                        missing_ts.push(true);
+                        self.missing_ts.push(true);
                         if day.is_empty() {
-                            undated.push((round, index + 1));
+                            self.undated.push((round, line_no));
                         }
                     } else {
-                        missing_ts.push(false);
+                        self.missing_ts.push(false);
                     }
-                    rounds.insert(req_id.clone(), round);
-                    ledger.requests.push(RequestRecord {
+                    self.rounds.insert(req_id.clone(), round);
+                    self.ledger.requests.push(RequestRecord {
                         turn_id,
                         req_id,
                         provider,
@@ -294,36 +316,39 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
                 }
             }
             EventPayload::ModelResponse { req_id, usage, .. } => {
-                if let Some(round) = rounds.get(&req_id).copied() {
-                    ledger.requests[round].usage = Some(usage);
-                    if missing_ts.get(round).copied().unwrap_or(false)
+                if let Some(round) = self.rounds.get(&req_id).copied() {
+                    self.ledger.requests[round].usage = Some(usage);
+                    if self.missing_ts.get(round).copied().unwrap_or(false)
                         && let Some(day) = header_day.clone()
                     {
                         // The reply is the nearest event to a request whose own
                         // record lacks a timestamp, so its day is the best
                         // estimate for a report.
-                        ledger.requests[round].day = day;
-                        undated.retain(|(index, _)| *index != round);
+                        self.ledger.requests[round].day = day;
+                        self.undated.retain(|(index, _)| *index != round);
                     }
                 }
             }
             _ => {}
         }
         if let Some(day) = header_day {
-            last_day = Some(day.clone());
-            for (index, _) in undated.drain(..) {
-                ledger.requests[index].day = day.clone();
+            self.last_day = Some(day.clone());
+            for (index, _) in self.undated.drain(..) {
+                self.ledger.requests[index].day = day.clone();
             }
         }
-        index += 1;
+        Ok(())
     }
-    if let Some((_, line)) = undated.into_iter().next() {
-        return Err(LedgerError::Line {
-            line,
-            reason: "the request has no UTC timestamp".to_owned(),
-        });
+
+    fn finish(self) -> Result<Ledger, LedgerError> {
+        if let Some((_, line)) = self.undated.into_iter().next() {
+            return Err(LedgerError::Line {
+                line,
+                reason: "the request has no UTC timestamp".to_owned(),
+            });
+        }
+        Ok(self.ledger)
     }
-    Ok(ledger)
 }
 
 /// The top-level `"type"` string of a JSON object line, when it is one the reader
@@ -422,7 +447,7 @@ fn fast_kind(line: &[u8]) -> Option<&str> {
 
 #[cfg(test)]
 fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
-    parse_reader(BufReader::new(log))
+    parse_reader(std::io::BufReader::new(log))
 }
 
 /// The `YYYY-MM-DD` a timestamp opens with, when it opens with one.

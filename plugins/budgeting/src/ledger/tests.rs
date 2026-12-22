@@ -1,4 +1,5 @@
 use serde_json::json;
+use servo_agent_sdk::protocol::MIN_EVENT_SCHEMA_VERSION;
 
 use super::fixtures::{Log, created_record, fork_through, request_record};
 use super::*;
