@@ -133,3 +133,248 @@ fn descriptors_never_contain_secret_values() {
     let text = format!("{:?}", diagnosis.settings);
     assert!(!text.contains("super-secret-value"));
 }
+
+/// A git checkout with a `.servo.json`, a user config, and an isolated home.
+fn checkout(user: &str, project: Option<&str>) -> (tempfile::TempDir, Sources) {
+    let dir = tempfile::tempdir().expect("temp");
+    fs::create_dir(dir.path().join(".git")).expect("git");
+    let user_path = dir.path().join("user.json");
+    fs::write(&user_path, user).expect("write");
+    if let Some(project) = project {
+        fs::write(dir.path().join(".servo.json"), project).expect("write");
+    }
+    let mut sources = Sources::new(dir.path())
+        .with_env("HOME", dir.path().to_str().expect("utf8"))
+        .with_env("K", "sk-test");
+    sources.user_config = Some(user_path);
+    (dir, sources)
+}
+
+const TWO_PROVIDERS: &str = r#"{
+    "providers": {
+        "main": {"base_url": "https://main.test", "api_key_env": "K"},
+        "other": {"base_url": "https://other.test", "api_key_secret": "provider/other"}
+    },
+    "model": {"default": "main/big", "summarizer": "other/small", "decision": "main/big"}
+}"#;
+
+fn role_keys(diagnosis: &ConfigDiagnosis) -> Vec<(String, String, Option<KeySource>)> {
+    diagnosis
+        .roles
+        .iter()
+        .map(|role| (role.role.clone(), role.provider.clone(), role.key.clone()))
+        .collect()
+}
+
+#[test]
+fn each_role_reports_the_key_of_the_provider_it_resolves_to() {
+    let (_dir, sources) = checkout(TWO_PROVIDERS, None);
+
+    let diagnosis = diagnose(&sources);
+
+    assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+    let main = Some(KeySource::Env("K".to_owned()));
+    assert_eq!(
+        role_keys(&diagnosis),
+        [
+            ("default".to_owned(), "main".to_owned(), main.clone()),
+            (
+                "summarizer".to_owned(),
+                "other".to_owned(),
+                Some(KeySource::Secret("provider/other".to_owned()))
+            ),
+            ("decision".to_owned(), "main".to_owned(), main),
+        ]
+    );
+    let settings = diagnosis.settings.expect("settings");
+    assert_eq!(
+        settings
+            .providers
+            .iter()
+            .map(|provider| provider.name.as_str())
+            .collect::<Vec<_>>(),
+        ["main", "other"]
+    );
+}
+
+#[test]
+fn a_role_that_names_no_usable_provider_is_reported_and_left_out() {
+    let (_dir, sources) = checkout(
+        r#"{"providers": {"main": {"base_url": "https://main.test"}},
+            "model": {"default": "main/big", "summarizer": "ghost/small"}}"#,
+        None,
+    );
+
+    let diagnosis = diagnose(&sources);
+
+    let problems: Vec<&str> = diagnosis.errors.iter().map(ConfigError::problem).collect();
+    assert!(
+        problems.iter().any(|problem| problem.contains("ghost")),
+        "{problems:?}"
+    );
+    assert_eq!(
+        diagnosis
+            .roles
+            .iter()
+            .map(|role| role.role.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "decision"]
+    );
+}
+
+#[test]
+fn an_unusable_endpoint_for_the_default_model_is_reported_with_no_key() {
+    for (provider, wanted) in [
+        (
+            r#"{"base_url": "https://m.test", "api_key_env": "K", "api_key_secret": "s"}"#,
+            "ambiguous",
+        ),
+        (r#"{"api_key_env": "K"}"#, "has no base_url"),
+    ] {
+        let (_dir, sources) = checkout(
+            &format!(
+                r#"{{"providers": {{"main": {provider}}}, "model": {{"default": "main/big"}}}}"#
+            ),
+            None,
+        );
+
+        let diagnosis = diagnose(&sources);
+
+        assert!(
+            diagnosis
+                .errors
+                .iter()
+                .any(|error| error.problem().contains(wanted)),
+            "{provider}: {:?}",
+            diagnosis.errors
+        );
+        assert_eq!(diagnosis.roles[0].key, None, "{provider}");
+    }
+}
+
+#[test]
+fn an_environment_endpoint_stands_in_for_an_undefined_provider_only_when_complete() {
+    let (_dir, sources) = checkout(r#"{"model": {"default": "env/big"}}"#, None);
+    let complete = sources
+        .clone()
+        .with_env("SERVO_BASE_URL", "https://env.test")
+        .with_env("SERVO_API_KEY_ENV", "K");
+    let diagnosis = diagnose(&complete);
+    assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+    assert_eq!(diagnosis.roles[0].key, Some(KeySource::Env("K".to_owned())));
+
+    let half = sources.with_env("SERVO_BASE_URL", "https://env.test");
+    let diagnosis = diagnose(&half);
+    assert!(
+        diagnosis.errors.iter().any(|error| error
+            .problem()
+            .contains("environment override is incomplete")),
+        "{:?}",
+        diagnosis.errors
+    );
+}
+
+#[test]
+fn a_missing_user_file_and_no_model_are_reported_without_inventing_one() {
+    let (dir, mut sources) = checkout("{}", None);
+    sources.user_config = Some(dir.path().join("absent.json"));
+
+    let diagnosis = diagnose(&sources);
+
+    assert!(matches!(
+        diagnosis.layers[0].state,
+        ConfigLayerState::Missing
+    ));
+    assert!(diagnosis.model.is_none() && diagnosis.roles.is_empty());
+    assert!(
+        diagnosis
+            .errors
+            .iter()
+            .any(|error| error.problem() == "model is not set"),
+        "{:?}",
+        diagnosis.errors
+    );
+}
+
+#[test]
+fn a_bad_command_line_override_is_reported_as_an_invalid_layer() {
+    let (_dir, sources) = checkout(TWO_PROVIDERS, None);
+    let sources = sources.with_override(super::super::Override {
+        key: vec!["model".to_owned(), "default".to_owned()],
+        value: json!(5),
+    });
+
+    let diagnosis = diagnose(&sources);
+
+    assert!(
+        diagnosis
+            .layers
+            .iter()
+            .any(|layer| matches!(layer.state, ConfigLayerState::Invalid { .. })),
+        "{:?}",
+        diagnosis.layers
+    );
+    assert!(!diagnosis.errors.is_empty());
+}
+
+#[test]
+fn an_untrusted_root_can_be_told_to_ignore_every_project_key() {
+    let (_dir, mut sources) = checkout(TWO_PROVIDERS, Some(r#"{"hello": {"mine": 1, "two": 2}}"#));
+    sources.project_config = ProjectConfigPolicy::IgnoreUntrusted;
+
+    let diagnosis = diagnose(&sources);
+
+    let project = diagnosis
+        .layers
+        .iter()
+        .find(|layer| layer.scope == ConfigScope::Project)
+        .expect("a project layer");
+    assert!(matches!(project.state, ConfigLayerState::SkippedUntrusted));
+    assert_eq!(project.skipped_keys, ["hello.mine", "hello.two"]);
+    assert_eq!(diagnosis.skipped.len(), 1);
+    let settings = diagnosis.settings.expect("settings");
+    assert!(!settings.plugins.contains_key("hello"));
+}
+
+#[test]
+fn a_trusted_root_has_its_gated_keys_read() {
+    let (_dir, sources) = checkout(TWO_PROVIDERS, Some(r#"{"hello": {"mine": 1}}"#));
+    let trust = ProjectTrust::resolve(
+        &sources.cwd,
+        &TrustStore::for_env(&sources.env).expect("a store"),
+    )
+    .expect("trust state");
+    TrustStore::for_env(&sources.env)
+        .expect("a store")
+        .grant(trust.content())
+        .expect("granted");
+
+    let diagnosis = diagnose(&sources);
+
+    assert!(diagnosis.skipped.is_empty(), "{:?}", diagnosis.skipped);
+    let settings = diagnosis.settings.expect("settings");
+    assert!(
+        settings.plugins.contains_key("hello"),
+        "{:?}",
+        settings.plugins
+    );
+}
+
+#[test]
+fn a_trust_store_that_cannot_be_read_skips_the_project_and_says_why() {
+    let (dir, sources) = checkout(TWO_PROVIDERS, Some(r#"{"hello": {"mine": 1}}"#));
+    fs::create_dir_all(dir.path().join(".servo")).expect("home");
+    let store = TrustStore::for_env(&sources.env).expect("a store");
+    fs::write(store.path(), "{ not json").expect("write");
+
+    let diagnosis = diagnose(&sources);
+
+    assert!(!diagnosis.errors.is_empty());
+    let project = diagnosis
+        .layers
+        .iter()
+        .find(|layer| layer.scope == ConfigScope::Project)
+        .expect("a project layer");
+    assert!(matches!(project.state, ConfigLayerState::SkippedUntrusted));
+    assert_eq!(project.skipped_keys, ["hello.mine"]);
+}

@@ -1604,3 +1604,158 @@ async fn real_supervisor_settles_descendants_before_removing_the_guard() {
         .unwrap();
     assert!(!alive.success(), "descendant {pid} was still alive");
 }
+
+fn status(state: BackgroundState, unverified: Option<&str>) -> BackgroundStatus {
+    BackgroundStatus {
+        state,
+        truncated: false,
+        log: PathBuf::from("/tmp/job.log"),
+        started_at_ms: 1,
+        ended_at_ms: None,
+        unverified: unverified.map(str::to_owned),
+    }
+}
+
+#[test]
+fn the_wake_prompt_says_how_each_job_ended_and_never_guesses_an_unverified_one() {
+    let exit = |code, signal| ExitStatus { code, signal };
+    let event = BackgroundWakeEvent {
+        jobs: vec![
+            ("a".to_owned(), status(BackgroundState::Running, None)),
+            (
+                "b".to_owned(),
+                status(BackgroundState::Exited(exit(Some(2), None)), None),
+            ),
+            (
+                "c".to_owned(),
+                status(BackgroundState::Killed(exit(None, Some(9))), None),
+            ),
+            (
+                "d".to_owned(),
+                status(BackgroundState::Exited(exit(None, None)), None),
+            ),
+            (
+                "e".to_owned(),
+                status(
+                    BackgroundState::Exited(exit(Some(0), None)),
+                    Some("no /proc"),
+                ),
+            ),
+        ],
+    };
+
+    let prompt = wake_prompt(&event);
+
+    for line in [
+        "- a: still running\n",
+        "- b: exited 2\n",
+        "- c: killed by signal 9\n",
+        "- d: exited\n",
+        "- e: unverified: no /proc\n",
+    ] {
+        assert!(prompt.contains(line), "{line:?} missing from:\n{prompt}");
+    }
+    assert!(prompt.ends_with("Use `job list` or `job logs <id>` for details, then continue."));
+}
+
+#[tokio::test]
+async fn a_guard_directory_that_cannot_be_read_is_reported_and_not_treated_as_empty() {
+    let root = dir();
+    let bg = background(Arc::new(FakeExecutor::default()), root.path());
+    let guard_dir = bg.guard_dir().to_path_buf();
+    std::fs::create_dir_all(guard_dir.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&guard_dir, "not a directory").expect("write");
+
+    let report = bg.reconcile();
+    assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
+    assert!(
+        report.failed[0].contains(&guard_dir.display().to_string()),
+        "{:?}",
+        report.failed
+    );
+    assert!(
+        bg.stop_all().await.is_err(),
+        "stop_all cannot claim success"
+    );
+}
+
+#[tokio::test]
+async fn a_reap_that_errors_keeps_the_guard_and_marks_the_job_unverified() {
+    let root = dir();
+    let executor = Arc::new(FakeExecutor::reaping([Err(Error::Process(
+        "ps failed".to_owned(),
+    ))]));
+    let bg = background(executor, root.path());
+    std::fs::create_dir_all(bg.guard_dir()).expect("guards");
+    let guard = bg.guard_dir().join("orphan.guard");
+    std::fs::write(&guard, "guard").expect("write");
+
+    let report = bg.reconcile();
+
+    assert!(report.reaped.is_empty());
+    assert_eq!(report.failed.len(), 1);
+    assert!(
+        report.failed[0].contains("ps failed"),
+        "{:?}",
+        report.failed
+    );
+    assert_eq!(report.unverified[0].id, "orphan");
+    assert!(guard.exists(), "an unsettled guard is not discarded");
+    let job = bg.status("orphan").await.expect("the job is listed");
+    assert_eq!(job.state, BackgroundState::Running);
+    assert!(job.unverified.expect("a reason").contains("ps failed"));
+}
+
+#[tokio::test]
+async fn an_unverified_job_stays_so_with_the_newest_reason_until_the_executor_agrees() {
+    let root = dir();
+    let executor = Arc::new(FakeExecutor::reaping([
+        Ok(Reaped::Unverified {
+            pid: 7,
+            reason: "first".to_owned(),
+        }),
+        Err(Error::Process("second".to_owned())),
+        Ok(Reaped::Unverified {
+            pid: 7,
+            reason: "third".to_owned(),
+        }),
+        Ok(Reaped::Gone),
+    ]));
+    let bg = background(executor, root.path());
+    std::fs::create_dir_all(bg.guard_dir()).expect("guards");
+    let guard = bg.guard_dir().join("stuck.guard");
+    std::fs::write(&guard, "guard").expect("write");
+
+    bg.reconcile();
+    for reason in ["second", "third"] {
+        bg.reconcile();
+        let job = bg.status("stuck").await.expect("listed");
+        assert!(
+            job.unverified.expect("a reason").contains(reason),
+            "{reason}"
+        );
+        assert!(guard.exists());
+    }
+
+    bg.reconcile();
+    let job = bg.status("stuck").await.expect("listed");
+    assert_eq!(job.unverified, None);
+    assert!(matches!(job.state, BackgroundState::Killed(_)));
+    assert!(!guard.exists());
+}
+
+#[test]
+fn debugging_the_service_shows_where_it_keeps_jobs_and_no_environment() {
+    let root = dir();
+    let bg = Background::new(
+        Arc::new(FakeExecutor::default()),
+        vec![("TOKEN".to_owned(), "super-secret".to_owned())],
+        Duration::from_millis(1),
+        root.path(),
+    );
+
+    let debug = format!("{bg:?}");
+
+    assert!(debug.contains("guard_dir"), "{debug}");
+    assert!(!debug.contains("super-secret"), "{debug}");
+}

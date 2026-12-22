@@ -6328,3 +6328,191 @@ fn a_framing_header_is_refused_for_every_api() {
         "remove providers.gateway.headers.host; it belongs to the HTTP connection"
     );
 }
+
+/// The user confines the sandbox to `macos`; `project` is what a repository asks.
+fn project_sandbox(
+    user: serde_json::Value,
+    project: serde_json::Value,
+) -> Result<Config, ConfigError> {
+    let user = json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+        "sandbox": user,
+    });
+    let dir = tree(&[
+        ("home/config.json", &user.to_string()),
+        (".servo.json", &json!({ "sandbox": project }).to_string()),
+    ]);
+    let sources = Sources::new(dir.path())
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("HOME", dir.path().join("home").to_str().expect("utf8"))
+        .with_env("K", "v");
+    load(&sources, None)
+}
+
+#[test]
+fn a_project_cannot_swap_loosen_or_misspell_the_users_confinement() {
+    let user = json!({
+        "mode": "macos",
+        "env_allow": ["CARGO_*"],
+        "network": {"mode": "allowlist", "allow": ["*.example.com"]},
+    });
+    let cases = [
+        (
+            json!({"mode": "linux"}),
+            "changes the user's confined executor `macos`",
+        ),
+        (
+            json!({"env_allow": ["SECRET_*"]}),
+            "not inside the user allowlist",
+        ),
+        (
+            json!({"env_allow": ["AWS_KEY"]}),
+            "not inside the user allowlist",
+        ),
+        (json!({"env_allow": "CARGO_HOME"}), "array of strings"),
+        (json!({"read_deny": [1]}), "array of strings"),
+        (json!({"read_deny": "~/.ssh"}), "array of strings"),
+        (
+            json!({"network": {"mode": "everything"}}),
+            "not a network mode",
+        ),
+        (json!({"network": {"allow": ["not a host"]}}), "not a host"),
+        (
+            json!({"network": {"allow": ["*.other.com"]}}),
+            "not inside the user allowlist",
+        ),
+        (
+            json!({"network": {"allow": ["example.com"]}}),
+            "not inside the user allowlist",
+        ),
+    ];
+    for (project, wanted) in cases {
+        let error = project_sandbox(user.clone(), project.clone())
+            .expect_err(&format!("{project} was accepted"));
+        assert!(
+            error.problem().contains(wanted),
+            "{project}: {}",
+            error.problem()
+        );
+    }
+}
+
+#[test]
+fn a_project_may_narrow_within_what_the_user_allows() {
+    let user = json!({
+        "mode": "macos",
+        "env_allow": ["CARGO_*"],
+        "read_deny": ["~/.ssh"],
+        "network": {"mode": "allowlist", "allow": ["*.example.com"]},
+    });
+    let config = project_sandbox(
+        user,
+        json!({
+            "env_allow": ["CARGO_REGISTRY_*", "CARGO_HOME"],
+            "read_deny": ["~/.aws", "~/.ssh"],
+            "network": {"allow": ["api.example.com:443", "*.eu.example.com"]},
+        }),
+    )
+    .expect("a narrowing project is accepted");
+
+    assert_eq!(config.sandbox.read_deny, ["~/.ssh", "~/.aws"]);
+}
+
+#[test]
+fn a_config_spelling_is_what_its_value_reports_back() {
+    for protocol in ["grpc", "http"] {
+        let config = config_from(json!({
+            "model": {"default": "p/m"},
+            "providers": {"p": {"base_url": "u", "api_key_secret": "provider/p"}},
+            "telemetry": {"otlp": {"endpoint": "http://c", "protocol": protocol}},
+        }))
+        .expect("a config");
+        let otlp = config.telemetry.otlp.expect("an exporter");
+        assert_eq!(otlp.protocol.as_str(), protocol);
+    }
+    for behavior in ["quit", "no_config"] {
+        let config = config_from(json!({
+            "model": {"default": "p/m"},
+            "providers": {"p": {"base_url": "u", "api_key_env": "K"}},
+            "trust": {"deny_behavior": behavior},
+        }))
+        .expect("a config");
+        assert_eq!(config.trust.deny_behavior.as_str(), behavior);
+    }
+    assert_eq!(
+        KeySource::Secret("provider/p".to_owned()).secret_name(),
+        Some("provider/p")
+    );
+    assert_eq!(KeySource::Env("K".to_owned()).secret_name(), None);
+}
+
+#[test]
+fn a_role_that_cannot_be_resolved_names_the_role_and_the_file_that_set_it() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "openai/gpt-5", "summarizer": "nowhere/x"},
+            "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+        })
+        .to_string(),
+    )]);
+    let path = dir.path().join("home/config.json");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path.clone())
+        .with_env("K", "v");
+
+    let error = load(&sources, None).expect_err("an undefined provider");
+
+    let said = format!("{error}");
+    assert!(said.contains("model.summarizer"), "{said}");
+    assert!(said.contains(path.to_str().expect("utf8")), "{said}");
+}
+
+#[test]
+fn every_resolved_secret_joins_the_values_to_redact_exactly_once() {
+    let (_dir, sources) = ready();
+    let config = load(&sources, None).expect("a config");
+    let secrets = [
+        "from-the-store".to_owned(),
+        "from-the-store".to_owned(),
+        String::new(),
+        "sk-test".to_owned(),
+    ];
+
+    let values = config.sensitive_values_with_secrets(&sources.env, &secrets);
+
+    for wanted in ["from-the-store", "sk-test"] {
+        assert_eq!(
+            values.iter().filter(|value| *value == wanted).count(),
+            1,
+            "{values:?}"
+        );
+    }
+    assert!(!values.contains(&String::new()), "{values:?}");
+}
+
+#[test]
+fn a_key_that_cannot_be_parsed_says_how_keys_are_written() {
+    let error = parse_key("providers.\"open").expect_err("an unterminated quote");
+    assert!(error.hint().contains("dot-separated names"), "{error}");
+    assert_eq!(
+        parse_key(r#"a."b.c""#).expect("a quoted name"),
+        ["a", "b.c"]
+    );
+}
+
+#[test]
+fn disabling_a_plugin_edits_the_user_file_and_needs_one_to_edit() {
+    let (dir, sources) = ready();
+
+    set_plugin_disabled(&sources, "jobs", true).expect("an edit");
+
+    let written = fs::read_to_string(dir.path().join("home/config.json")).expect("read");
+    let written: serde_json::Value = serde_json::from_str(&written).expect("json");
+    assert_eq!(written["jobs"]["disabled"], json!(true));
+
+    let homeless = Sources::new(dir.path());
+    let error = set_plugin_disabled(&homeless, "jobs", true).expect_err("no user file");
+    assert!(!error.problem().is_empty());
+}
