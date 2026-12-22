@@ -6,7 +6,6 @@ use std::result::Result as StdResult;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionHandle, SettingEdit,
@@ -353,7 +352,12 @@ impl McpSlash {
             .connections
             .get(name)
             .ok_or_else(|| admin::unknown_server(&self.resolved, name))?;
-        let tools: Vec<ToolInfo> = server.tools(&self.cwd()).await?.iter().map(info).collect();
+        let tools: Vec<ToolInfo> = server
+            .tools(&self.cwd())
+            .await?
+            .iter()
+            .map(ToolInfo::from_tool)
+            .collect();
         services.print(&tools_block(name, &tools));
         Ok(())
     }
@@ -582,15 +586,6 @@ fn parse_remove(words: &[String]) -> StdResult<(String, ConfigScope), McpError> 
         once(&mut scope, &flag, parse_scope(&value)?)?;
     }
     Ok((name.clone(), scope.unwrap_or(ConfigScope::User)))
-}
-
-fn info(tool: &Tool) -> ToolInfo {
-    ToolInfo {
-        name: tool.name.to_string(),
-        title: tool.title.clone(),
-        description: tool.description.as_deref().map(str::to_owned),
-        input_schema: Value::Object((*tool.input_schema).clone()),
-    }
 }
 
 /// The text `/mcp tools` prints for a server's tools.

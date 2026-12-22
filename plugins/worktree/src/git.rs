@@ -125,6 +125,7 @@ pub struct Refusal {
     pub problem: String,
     /// What to do about it, when there is something.
     pub hint: Option<String>,
+    blocked_worktree: Option<PathBuf>,
 }
 
 impl Refusal {
@@ -132,6 +133,7 @@ impl Refusal {
         Self {
             problem: problem.into(),
             hint: None,
+            blocked_worktree: None,
         }
     }
 
@@ -139,7 +141,25 @@ impl Refusal {
         Self {
             problem: problem.into(),
             hint: Some(hint.into()),
+            blocked_worktree: None,
         }
+    }
+
+    fn blocked_worktree(
+        problem: impl Into<String>,
+        hint: impl Into<String>,
+        worktree: PathBuf,
+    ) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: Some(hint.into()),
+            blocked_worktree: Some(worktree),
+        }
+    }
+
+    /// The worktree holding what the command needed, when another worktree is why it refused.
+    pub fn blocked_by_worktree(&self) -> Option<&Path> {
+        self.blocked_worktree.as_deref()
     }
 }
 
@@ -967,6 +987,16 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
             upstream: upstream(dir)?,
         });
     }
+    if let Some(other) = list(dir)?
+        .into_iter()
+        .find(|entry| entry.branch.as_deref() == Some(name) && entry.path != checkout.root)
+    {
+        return Err(Refusal::blocked_worktree(
+            format!("`{name}` is checked out in {}", other.path.display()),
+            "a branch can be checked out in one worktree at a time",
+            other.path,
+        ));
+    }
     let dirty = dirty_files(dir, false)?;
     if !dirty.is_empty() {
         return Err(Refusal::hinted(
@@ -979,15 +1009,6 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
                     .join(", ")
             ),
             "commit or stash them first",
-        ));
-    }
-    if let Some(other) = list(dir)?
-        .into_iter()
-        .find(|entry| entry.branch.as_deref() == Some(name) && entry.path != checkout.root)
-    {
-        return Err(Refusal::hinted(
-            format!("`{name}` is checked out in {}", other.path.display()),
-            "a branch can be checked out in one worktree at a time",
         ));
     }
     let created = if branch_exists(dir, name)? {

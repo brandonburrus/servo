@@ -181,8 +181,18 @@ impl WorktreeCommand {
             "| Path | Branch | Created by Servo | Open in | Dirty | Unmerged |".to_owned(),
             "|---|---|---|---|---|---|".to_owned(),
         ];
-        for entry in entries.into_iter().filter(|entry| !entry.bare) {
-            let held = holders(&*manager, &entry.path).await?;
+        let entries: Vec<_> = entries.into_iter().filter(|entry| !entry.bare).collect();
+        let mut held = holders(
+            &*manager,
+            &entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>(),
+        )
+        .await?
+        .into_iter();
+        for entry in entries {
+            let held = held.next().unwrap_or_default();
             let (dirty, unmerged) = blocking({
                 let (path, branch, main) = (entry.path.clone(), entry.branch.clone(), main.clone());
                 let is_main = entry.main;
@@ -245,14 +255,19 @@ impl WorktreeCommand {
             ));
         };
         let manager = services.manager();
-        let mut removable = Vec::new();
-        for entry in entries
+        let candidates: Vec<_> = entries
             .into_iter()
             .filter(|entry| !entry.main && self.manages(&entry.path))
-        {
-            let held = holders(&*manager, &entry.path).await?;
-            removable.push((entry, held));
-        }
+            .collect();
+        let held = holders(
+            &*manager,
+            &candidates
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+        let removable: Vec<_> = candidates.into_iter().zip(held).collect();
         let chosen = if name.is_empty() {
             let free: Vec<_> = removable
                 .into_iter()
@@ -335,36 +350,17 @@ impl WorktreeCommand {
                 return Ok(());
             }
         };
-        if let Some(message) = removal_blocker(&self.shown(&entry.path), &changes) {
-            services.print(&message);
-            return Ok(());
-        }
-        if entry.branch.is_none() && !unmerged.is_empty() {
-            services.print(&format!(
-                "`{}` is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, `/branch <name>` keeps them before you remove it",
-                self.shown(&entry.path),
-                unmerged.len(),
-                listed(&unmerged)
-            ));
-            return Ok(());
-        }
-        let branch = entry
-            .branch
-            .clone()
-            .unwrap_or_else(|| "detached".to_owned());
-        let ignored = ignored_note(&changes);
-        let question = if unmerged.is_empty() {
-            format!(
-                "Remove `{}` (branch `{branch}`)?{ignored}\n\nType `yes` to remove it",
-                self.shown(&entry.path)
-            )
-        } else {
-            format!(
-                "Branch `{branch}` has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove `{}`?{ignored}\n\nType `yes` to remove it",
-                unmerged.len(),
-                listed(&unmerged),
-                self.shown(&entry.path)
-            )
+        let question = match plan_removal(
+            &self.shown(&entry.path),
+            entry.branch.as_deref(),
+            &changes,
+            unmerged,
+        ) {
+            Ok(question) => question,
+            Err(message) => {
+                services.print(&message);
+                return Ok(());
+            }
         };
         let answer = services.ask(&question).await?;
         if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
@@ -437,28 +433,6 @@ impl SlashCommand for BranchCommand {
             services.print("A turn is running; switch branches after it ends");
             return Ok(());
         }
-        let entries = blocking({
-            let dir = dir.clone();
-            move || git::list(&dir)
-        })
-        .await?;
-        let root = Checkout::detect(&dir).map(|checkout| checkout.root);
-        if let Ok(entries) = &entries
-            && let Some(other) = entries.iter().find(|entry| {
-                entry.branch.as_deref() == Some(name) && Some(&entry.path) != root.as_ref()
-            })
-        {
-            let held = holders(&*services.manager(), &other.path).await?;
-            let by = held
-                .first()
-                .map(|(id, pid)| format!(", where session `{id}` (process {pid}) is open"))
-                .unwrap_or_default();
-            services.print(&format!(
-                "`{name}` is checked out in `{}`{by}, so this checkout cannot switch to it\n\nHint: a branch can be checked out in one worktree at a time",
-                self.shown(&other.path)
-            ));
-            return Ok(());
-        }
         let switched = blocking({
             let (dir, name) = (dir.clone(), name.to_owned());
             move || git::switch(&dir, &name)
@@ -483,7 +457,25 @@ impl SlashCommand for BranchCommand {
                     self.shown(&dir)
                 ));
             }
-            Err(refusal) => say(services, &refusal),
+            Err(refusal) => {
+                if let Some(other) = refusal.blocked_by_worktree() {
+                    let other = other.to_path_buf();
+                    let held = holders(&*services.manager(), std::slice::from_ref(&other))
+                        .await?
+                        .pop()
+                        .unwrap_or_default();
+                    let by = held
+                        .first()
+                        .map(|(id, pid)| format!(", where session `{id}` (process {pid}) is open"))
+                        .unwrap_or_default();
+                    services.print(&format!(
+                        "`{name}` is checked out in `{}`{by}, so this checkout cannot switch to it\n\nHint: a branch can be checked out in one worktree at a time",
+                        self.shown(&other)
+                    ));
+                } else {
+                    say(services, &refusal);
+                }
+            }
         }
         Ok(())
     }
@@ -533,8 +525,10 @@ async fn status(
         ),
     }];
     lines.push(head_line(&checkout, upstream.as_deref()));
-    let others: Vec<_> = holders(&*services.manager(), &checkout.root)
+    let others: Vec<_> = holders(&*services.manager(), std::slice::from_ref(&checkout.root))
         .await?
+        .pop()
+        .unwrap_or_default()
         .into_iter()
         .filter(|(id, _)| *id != session.id().to_string())
         .collect();
@@ -597,25 +591,39 @@ fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
     }
 }
 
-/// The sessions stored under `dir` or one of its subdirectories that a process
-/// holds open now, as id and pid.
+/// For each of `dirs`, the sessions stored under it or one of its
+/// subdirectories that a process holds open now, as id and pid.
 ///
+/// The session list is read once for every directory asked about, so a surface
+/// showing many worktrees does not list all stored sessions once per worktree.
 /// Listed with no limit and matched by prefix rather than exact equality:
 /// `ListFilter::in_dir` would exclude a session started in a subdirectory of
 /// `dir`, and the manager's own default page could leave a holder past its
 /// edge out of a safety check this cannot afford to get wrong.
-async fn holders(manager: &dyn SessionManager, dir: &Path) -> Result<Vec<(String, u32)>> {
-    let canonical = canonicalize(dir);
+async fn holders(
+    manager: &dyn SessionManager,
+    dirs: &[PathBuf],
+) -> Result<Vec<Vec<(String, u32)>>> {
+    let canonical: Vec<_> = dirs.iter().map(|dir| canonicalize(dir)).collect();
     let listing = manager
         .list(ListFilter::all().with_limit(usize::MAX))
         .await?;
-    let mut held = Vec::new();
+    let mut held = vec![Vec::new(); dirs.len()];
     for meta in listing.entries {
-        if !canonicalize(Path::new(&meta.cwd)).starts_with(&canonical) {
+        let cwd = canonicalize(Path::new(&meta.cwd));
+        let matching: Vec<_> = canonical
+            .iter()
+            .enumerate()
+            .filter(|(_, dir)| cwd.starts_with(dir))
+            .map(|(index, _)| index)
+            .collect();
+        if matching.is_empty() {
             continue;
         }
         if let Some(pid) = manager.holder(&meta.id).await? {
-            held.push((meta.id.to_string(), pid));
+            for index in matching {
+                held[index].push((meta.id.to_string(), pid));
+            }
         }
     }
     Ok(held)
@@ -624,6 +632,41 @@ async fn holders(manager: &dyn SessionManager, dir: &Path) -> Result<Vec<(String
 /// `path`, resolved through symlinks when it can be, unresolved otherwise.
 fn canonicalize(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The question to put to a person before removing a worktree, or the reason it
+/// cannot be removed.
+///
+/// Pure so every refusal and wording is checked without a filesystem or a
+/// surface. `branch` is `None` for a detached HEAD, whose unmerged commits
+/// nothing else reaches, so removing the worktree would lose them.
+fn plan_removal(
+    shown: &str,
+    branch: Option<&str>,
+    changes: &git::Changes,
+    unmerged: Vec<String>,
+) -> std::result::Result<String, String> {
+    if let Some(message) = removal_blocker(shown, changes) {
+        return Err(message);
+    }
+    if branch.is_none() && !unmerged.is_empty() {
+        return Err(format!(
+            "`{shown}` is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, `/branch <name>` keeps them before you remove it",
+            unmerged.len(),
+            listed(&unmerged)
+        ));
+    }
+    let branch = branch.unwrap_or("detached");
+    let ignored = ignored_note(changes);
+    Ok(if unmerged.is_empty() {
+        format!("Remove `{shown}` (branch `{branch}`)?{ignored}\n\nType `yes` to remove it")
+    } else {
+        format!(
+            "Branch `{branch}` has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove `{shown}`?{ignored}\n\nType `yes` to remove it",
+            unmerged.len(),
+            listed(&unmerged),
+        )
+    })
 }
 
 /// A worktree's dirty-file and unmerged-commit counts, as table cells.

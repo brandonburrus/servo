@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rmcp::model::Tool;
 use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, SecretsHandle, SettingChange, SettingEdit};
 use url::Url;
@@ -77,6 +78,18 @@ pub struct ToolInfo {
     pub description: Option<String>,
     /// Its input JSON Schema.
     pub input_schema: Value,
+}
+
+impl ToolInfo {
+    /// A tool as a server's connection describes it.
+    pub fn from_tool(tool: &Tool) -> Self {
+        Self {
+            name: tool.name.to_string(),
+            title: tool.title.clone(),
+            description: tool.description.as_deref().map(str::to_owned),
+            input_schema: Value::Object((*tool.input_schema).clone()),
+        }
+    }
 }
 
 /// Every server in effect, connected to and reported, then the definitions that lost.
@@ -156,15 +169,7 @@ pub async fn tools(
     let server = connections.get(name).expect("the server was just found");
     let listed = server.tools(cwd).await;
     connections.shutdown().await;
-    let mut tools: Vec<ToolInfo> = listed?
-        .iter()
-        .map(|tool| ToolInfo {
-            name: tool.name.to_string(),
-            title: tool.title.clone(),
-            description: tool.description.as_deref().map(str::to_owned),
-            input_schema: Value::Object((*tool.input_schema).clone()),
-        })
-        .collect();
+    let mut tools: Vec<ToolInfo> = listed?.iter().map(ToolInfo::from_tool).collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tools)
 }
