@@ -1,7 +1,7 @@
 version: "3"
 
 vars:
-  SERVO_BIN: '{{.SERVO_BIN | default "../../target/x86_64-unknown-linux-musl/release/servo"}}'
+  SERVO_BIN: '{{.SERVO_BIN | default "../../target/x86_64-unknown-linux-musl/dist/servo"}}'
   MODEL: '{{.MODEL | default "openai/gpt-6.2-sol"}}'
   OUT: '{{.OUT | default "results/latest.json"}}'
 

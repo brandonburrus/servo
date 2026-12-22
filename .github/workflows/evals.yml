@@ -47,7 +47,7 @@ jobs:
           uv sync --locked
           uv run --locked python -m servo_bench run \
             --tasks tasks-smoke.txt \
-            --servo-bin ../../target/x86_64-unknown-linux-musl/release/servo \
+            --servo-bin ../../target/x86_64-unknown-linux-musl/dist/servo \
             --model openai/gpt-6.2-sol \
             --out results/smoke.json
       - name: Upload the smoke report

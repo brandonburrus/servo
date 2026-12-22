@@ -148,8 +148,8 @@ Wiring the base budget into `task verify` is separate work.
   - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with seed 62 from tasks with timeouts of at most 1800 seconds and stratified by difficulty. It was committed to `evals/benchmark/tasks.txt` before the first baseline and never changes after that; a new subset means a new file and a new baseline.
   - The harness and its unit tests are in `evals/benchmark`; `Lint` runs `task evals:lint`
     and `task evals:test` on every PR and push through `task invariants`, and the
-    `Invariants` job builds the musl binary and uploads it as the `servo-musl-x86_64`
-    artifact (the release preflight also builds it on pull requests). The weekly `evals`
+    `Invariants` job builds the musl binary on `main` and on manual dispatch and uploads
+    it as the `servo-musl-x86_64` artifact. The weekly `evals`
     workflow runs the three-task smoke subset on schedule and manual dispatch, uploading
     `eval-smoke`.
   - `task compare BASE=... CANDIDATE=...` delegates to `servo_bench compare` and fails on a

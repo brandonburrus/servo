@@ -17,8 +17,8 @@ musl `servo` binary in each task container, runs
 `servo run --no-stream --json -`, and writes an atomic JSON report. The fixed
 10-task subset and the three-task smoke subset are committed. The `Lint` CI job
 runs the harness's ruff checks and unit tests through `task invariants`; the
-`Invariants` job builds the musl binary and uploads it as the `servo-musl-x86_64`
-artifact (and the release preflight builds it on pull requests). The weekly
+`Invariants` job builds the musl binary on `main` and on manual dispatch and
+uploads it as the `servo-musl-x86_64` artifact. The weekly
 `evals` workflow runs the three-task smoke subset on its schedule and on manual
 dispatch. Recording the first live
 10-task baseline is still `S173` and needs a frontier-model run; the compare
@@ -64,7 +64,7 @@ Alternatively, from this directory:
 ```sh
 OPENAI_API_KEY=... uv run python -m servo_bench run \
   --tasks tasks.txt \
-  --servo-bin ../../target/x86_64-unknown-linux-musl/release/servo \
+  --servo-bin ../../target/x86_64-unknown-linux-musl/dist/servo \
   --model openai/gpt-6.2-sol \
   --out results/latest.json
 ```
