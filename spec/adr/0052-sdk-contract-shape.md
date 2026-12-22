@@ -157,6 +157,22 @@ No `session.full_sync` key is added, and the store syncs as it did by default.
 On macOS the standard library's `File::sync_all` already flushes the drive
 cache, so the mode added nothing there.
 
+### What stays as it is
+
+The owner accepted these remainders on 2026-12-22 rather than add API for them.
+
+- **`ARCH-14`.** The SDK `Transcript` supplies message text and the committed
+  count. Tool call details, streaming partials, usage, and notices stay in the
+  terminal's own blocks; moving them speeds nothing up. Revisit when a second
+  rich frontend shows which fields it needs.
+- **`PERF-9`.** Four slash commands still take a full snapshot, about 1 to 2 ms
+  each at 10,000 messages. Revisit if a command on a hot path needs one.
+- **`PERF-7` and `PERF-8`.** A round still copies the transcript into the view
+  and into the request, and a resume folds twice. Sharing messages by `Arc`
+  would break every custom context policy for a few milliseconds a turn.
+  Revisit if `stream/turn_over_10k_rows` or `resume/10k_rows` would improve by
+  at least 20%.
+
 ## Consequences
 
 - Struct literals and exhaustive matches outside the SDK break, and `event.seq`
