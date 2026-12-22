@@ -992,6 +992,25 @@ fn user_said(text: &str) -> StreamItem {
     })
 }
 
+#[test]
+fn the_conversation_folds_events_into_the_canonical_transcript() {
+    let mut app = app();
+    app.apply(user_said("hello"));
+    app.apply(reply_event_with_tokens(None, "world", None, None));
+
+    let roles: Vec<_> = app
+        .canonical
+        .messages()
+        .into_iter()
+        .map(|message| match message {
+            servo_agent_sdk::Message::User { .. } => "user",
+            servo_agent_sdk::Message::Assistant { .. } => "assistant",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(roles, ["user", "assistant"]);
+}
+
 fn skill_load_run(id: &str, command: &str, exit_code: i32) -> [StreamItem; 2] {
     let mut start = started_payload(id);
     if let CommittedPayload::ToolStarted { command: said, .. } = &mut start {
@@ -5436,7 +5455,7 @@ fn live_text_loses_terminal_controls_and_direction_overrides() {
         call_id: "c1".into(),
         data: "\u{1b}[32mok\u{202e}\u{1b}[0m".to_owned(),
     });
-    App::sanitize(&mut payload);
+    Conversation::sanitize(&mut payload);
     assert!(matches!(
         payload,
         EventPayload::Transient(TransientPayload::ToolOutput { data, .. })
