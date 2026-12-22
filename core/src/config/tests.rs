@@ -6601,3 +6601,45 @@ fn a_project_cannot_widen_a_port_the_user_pinned() {
     )
     .expect("the user's own rules are covered");
 }
+
+#[test]
+fn project_files_are_listed_from_the_repository_root_down_to_the_directory() {
+    let dir = tree(&[
+        (".git/HEAD", ""),
+        (".servo.json", "{}"),
+        ("app/api/.servo.json", "{}"),
+        ("other/.servo.json", "{}"),
+    ]);
+    let cwd = dir.path().join("app/api");
+
+    assert!(in_repository(&cwd));
+    assert_eq!(
+        project_config_files(&cwd),
+        [
+            dir.path().join(".servo.json"),
+            dir.path().join("app/api/.servo.json"),
+        ]
+    );
+    let outside = tempfile::tempdir().expect("temp dir");
+    assert!(!in_repository(outside.path()));
+}
+
+#[test]
+fn a_role_set_on_the_command_line_that_cannot_resolve_still_names_the_role() {
+    let (_dir, sources) = ready();
+    for (value, wanted) in [("nowhere/x", "`nowhere`"), ("noslash", "model.summarizer")] {
+        let sources = sources.clone().with_override(Override {
+            key: vec!["model".to_owned(), "summarizer".to_owned()],
+            value: json!(value),
+        });
+
+        let error = load(&sources, None).expect_err("an unusable role");
+
+        let said = error.to_string();
+        assert!(
+            said.contains("model.summarizer") && said.contains(wanted),
+            "{value}: {said}"
+        );
+        assert!(!said.contains("home/config.json"), "{value}: {said}");
+    }
+}

@@ -757,3 +757,22 @@ fn a_lock_that_cannot_be_opened_refuses_the_grant() {
     );
     assert!(!store.path().exists());
 }
+
+#[test]
+fn a_working_directory_that_does_not_exist_has_no_root_to_trust() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let missing = dir.path().join("gone");
+
+    let error = ProjectContent::resolve(&missing).expect_err("nothing there");
+
+    assert!(
+        error
+            .to_string()
+            .contains("could not resolve the project path"),
+        "{error}"
+    );
+    assert!(
+        error.hint().contains("existing project directory"),
+        "{error}"
+    );
+}
