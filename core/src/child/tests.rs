@@ -2248,6 +2248,7 @@ fn published_context() -> servo_agent_sdk::ContextInfo {
         ],
         last_input_tokens: Some(900),
         limit: Some(8000),
+        summarizer_limit: None,
         edits: Vec::new(),
         prompt_cache: false,
         rejected_for_length: false,

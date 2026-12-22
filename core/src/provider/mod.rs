@@ -504,6 +504,12 @@ impl Providers for ConfiguredProviders {
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
         self.lazy_summarizer()
     }
+
+    fn summarizer_window(&self) -> Option<u64> {
+        self.config
+            .reasoning_profile(&self.config.model_roles.summarizer)
+            .context_window
+    }
 }
 #[cfg(feature = "fuzz")]
 pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {

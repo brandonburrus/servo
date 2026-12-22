@@ -44,6 +44,12 @@ The cache sentence is left out for a model whose
 - The tokens freed are an estimate (four bytes a token). The next reply's
   `input_tokens` is the real figure.
 - With nothing older to replace, it says `nothing to compact` and asks no model.
+- The summarizer is given no more than half its own context window (and never
+  less than 8 KiB), when Servo knows that window (its model's
+  `context_window`). If the older messages are
+  larger, the oldest that fit are summarized, the output says how many stay, and
+  running `/compact` again takes the next ones. One message too large on its own
+  has its middle left out.
 If the summarizer fails, answers with nothing, refuses, has its answer ended
 by the endpoint's content filter, is interrupted, or is cut off, nothing is
 changed and the command says so, so no turn is discarded to make room.

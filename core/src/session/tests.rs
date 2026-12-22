@@ -5381,6 +5381,34 @@ async fn a_later_failure_for_another_reason_clears_the_flag() {
     assert!(!shared.get().rejected_for_length);
 }
 
+/// A command that sizes what it gives the summarizer reads that model's window
+/// from the published context, not the session model's.
+#[test]
+fn the_published_context_carries_the_summarizers_window() {
+    #[derive(Debug)]
+    struct Windowed;
+    impl super::Providers for Windowed {
+        fn resolve(&self, _spec: &str) -> super::Result<super::ResolvedProvider> {
+            Err(servo_agent_sdk::Error::Invalid("not asked".to_owned()))
+        }
+
+        fn summarizer_window(&self) -> Option<u64> {
+            Some(32_000)
+        }
+    }
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.reasoning.context_window = Some(200_000);
+    set.providers = Some(Arc::new(Windowed));
+    let mut session = session_with_settings(&cwd, &Keeps::default(), set, Plays::new([]));
+    let shared = crate::child::SharedContext::default();
+
+    session.share_context(&shared);
+
+    assert_eq!(shared.get().summarizer_limit, Some(32_000));
+    assert_eq!(shared.get().limit, Some(200_000));
+}
+
 /// A refresh of what the session publishes, such as a model switch, is not a
 /// reply: it leaves the flag as the last answer set it.
 #[tokio::test]

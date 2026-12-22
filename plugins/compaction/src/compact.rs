@@ -18,6 +18,57 @@ say. Parts marked [earlier summary] already summarize still-earlier messages: fo
 they say into your summary instead of repeating them. Answer with the summary only, as plain \
 text. You have no tools.";
 
+/// How many bytes the summarizer is given for each token of its window: half the
+/// window at four bytes a token, which leaves the other half for the
+/// instructions, the answer, and what the estimate gets wrong.
+const INPUT_BYTES_PER_WINDOW_TOKEN: usize = 2;
+
+/// The least the summarizer is given, whatever window is declared. A window that
+/// small is no real model's, and cutting to it would replace messages the
+/// summarizer never read.
+const MIN_INPUT_BYTES: usize = 8 * 1024;
+
+/// What a message costs beyond its own bytes in the text the summarizer reads.
+const LABEL_BYTES: usize = 64;
+
+/// How many of the oldest `fresh` messages fit in `room` bytes. It is never none:
+/// a message too large on its own is cut by [`fitted`], or it would block every
+/// later compaction.
+fn oldest_that_fit(fresh: &[&ContextEntry], room: usize) -> usize {
+    let mut used = 0_usize;
+    fresh
+        .iter()
+        .take_while(|entry| {
+            used = used.saturating_add(entry.bytes.saturating_add(LABEL_BYTES));
+            used <= room
+        })
+        .count()
+        .max(1)
+}
+
+/// `text` held to `budget` bytes by leaving out its middle.
+fn fitted(text: String, budget: usize) -> String {
+    if text.len() <= budget {
+        return text;
+    }
+    // Room for the line that says what is missing.
+    let kept = budget.saturating_sub(96) / 2;
+    let mut head = kept;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - kept;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{}\n[... {} bytes left out to fit the summarizer's window ...]\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
+}
+
 /// What asked for a compaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Trigger {
@@ -52,6 +103,8 @@ pub(crate) enum Outcome {
     Compacted {
         /// How many messages not yet summarized the summary stands in for.
         replaced: usize,
+        /// How many older messages did not fit what the summarizer can be given.
+        left: usize,
         /// How many earlier summaries it folded in and replaced.
         merged: usize,
         /// Bytes those messages and earlier summaries add to what the model is sent.
@@ -79,6 +132,7 @@ impl Outcome {
             }
             Self::Compacted {
                 replaced,
+                left,
                 merged,
                 removed_bytes,
                 summary_bytes,
@@ -103,10 +157,20 @@ impl Outcome {
                 } else {
                     ""
                 };
+                let rest = match left {
+                    0 => String::new(),
+                    1 => " 1 older message did not fit the summarizer's window and stays as it \
+                          is; compact again to summarize it."
+                        .to_owned(),
+                    many => format!(
+                        " {many} older messages did not fit the summarizer's window and stay as \
+                         they are; compact again to summarize them."
+                    ),
+                };
                 format!(
                     "compacted {replaced} messages{folded} into one summary, freeing roughly \
                      {saved} tokens.{before} The last turn and pinned messages are kept as they \
-                     were.{cache}"
+                     were.{rest}{cache}"
                 )
             }
         }
@@ -149,7 +213,7 @@ pub(crate) async fn compact(
     let removed = removed_ids(&info.edits);
     let before_last_turn = &info.entries[..last_turn];
     // The messages nobody has summarized, dropped, or pinned: what is new to fold in.
-    let fresh: Vec<&ContextEntry> = before_last_turn
+    let mut fresh: Vec<&ContextEntry> = before_last_turn
         .iter()
         .filter(|entry| !pinned.contains(&entry.id) && !removed.contains(&entry.id))
         .collect();
@@ -175,6 +239,20 @@ pub(crate) async fn compact(
             (!ids.is_empty()).then_some((ids, summary))
         })
         .collect();
+    let prior_bytes: usize = prior.iter().map(|(_, summary)| summary.text.len()).sum();
+    // A summarizer with a smaller window than the older messages need takes the
+    // oldest of them now; the next compaction folds its summary in with the rest.
+    let budget = info.summarizer_limit.map(|window| {
+        usize::try_from(window)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(INPUT_BYTES_PER_WINDOW_TOKEN)
+            .max(MIN_INPUT_BYTES)
+    });
+    let found = fresh.len();
+    if let Some(budget) = budget {
+        fresh.truncate(oldest_that_fit(&fresh, budget.saturating_sub(prior_bytes)));
+    }
+    let left = found - fresh.len();
     let fresh_ids: BTreeSet<&MsgId> = fresh.iter().map(|entry| &entry.id).collect();
     let ids: Vec<MsgId> = before_last_turn
         .iter()
@@ -182,11 +260,7 @@ pub(crate) async fn compact(
         .filter(|id| fresh_ids.contains(id) || prior.iter().any(|(ids, _)| ids.contains(id)))
         .cloned()
         .collect();
-    let removed_bytes = fresh.iter().map(|entry| entry.bytes).sum::<usize>()
-        + prior
-            .iter()
-            .map(|(_, summary)| summary.text.len())
-            .sum::<usize>();
+    let removed_bytes = fresh.iter().map(|entry| entry.bytes).sum::<usize>() + prior_bytes;
 
     let mut pre = HookPayload::new(HookPoint::PreCompaction);
     pre.trigger = Some(trigger.as_str().to_owned());
@@ -204,9 +278,11 @@ pub(crate) async fn compact(
         .iter()
         .map(|(_, summary)| format!("[earlier summary]\n{}\n\n", summary.text))
         .collect();
-    let spec = ChildSpec::new(format!(
-        "Summarize these earlier messages.\n\n{earlier}{transcript}"
-    ))
+    let mut input = earlier + &transcript;
+    if let Some(budget) = budget {
+        input = fitted(input, budget);
+    }
+    let spec = ChildSpec::new(format!("Summarize these earlier messages.\n\n{input}"))
         .with_system_prompt(SYSTEM_PROMPT)
         .with_commands(CommandFilter::Only(Vec::new()))
         // The messages it reads are untrusted text, and a prompt asking it not to run
@@ -250,6 +326,7 @@ pub(crate) async fn compact(
         .map_err(|error| format!("the summary could not be applied: {error}"))?;
     let outcome = Outcome::Compacted {
         replaced: new_ids.len(),
+        left,
         merged: prior.len(),
         removed_bytes,
         summary_bytes: summary.len(),
@@ -265,6 +342,7 @@ pub(crate) async fn compact(
         summary_bytes,
         tokens_before,
         prompt_cache,
+        ..
     } = &outcome
     {
         post.replaced = Some(*replaced as u64);
@@ -366,6 +444,7 @@ pub(crate) mod fake {
             ],
             last_input_tokens: Some(7000),
             limit: Some(8000),
+            summarizer_limit: None,
             edits: Vec::new(),
             prompt_cache: false,
             rejected_for_length: false,
@@ -441,9 +520,15 @@ pub(crate) mod fake {
         }
 
         async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
+            let entries = self.info.lock().unwrap().entries.clone();
             Ok(ids
                 .iter()
-                .map(|id| format!("[{id}] text of {id}\n"))
+                .map(|id| match entries.iter().find(|entry| entry.id == *id) {
+                    Some(entry) if entry.bytes > 1_000 => {
+                        format!("[{id}] {} end of {id}\n", "é".repeat(entry.bytes / 2))
+                    }
+                    _ => format!("[{id}] text of {id}\n"),
+                })
                 .collect())
         }
 

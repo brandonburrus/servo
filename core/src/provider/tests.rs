@@ -169,6 +169,41 @@ fn a_switch_through_a_plugin_factory_reports_the_declared_levels() {
     assert_eq!(reasoning.default.expect("a default").as_str(), "high");
 }
 
+/// The window a host reports for the summarizer is the summarizer model's own,
+/// the default model's when none is named, and unknown when nothing says.
+#[test]
+fn the_summarizer_window_is_that_of_the_model_the_role_resolves_to() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    for (summarizer, expected) in [
+        ("", Some(200_000)),
+        (r#", "summarizer": "mine/small""#, Some(32_000)),
+        (r#", "summarizer": "mine/unsized""#, None),
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "mine/big"{summarizer}}}, "providers": {{
+                    "mine": {{"api": "chat_completions", "base_url": "http://one.test/v1",
+                        "api_key_env": "K", "models": {{
+                            "big": {{"context_window": 200000}},
+                            "small": {{"context_window": 32000}}
+                        }}}}
+                }}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path.clone())
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        let host = ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+
+        assert_eq!(host.summarizer_window(), expected, "{summarizer}");
+    }
+}
+
 /// The summarizer role is built the way the default is when nothing sets it
 /// apart, and keeps its own endpoint when it sits on another provider.
 #[test]

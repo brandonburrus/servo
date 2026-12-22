@@ -461,7 +461,8 @@ answer.
 
 `context` reports what the session's context holds: `entries` (each message an
 edit can name, with its id, `user` or `assistant` role, and size in bytes),
-`last_input_tokens`, the model's `limit`, and the `edits` so far.
+`last_input_tokens`, the model's `limit`, the summarizer model's
+`summarizer_limit`, and the `edits` so far.
 
 `edit_context` commits a `context.edit` built with `ContextEdit::drop_messages`
 , `summarize`, `pin`, or `unpin`; an edit that names no message, a message the

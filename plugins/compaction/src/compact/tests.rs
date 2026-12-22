@@ -21,6 +21,7 @@ async fn everything_before_the_last_turn_is_replaced_by_the_summarizers_answer()
         outcome,
         Outcome::Compacted {
             replaced: 4,
+            left: 0,
             merged: 0,
             removed_bytes: 1900,
             summary_bytes: "the build was fixed".len(),
@@ -215,6 +216,125 @@ async fn a_second_compaction_folds_the_earlier_summary_into_one() {
     assert!(outcome.describe().contains("earlier summary"));
 }
 
+/// q1 to a2, 6,000 bytes each, and a last turn: what the summarizer can be given
+/// of the older four depends on its window.
+fn four_older_messages(summarizer_limit: u64) -> ContextInfo {
+    let mut info = conversation();
+    info.entries = vec![
+        entry("msg_1", "user", 6_000),
+        entry("msg_2", "assistant", 6_000),
+        entry("msg_3", "user", 6_000),
+        entry("msg_4", "assistant", 6_000),
+        entry("msg_5", "user", 50),
+        entry("msg_6", "assistant", 60),
+    ];
+    info.summarizer_limit = Some(summarizer_limit);
+    info
+}
+
+/// A summarizer with a small window is given the oldest messages that fit half
+/// of it, and only those are replaced; the rest wait for the next compaction.
+#[tokio::test]
+async fn the_summarizer_is_given_only_what_fits_its_window() {
+    let session = Fake::new(four_older_messages(8_000), answers("the start"));
+
+    let outcome = compact(&*session, Trigger::Manual).await.expect("compacts");
+
+    assert_eq!(
+        *session.edits.lock().unwrap(),
+        [ContextEdit::summarize(
+            ids(&["msg_1", "msg_2"]),
+            "the start"
+        )]
+    );
+    let task = session.specs.lock().unwrap()[0].task.clone();
+    assert!(task.contains("end of msg_2"), "the second message is read");
+    assert!(!task.contains("msg_3"), "the third is not");
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Compacted {
+                replaced: 2,
+                left: 2,
+                removed_bytes: 12_000,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert!(
+        outcome
+            .describe()
+            .contains("2 older messages did not fit the summarizer's window"),
+        "{}",
+        outcome.describe()
+    );
+}
+
+#[tokio::test]
+async fn an_earlier_summary_counts_against_the_summarizers_window() {
+    let mut info = compacted_once();
+    info.entries[4] = entry("msg_5", "user", 5_000);
+    info.entries[5] = entry("msg_6", "assistant", 5_000);
+    info.summarizer_limit = Some(4_096);
+    let session = Fake::new(info, answers("S2"));
+
+    compact(&*session, Trigger::Manual).await.expect("compacts");
+
+    assert_eq!(
+        *session.edits.lock().unwrap().last().unwrap(),
+        ContextEdit::summarize(ids(&["msg_1", "msg_2", "msg_3", "msg_4", "msg_5"]), "S2"),
+        "one of the two new messages fits beside the old summary"
+    );
+}
+
+/// One message larger than the window cannot wait for a later compaction, so its
+/// middle is left out, on a character boundary.
+#[tokio::test]
+async fn a_message_larger_than_the_window_is_cut_in_the_middle() {
+    let mut info = four_older_messages(8_000);
+    info.entries[0] = entry("msg_1", "user", 40_000);
+    let session = Fake::new(info, answers("the start"));
+
+    compact(&*session, Trigger::Manual).await.expect("compacts");
+
+    assert_eq!(
+        *session.edits.lock().unwrap(),
+        [ContextEdit::summarize(ids(&["msg_1"]), "the start")]
+    );
+    let task = session.specs.lock().unwrap()[0].task.clone();
+    assert!(task.len() <= 16_000 + 40, "{}", task.len());
+    assert!(task.contains("[msg_1]"), "the start is kept");
+    assert!(task.trim_end().ends_with("end of msg_1"), "the end is kept");
+    assert!(task.contains("left out to fit"), "and it says so");
+}
+
+/// A window too small to be a real model's would leave the summarizer nothing to
+/// read, and what it was not shown would still be replaced.
+#[tokio::test]
+async fn a_window_too_small_to_be_real_still_gives_the_summarizer_the_messages() {
+    let mut info = conversation();
+    info.summarizer_limit = Some(2);
+    let session = Fake::new(info, answers("the build was fixed"));
+
+    let outcome = compact(&*session, Trigger::Manual).await.expect("compacts");
+
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Compacted {
+                replaced: 4,
+                left: 0,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let task = session.specs.lock().unwrap()[0].task.clone();
+    assert!(task.contains("text of msg_1"), "{task}");
+    assert!(task.contains("text of msg_4"), "{task}");
+}
+
 #[tokio::test]
 async fn an_earlier_summary_alone_is_not_compacted_again() {
     let mut info = compacted_once();
@@ -362,6 +482,7 @@ async fn a_refused_edit_is_a_failure_not_a_success() {
 fn an_endpoint_with_no_prompt_cache_hears_nothing_about_one() {
     let report = Outcome::Compacted {
         replaced: 4,
+        left: 0,
         merged: 0,
         removed_bytes: 4_000,
         summary_bytes: 400,
@@ -392,6 +513,7 @@ async fn the_outcome_carries_whether_the_session_speaks_of_a_cache() {
 fn the_report_says_what_was_replaced_roughly_what_it_saved_and_the_cache_cost() {
     let report = Outcome::Compacted {
         replaced: 4,
+        left: 0,
         merged: 0,
         removed_bytes: 4_000,
         summary_bytes: 400,
@@ -409,6 +531,7 @@ fn the_report_says_what_was_replaced_roughly_what_it_saved_and_the_cache_cost() 
 
     let no_usage = Outcome::Compacted {
         replaced: 1,
+        left: 0,
         merged: 0,
         removed_bytes: 10,
         summary_bytes: 50,

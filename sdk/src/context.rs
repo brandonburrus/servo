@@ -42,6 +42,9 @@ pub struct ContextInfo {
     pub last_input_tokens: Option<u64>,
     /// The model's context window in tokens, when the config states it.
     pub limit: Option<u64>,
+    /// The summarizer model's context window in tokens, when it is known, so
+    /// what that model is given can be sized to it.
+    pub summarizer_limit: Option<u64>,
     /// The edits made so far, in log order.
     pub edits: Vec<ContextEdit>,
     /// Whether the model's endpoint has a prompt cache this session speaks of:

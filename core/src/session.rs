@@ -208,6 +208,12 @@ pub trait Providers: Send + Sync + fmt::Debug {
             "this host has no summarizer role".to_owned(),
         ))
     }
+
+    /// The context window of the model [`resolve_summarizer`](Self::resolve_summarizer)
+    /// asks, in tokens, when it is known.
+    fn summarizer_window(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Everything a refresh rebuilt, ready for the session to install.
@@ -1444,6 +1450,11 @@ impl Session {
                 entries: self.context_entries(),
                 last_input_tokens: self.last_input_tokens,
                 limit: self.settings.reasoning.context_window,
+                summarizer_limit: self
+                    .settings
+                    .providers
+                    .as_ref()
+                    .and_then(|providers| providers.summarizer_window()),
                 edits: Vec::new(),
                 prompt_cache: self.settings.reasoning.caching != CacheMode::None,
                 rejected_for_length: self.rejected_for_length,
