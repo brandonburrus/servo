@@ -727,3 +727,275 @@ fn known_values_and_list_do_not_open_the_backend_for_an_indexed_secret() {
     assert_eq!(names(&store), vec!["provider/openai".to_owned()]);
     assert_eq!(opens.load(Ordering::SeqCst), 0);
 }
+
+/// Turns the names index into a directory right after a keychain write, so the
+/// index write that follows fails, and optionally refuses the rollback.
+#[derive(Debug)]
+struct SabotagingBackend {
+    inner: MemoryBackend,
+    index: PathBuf,
+    armed: std::sync::atomic::AtomicBool,
+    deny_rollback: bool,
+    sabotaged: std::sync::atomic::AtomicBool,
+}
+
+impl SabotagingBackend {
+    fn before_write(&self) -> keyring_core::Result<()> {
+        if self.sabotaged.load(Ordering::SeqCst) && self.deny_rollback {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
+    fn after_write(&self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            fs::remove_file(&self.index).unwrap();
+            fs::create_dir(&self.index).unwrap();
+            self.sabotaged.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl SecretBackend for SabotagingBackend {
+    fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+        self.inner.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+        self.before_write()?;
+        self.inner.set(account, value)?;
+        self.after_write();
+        Ok(())
+    }
+
+    fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+        self.before_write()?;
+        let existed = self.inner.remove(account)?;
+        self.after_write();
+        Ok(existed)
+    }
+}
+
+fn denied() -> KeyringError {
+    KeyringError::NoStorageAccess(Box::new(std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied,
+    )))
+}
+
+/// A store holding `provider/openai = sk-previous`, whose next keychain write breaks
+/// the index.
+fn sabotaged_store(
+    deny_rollback: bool,
+) -> (tempfile::TempDir, Arc<SabotagingBackend>, KeychainStore) {
+    let dir = tempdir().unwrap();
+    let index = dir.path().join("secrets-index.json");
+    let backend = Arc::new(SabotagingBackend {
+        inner: MemoryBackend::new(),
+        index: index.clone(),
+        armed: std::sync::atomic::AtomicBool::new(false),
+        deny_rollback,
+        sabotaged: std::sync::atomic::AtomicBool::new(false),
+    });
+    let store = KeychainStore::new(backend.clone(), index);
+    store
+        .set("provider/openai", &SecretValue::new("sk-previous"))
+        .unwrap();
+    backend.armed.store(true, Ordering::SeqCst);
+    (dir, backend, store)
+}
+
+fn stored(backend: &SabotagingBackend, name: &str) -> Option<String> {
+    backend.inner.get(&account_for(name)).unwrap()
+}
+
+#[test]
+fn a_set_whose_index_cannot_be_replaced_restores_the_keychain_and_leaves_no_temp_file() {
+    let (dir, backend, store) = sabotaged_store(false);
+    let error = store
+        .set("provider/openai", &SecretValue::new("sk-replacement"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("could not be replaced"), "{error}");
+    assert_eq!(
+        stored(&backend, "provider/openai").as_deref(),
+        Some("sk-previous")
+    );
+    let mut files: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["secrets-index.json", "secrets-index.lock"]);
+}
+
+#[test]
+fn a_set_that_cannot_be_rolled_back_says_the_keychain_still_holds_the_change() {
+    let (_dir, backend, store) = sabotaged_store(true);
+    let error = store
+        .set("provider/openai", &SecretValue::new("sk-replacement"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("could not be rolled back"), "{error}");
+    assert!(!error.contains("sk-"), "{error}");
+    assert_eq!(
+        stored(&backend, "provider/openai").as_deref(),
+        Some("sk-replacement")
+    );
+}
+
+#[test]
+fn a_remove_whose_index_cannot_be_written_puts_the_value_back() {
+    let (_dir, backend, store) = sabotaged_store(false);
+    let error = store.remove("provider/openai").unwrap_err().to_string();
+    assert!(error.contains("could not be replaced"), "{error}");
+    assert_eq!(
+        stored(&backend, "provider/openai").as_deref(),
+        Some("sk-previous")
+    );
+}
+
+#[test]
+fn a_remove_that_cannot_be_rolled_back_says_so() {
+    let (_dir, backend, store) = sabotaged_store(true);
+    let error = store.remove("provider/openai").unwrap_err().to_string();
+    assert!(error.contains("could not be rolled back"), "{error}");
+    assert_eq!(stored(&backend, "provider/openai"), None);
+}
+
+/// An entry that cannot be decoded and then cannot be removed either.
+#[derive(Debug)]
+struct StuckBackend {
+    /// Set to break the index during `remove`, so restoring it fails too.
+    index_to_break: Option<PathBuf>,
+}
+
+impl SecretBackend for StuckBackend {
+    fn get(&self, _account: &str) -> keyring_core::Result<Option<String>> {
+        Err(KeyringError::BadEncoding(vec![0xff]))
+    }
+
+    fn set(&self, _account: &str, _value: &str) -> keyring_core::Result<()> {
+        Err(denied())
+    }
+
+    fn remove(&self, _account: &str) -> keyring_core::Result<bool> {
+        if let Some(index) = &self.index_to_break {
+            fs::remove_file(index).unwrap();
+            fs::create_dir(index).unwrap();
+        }
+        Err(denied())
+    }
+}
+
+fn stuck_store(break_index: bool) -> (tempfile::TempDir, KeychainStore) {
+    let dir = tempdir().unwrap();
+    let index = dir.path().join("secrets-index.json");
+    fs::write(&index, r#"{"provider/openai":null}"#).unwrap();
+    let backend = StuckBackend {
+        index_to_break: break_index.then(|| index.clone()),
+    };
+    let store = KeychainStore::new(Arc::new(backend), index);
+    (dir, store)
+}
+
+#[test]
+fn an_undecodable_entry_that_cannot_be_removed_stays_listed() {
+    let (_dir, store) = stuck_store(false);
+    let error = store.remove("provider/openai").unwrap_err().to_string();
+    assert!(error.contains("locked"), "{error}");
+    assert_eq!(names(&store), ["provider/openai"]);
+}
+
+#[test]
+fn an_undecodable_entry_reports_when_its_index_cannot_be_restored() {
+    let (_dir, store) = stuck_store(true);
+    let error = store.remove("provider/openai").unwrap_err().to_string();
+    assert!(error.contains("could not be rolled back"), "{error}");
+}
+
+#[test]
+fn a_denied_keychain_leaves_the_index_as_it_was() {
+    let dir = tempdir().unwrap();
+    let index = dir.path().join("secrets-index.json");
+    let original = r#"{"provider/openai":null}"#;
+    fs::write(&index, original).unwrap();
+    let store = KeychainStore::new(Arc::new(crate::backend::DeniedBackend), index.clone());
+
+    for outcome in [
+        store.get("provider/openai").map(|_| ()),
+        store.set("provider/anthropic", &SecretValue::new("sk-replacement")),
+        store.remove("provider/openai").map(|_| ()),
+        store.remove("never/indexed").map(|_| ()),
+    ] {
+        let error = outcome.unwrap_err().to_string();
+        assert!(error.contains("locked"), "{error}");
+    }
+    assert_eq!(fs::read_to_string(&index).unwrap(), original);
+}
+
+#[test]
+fn an_index_holding_anything_but_names_is_rejected() {
+    let (dir, store) = store();
+    let index = dir.path().join("secrets-index.json");
+    for body in ["5", r#""provider/openai""#, "[1]"] {
+        fs::write(&index, body).unwrap();
+        let error = store.list().unwrap_err().to_string();
+        assert!(error.contains("is not a valid secret index"), "{error}");
+    }
+}
+
+#[test]
+fn an_unusable_index_location_is_reported_with_its_path() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("file");
+    fs::write(&file, "").unwrap();
+    let occupied = dir.path().join("occupied.json");
+    fs::create_dir(&occupied).unwrap();
+
+    for (path, problem) in [
+        (file.join("secrets-index.json"), "could not be created"),
+        (occupied, "could not be read"),
+    ] {
+        let store = KeychainStore::new(Arc::new(MemoryBackend::new()), path.clone());
+        let error = store.list().unwrap_err().to_string();
+        assert!(error.contains(problem), "{error}");
+        assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+}
+
+#[test]
+fn a_backend_that_failed_to_open_is_opened_again_on_the_next_read() {
+    let dir = tempdir().unwrap();
+    let attempts = std::sync::atomic::AtomicUsize::new(0);
+    let store = KeychainStore::lazy(
+        move || {
+            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(Error::Invalid("keychain not ready".to_owned()));
+            }
+            Ok(Arc::new(MemoryBackend::new()) as Arc<dyn SecretBackend>)
+        },
+        Some(dir.path().join("secrets-index.json")),
+    );
+
+    let error = store.get("provider/openai").unwrap_err().to_string();
+    assert!(error.contains("keychain not ready"), "{error}");
+    assert!(!store.waiting_for_user(), "a failed open is not a wait");
+    assert_eq!(store.get("provider/openai").unwrap(), None);
+}
+
+#[test]
+fn debug_output_shows_whether_the_keychain_is_open_but_never_a_value() {
+    let dir = tempdir().unwrap();
+    let store = KeychainStore::lazy(
+        || Ok(Arc::new(MemoryBackend::new()) as Arc<dyn SecretBackend>),
+        Some(dir.path().join("secrets-index.json")),
+    );
+    assert!(format!("{store:?}").contains("opened: false"));
+
+    store
+        .set("provider/openai", &SecretValue::new("sk-debug-value"))
+        .unwrap();
+    let text = format!("{store:?}");
+    assert!(text.contains("opened: true"), "{text}");
+    assert!(!text.contains("sk-debug-value"), "{text}");
+}

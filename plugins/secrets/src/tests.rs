@@ -28,11 +28,15 @@ fn manifest_identifies_the_secrets_plugin() {
 
 #[test]
 fn register_contributes_one_store_one_redactor_and_four_hooks() {
-    let (_dir, store) = test_store();
+    // Registering the production plugin opens nothing: the keychain waits for
+    // the first read or write.
     let mut registry = Registry::new("secrets");
-    register_with_store(&mut registry, store).expect("register");
+    plugin()
+        .register(&mut registry, &PluginConfig::default())
+        .expect("register");
     let contributions = registry.into_contributions();
     assert_eq!(contributions.secret_stores().len(), 1);
+    assert_eq!(contributions.secret_stores()[0].item().id(), "keychain");
     assert_eq!(contributions.redactors().len(), 1);
     assert_eq!(contributions.hooks().len(), 4);
     assert_eq!(contributions.statuses().len(), 1);
@@ -52,12 +56,45 @@ fn register_contributes_one_store_one_redactor_and_four_hooks() {
 fn settings_are_rejected() {
     let mut settings = serde_json::Map::new();
     settings.insert("unknown".to_owned(), serde_json::Value::Bool(true));
-    let result = register_with_store_config(
-        &mut Registry::new("secrets"),
-        test_store().1,
-        PluginConfig::new(settings),
-    );
+    let mut registry = Registry::new("secrets");
+    let result = plugin().register(&mut registry, &PluginConfig::new(settings));
     assert!(result.is_err());
+    assert!(registry.into_contributions().secret_stores().is_empty());
+}
+
+#[cfg(feature = "fixtures")]
+#[test]
+fn the_memory_fixture_store_round_trips_and_indexes_at_the_given_path() {
+    let dir = tempdir().expect("tempdir");
+    let index = dir.path().join("index.json");
+    let mut registry = Registry::new("secrets");
+    fixture_memory_plugin(&index)
+        .register(&mut registry, &PluginConfig::default())
+        .expect("register");
+    let contributions = registry.into_contributions();
+    let store = contributions.secret_stores()[0].item();
+
+    store
+        .set("mcp/github", &SecretValue::new("ghp-memory-value"))
+        .expect("set");
+    assert_eq!(
+        store.get("mcp/github").expect("get"),
+        Some(SecretValue::new("ghp-memory-value"))
+    );
+    let text = std::fs::read_to_string(&index).expect("index");
+    assert!(text.contains("mcp/github"), "{text}");
+    assert!(!text.contains("ghp-memory-value"), "{text}");
+}
+
+#[cfg(feature = "fixtures")]
+#[test]
+fn the_file_fixture_choice_writes_to_the_given_file() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("keychain.json");
+    let backend = Backend::Fixture(path.clone()).open().expect("open");
+    backend.set("servo-agent/a", "file-value").expect("set");
+    let text = std::fs::read_to_string(&path).expect("fixture file");
+    assert!(text.contains("file-value"), "{text}");
 }
 
 #[test]
@@ -99,25 +136,4 @@ fn the_keychain_status_reports_only_while_a_read_waits_for_the_user() {
         None,
         "the wait clears when the keychain answers"
     );
-}
-
-fn register_with_store(registry: &mut Registry, store: Arc<KeychainStore>) -> Result<()> {
-    register_with_store_config(registry, store, PluginConfig::default())
-}
-
-fn register_with_store_config(
-    registry: &mut Registry,
-    store: Arc<KeychainStore>,
-    config: PluginConfig,
-) -> Result<()> {
-    config.expect_no_settings()?;
-    registry.secret_store(Arc::clone(&store) as Arc<dyn SecretStore>);
-    registry.redactor(Arc::new(PatternRedactor::new()));
-    registry.status(Arc::new(KeychainStatus));
-    let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));
-    registry.hook_session_start(hook.clone());
-    registry.hook_user_message(hook.clone());
-    registry.hook_model_request(hook.clone());
-    registry.hook_tool_after(hook);
-    Ok(())
 }

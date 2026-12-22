@@ -1231,3 +1231,13 @@ fn every_redaction_point_fails_closed() {
     );
     assert_eq!(ToolAfterHook::fault_policy(&hook), FaultPolicy::FailClosed);
 }
+
+#[test]
+fn every_redaction_point_runs_before_the_other_hooks() {
+    let (_dir, store) = test_store();
+    let hook = RedactionHook::new(Arc::clone(&store));
+    assert_eq!(SessionStartHook::phase(&hook), HookPhase::Early);
+    assert_eq!(UserMessageHook::phase(&hook), HookPhase::Early);
+    assert_eq!(ModelRequestHook::phase(&hook), HookPhase::Early);
+    assert_eq!(ToolAfterHook::phase(&hook), HookPhase::Early);
+}
