@@ -57,7 +57,11 @@ A rule is `{ "command": "<pattern>", "decision": "allow" | "ask" | "deny" }`.
    characters. `git push *` matches `git push` and `git push origin main`. It does not
    match `git -C x push`; `git * push *` matches both.
 4. **The command name matches by its last path part**, so `git` covers `/usr/bin/git`.
-5. **`permissions` stays user-only.** A project cannot set a mode or a rule.
+5. **A project can restrict and never loosen.** A trusted project's `.servo.json` may add
+   `ask` and `deny` rules and may choose a stricter mode than the user's (`all`, then
+   `auto`, then `manual`). An `allow` rule or a looser mode there is a config error naming
+   the file and key. Everything else under `permissions` stays user-only. This is how
+   `sandbox` and `budgeting` already treat a project.
 
 ### Reading a command
 
@@ -79,6 +83,11 @@ its parts, and one refused part refuses the whole line.
   runs it as it does now.
 - **Length and nesting are capped before parsing**, and a string over a cap counts as one
   that cannot be read.
+
+**A Servo command is also checked when it is invoked.** A script can call one, such as
+`mcp-github`, from inside `python`, where no parser sees it, but the call still reaches
+the session's dispatcher. The rules and the mode apply there too, unless the approved line
+already named that command with those words.
 
 The parser is [`brush-parser`](https://crates.io/crates/brush-parser), used only to read.
 The command still runs under `bash` from the original string.
@@ -164,7 +173,7 @@ and expansions, and nested commands are parsed again from there.
 ## Limits
 
 - **Rules are a guardrail, not containment.** A script file, `python -c`, a `make`
-  target, or a changed `PATH` runs things no parser sees. The sandbox is the boundary.
+  target, or a changed `PATH` runs programs no parser sees. The sandbox is the boundary.
 - **Redirections are not commands.** `echo x > file` is checked as `echo x`. The reviewer
   and the owner see the redirection; a rule cannot match it.
 - `brush-parser` is not `bash`. Where they disagree, the check reads something other than
@@ -185,12 +194,10 @@ default changes.
 - **Order**: rules, `manual`, and a child's questions land with subagents (`F54`). `auto`
   and Jev land after the provider work.
 
-## Open questions for the owner
+## Open question for the owner
 
 - The names of the config keys, the session-long answer, and the event fields are
   contracts and need review before they are built.
-- Whether a project may add `ask` and `deny` rules. It would only tighten, but a cloned
-  repository could then make Servo ask constantly.
 
 ## Revisit When
 

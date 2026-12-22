@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- A trusted project may add `ask` and `deny` rules or a stricter permission mode, and never
+  loosen one ([ADR-0054](adr/0054-command-permissions.md)). Recorded programmatic tool
+  calling and cross-session memory as deferred
+  [open questions](product/open-questions.md).
 - Proposed [ADR-0054](adr/0054-command-permissions.md): permission modes `all`, `auto`,
   and `manual`, and `allow`/`ask`/`deny` rules matched against each command in a parsed
   shell tree, where the strictest match wins instead of the first. Proposed
