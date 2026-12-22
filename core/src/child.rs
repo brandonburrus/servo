@@ -1290,6 +1290,10 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
             spec: &spec,
         })
         .await?;
+    // Here rather than in each host, so no composition root can forget it.
+    if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
+        session.omit_response_format();
+    }
     let id = session.id().clone();
     // The child resolves its own directory, so its own children default to that
     // one rather than to this session's. Its commands and model are its own too:
@@ -1765,7 +1769,7 @@ mod tests {
             &self,
             req: &ModelRequest,
         ) -> servo_agent_sdk::Result<servo_agent_sdk::WireRequest> {
-            let asked: String = req
+            let mut asked: String = req
                 .messages
                 .iter()
                 .rev()
@@ -1782,6 +1786,10 @@ mod tests {
                     _ => None,
                 })
                 .unwrap_or_default();
+            // Echoed back, so a test can see whether a child was sent the knob.
+            if req.params.contains_key("response_format") {
+                asked.push_str(" +response_format");
+            }
             Ok(servo_agent_sdk::WireRequest {
                 body: asked.into_bytes(),
             })
@@ -2096,6 +2104,52 @@ mod tests {
             children.clone(),
         );
         (handle, host, children)
+    }
+
+    /// A summarizer answers in prose, and the model's `response_format` would
+    /// force the summary into the shape the person's own answers take. Any other
+    /// child is sent what its model is configured with.
+    #[tokio::test]
+    async fn a_summarizer_child_is_not_sent_the_models_response_format() {
+        let dir = tempdir("child-summarizer-format");
+        let mut reasoning = crate::config::ReasoningProfile::default();
+        reasoning.request.insert(
+            "response_format".to_owned(),
+            serde_json::json!({"type": "json_object"}),
+        );
+        let host = std::sync::Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning,
+        });
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
+            host,
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            Children::new(),
+        );
+
+        let summarizer = handle
+            .spawn(
+                servo_agent_sdk::ChildSpec::new("say it")
+                    .with_model_role(servo_agent_sdk::ModelRole::Summarizer),
+            )
+            .await
+            .expect("spawned");
+        assert_eq!(summarizer.reply, "echo: say it");
+        assert_eq!(
+            summarizer.session.ask("again").await.expect("it answers"),
+            "echo: again",
+            "a follow-up turn is not sent it either"
+        );
+
+        let other = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("say it"))
+            .await
+            .expect("spawned");
+        assert_eq!(other.reply, "echo: say it +response_format");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A child's reasoning surface is its own: the parent's override and its

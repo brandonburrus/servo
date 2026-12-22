@@ -257,7 +257,9 @@ out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no
 `tool_choice`, and the turn ends when the model answers. A retry of the first
-request keeps it. `"auto"` and `"none"` go on every request.
+request keeps it. `"auto"` and `"none"` go on every request. The summarizer child that
+[compaction](/reference/built-in-plugins/compaction/) starts is sent no
+`response_format`, so its summary stays plain text.
 
 A knob is refused when the config loads, naming the key, if the model's
 `request_params` is declared without it, or if the catalog lists the model without

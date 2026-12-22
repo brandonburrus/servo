@@ -1365,6 +1365,15 @@ impl Session {
         self.publish_aside();
     }
 
+    /// Send no `response_format` from here on.
+    ///
+    /// For a summarizer child: its answer is prose that replaces history, and the
+    /// format the person configured for the model's own answers would force it
+    /// into that shape.
+    pub(crate) fn omit_response_format(&mut self) {
+        self.settings.reasoning.request.remove("response_format");
+    }
+
     /// The cell a copy of this session is built from, for the handle that holds
     /// no way into the session itself.
     pub(crate) fn aside_seed(&self) -> AsideSeed {
@@ -6428,6 +6437,10 @@ mod tests {
         assert!(!sent.contains_key("tool_choice"), "{sent:?}");
         assert!(!sent.contains_key("parallel_tool_calls"), "{sent:?}");
         assert_eq!(sent["seed"], 7, "a knob that needs no tool stays");
+        assert_eq!(
+            sent["response_format"]["type"], "json_object",
+            "a person's own session without tools keeps the format it asked for"
+        );
     }
 
     #[tokio::test]
