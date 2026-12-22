@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// What a resume does to the reasoning effort.
+pub(super) struct ResumedEffort {
+    /// The level the resumed session runs with.
+    pub(super) retained: Option<ReasoningEffort>,
+    /// The override `session.resumed` states again, when this run's differs from
+    /// what the log says.
+    pub(super) restated: Option<ReasoningEffort>,
+    /// Whether `reasoning.changed` has to follow it.
+    pub(super) changed: bool,
+}
+
 /// What a session remembers about reasoning effort across model switches.
 pub(super) struct ReasoningMemory {
     /// The explicit reasoning effort remembered for each provider/model, set
@@ -91,6 +102,43 @@ impl ReasoningMemory {
             }
         }
         memory
+    }
+
+    /// Settle the level a resumed session runs with, from the flag it was given,
+    /// what the log remembers for its model, and what the log `recorded` last.
+    pub(super) fn resume(
+        &mut self,
+        settings: &mut SessionSettings,
+        recorded: Option<&ReasoningEffort>,
+    ) -> ResumedEffort {
+        let current_key = (settings.provider.clone(), settings.model.clone());
+        let flag_effort = settings
+            .reasoning_effort
+            .clone()
+            .filter(|effort| settings.reasoning.supports(effort));
+        // The target's own memory, never the last recorded override: a process
+        // that died between `model.changed` and `reasoning.changed` leaves the
+        // previous model's level as the recorded one.
+        let retained = flag_effort.clone().or_else(|| {
+            self.remembered(&current_key)
+                .cloned()
+                .filter(|effort| settings.reasoning.supports(effort))
+        });
+        // A flag is recorded against the model it was given for, even when it
+        // matches the level the log last recorded for another one.
+        let restated = flag_effort
+            .clone()
+            .filter(|flag| recorded != Some(flag) || self.remembered(&current_key) != Some(flag));
+        let withdrawn = retained.is_none() && self.contains(&current_key);
+        let after_resume = restated.clone().or_else(|| recorded.cloned());
+        settings.reasoning_effort = retained.clone();
+        self.remember(current_key, settings.api.clone(), &retained);
+        let changed = retained != after_resume || withdrawn;
+        ResumedEffort {
+            retained,
+            restated,
+            changed,
+        }
     }
 
     #[cfg(test)]

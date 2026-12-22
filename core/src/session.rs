@@ -267,6 +267,18 @@ impl fmt::Debug for SessionRefresh {
     }
 }
 
+/// A rebuilt prompt and reasoning effort, checked and ready to be recorded.
+struct StagedReload {
+    prompt_sha256: Sha256Hex,
+    prompt_blob: BlobRef,
+    /// The level chosen with `/effort`.
+    chosen: Option<ReasoningEffort>,
+    /// What of it the reloaded model keeps.
+    retained: Option<ReasoningEffort>,
+    /// Whether the reload clears it.
+    withdrawn: bool,
+}
+
 /// What a reload changed about how commands are confined, which a config edit
 /// can do without the person at the session having asked for it.
 fn confinement_changes(before: &SandboxPosture, after: &SandboxPosture) -> Vec<String> {
@@ -752,14 +764,34 @@ impl Session {
         shell: Shell,
         emitter: Emitter,
     ) -> Self {
-        let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
-        let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], false);
-        let mut reasoning = ReasoningMemory::new();
-        if let Some(effort) = &settings.reasoning_effort {
-            let key = (settings.provider.clone(), settings.model.clone());
-            reasoning.insert(key, settings.api.clone(), effort.clone());
+        let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, false);
+        if let Some(effort) = &session.settings.reasoning_effort {
+            let key = (
+                session.settings.provider.clone(),
+                session.settings.model.clone(),
+            );
+            session
+                .reasoning
+                .insert(key, session.settings.api.clone(), effort.clone());
         }
-        let session = Self {
+        session.install_elicitation();
+        session.publish_aside();
+        session
+    }
+
+    /// A session nothing has been said to yet. `written` says whether the log
+    /// already holds the records that name it.
+    fn unannounced(
+        settings: SessionSettings,
+        prompt: Prompt,
+        provider: Arc<dyn Provider>,
+        shell: Shell,
+        emitter: Emitter,
+        written: bool,
+    ) -> Self {
+        let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
+        let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
+        Self {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
             call_clocks: Arc::default(),
@@ -778,7 +810,7 @@ impl Session {
             announce_source: "startup",
             cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
-            reasoning,
+            reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
             context_policy: Arc::new(IdentityContextPolicy),
@@ -797,10 +829,7 @@ impl Session {
             auto_title: false,
             title_task: None,
             aside: AsideSeed::default(),
-        };
-        session.install_elicitation();
-        session.publish_aside();
-        session
+        }
     }
 
     /// Open a stored session again.
@@ -864,34 +893,13 @@ impl Session {
         let measured = (model.is_none() && provider_name.is_none())
             .then(|| standing_usage(&log.events))
             .flatten();
-        let recorded_effort = recorded
-            .as_ref()
-            .and_then(|info| info.reasoning_effort.clone());
-        let current_key = (settings.provider.clone(), settings.model.clone());
         let mut reasoning = ReasoningMemory::from_events(&log.events);
-        let flag_effort = settings
-            .reasoning_effort
-            .clone()
-            .filter(|effort| settings.reasoning.supports(effort));
-        // The target's own memory, never the last recorded override: a process
-        // that died between `model.changed` and `reasoning.changed` leaves the
-        // previous model's level as the recorded one.
-        let retained = flag_effort.clone().or_else(|| {
-            reasoning
-                .remembered(&current_key)
-                .cloned()
-                .filter(|effort| settings.reasoning.supports(effort))
-        });
-        // A flag is recorded against the model it was given for, even when it
-        // matches the level the log last recorded for another one.
-        let resumed_effort = flag_effort.clone().filter(|flag| {
-            recorded_effort.as_ref() != Some(flag)
-                || reasoning.remembered(&current_key) != Some(flag)
-        });
-        let withdrawn = retained.is_none() && reasoning.contains(&current_key);
-        let after_resume = resumed_effort.clone().or_else(|| recorded_effort.clone());
-        settings.reasoning_effort = retained.clone();
-        reasoning.remember(current_key, settings.api.clone(), &retained);
+        let effort = reasoning.resume(
+            &mut settings,
+            recorded
+                .as_ref()
+                .and_then(|info| info.reasoning_effort.as_ref()),
+        );
         let cache_note = (settings.reasoning.caching != CacheMode::None)
             .then(|| {
                 resume_cache_causes(
@@ -912,11 +920,11 @@ impl Session {
             system_prompt_blob: blob_ref(&prompt_sha256),
             model,
             provider: provider_name,
-            reasoning_effort: resumed_effort,
+            reasoning_effort: effort.restated,
         });
-        if retained != after_resume || withdrawn {
+        if effort.changed {
             emitter.commit(CommittedPayload::ReasoningChanged {
-                reasoning_effort: retained,
+                reasoning_effort: effort.retained,
             });
         }
         if let Some(message) = cache_note {
@@ -926,30 +934,13 @@ impl Session {
             });
         }
 
-        // A record can only belong to the call the log says was running, and the
-        // group it named is a fact the transcript would otherwise lose: the
-        // interrupted result claims nothing about the shell.
-        record_reaped(&emitter, &left_behind, None);
-        // The sessions below this one are written here and nowhere above them: the
-        // resumed session's log is the one the person and the model read, and a
-        // middle level does not repeat what a grandchild left.
-        record_descendants(&emitter, &descendants);
-        let handoff = Self::take_background_handoff(&settings.session_id);
-        let background = match &handoff {
-            Some((_, reconciliation)) => reconciliation.clone(),
-            None => shell
-                .background()
-                .map(|service| service.reconcile())
-                .unwrap_or_default(),
-        };
-        report_background(&emitter, &background);
-        if let Some((service, _)) = handoff {
-            shell.adopt_background(Some(Arc::clone(&service)));
-            ADOPTED_BACKGROUNDS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(settings.session_id.clone(), Arc::downgrade(&service));
-        }
+        Self::settle_leftovers(
+            &emitter,
+            &mut shell,
+            &settings.session_id,
+            &left_behind,
+            &descendants,
+        );
 
         // The repairs are committed payloads that were never logged, so they
         // fold directly after the log without another clock read to stamp them.
@@ -957,49 +948,50 @@ impl Session {
             transcript.apply(&EventPayload::from(payload.clone()));
         }
 
-        let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
-        let mut session = Self {
-            hooks: chain_for(&settings, emitter.clone()),
-            approvals: Arc::default(),
-            call_clocks: Arc::default(),
-            owner_questions: false,
-            redaction: RedactionBoundary::default(),
-            settings,
-            prompt,
-            prompt_sha256,
-            provider,
-            shell,
-            emitter,
-            transcript: Transcript::new(),
-            media: Mutex::new(Media::default()),
-            identity,
-            phase: SessionPhase::Unannounced,
-            announce_source: "resume",
-            cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
-            selector: None,
-            reasoning,
-            ids: Ids::starting(recovery.last_counter + 1),
-            turn: TurnState::new(),
-            context_policy: Arc::new(IdentityContextPolicy),
-            context_share: None,
-            last_input_tokens: measured.map(|usage| usage.input_tokens),
-            last_usage: measured,
-            rejected_for_length: false,
-            tools_disabled: false,
-            tools_refused: false,
-            response_format_omitted: false,
-            served_models_noted: BTreeSet::new(),
-            last_fingerprint: None,
-            fingerprints_noted: BTreeSet::new(),
-            turn_started: Mutex::new(None),
-            refresher: None,
-            auto_title: false,
-            title_task: None,
-            aside: AsideSeed::default(),
-        };
+        let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
+        session.announce_source = "resume";
+        session.reasoning = reasoning;
+        session.ids = Ids::starting(recovery.last_counter + 1);
+        session.last_input_tokens = measured.map(|usage| usage.input_tokens);
+        session.last_usage = measured;
         session.transcript = transcript;
         session.publish_aside();
         session
+    }
+
+    /// Record what the previous process left running, and take over the
+    /// background jobs already reconciled for this session.
+    fn settle_leftovers(
+        emitter: &Emitter,
+        shell: &mut Shell,
+        id: &SessionId,
+        left_behind: &[Reaped],
+        descendants: &[crate::recover::Descendant],
+    ) {
+        // A record can only belong to the call the log says was running, and the
+        // group it named is a fact the transcript would otherwise lose: the
+        // interrupted result claims nothing about the shell.
+        record_reaped(emitter, left_behind, None);
+        // The sessions below this one are written here and nowhere above them: the
+        // resumed session's log is the one the person and the model read, and a
+        // middle level does not repeat what a grandchild left.
+        record_descendants(emitter, descendants);
+        let handoff = Self::take_background_handoff(id);
+        let background = match &handoff {
+            Some((_, reconciliation)) => reconciliation.clone(),
+            None => shell
+                .background()
+                .map(|service| service.reconcile())
+                .unwrap_or_default(),
+        };
+        report_background(emitter, &background);
+        if let Some((service, _)) = handoff {
+            shell.adopt_background(Some(Arc::clone(&service)));
+            ADOPTED_BACKGROUNDS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.clone(), Arc::downgrade(&service));
+        }
     }
 
     /// Install the reentrant MCP elicitation service on this session's hooks.
@@ -1804,34 +1796,16 @@ impl Session {
             Error::Other("this session has no reload wiring installed".to_owned())
         })?;
         let mut refresh = refresher.refresh(&self.settings)?;
-        // A key resolved for a model since switched away from is still in the
-        // transcript, so the new boundary has to know it before it redacts
-        // anything, the rebuilt prompt included. It keeps this session's
-        // redactor when the reloaded set brought none.
-        refresh.redaction.inherit_from(&self.redaction);
-        refresh.shell.withhold(refresh.redaction.withheld());
-        refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
-        let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
-        let stored = match &self.settings.blobs {
-            Some(store) => Some(store.write(refresh.prompt.text().as_bytes())?),
-            None => None,
-        };
-        let prompt_blob = stored.unwrap_or_else(|| blob_ref(&prompt_sha256));
-
-        let chosen = self.settings.reasoning_effort.clone();
-        let retained = chosen
-            .clone()
-            .filter(|effort| refresh.reasoning.supports(effort));
-        if let Some(effort) = retained.as_ref().or(refresh.reasoning.default.as_ref()) {
-            refresh
-                .provider
-                .accepts_reasoning_effort(effort)
-                .map_err(|error| Error::Invalid(error.to_string()))?;
-        }
-        let withdrawn = chosen.is_some() && retained.is_none();
+        let StagedReload {
+            prompt_sha256,
+            prompt_blob,
+            chosen,
+            retained,
+            withdrawn,
+        } = self.stage_reload(&mut refresh)?;
 
         let existing = self.settings.dispatcher.clone();
-        let prepared = if let Some(dispatcher) = &existing {
+        let mut prepared = if let Some(dispatcher) = &existing {
             Some(
                 dispatcher
                     .prepare_commands(&refresh.commands)
@@ -1853,7 +1827,7 @@ impl Session {
                 reasoning_effort_cleared: withdrawn,
             });
             if let Some(error) = self.emitter.failure() {
-                if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
+                if let (Some(dispatcher), Some(prepared)) = (&existing, prepared.take()) {
                     dispatcher.abort_commands(prepared);
                 }
                 return Err(store_error(error));
@@ -1935,19 +1909,80 @@ impl Session {
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
         } else if let Some(dispatcher) = &fresh {
-            if self.owner_questions {
-                dispatcher.install_questions(
-                    Arc::clone(&self.approvals),
-                    Arc::clone(&self.call_clocks),
-                    self.ids.clone(),
-                );
-            }
-            dispatcher.activate();
+            self.open_dispatcher(dispatcher);
         }
+        let cleared = chosen.filter(|_| withdrawn);
+        self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
+        drop(settling);
+        // Last, with the new wiring all in place. A session that has not started
+        // owes nobody an end, and announces whatever it holds when it does.
+        if self.phase.live() {
+            self.hand_over_hooks(&removed, &added, before).await;
+        }
+        Ok(report)
+    }
+
+    /// Ready a rebuilt set for this session, changing nothing on the session: what
+    /// can refuse the reload before anything is recorded.
+    fn stage_reload(&self, refresh: &mut SessionRefresh) -> Result<StagedReload> {
+        // A key resolved for a model since switched away from is still in the
+        // transcript, so the new boundary has to know it before it redacts
+        // anything, the rebuilt prompt included. It keeps this session's
+        // redactor when the reloaded set brought none.
+        refresh.redaction.inherit_from(&self.redaction);
+        refresh.shell.withhold(refresh.redaction.withheld());
+        refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
+        let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
+        let stored = match &self.settings.blobs {
+            Some(store) => Some(store.write(refresh.prompt.text().as_bytes())?),
+            None => None,
+        };
+        let prompt_blob = stored.unwrap_or_else(|| blob_ref(&prompt_sha256));
+
+        let chosen = self.settings.reasoning_effort.clone();
+        let retained = chosen
+            .clone()
+            .filter(|effort| refresh.reasoning.supports(effort));
+        if let Some(effort) = retained.as_ref().or(refresh.reasoning.default.as_ref()) {
+            refresh
+                .provider
+                .accepts_reasoning_effort(effort)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+        }
+        let withdrawn = chosen.is_some() && retained.is_none();
+        Ok(StagedReload {
+            prompt_sha256,
+            prompt_blob,
+            chosen,
+            retained,
+            withdrawn,
+        })
+    }
+
+    /// Start a dispatcher this session has just adopted accepting commands.
+    fn open_dispatcher(&self, dispatcher: &Arc<Dispatcher>) {
+        if self.owner_questions {
+            dispatcher.install_questions(
+                Arc::clone(&self.approvals),
+                Arc::clone(&self.call_clocks),
+                self.ids.clone(),
+            );
+        }
+        dispatcher.activate();
+    }
+
+    /// Add to `report` what the person has to be told about the reload.
+    fn warn_of_reload(
+        &self,
+        report: &mut ReloadReport,
+        cleared: Option<ReasoningEffort>,
+        confinement: Vec<String>,
+        cache_causes: &[String],
+    ) {
         if let Some(dispatcher) = &self.settings.dispatcher {
             report.warnings.extend(dispatcher.warnings());
         }
-        if let Some(effort) = chosen.filter(|_| withdrawn) {
+        if let Some(effort) = cleared {
             report.warnings.push(format!(
                 "the reasoning effort `{effort}` was cleared: the reloaded model does not \
                  declare it, so the model's configured default applies"
@@ -1955,27 +1990,31 @@ impl Session {
         }
         report.warnings.extend(confinement);
         if self.settings.reasoning.caching != CacheMode::None
-            && let Some(note) = cache_reset_note(&cache_causes)
+            && let Some(note) = cache_reset_note(cache_causes)
         {
             report.warnings.push(note);
         }
-        drop(settling);
-        // Last, with the new wiring all in place. A session that has not started
-        // owes nobody an end, and announces whatever it holds when it does.
-        if self.phase.live() {
-            removed
-                .run_session_end(SessionEndInput::new(before, EndReason::Completed), None)
-                .await;
-            self.observe_instructions("reload").await;
-            let info = self.info();
-            added
-                .run_session_start(SessionStartInput::new(info), None)
-                .await;
-            let mut payload = self.hook_payload(HookPoint::SessionStart);
-            payload.source = Some("reload".to_owned());
-            self.hooks.observe(payload, None).await;
-        }
-        Ok(report)
+    }
+
+    /// End the session for the hooks a reload removed, and start it for the ones
+    /// it added.
+    async fn hand_over_hooks(
+        &mut self,
+        removed: &HookChain,
+        added: &HookChain,
+        before: SessionInfo,
+    ) {
+        removed
+            .run_session_end(SessionEndInput::new(before, EndReason::Completed), None)
+            .await;
+        self.observe_instructions("reload").await;
+        let info = self.info();
+        added
+            .run_session_start(SessionStartInput::new(info), None)
+            .await;
+        let mut payload = self.hook_payload(HookPoint::SessionStart);
+        payload.source = Some("reload".to_owned());
+        self.hooks.observe(payload, None).await;
     }
 
     /// The system prompt, as the model reads it.
