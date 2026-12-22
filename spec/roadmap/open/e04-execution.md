@@ -11,14 +11,19 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e04-execution.md](../delivered/e04-execution.md)
 
-- [ ] **F38 — Command permissions** (M8) (P1) (after `F36`, `F37`) ([ADR-0054](../../adr/0054-command-permissions.md))
-  - [ ] **S107** — Apply `permissions.commands`, a map from a command glob to `allow`, `ask`, or `deny`, to every command in every mode and in every subagent; the strictest match wins, `/permissions` says which entry decided and from which config source, and no entry widens sandbox containment.
-  - [ ] **S108** — Define how long an answer lasts, how it is revoked, and that `ask` is `deny` when there is nobody to ask; keep approvals distinct from containment.
-  - [ ] **S514** — Read each `bash` call into a syntax tree and check every command in it, wherever it is nested, with length and nesting capped before parsing; what cannot be read is asked about.
-  - [ ] **S515** — Add `permissions.mode` with `all` (default) and `manual`, which asks the owner about each command no rule decides.
-  - [ ] **S516** — Send a child's question to the surface that owns its top session, labelled with the child (after `F54`).
-  - [ ] **S517** — Let a trusted project add `ask` and `deny` entries or a stricter mode, and refuse an `allow` entry or a looser mode there.
+- [ ] **F38 — Command permissions** (M8) (P1) (after `F36`, `F37`) ([ADR-0054](../../adr/0054-command-permissions.md), [spec](../../tech/permissions.md))
+  - [ ] **S514** — Read each `bash` call into a syntax tree and decide every command in it, wherever it is nested, where a hostile or oversized line is unreadable and never ends the process.
+  - [ ] **S107** — Apply `permissions.commands`, a map from a command glob to `allow`, `ask`, or `deny`, in every mode and every subagent, where the strictest match wins and `/permissions` says which entry decided and where it came from.
+  - [ ] **S546** — Apply `permissions.files` to the paths written in a command before it runs, and in the `macos` sandbox while it runs, including renames, links, and moved folders, saying so where no sandbox enforces it.
+  - [ ] **S515** — Add `permissions.mode` with `all` and `manual`, changed by config, `--permissions`, `/permissions`, or a key, and saved with the session.
+  - [ ] **S547** — Run a built-in list of read-only commands without asking in `manual`, only when the real tool runs with options it accepts, below any rule and switchable off.
+  - [ ] **S108** — Ask the owner about a line with no, once, this session, and always, with an editable glob and a reason the model is told.
+  - [ ] **S548** — Keep a session's answers and mode in its log, so a resume has them, list them, and forget them on request.
+  - [ ] **S549** — Refuse what needs an answer in a headless run and list it at the end, or end the run with `--on-ask fail`, and give a nested `servo run` no more than its parent has.
+  - [ ] **S516** — Send a child's question to the surface that owns its top session, labelled, queued, and held until the owner is not typing (after `F54`).
+  - [ ] **S517** — Let a trusted project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
   - [ ] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
+  - [ ] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.
 - [ ] **F34 — Named persistent shells** (M11) (P2) (after `F31`)
   - [ ] **S95** — Retain cwd and environment across calls addressed to a named shell.
   - [ ] **S96** — Enforce the per-session shell limit and make loss of state explicit after a timeout reset.

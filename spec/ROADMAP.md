@@ -84,7 +84,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M5 | Turn control and recovery | delivered | none |
 | M6 | Budgets and diagnostics | delivered | none |
 | M7 | Subagents | open | `F54` |
-| M8 | Command permissions | open | `F38` |
+| M8 | Permissions | open | `F38` |
 | M9 | Agent visibility | open | `F91`, `F125` |
 | M10 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
 | M11 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128` |

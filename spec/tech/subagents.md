@@ -166,9 +166,9 @@ locked, and `agent send` says so.
   gains one its parent lacks.
 - **`agent` is left out** for a fresh child at the depth limit, so it is not offered a
   command that would be refused.
-- **Command permissions are inherited.** The parent's mode and its `allow`, `ask`, and `deny`
-  entries ([ADR-0054](../adr/0054-command-permissions.md)) apply to every agent below it. A
-  definition cannot loosen them.
+- **Permissions are inherited.** The parent's mode, its command and file rules, and what the
+  owner allowed for the session ([permissions](permissions.md)) apply to every agent below
+  it. A definition cannot loosen them.
 - **It never prompts the owner.** It has no `ask-user`, and a sandbox refusal is answered by
   the headless policy. An agent that needs an answer ends its turn with the question, and
   the parent replies with `agent send`. Command permissions (`F38`) later send approval
@@ -222,7 +222,8 @@ model needs the command because the sandbox hides session files from it.
   off. The largest value is 255, the store's own limit.
 - **`max_running` covers the tree.** The queue is first in, first out.
 - **An agent that is waiting on its own agents holds no slot.** That is one inside
-  `agent run`, or one whose turn has ended while its agents work. It takes a slot back,
+  `agent run`, or one whose turn has ended while its agents work. One waiting for the owner
+  to answer a [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot back,
   ahead of the queue, before its next model request. Without this, eight agents each waiting
   on a child would block forever. An agent that polls with `agent list` in a loop is not
   waiting and keeps its slot, so `agent --help` says to end the turn or use `agent run`.

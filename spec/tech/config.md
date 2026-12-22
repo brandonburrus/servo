@@ -478,7 +478,10 @@ owning roadmap item; they are not accepted early.
       "cargo test": "allow",
       "git push": "ask",
       "rm": "deny"
-    }
+    },
+    // A path glob: a plain value covers writing.
+    "files": { "migrations/**": "ask", "**/*.pem": { "read": "deny", "write": "deny" } },
+    "read_only_commands": true
   },
 
   // Shipped (F27), user-only. A built-in name, or the stem of a file in
@@ -656,8 +659,9 @@ Future domains, owned by existing roadmap slices, are:
 
 - **Permissions** (`F38`, [ADR-0054](../adr/0054-command-permissions.md)): `permissions.mode`
   (`all`, `auto`, `manual`) and `permissions.commands`, a map from a command glob to
-  `allow`, `ask`, or `deny`, where the strictest match wins. Subagents inherit both.
-  Neither widens sandbox containment. A trusted project may add `ask` and `deny` entries or
+  `allow`, `ask`, or `deny`, where the strictest match wins. `permissions.files` does the
+  same for path globs. Subagents inherit all of it, and none of it widens sandbox
+  containment. [Permissions](permissions.md) is the full contract. A trusted project may add `ask` and `deny` entries or
   a stricter mode, never an `allow` entry or a looser one. This replaces the planned
   `permissions.rules` list, which today's build still names in its hint.
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`

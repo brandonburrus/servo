@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- Designed permissions (`F38`): the planned [permissions](tech/permissions.md) spec, with file
+  rules added to [ADR-0054](adr/0054-command-permissions.md), and answers that belong to the
+  session and survive a resume. Rewrote the `F38` slices and the `M8` gate, adding `S546` to
+  `S550`.
 - The owner approved the subagents design (`F54`): the planned [subagents](tech/subagents.md) spec and
   [ADR-0056](adr/0056-subagents-are-background-jobs.md), which amends ADR-0029 and ADR-0036.
   Rewrote the `F54` slices and the `M7` gate to match, adding `S539` to `S545`. The roadmap

@@ -63,11 +63,12 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Run a named agent from its definition file, in a session and headless.
   - [ ] Continue an agent after Servo was killed.
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
-- [ ] **M8 — Command permissions.** Check commands before they run, by rule or by asking the owner. **Requires:** `F38`.
-  The model-decided mode (`F124`) follows in `M10`.
+- [ ] **M8 — Permissions.** Check commands and files before a command runs, by rule or by asking the owner. **Requires:** `F38`.
+  The design is [permissions](../tech/permissions.md). Its end-to-end tests are the acceptance test. The model-decided mode (`F124`) follows in `M10`.
   **Exit gate:**
   - [ ] Refuse and ask about commands nested in a longer shell line.
-  - [ ] Approve commands one at a time in `manual`.
+  - [ ] Stop a script from changing a guarded file.
+  - [ ] Approve commands in `manual`, and find a session's answers in force after a resume.
   - [ ] Answer a child's question at the parent's surface.
   - [ ] Refuse a project file that loosens a permission.
 - [ ] **M9 — Agent visibility.** Show what running agents cost, changed, and need. **Requires:** `F91`, `F125`.

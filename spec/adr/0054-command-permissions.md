@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0054: Commands are checked before they run, by rules over a parsed shell tree and one of three modes"
-description: "Permission modes all, auto, and manual, with allow, ask, and deny rules matched against each command in a parsed bash syntax tree; the strictest rule wins, and the sandbox stays the security boundary."
+description: "Permission modes all, auto, and manual, with allow, ask, and deny rules for commands in a parsed bash syntax tree and for files the sandbox also guards; the strictest rule wins, and a session keeps the answers it was given."
 tags: [spec, adr, permissions, security, config]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -75,10 +75,24 @@ nothing matches is allowed, subject to the mode.
 5. **A project can restrict and never loosen.** A trusted project's `.servo.json` may add
    `ask` and `deny` entries and may choose a stricter mode than the user's (`all`, then
    `auto`, then `manual`). An `allow` entry or a looser mode there is a config error naming
-   the file and key. Everything else under `permissions` stays user-only. This is how
+   the file and key. It may also turn off the built-in read-only list. Everything else under
+   `permissions` stays user-only. This is how
    `sandbox` and `budgeting` already treat a project.
 6. **Subagents inherit all of it.** A child has its parent's mode and entries. Nothing in an
    agent's definition can loosen them.
+
+### Files
+
+`permissions.files` maps a path glob to the same three values. A plain value covers writing,
+and `{ "read": ..., "write": ... }` covers either. The paths written in a command are checked
+before it runs, and the `macos` sandbox blocks the same paths while it runs, because a script
+can reach a file that no parser sees.
+
+Blocking a path is not enough by itself. In a trial on 2026-12-22, a command could rename a
+guarded folder and then write to it, and rename a guarded file and then read it. Also blocking
+the rename and removal of the matched files and of the named folders above them stopped both,
+and hard links. Moving a parent folder out of the project still worked for a `**` glob, until
+the rule held everywhere the command can write.
 
 ### Reading a command
 
@@ -94,6 +108,8 @@ its parts, and one refused part refuses the whole line.
 - **An unknown word counts against, never for.** `git $X` can match an `ask` or `deny`
   entry for `git push`, because `$X` might be `push`. It cannot match an `allow` entry that
   needs that word.
+- **Bash evaluates some values as code.** Arithmetic on a variable the line did not set from a
+  number makes the line unreadable, since `x='a[$(cmd)]'; echo $((x))` runs `cmd`.
 - **What cannot be read is asked about.** A string that does not parse, a command whose
   name is an expansion, or an `eval` of one is undecided in `auto` and `manual`, and is
   treated as `ask` in `all` when any `ask` or `deny` rule exists. With no such rule, `all`
@@ -112,8 +128,11 @@ The command still runs under `bash` from the original string.
 ### Who answers
 
 - **At a surface**, the owner sees the whole line with the part that raised the question
-  marked, and answers once, for the rest of the session, or no. A refusal can carry a
+  marked, and answers no, once, for this session, or always. A refusal can carry a
   reason, which the model is told. The command's deadline does not run while it waits.
+- **"This session" is the session, not the process.** The answer is kept in its log and holds
+  again after a resume. It covers the session's agents. A fork starts without it.
+- **"Always" writes an `allow` entry** to the user config.
 - **A child's question goes to the surface that owns its top session**, labelled with the
   child.
 - **With nobody to ask**, `ask` is `deny`.
@@ -187,6 +206,11 @@ and expansions, and nested commands are parsed again from there.
 - **Why rejected**: it exists to tell many tools apart. Servo has one, so the tool name
   would be the same word in every rule. The owner asked for a plain command glob.
 
+### Forget session answers when the process ends
+- **Pros**: nothing is granted for longer than the owner was there.
+- **Why rejected**: a resumed session is the same session, and the owner would answer the
+  same questions again. `/permissions` lists the answers and can drop them.
+
 ### Keep first-match order
 - **Pros**: an exception can be written above a general rule.
 - **Why rejected**: a mistake in order silently allows. An exception to a `deny` is
@@ -196,8 +220,10 @@ and expansions, and nested commands are parsed again from there.
 
 - **Rules are a guardrail, not containment.** A script file, `python -c`, a `make`
   target, or a changed `PATH` runs programs no parser sees. The sandbox is the boundary.
-- **Redirections are not commands.** `echo x > file` is checked as `echo x`. The reviewer
-  and the owner see the redirection; a rule cannot match it.
+- **A command glob does not see a redirection.** `echo x > file` is matched as `echo x`. A
+  file rule covers the file.
+- **File rules need the sandbox to be complete.** Without one, only paths written in a
+  command are checked.
 - `brush-parser` is not `bash`. Where they disagree, the check reads something other than
   what runs.
 
@@ -218,16 +244,15 @@ default changes.
 
 ## Open question for the owner
 
-- The names of the config keys, the session-long answer, and the event fields are
-  contracts and need review before they are built.
+- The names in the [permissions](../tech/permissions.md) spec are contracts and need review
+  before they are built.
 
 ## Revisit When
 
-- A rule needs to match a file path or a redirection.
 - A disagreement between the parser and `bash` lets a denied command run.
 
 ## Related
 
-[Tech spec: Executors](../tech/executors.md#escalation-on-denial) · [Tech spec: Configuration](../tech/config.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0035](0035-owner-questions.md) · [Roadmap: F38](../ROADMAP.md)
+[Tech spec: Permissions](../tech/permissions.md) · [Tech spec: Executors](../tech/executors.md#escalation-on-denial) · [Tech spec: Configuration](../tech/config.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0035](0035-owner-questions.md) · [Roadmap: F38](../ROADMAP.md)
 
 Sources: [VentureBeat on Jev and injected text](https://venturebeat.com/security/companies-are-putting-jev-in-charge-of-ai-agent-decisions-and-prompt-injection-can-influence-the-verdict) · [Vercel's guide to Jev approvals](https://vercel.com/kb/guide/auto-approve-tool-calls-eve-jev)
