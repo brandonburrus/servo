@@ -254,7 +254,7 @@ are written to its log and are in force again whenever it is resumed.
   status row and `/permissions` then name the project's mode as well.
 - A mode the owner chose is saved with the session. A resume uses it, unless
   `--permissions` says otherwise.
-- `auto` joins the list with `F124`.
+- `auto` joins the list with `F124` ([auto permissions](auto-permissions.md)).
 
 `/permissions` with no argument shows the mode and where it came from, every entry with its
 source, this session's answers, the read-only list, and what it shows today about sandbox
@@ -411,4 +411,4 @@ The parser gets a fuzz target that compares the commands it finds with what `bas
 - **Remembering sandbox reruns.** That widens containment, not permission.
 - **Network rules.** `sandbox.network` has them.
 
-The `auto` mode and Jev come with `F124`.
+The `auto` mode has [its own spec](auto-permissions.md).

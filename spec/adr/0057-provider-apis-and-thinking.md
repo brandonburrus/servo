@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0004](0004-chat-completions-only-core.md) · [ADR-0011](0011-config-shape-and-trust.md)
+**Amended by**: [ADR-0058](0058-auto-refuses-first.md)
 
 ## Context
 

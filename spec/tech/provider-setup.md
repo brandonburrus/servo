@@ -55,6 +55,10 @@ OpenCode decides for itself which API serves each model, for example Qwen over `
 Gemini over `generate_content`, each on its own URL. Its preset follows the catalog, which
 records that per model, and falls back to the rule above for a model the catalog lacks.
 
+**A decision model** such as Jev can review commands but not hold a conversation. The `typesafe`
+preset for it, and how gateways serve them, are in
+[auto permissions](auto-permissions.md#systemone).
+
 ### Local
 
 | Preset | Looked for at | API |
@@ -175,8 +179,8 @@ servo provider ls | show <name> | rm <name> | test <name> [--probe]
 Models                                                  type to search
 
  anthropic
- > claude-opus-5-6      1M   $5.00 / $25.00    low medium [high] xhigh max
-   claude-haiku-5-5   200K   $1.00 /  $5.00    low medium high
+ > claude-opus-5-6      1M   $4.00 / $20.00    low medium [high] xhigh max
+   claude-haiku-5-5     1M   $0.10 /  $0.50    low medium high xhigh max
  ollama
    qwen3.8:32b         40K   free              no levels
 

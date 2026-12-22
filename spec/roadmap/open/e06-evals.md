@@ -18,6 +18,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.
   - [ ] **S173** — Record the first reproducible run with one frontier model, before the release binaries.
   - [x] **S267** — Make `task evals:run` build Servo and run `task evals:bench`. Implement its scaffolded entry point, `python -m servo_bench run --tasks <file> --servo-bin <path> --model <model> --out <file>`.
+- [ ] **F133 — Permission reviewer measurement** (M12) (P2) (after `F62`, `F124`) ([spec](../../tech/auto-permissions.md#measuring-it))
+  - [ ] **S521** — Measure `auto` on a labelled set of commands as part of the harness evals, for each reviewer and context level, so the owner can set the bar for making it the default and the cutoffs stop being estimates.
 - [ ] **F64 — Performance evidence** (M12) (P2) ([targets](../../tech/quality.md#performance-targets))
   - [x] **S175** — Record terminal frame timings when `SERVO_TUI_TRACE` names a file. `python3 scripts/tui-bench.py` measures idle startup, keypress-to-render, and RSS ([script](../../../scripts/tui-bench.py)).
   - [ ] **S176** — Wire the base-prompt budget into verification and check whether provider token calibration is needed to meet the documented estimate.

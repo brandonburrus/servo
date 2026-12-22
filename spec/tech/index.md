@@ -21,6 +21,7 @@ the topic that owns the contract you are changing.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [Agent visibility](visibility.md) - The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
 * [Permissions](permissions.md) - The planned permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
+* [Auto permissions](auto-permissions.md) - The planned auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Subagents](subagents.md) - The planned agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
 * [Voice input](voice.md) - The planned voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
 * [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session RPC protocol, and the external plugin protocol.

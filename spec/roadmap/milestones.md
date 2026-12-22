@@ -79,14 +79,14 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
   - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M10 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
-  The designs are [provider setup](../tech/provider-setup.md) and [provider APIs](../tech/provider-apis.md). Their end-to-end tests are the acceptance test. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass in the review remediation should land before the new encoders.
+  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), and [auto permissions](../tech/auto-permissions.md). Their end-to-end tests are the acceptance test. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass in the review remediation should land before the new encoders.
   **Exit gate:**
   - [ ] Run a session through each of the five APIs, with per-session preferences.
   - [ ] Edit the context and switch APIs in a session that holds thinking, with no request rejected.
   - [ ] Add a known provider with only a key, then pick from the models it offers.
   - [ ] Set an effort level on a model with no capabilities in config.
   - [ ] Continue a session on a backup model when a provider is down.
-  - [ ] Run in `auto` and see which commands were asked about and why.
+  - [ ] Run in `auto`, with an ordinary model and with a decision model, and see which commands were held back or asked about and why.
   - [x] Accept images and PDFs. ([E2E](../../testing/e2e/tests/attach.rs))
 - [ ] **M11 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`.
   Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
@@ -98,6 +98,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Demonstrate a durable fork restored independently with automatic worktree isolation.
   - [ ] Use named persistent shells.
 - [ ] **M12 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
+  Measuring the permission reviewer (`F133`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
   - [x] Publish the versioned documentation site at getservo.dev.

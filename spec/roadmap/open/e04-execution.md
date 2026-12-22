@@ -38,9 +38,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F41 — Native Windows runtime** (M17) (P5)
   - [ ] **S113** — Define platform equivalents for process control, locks, and hosted command transport.
   - [ ] **S114** — Verify fresh sessions, interrupt, and resume without relying on Unix-only primitives.
-- [ ] **F124 — Model-decided permissions** (M10) (P2) (after `F38`) ([ADR-0054](../../adr/0054-command-permissions.md))
-  - [ ] **S519** — Add the `auto` mode, in which a reviewer plugin on the `model.decision` role decides whether a command runs or is asked about, never sees command output, and asks when unsure or on error.
-  - [ ] **S520** — Let a decision model such as Jev fill the role through its own adapter, by opt-in.
-  - [ ] **S521** — Measure `auto` on a labelled set of commands before it becomes the default.
+- [ ] **F124 — Model-decided permissions** (M10) (P2) (after `F38`) ([ADR-0058](../../adr/0058-auto-refuses-first.md), [spec](../../tech/auto-permissions.md))
+  - [ ] **S519** — Add the `auto` mode, in which a reviewer plugin checks each command that no rule decides, sees the owner's messages and earlier commands but never command output, and asks the owner when a review fails.
+  - [ ] **S560** — Refuse a flagged command with the reason, and ask the owner when it comes again, when its kind is flagged again, or after three in a row or ten in total, counted from the owner's last message.
+  - [ ] **S561** — Run plain project edits without a review when the sandbox is on and checkpoints confirm they can undo them, keeping the restore point from the owner's latest message.
+  - [ ] **S562** — Choose the reviewer with `model.permissions`, then `model.decision`, then `model.default`, from the owner's config only, and take a policy in plain words that a project can only tighten.
+  - [ ] **S520** — Let a decision model such as Jev fill `model.permissions` or `model.decision` through a `systemone` provider plugin, with a cutoff for each model.
 - [ ] **F129 — Security hardening** (M12) (P2) (after `F38`, `F54`, `F9`)
   - [ ] **S534** — Review the permission check, subagents, and provider plugins as attack surfaces, and fix or record every finding.

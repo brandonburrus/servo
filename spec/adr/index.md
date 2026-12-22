@@ -43,7 +43,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Proposed, amends 0011, 0029 | 2026-12-19 |
 | 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Proposed, amends 0013, 0029, amended by 0034 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Proposed, amends 0011 | 2026-12-18 |
-| 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Proposed, amends 0013, 0015, 0024, 0029, 0032 | 2026-12-19 |
+| 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Proposed, amends 0013, 0015, 0024, 0029, 0032, amended by 0058 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Proposed | 2026-12-19 |
 | 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027, amended by 0056 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Proposed, builds on 0036 | 2026-12-21 |
@@ -52,7 +52,8 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Proposed, amends 0013, 0017, 0038 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Proposed, amends 0011, amended by 0053 | 2026-12-18 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
-| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Proposed, amends 0011, 0018 | 2026-12-22 |
+| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Proposed, amends 0011, 0018, amended by 0058 | 2026-12-22 |
 | 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Proposed, amends 0029, 0036 | 2026-12-22 |
-| 0057 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0057-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011 | 2026-12-22 |
+| 0057 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0057-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, amended by 0058 | 2026-12-22 |
+| 0058 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0058-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0057 | 2026-12-22 |

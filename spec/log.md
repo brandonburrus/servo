@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- Designed `auto` permissions (`F124`): the planned [auto permissions](tech/auto-permissions.md)
+  spec and [ADR-0058](adr/0058-auto-refuses-first.md), which amends ADR-0034, ADR-0054, and ADR-0057:
+  a flagged command is refused before the owner is asked. Added `S560` to `S562`, and moved the
+  measurement (`S521`) to the new `F133` in the harness evals.
 - The owner approved the providers design (`F9`, `F103`, `F127`): the planned [provider setup](tech/provider-setup.md)
   and [provider APIs](tech/provider-apis.md) specs and
   [ADR-0057](adr/0057-provider-apis-and-thinking.md), which amends ADR-0004 and ADR-0011. Google

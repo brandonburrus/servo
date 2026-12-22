@@ -126,6 +126,7 @@ Every open feature, by priority, with deferred ones last:
 | [F75](roadmap/open/e10-release.md) | Distribution and first run | P2 | M12 |  |
 | [F76](roadmap/open/e10-release.md) | Self-update | P2 | M12 | `F75` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M12 | `F38`, `F54`, `F9` |
+| [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M12 | `F62`, `F124` |
 | [F30](roadmap/open/e03-tui.md) | Read-only terminal viewing (proposed) | P3 | M13 | `F70` |
 | [F65](roadmap/open/e07-desktop.md) | Session RPC service (proposed) | P3 | M13 | `F4` |
 | [F66](roadmap/open/e07-desktop.md) | Shared desktop sessions | P3 | M13 | `F65` |
@@ -168,7 +169,7 @@ Each count links to the file that holds those features:
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
-| E6 | Evaluation Harness | [3](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
+| E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [6](roadmap/open/e07-desktop.md) | 0 |
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
