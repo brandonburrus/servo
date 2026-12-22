@@ -1346,3 +1346,166 @@ async fn a_turn_the_session_would_not_take_fails_the_run() {
         finished(1, EndReason::Error)
     );
 }
+
+/// A throwaway home whose user config asks the model at `url`.
+fn home_asking(url: &str) -> crate::tests::ThrowawayHome {
+    let home = crate::tests::ThrowawayHome::new();
+    point_at(&home, url);
+    home
+}
+
+fn point_at(home: &crate::tests::ThrowawayHome, url: &str) {
+    home.write(
+        "home/.servo/config.json",
+        &serde_json::json!({
+            "model": {"default": "local/m"},
+            "providers": {"local": {
+                "base_url": url,
+                "api": "chat_completions",
+                "api_key_env": "RUN_TEST_KEY"
+            }}
+        })
+        .to_string(),
+    );
+}
+
+const KEY: [(&str, &str); 1] = [("RUN_TEST_KEY", "k")];
+
+/// More replies than any of these runs has turns: a new session also asks for a
+/// title, at a moment of its own choosing, and every request has to be answered.
+const TO_SPARE: usize = 8;
+
+#[test]
+fn a_run_prints_the_models_answer_and_exits_zero() {
+    let (url, asked) = model(vec![says("the answer is forty-two"); TO_SPARE]);
+    let home = home_asking(&url);
+
+    let ran = home
+        .servo_with(&["run", "what is the answer"], &KEY, "")
+        .exits(0);
+
+    assert!(
+        ran.stdout.contains("the answer is forty-two"),
+        "{}\n{}",
+        ran.stdout,
+        ran.stderr
+    );
+    let asked = asked.lock().expect("requests");
+    assert!(asked.iter().any(|body| body.contains("what is the answer")));
+}
+
+#[test]
+fn a_task_of_a_dash_is_read_from_stdin() {
+    let (url, asked) = model(vec![says("ok"); TO_SPARE]);
+    let home = home_asking(&url);
+
+    home.servo_with(&["run", "-"], &KEY, "piped-in task text\n")
+        .exits(0);
+
+    let asked = asked.lock().expect("requests");
+    assert!(asked.iter().any(|body| body.contains("piped-in task text")));
+}
+
+#[test]
+fn a_json_run_streams_one_event_per_line_up_to_the_finished_turn() {
+    let (url, _) = model(vec![says("done"); TO_SPARE]);
+    let home = home_asking(&url);
+
+    let ran = home.servo_with(&["run", "--json", "go"], &KEY, "").exits(0);
+
+    let events: Vec<serde_json::Value> = ran
+        .stdout
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|_| panic!("not JSON: {line}")))
+        .collect();
+    let finished = events
+        .iter()
+        .find(|event| event["type"] == "turn.finished")
+        .unwrap_or_else(|| panic!("no finished turn in {}", ran.stdout));
+    assert_eq!(finished["reason"], "completed");
+}
+
+#[test]
+fn a_resumed_run_continues_the_conversation_it_left() {
+    // A server each: a run can exit with its title request half sent, and one
+    // server would still be reading that when the next run's turn arrives.
+    let (first_url, _) = model(vec![says("noted"); TO_SPARE]);
+    let (second_url, asked) = model(vec![says("noted"); TO_SPARE]);
+    let home = home_asking(&first_url);
+
+    home.servo_with(&["run", "remember the word pelican"], &KEY, "")
+        .exits(0);
+    point_at(&home, &second_url);
+    home.servo_with(&["run", "--resume", "which word"], &KEY, "")
+        .exits(0);
+
+    let asked = asked.lock().expect("requests");
+    let resumed = asked
+        .iter()
+        .find(|body| body.contains("which word"))
+        .expect("the resumed turn asked the model");
+    assert!(resumed.contains("pelican"), "{resumed}");
+    assert!(resumed.contains("noted"), "{resumed}");
+}
+
+#[test]
+fn a_run_without_streaming_asks_for_and_prints_one_whole_reply() {
+    let whole = serde_json::json!({"choices": [{"index": 0, "finish_reason": "stop",
+        "message": {"role": "assistant", "content": "all at once"}}]});
+    let (url, asked) = model(vec![Some((200, whole.to_string())); TO_SPARE]);
+    let home = home_asking(&url);
+
+    let ran = home
+        .servo_with(&["run", "--no-stream", "go"], &KEY, "")
+        .exits(0);
+
+    assert_eq!(
+        ran.stdout.matches("all at once").count(),
+        1,
+        "{}",
+        ran.stdout
+    );
+    let asked = asked.lock().expect("requests");
+    assert!(
+        asked.iter().any(|body| body.contains("\"stream\":false")),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_request_the_model_refuses_fails_the_run() {
+    let (url, _) = model(vec![refuses(); TO_SPARE]);
+    let home = home_asking(&url);
+
+    let ran = home.servo_with(&["run", "go"], &KEY, "").exits(1);
+
+    assert!(ran.stderr.contains("400"), "{}", ran.stderr);
+}
+
+#[test]
+fn a_run_with_nothing_to_do_asks_the_model_nothing() {
+    let (url, asked) = model(vec![says("unused")]);
+    let home = home_asking(&url);
+
+    let empty = home.servo_with(&["run", "-"], &KEY, "  \n").exits(2);
+    assert!(
+        empty.stderr.contains("the task is empty"),
+        "{}",
+        empty.stderr
+    );
+    let missing = home
+        .servo_with(&["run", "--attach", "gone.png", "look"], &KEY, "")
+        .exits(2);
+    assert!(missing.stderr.contains("gone.png"), "{}", missing.stderr);
+    let directory = home
+        .servo_with(&["run", "--attach", ".", "look"], &KEY, "")
+        .exits(2);
+    assert!(
+        directory.stderr.contains("is not a file"),
+        "{}",
+        directory.stderr
+    );
+
+    assert!(asked.lock().expect("requests").is_empty());
+}

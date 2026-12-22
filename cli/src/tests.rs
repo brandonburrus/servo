@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 const ARGS: &str = "SERVO_CLI_TEST_ARGS";
 const MARK: &str = "servo-cli-exit=";
 
-/// The body of the child [`Sandbox::servo`] starts; it does nothing in an
+/// The body of the child [`ThrowawayHome::servo`] starts; it does nothing in an
 /// ordinary run.
 #[test]
 fn dispatched_child() {
@@ -29,15 +29,15 @@ fn dispatched_child() {
 }
 
 /// What one command line printed and exited with.
-struct Ran {
-    code: String,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Ran {
+    pub(crate) code: String,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 impl Ran {
     #[track_caller]
-    fn exits(self, code: u8) -> Self {
+    pub(crate) fn exits(self, code: u8) -> Self {
         assert_eq!(
             self.code,
             format!("{:?}", ExitCode::from(code)),
@@ -60,39 +60,39 @@ impl Ran {
 }
 
 /// A home and a project that exist only for one test.
-struct Sandbox {
+pub(crate) struct ThrowawayHome {
     dir: tempfile::TempDir,
 }
 
-impl Sandbox {
-    fn new() -> Self {
+impl ThrowawayHome {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         std::fs::create_dir_all(dir.path().join("home/.servo")).expect("home");
         std::fs::create_dir_all(dir.path().join("project/.git")).expect("project");
         Self { dir }
     }
 
-    fn path(&self, relative: &str) -> PathBuf {
+    pub(crate) fn path(&self, relative: &str) -> PathBuf {
         self.dir.path().join(relative)
     }
 
-    fn write(&self, relative: &str, text: &str) {
+    pub(crate) fn write(&self, relative: &str, text: &str) {
         let path = self.path(relative);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
         std::fs::write(path, text).expect("write");
     }
 
     /// `servo <args>` in the project directory.
-    fn servo(&self, args: &[&str]) -> Ran {
+    pub(crate) fn servo(&self, args: &[&str]) -> Ran {
         self.servo_with(args, &[], "")
     }
 
-    fn servo_with(&self, args: &[&str], env: &[(&str, &str)], input: &str) -> Ran {
+    pub(crate) fn servo_with(&self, args: &[&str], env: &[(&str, &str)], input: &str) -> Ran {
         self.start("servo", args, env, input)
     }
 
     /// This test binary running only `test`, with nothing in its environment but
-    /// the sandbox's home, in the sandbox's project.
+    /// this home, in its project.
     fn command(&self, test: &str) -> Process {
         let mut command = Process::new(std::env::current_exe().expect("test binary"));
         command
@@ -153,10 +153,10 @@ pub(crate) fn in_throwaway_home(test: &str, env: &[(&str, &str)], body: impl FnO
         body(Path::new(&root));
         return;
     }
-    let sandbox = Sandbox::new();
-    let output = sandbox
+    let home = ThrowawayHome::new();
+    let output = home
         .command(test)
-        .env(ROOT, sandbox.dir.path())
+        .env(ROOT, home.dir.path())
         .envs(env.iter().copied())
         .output()
         .expect("the child runs");
@@ -171,39 +171,43 @@ pub(crate) fn in_throwaway_home(test: &str, env: &[(&str, &str)], body: impl FnO
 
 #[test]
 fn version_and_help_answer_without_reading_any_config() {
-    let sandbox = Sandbox::new();
-    sandbox.write("home/.servo/config.json", "{not json");
+    let home = ThrowawayHome::new();
+    home.write("home/.servo/config.json", "{not json");
 
-    let version = sandbox.servo(&["--version"]).exits(0);
+    let version = home.servo(&["--version"]).exits(0);
     assert!(
         version.stdout.contains(&crate::version::line()),
         "{}",
         version.stdout
     );
-    let help = sandbox.servo(&["help"]).exits(0);
+    let help = home.servo(&["help"]).exits(0);
     assert!(help.stdout.contains("session"), "{}", help.stdout);
 }
 
 #[test]
 fn an_unknown_argument_is_a_usage_error_on_stderr() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    let ran = sandbox.servo(&["--no-such-flag"]).exits(2);
+    let ran = home.servo(&["--no-such-flag"]).exits(2);
 
     assert!(ran.stderr.contains("--no-such-flag"), "{}", ran.stderr);
 }
 
 #[test]
 fn an_agent_shell_is_refused_secrets_and_a_config_override() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
     let agent = [("SERVO_BASH", "1")];
 
-    let secret = sandbox
+    let secret = home
         .servo_with(&["secret", "get", "x"], &agent, "")
         .exits(2);
-    assert!(secret.stderr.contains("servo"), "{}", secret.stderr);
+    assert!(
+        !secret.stderr.contains("not in the keychain"),
+        "the store was asked: {}",
+        secret.stderr
+    );
 
-    let override_ = sandbox
+    let override_ = home
         .servo_with(&["-c", "sandbox.mode=none", "doctor"], &agent, "")
         .exits(2);
     assert!(override_.stderr.contains("-c"), "{}", override_.stderr);
@@ -211,53 +215,51 @@ fn an_agent_shell_is_refused_secrets_and_a_config_override() {
 
 #[test]
 fn a_command_that_writes_config_refuses_an_override() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    let ran = sandbox
+    let ran = home
         .servo(&["-c", "sandbox.mode=none", "plugin", "disable", "sandbox"])
         .exits(2);
 
     assert!(ran.stderr.contains("-c"), "{}", ran.stderr);
-    assert!(!sandbox.path("home/.servo/config.json").exists());
+    assert!(!home.path("home/.servo/config.json").exists());
 }
 
 #[test]
 fn trust_is_granted_reported_and_revoked_for_the_project() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    let before = sandbox.servo(&["trust", "status", "--json"]).exits(0);
+    let before = home.servo(&["trust", "status", "--json"]).exits(0);
     assert_eq!(before.json()["trusted"], false);
-    sandbox.servo(&["trust", "grant"]).exits(0);
-    let granted = sandbox.servo(&["trust", "status", "--json"]).exits(0);
+    home.servo(&["trust", "grant"]).exits(0);
+    let granted = home.servo(&["trust", "status", "--json"]).exits(0);
     assert_eq!(granted.json()["trusted"], true);
-    sandbox.servo(&["trust", "revoke"]).exits(0);
-    let revoked = sandbox.servo(&["trust", "status", "--json"]).exits(0);
+    home.servo(&["trust", "revoke"]).exits(0);
+    let revoked = home.servo(&["trust", "status", "--json"]).exits(0);
     assert_eq!(revoked.json()["trusted"], false);
 
-    sandbox.write("home/.servo/trust.json", "{nope");
-    let broken = sandbox.servo(&["trust", "grant"]).exits(2);
+    home.write("home/.servo/trust.json", "{nope");
+    let broken = home.servo(&["trust", "grant"]).exits(2);
     assert!(broken.stderr.contains("trust"), "{}", broken.stderr);
 }
 
 #[test]
 fn a_config_value_is_set_read_back_and_unset_in_the_user_file() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    sandbox
-        .servo(&["config", "set", "tui.bash_verbosity", "output"])
+    home.servo(&["config", "set", "tui.bash_verbosity", "output"])
         .exits(0);
-    let read = sandbox
+    let read = home
         .servo(&["config", "get", "tui.bash_verbosity"])
         .exits(0);
     assert!(read.stdout.contains("output"), "{}", read.stdout);
 
-    sandbox
-        .servo(&["config", "unset", "tui.bash_verbosity"])
+    home.servo(&["config", "unset", "tui.bash_verbosity"])
         .exits(0);
-    let file = std::fs::read_to_string(sandbox.path("home/.servo/config.json")).expect("config");
+    let file = std::fs::read_to_string(home.path("home/.servo/config.json")).expect("config");
     assert!(!file.contains("bash_verbosity"), "{file}");
 
-    let unknown = sandbox
+    let unknown = home
         .servo(&["config", "set", "tui.no_such_key", "1"])
         .exits(2);
     assert!(unknown.stderr.contains("no_such_key"), "{}", unknown.stderr);
@@ -265,9 +267,9 @@ fn a_config_value_is_set_read_back_and_unset_in_the_user_file() {
 
 #[test]
 fn a_plugin_is_disabled_listed_and_enabled_again() {
-    let sandbox = Sandbox::new();
-    let enabled = |sandbox: &Sandbox, id: &str| {
-        let listed = sandbox.servo(&["plugin", "ls", "--json"]).exits(0);
+    let home = ThrowawayHome::new();
+    let enabled = |home: &ThrowawayHome, id: &str| {
+        let listed = home.servo(&["plugin", "ls", "--json"]).exits(0);
         listed
             .stdout
             .lines()
@@ -277,47 +279,46 @@ fn a_plugin_is_disabled_listed_and_enabled_again() {
             .clone()
     };
 
-    sandbox.servo(&["plugin", "disable", "skills"]).exits(0);
-    assert_eq!(enabled(&sandbox, "skills"), json!(false));
-    sandbox.servo(&["plugin", "enable", "skills"]).exits(0);
-    assert_eq!(enabled(&sandbox, "skills"), json!(true));
+    home.servo(&["plugin", "disable", "skills"]).exits(0);
+    assert_eq!(enabled(&home, "skills"), json!(false));
+    home.servo(&["plugin", "enable", "skills"]).exits(0);
+    assert_eq!(enabled(&home, "skills"), json!(true));
 
-    let required = sandbox.servo(&["plugin", "disable", "core"]).exits(2);
+    let required = home.servo(&["plugin", "disable", "core"]).exits(2);
     assert!(required.stderr.contains("core"), "{}", required.stderr);
-    let unknown = sandbox.servo(&["plugin", "enable", "nosuch"]).exits(2);
+    let unknown = home.servo(&["plugin", "enable", "nosuch"]).exits(2);
     assert!(unknown.stderr.contains("nosuch"), "{}", unknown.stderr);
 }
 
 #[test]
 fn a_project_skill_is_listed_and_loaded_once_the_project_is_trusted() {
-    let sandbox = Sandbox::new();
-    sandbox.write(
+    let home = ThrowawayHome::new();
+    home.write(
         "home/.servo/skills/release-notes/SKILL.md",
         "---\nname: release-notes\ndescription: Write the notes.\n---\nBODY-OF-THE-SKILL\n",
     );
 
-    let listed = sandbox.servo(&["skill", "ls"]).exits(0);
+    let listed = home.servo(&["skill", "ls"]).exits(0);
     assert!(listed.stdout.contains("release-notes"), "{}", listed.stdout);
-    let loaded = sandbox.servo(&["skill", "load", "release-notes"]).exits(0);
+    let loaded = home.servo(&["skill", "load", "release-notes"]).exits(0);
     assert!(
         loaded.stdout.contains("BODY-OF-THE-SKILL"),
         "{}",
         loaded.stdout
     );
-    let missing = sandbox.servo(&["skill", "load", "nope"]);
-    assert_ne!(missing.code, format!("{:?}", ExitCode::SUCCESS));
+    let missing = home.servo(&["skill", "load", "nope"]).exits(1);
     assert!(missing.stderr.contains("nope"), "{}", missing.stderr);
 }
 
 #[test]
 fn a_skill_command_is_refused_while_the_skills_plugin_is_off() {
-    let sandbox = Sandbox::new();
-    sandbox.write(
+    let home = ThrowawayHome::new();
+    home.write(
         "home/.servo/config.json",
         r#"{"skills": {"disabled": true}}"#,
     );
 
-    let ran = sandbox.servo(&["skill", "ls"]).exits(2);
+    let ran = home.servo(&["skill", "ls"]).exits(2);
 
     assert!(
         ran.stderr.contains("servo plugin enable skills"),
@@ -328,20 +329,20 @@ fn a_skill_command_is_refused_while_the_skills_plugin_is_off() {
 
 #[test]
 fn a_secret_name_list_is_empty_on_a_new_home() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    let listed = sandbox.servo(&["secret", "ls", "--json"]).exits(0);
+    let listed = home.servo(&["secret", "ls", "--json"]).exits(0);
 
-    assert!(!listed.stdout.contains("\"name\""), "{}", listed.stdout);
-    let missing = sandbox.servo(&["secret", "get", "nope"]).exits(1);
+    assert_eq!(listed.stdout.trim(), "");
+    let missing = home.servo(&["secret", "get", "nope"]).exits(1);
     assert!(missing.stderr.contains("nope"), "{}", missing.stderr);
 }
 
 #[test]
 fn a_secret_is_stored_from_stdin_and_never_printed_back_by_set() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    let stored = sandbox
+    let stored = home
         .servo_with(&["secret", "set", "token"], &[], "planted-value\n")
         .exits(0);
     assert!(stored.stdout.contains("Stored secret"), "{}", stored.stdout);
@@ -351,11 +352,11 @@ fn a_secret_is_stored_from_stdin_and_never_printed_back_by_set() {
         stored.stdout
     );
 
-    let empty = sandbox
+    let empty = home
         .servo_with(&["secret", "set", "token"], &[], "\n")
         .exits(2);
     assert!(empty.stderr.contains("empty"), "{}", empty.stderr);
-    let removed = sandbox.servo(&["secret", "rm", "token"]).exits(0);
+    let removed = home.servo(&["secret", "rm", "token"]).exits(0);
     assert!(
         removed.stdout.contains("No secret named"),
         "{}",
@@ -365,17 +366,17 @@ fn a_secret_is_stored_from_stdin_and_never_printed_back_by_set() {
 
 #[test]
 fn sandbox_status_and_usage_report_on_a_new_home() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    let status = sandbox.servo(&["sandbox", "status", "--json"]).exits(0);
+    let status = home.servo(&["sandbox", "status", "--json"]).exits(0);
     assert!(
         status.json()["configured_mode"].is_string(),
         "{}",
         status.stdout
     );
-    let usage = sandbox.servo(&["usage", "--json"]).exits(0);
-    assert!(usage.stdout.contains('{'), "{}", usage.stdout);
-    let unknown = sandbox
+    let usage = home.servo(&["usage", "--json"]).exits(0);
+    assert!(usage.json().is_object(), "{}", usage.stdout);
+    let unknown = home
         .servo(&["usage", "--session", "20260101-000000-none"])
         .exits(2);
     assert!(unknown.stderr.contains("20260101"), "{}", unknown.stderr);
@@ -383,15 +384,14 @@ fn sandbox_status_and_usage_report_on_a_new_home() {
 
 #[test]
 fn an_mcp_server_is_added_listed_and_removed() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
-    sandbox
-        .servo(&["mcp", "add", "docs", "--", "docs-server", "--quiet"])
+    home.servo(&["mcp", "add", "docs", "--", "docs-server", "--quiet"])
         .exits(0);
-    let listed = sandbox.servo(&["mcp", "ls"]).exits(0);
+    let listed = home.servo(&["mcp", "ls"]).exits(0);
     assert!(listed.stdout.contains("docs"), "{}", listed.stdout);
-    sandbox.servo(&["mcp", "rm", "docs"]).exits(0);
-    let gone = sandbox.servo(&["mcp", "rm", "docs"]).exits(2);
+    home.servo(&["mcp", "rm", "docs"]).exits(0);
+    let gone = home.servo(&["mcp", "rm", "docs"]).exits(2);
     assert!(gone.stderr.contains("docs"), "{}", gone.stderr);
 }
 
@@ -399,9 +399,9 @@ fn an_mcp_server_is_added_listed_and_removed() {
 const EMPTY_BLOB: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// A stored session with one finished turn, written the way the store writes it.
-fn store_session(sandbox: &Sandbox, id: &str, cwd: &str) {
+fn store_session(home: &ThrowawayHome, id: &str, cwd: &str) {
     let prompt = format!("sha256:{EMPTY_BLOB}");
-    sandbox.write(&format!("home/.servo/sessions/{id}/blobs/{EMPTY_BLOB}"), "");
+    home.write(&format!("home/.servo/sessions/{id}/blobs/{EMPTY_BLOB}"), "");
     let records = [
         json!({"type": "session.created", "schema_version": 1, "session_id": id, "depth": 0,
             "cwd": cwd, "model": "scenario", "provider": "mock", "api": "chat_completions",
@@ -418,23 +418,21 @@ fn store_session(sandbox: &Sandbox, id: &str, cwd: &str) {
         record["ts"] = json!("2026-12-18T10:00:00.000Z");
         text.push_str(&format!("{record}\n"));
     }
-    sandbox.write(&format!("home/.servo/sessions/{id}/events.jsonl"), &text);
+    home.write(&format!("home/.servo/sessions/{id}/events.jsonl"), &text);
 }
 
 #[test]
 fn a_stored_session_is_listed_renamed_and_forked() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
     let id = "20261218-100000-abcd";
-    let project = std::fs::canonicalize(sandbox.path("project")).expect("project");
-    store_session(&sandbox, id, project.to_str().expect("utf8"));
-    store_session(&sandbox, "20261218-100000-efab", "/somewhere/else");
+    let project = std::fs::canonicalize(home.path("project")).expect("project");
+    store_session(&home, id, project.to_str().expect("utf8"));
+    store_session(&home, "20261218-100000-efab", "/somewhere/else");
 
-    let here = sandbox.servo(&["session", "ls"]).exits(0);
+    let here = home.servo(&["session", "ls"]).exits(0);
     assert!(here.stdout.contains(id), "{}", here.stdout);
     assert!(!here.stdout.contains("efab"), "{}", here.stdout);
-    let all = sandbox
-        .servo(&["session", "ls", "--all", "--json"])
-        .exits(0);
+    let all = home.servo(&["session", "ls", "--all", "--json"]).exits(0);
     let ids: Vec<Value> = all
         .stdout
         .lines()
@@ -443,28 +441,24 @@ fn a_stored_session_is_listed_renamed_and_forked() {
         .collect();
     assert_eq!(ids.len(), 2, "{}", all.stdout);
 
-    let renamed = sandbox
-        .servo(&["session", "rename", id, "shed work"])
-        .exits(0);
+    let renamed = home.servo(&["session", "rename", id, "shed work"]).exits(0);
     assert!(renamed.stdout.contains("shed work"), "{}", renamed.stdout);
-    let listed = sandbox.servo(&["session", "ls"]).exits(0);
+    let listed = home.servo(&["session", "ls"]).exits(0);
     assert!(listed.stdout.contains("shed work"), "{}", listed.stdout);
 
-    let forked = sandbox.servo(&["session", "fork", id]).exits(0);
+    let forked = home.servo(&["session", "fork", id]).exits(0);
     assert!(
         forked.stdout.contains("Resume with: servo session resume "),
         "{}",
         forked.stdout
     );
-    let again = sandbox
-        .servo(&["session", "fork", id, "--at", "9"])
-        .exits(2);
+    let again = home.servo(&["session", "fork", id, "--at", "9"]).exits(2);
     assert!(
         again.stderr.contains("turns are counted"),
         "{}",
         again.stderr
     );
-    let unknown = sandbox.servo(&["session", "rename", "zzz", "x"]).exits(2);
+    let unknown = home.servo(&["session", "rename", "zzz", "x"]).exits(2);
     assert!(
         unknown.stderr.contains("servo session ls"),
         "{}",
@@ -474,19 +468,19 @@ fn a_stored_session_is_listed_renamed_and_forked() {
 
 #[test]
 fn an_unreadable_session_is_a_warning_and_the_listing_goes_on() {
-    let sandbox = Sandbox::new();
-    let project = std::fs::canonicalize(sandbox.path("project")).expect("project");
+    let home = ThrowawayHome::new();
+    let project = std::fs::canonicalize(home.path("project")).expect("project");
     store_session(
-        &sandbox,
+        &home,
         "20261218-100000-abcd",
         project.to_str().expect("utf8"),
     );
-    sandbox.write(
+    home.write(
         "home/.servo/sessions/20261218-100000-dead/events.jsonl",
         "not a record\nnot a record\n",
     );
 
-    let listed = sandbox.servo(&["session", "ls", "--all"]).exits(0);
+    let listed = home.servo(&["session", "ls", "--all"]).exits(0);
 
     assert!(listed.stdout.contains("abcd"), "{}", listed.stdout);
     assert!(listed.stderr.contains("skipped"), "{}", listed.stderr);
@@ -494,10 +488,10 @@ fn an_unreadable_session_is_a_warning_and_the_listing_goes_on() {
 
 #[test]
 fn inspecting_a_session_that_does_not_exist_is_refused() {
-    let sandbox = Sandbox::new();
+    let home = ThrowawayHome::new();
 
     for part in ["request", "response"] {
-        let ran = sandbox
+        let ran = home
             .servo(&["session", "inspect", part, "nope", "1"])
             .exits(2);
         assert!(ran.stderr.contains("nope"), "{}", ran.stderr);
@@ -506,30 +500,59 @@ fn inspecting_a_session_that_does_not_exist_is_refused() {
 
 #[test]
 fn the_system_prompt_is_inspected_as_text_and_as_json() {
-    let sandbox = Sandbox::new();
-    sandbox.write(
+    let home = ThrowawayHome::new();
+    home.write(
         "home/.servo/config.json",
         r#"{"model": {"default": "local/m"}, "providers": {"local":
             {"base_url": "http://127.0.0.1:9", "api": "chat_completions",
              "api_key_env": "UNSET_KEY"}}}"#,
     );
 
-    let text = sandbox
+    let text = home
         .servo(&["session", "inspect", "--system-prompt"])
         .exits(0);
     assert!(text.stdout.contains("bash"), "{}", text.stdout);
-    let report = sandbox
+    let report = home
         .servo(&["session", "inspect", "--system-prompt", "--json"])
         .exits(0);
-    assert!(report.json().is_object(), "{}", report.stdout);
+    let report = report.json();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["tools"][0]["name"], "bash");
 }
 
+#[cfg(unix)]
 #[test]
-fn a_verb_named_as_the_program_outside_a_session_is_a_shim_error() {
-    let sandbox = Sandbox::new();
+fn a_command_shim_that_cannot_reach_its_session_exits_69() {
+    use std::os::unix::fs::PermissionsExt as _;
 
-    let ran = sandbox.start("/tmp/shims/job", &["ls"], &[], "");
+    let home = ThrowawayHome::new();
+    home.write("S1/bin/job", "");
+    let shim = home.path("S1/bin/job");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    let shim = shim.to_str().expect("utf8");
+    let bin = home.path("S1/bin");
+    let session = [
+        ("SERVO_SOCKET", "/nonexistent/servo.sock"),
+        ("SERVO_SESSION_ID", "S1"),
+        ("PATH", bin.to_str().expect("utf8")),
+    ];
 
-    assert_ne!(ran.code, format!("{:?}", ExitCode::SUCCESS));
-    assert!(!ran.stderr.is_empty());
+    let untrusted = home
+        .start(shim, &["ls"], &session, "")
+        .exits(crate::shim::UNREACHABLE);
+    assert!(
+        untrusted.stderr.contains("SERVO_TOKEN is not set"),
+        "{}",
+        untrusted.stderr
+    );
+
+    let with_token: Vec<_> = session.into_iter().chain([("SERVO_TOKEN", "t")]).collect();
+    let unreachable = home
+        .start(shim, &["ls"], &with_token, "")
+        .exits(crate::shim::UNREACHABLE);
+    assert!(
+        !unreachable.stderr.contains("is not set"),
+        "{}",
+        unreachable.stderr
+    );
 }
