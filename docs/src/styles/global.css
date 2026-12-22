@@ -1940,6 +1940,23 @@ body.has-no-chrome {
   overflow-wrap: break-word;
 }
 
+.code-token--command {
+  color: var(--accent);
+}
+
+.code-token--file {
+  color: var(--steer);
+}
+
+.code-token--shortcut {
+  color: var(--user);
+}
+
+.code-token--shortcut .code-token-plus,
+.code-token-plus {
+  color: var(--prose);
+}
+
 .prose .heading-anchor,
 .standalone .heading-anchor {
   color: inherit;
@@ -2914,6 +2931,10 @@ details[open] > summary .ft-icon--open {
   color: var(--accent);
   font-family: inherit;
   font-size: inherit;
+}
+
+.tui-mock-screen :is(.tui-markdown-body, .tui-command-output) :is(.code-token, .code-token-plus) {
+  color: inherit;
 }
 
 .tui-mock-screen .tui-markdown-body :is(strong, b) {

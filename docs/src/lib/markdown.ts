@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import Slugger from 'github-slugger';
+import { tokenizeInlineCode } from './code-tokens.ts';
 
 type Node = {
   type: string;
@@ -56,6 +57,60 @@ export function remarkVersionLinks() {
     };
     walk(tree);
   };
+}
+
+function tokenSpanChildren(text: string): Node[] {
+  const children: Node[] = [];
+  let buffer = '';
+  for (const part of text.split(/(\+)/)) {
+    if (!part) continue;
+    if (part === '+') {
+      if (buffer) {
+        children.push({ type: 'text', value: buffer });
+        buffer = '';
+      }
+      children.push({
+        type: 'element',
+        tagName: 'span',
+        properties: { class: 'code-token-plus' },
+        children: [{ type: 'text', value: '+' }],
+      });
+    } else {
+      buffer += part;
+    }
+  }
+  if (buffer) children.push({ type: 'text', value: buffer });
+  return children;
+}
+
+function tokenizeCodeNode(node: Node): Node[] {
+  const children = node.children ?? [];
+  if (children.length === 0 || !children.every((child) => child.type === 'text')) return children;
+  const text = textContent(node);
+  const tokens = tokenizeInlineCode(text);
+  if (!tokens.some((token) => token.kind !== 'plain')) return children;
+  return tokens.map((token) => {
+    if (token.kind === 'plain') return { type: 'text', value: token.text };
+    return {
+      type: 'element',
+      tagName: 'span',
+      properties: { class: `code-token code-token--${token.kind}` },
+      children: token.kind === 'shortcut' ? tokenSpanChildren(token.text) : [{ type: 'text', value: token.text }],
+    };
+  });
+}
+
+function enhanceInlineCode(node: Node, insidePre = false): void {
+  if (!node.children) return;
+  const inPre = insidePre || (node.type === 'element' && node.tagName === 'pre');
+  node.children = node.children.map((child) => {
+    if (!inPre && child.type === 'element' && child.tagName === 'code') {
+      child.children = tokenizeCodeNode(child);
+      return child;
+    }
+    enhanceInlineCode(child, inPre);
+    return child;
+  });
 }
 
 function changelogPrefix(file: MarkdownFile | undefined): string | null {
@@ -150,5 +205,6 @@ export function rehypeDocEnhance() {
       });
     };
     walk(tree);
+    enhanceInlineCode(tree);
   };
 }
