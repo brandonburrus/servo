@@ -52,7 +52,7 @@ use crate::aside::{AsideSeed, Seed};
 use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
-use crate::dispatch::{CallScope, Dispatcher};
+use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
@@ -277,6 +277,25 @@ struct StagedReload {
     retained: Option<ReasoningEffort>,
     /// Whether the reload clears it.
     withdrawn: bool,
+    /// The dispatcher's next command table, when the session has a dispatcher.
+    prepared: Option<PreparedCommands>,
+}
+
+/// What a reload answers with, before its warnings are added.
+fn reload_report(
+    refresh: &mut SessionRefresh,
+    prompt_sha256: &Sha256Hex,
+    prompt_blob: &BlobRef,
+) -> ReloadReport {
+    let slash_commands = refresh
+        .slash_commands
+        .iter()
+        .map(|command| command.name().to_owned())
+        .collect();
+    ReloadReport::new(prompt_sha256.clone(), prompt_blob.clone())
+        .with_plugins(refresh.plugins.clone())
+        .with_slash_commands(slash_commands)
+        .with_warnings(std::mem::take(&mut refresh.warnings))
 }
 
 /// What a reload changed about how commands are confined, which a config edit
@@ -876,18 +895,7 @@ impl Session {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let mut transcript = Transcript::from_events_ref(log.events.iter());
         let recorded = transcript.session().cloned();
-        // Only a choice the log did not record is worth saying again: the whole
-        // point of each field is that this run differs from the one that was
-        // stored, which is what `-m` or a different endpoint on a resume does.
-        // Model and provider are compared on their own, so a provider-only
-        // override is recorded too.
-        let (model, provider_name) = match recorded.as_ref() {
-            Some(info) => (
-                (info.model != settings.model).then(|| settings.model.clone()),
-                (info.provider != settings.provider).then(|| settings.provider.clone()),
-            ),
-            None => (None, None),
-        };
+        let (model, provider_name) = restated_choice(recorded.as_ref(), &settings);
         // This resume's own switch is a model change too, and its record is not
         // in `log`.
         let measured = (model.is_none() && provider_name.is_none())
@@ -1802,18 +1810,9 @@ impl Session {
             chosen,
             retained,
             withdrawn,
+            mut prepared,
         } = self.stage_reload(&mut refresh)?;
-
         let existing = self.settings.dispatcher.clone();
-        let mut prepared = if let Some(dispatcher) = &existing {
-            Some(
-                dispatcher
-                    .prepare_commands(&refresh.commands)
-                    .map_err(|error| Error::Other(error.to_string()))?,
-            )
-        } else {
-            None
-        };
 
         let identity = self.identity.clone();
         let settling = identity.settling();
@@ -1834,15 +1833,7 @@ impl Session {
             }
         }
 
-        let slash_commands = refresh
-            .slash_commands
-            .iter()
-            .map(|command| command.name().to_owned())
-            .collect();
-        let mut report = ReloadReport::new(prompt_sha256.clone(), prompt_blob.clone())
-            .with_plugins(refresh.plugins.clone())
-            .with_slash_commands(slash_commands)
-            .with_warnings(std::mem::take(&mut refresh.warnings));
+        let mut report = reload_report(&mut refresh, &prompt_sha256, &prompt_blob);
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
         // A prepared first dispatcher is bound and shimmed, but not yet
         // accepting; a failed commit above drops it and removes its socket.
@@ -1856,15 +1847,7 @@ impl Session {
         let before = self.info();
         // What this reload does to the provider's prompt cache is decided by what
         // it replaces, so it is read before the replacement.
-        let mut cache_causes = Vec::new();
-        if self.prompt_sha256 != prompt_sha256 {
-            cache_causes.push("the system prompt changed".to_owned());
-        }
-        if (self.settings.reasoning.caching == CacheMode::Markers)
-            != (refresh.reasoning.caching == CacheMode::Markers)
-        {
-            cache_causes.push("the cache markers were turned on or off".to_owned());
-        }
+        let cache_causes = self.reload_cache_causes(&prompt_sha256, &refresh.reasoning);
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
@@ -1950,13 +1933,41 @@ impl Session {
                 .map_err(|error| Error::Invalid(error.to_string()))?;
         }
         let withdrawn = chosen.is_some() && retained.is_none();
+
+        let prepared = match &self.settings.dispatcher {
+            Some(dispatcher) => Some(
+                dispatcher
+                    .prepare_commands(&refresh.commands)
+                    .map_err(|error| Error::Other(error.to_string()))?,
+            ),
+            None => None,
+        };
         Ok(StagedReload {
             prompt_sha256,
             prompt_blob,
             chosen,
             retained,
             withdrawn,
+            prepared,
         })
+    }
+
+    /// Why this reload will reset the provider's prompt cache, if it will.
+    fn reload_cache_causes(
+        &self,
+        prompt_sha256: &Sha256Hex,
+        reasoning: &ReasoningProfile,
+    ) -> Vec<String> {
+        let mut causes = Vec::new();
+        if self.prompt_sha256 != *prompt_sha256 {
+            causes.push("the system prompt changed".to_owned());
+        }
+        if (self.settings.reasoning.caching == CacheMode::Markers)
+            != (reasoning.caching == CacheMode::Markers)
+        {
+            causes.push("the cache markers were turned on or off".to_owned());
+        }
+        causes
     }
 
     /// Start a dispatcher this session has just adopted accepting commands.
@@ -3853,6 +3864,24 @@ fn unsupported_effort_message(
     profile: &ReasoningProfile,
 ) -> String {
     profile.refusal(provider, model, effort)
+}
+
+/// The model and provider `session.resumed` states. Only a choice the log did
+/// not record is worth saying again: the whole point of each field is that this
+/// run differs from the one that was stored, which is what `-m` or a different
+/// endpoint on a resume does. Model and provider are compared on their own, so a
+/// provider-only override is recorded too.
+fn restated_choice(
+    recorded: Option<&SessionInfo>,
+    settings: &SessionSettings,
+) -> (Option<String>, Option<String>) {
+    match recorded {
+        Some(info) => (
+            (info.model != settings.model).then(|| settings.model.clone()),
+            (info.provider != settings.provider).then(|| settings.provider.clone()),
+        ),
+        None => (None, None),
+    }
 }
 
 /// Prepare the provider, or `None` when the cancel lands first.

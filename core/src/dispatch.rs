@@ -36,6 +36,7 @@ use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
+use tokio::task::{JoinError, JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
@@ -1582,81 +1583,18 @@ impl Server {
             }
         };
 
-        // Admission and lookup share the reload gate, so a table replacement can
-        // neither slip between the lookup and the running count nor start while
-        // this invocation is already in flight. Admitted before the invocation is
-        // recorded, so an invocation the log says started is one a shutdown can
-        // already see.
-        let (spec, command, tracked) = {
-            let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.closed.load(Ordering::SeqCst) {
-                reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
-                return Ok(());
-            }
-            if self.reloading.load(Ordering::SeqCst) {
-                reply(
-                    frames,
-                    refuse(
-                        id,
-                        Refusal::Busy,
-                        "the session is reloading; try again shortly",
-                    ),
-                );
-                return Ok(());
-            }
-            let table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some((spec, command)) = table.get(&params.name) else {
-                drop(table);
-                reply(
-                    frames,
-                    refuse(
-                        id,
-                        Refusal::UnknownCommand,
-                        format!("`{}` is not a command this session hosts", params.name),
-                    ),
-                );
-                return Ok(());
-            };
-            let spec = spec.clone();
-            let command = Arc::clone(command);
-            drop(table);
-            let Some(tracked) = self.running.enter() else {
-                reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
-                return Ok(());
-            };
-            (spec, command, tracked)
+        let Some((spec, command, tracked)) = self.admit(id, &params.name, frames) else {
+            return Ok(());
         };
 
         let invocation_id = id::new_invocation_id();
         // The call's token is taken with its id, here at the start: an invocation
         // left running in the background is stopped by the turn it was invoked
         // in, and by no later one.
-        let active = self
-            .active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let (active, boundary) = self.call_context();
         let call_id = active.as_ref().map(|call| call.call_id.clone());
         let call = active.as_ref().map(|call| call.cancel.clone());
-        let boundary = self
-            .redaction
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let mut name = params.name.clone();
-        let mut argv = params.argv.clone();
-        if let Some(pass) = boundary.as_ref().and_then(|boundary| boundary.pass()) {
-            pass.text(&mut name);
-            for argument in &mut argv {
-                pass.text(argument);
-            }
-        }
-        self.emitter.commit(CommittedPayload::CommandInvoked {
-            call_id,
-            invocation_id: invocation_id.clone(),
-            name,
-            argv,
-        });
+        self.record_invoked(params, call_id, &invocation_id, boundary.as_ref());
         // The record is the invocation's only account of itself, so a command
         // whose start could not be written does not run: the same rule `run_call`
         // follows for a tool call.
@@ -1680,164 +1618,36 @@ impl Server {
                         return Ok(());
                     }
                 };
-            if call.as_ref().is_some_and(CancellationToken::is_cancelled) {
+            if let Some(why) = already_stopped(call.as_ref(), &tracked.cancel) {
                 self.finish(&invocation_id, 1, started, tracked);
-                reply(
-                    frames,
-                    refuse(id, Refusal::Failed, "the call was interrupted"),
-                );
-                return Ok(());
-            }
-            if tracked.cancel.is_cancelled() {
-                self.finish(&invocation_id, 1, started, tracked);
-                reply(
-                    frames,
-                    refuse(id, Refusal::Failed, "the invocation was cancelled"),
-                );
-                return Ok(());
-            }
-            let io = CommandIo::new(
-                Channel {
-                    frames: frames.clone(),
-                    output: Arc::clone(output),
-                    stream: Stream::Stdout,
-                },
-                Channel {
-                    frames: frames.clone(),
-                    output: Arc::clone(output),
-                    stream: Stream::Stderr,
-                },
-            );
-            let host = active
-                .as_ref()
-                .filter(|call| call.questions)
-                .and_then(|active| {
-                    self.questions
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone()
-                        .map(|wiring| {
-                            Arc::new(ModelQuestionHost {
-                                wiring,
-                                call_id: active.call_id.clone(),
-                                cancel: active.cancel.clone(),
-                                live: Arc::clone(&active.live),
-                                emitter: self.emitter.clone(),
-                                redaction: boundary.clone(),
-                            }) as Arc<dyn QuestionHost>
-                        })
-                });
-            let io = match host {
-                Some(host) => io.with_question_host(host),
-                None => io,
-            };
-            // The future is spawned rather than awaited so a plugin that panics
-            // fails its own invocation instead of the connection or the session.
-            //
-            // The session the command runs inside is in scope for its task, so a
-            // handle on that same session refuses to be asked from in here rather
-            // than queueing a turn behind the command that is waiting for it.
-            //
-            // It runs on the invocation runtime rather than this one, so a command
-            // that blocks its thread leaves the deadline above pollable.
-            //
-            // A lone `--help` goes to the command first, so a command whose help
-            // depends on something it only learns at run time can say it; `None`
-            // leaves the answer to the spec, printed below.
-            let running_in = self.session.as_ref().map(|session| session.id());
-            let mut ran = invocations().spawn(async move {
-                let work = async move {
-                    if wants_help {
-                        command.help(invocation, io).await
-                    } else {
-                        command.invoke(invocation, io).await.map(Some)
-                    }
-                };
-                match running_in {
-                    Some(session) => crate::child::EXECUTING.scope(session, work).await,
-                    None => work.await,
+                if let Some(message) = why.refusal() {
+                    reply(frames, refuse(id, Refusal::Failed, message));
                 }
-            });
+                return Ok(());
+            }
+            let io = self.command_io(active.as_ref(), boundary.as_ref(), frames, output);
+            let mut ran = self.spawn_command(command, invocation, io, wants_help);
             // Named before it is waited on, so a shutdown that arrives while it
             // runs stops it and lets it record its own completion.
             self.running.hand(tracked.id, ran.abort_handle());
-            // An interrupted call stops the command as well as a shim that hung
-            // up does: a shim that ignores SIGINT, or that was put in the
-            // background, never hangs up, and a child turn the command waits on
-            // would outlive the interrupt until the shell's SIGKILL, or forever.
-            // An invocation from outside any call has nothing to interrupt it.
-            let interrupted = async {
-                match &call {
-                    Some(cancel) => cancel.cancelled().await,
-                    None => std::future::pending().await,
-                }
-            };
-            enum Stopped {
-                HungUp,
-                CallInterrupted,
-                Shutdown,
-            }
-            enum End {
-                Joined(Result<Result<Option<i32>, servo_agent_sdk::Error>, tokio::task::JoinError>),
-                Stopped(Stopped),
-            }
-            let end = tokio::select! {
-                biased;
-                () = interrupted => End::Stopped(Stopped::CallInterrupted),
-                () = tracked.cancel.cancelled() => End::Stopped(Stopped::Shutdown),
-                joined = &mut ran => End::Joined(joined),
-                () = hung_up => End::Stopped(Stopped::HungUp),
-            };
-            let joined = match end {
+            let joined = match wait_for(&mut ran, call.as_ref(), &tracked.cancel, hung_up).await {
                 End::Joined(joined) => joined,
                 End::Stopped(why) => {
-                    tracked.cancel.cancel();
-                    // The command gets a bounded chance to stop its children
-                    // and return after it sees `invocation.cancel`. A future
-                    // that ignores cancellation is aborted after that.
-                    if tokio::time::timeout(COMMAND_CANCEL_GRACE, &mut ran)
-                        .await
-                        .is_err()
-                    {
-                        ran.abort();
-                        let _ = ran.await;
-                    }
+                    stop_command(&mut ran, &tracked.cancel).await;
                     self.finish(&invocation_id, 1, started, tracked);
-                    match why {
-                        Stopped::HungUp => {}
-                        Stopped::CallInterrupted => {
-                            reply(
-                                frames,
-                                refuse(id, Refusal::Failed, "the call was interrupted"),
-                            );
-                        }
-                        Stopped::Shutdown => {
-                            reply(
-                                frames,
-                                refuse(id, Refusal::Failed, "the invocation was cancelled"),
-                            );
-                        }
+                    if let Some(message) = why.refusal() {
+                        reply(frames, refuse(id, Refusal::Failed, message));
                     }
                     return Ok(());
                 }
             };
-            match joined {
-                Ok(Ok(Some(code))) => code,
-                Ok(Ok(None)) => {
+            match exit_of(joined) {
+                Ok(Some(code)) => code,
+                Ok(None) => {
                     emit(frames, Stream::Stdout, help_text(&spec.help));
                     0
                 }
-                Ok(Err(error)) => {
-                    self.finish(&invocation_id, 1, started, tracked);
-                    reply(frames, refuse(id, Refusal::Failed, error.to_string()));
-                    return Ok(());
-                }
-                Err(join) => {
-                    let message = if join.is_cancelled() {
-                        "the invocation was cancelled"
-                    } else {
-                        "the command panicked"
-                    };
+                Err(message) => {
                     self.finish(&invocation_id, 1, started, tracked);
                     reply(frames, refuse(id, Refusal::Failed, message));
                     return Ok(());
@@ -1845,16 +1655,184 @@ impl Server {
             }
         };
         self.finish(&invocation_id, exit_code, started, tracked);
-        reply(
-            frames,
-            Frame::Reply(Box::new(Response {
-                jsonrpc: VERSION.to_owned(),
-                id,
-                result: Some(InvokeResult::new(exit_code)),
-                error: None,
-            })),
-        );
+        reply(frames, answer(id, exit_code));
         Ok(())
+    }
+
+    /// Look up a command and count it as running, or refuse the invocation.
+    fn admit(
+        &self,
+        id: u64,
+        name: &str,
+        frames: &mpsc::UnboundedSender<Frame>,
+    ) -> Option<(CommandSpec, Arc<dyn Command>, Tracked)> {
+        // Admission and lookup share the reload gate, so a table replacement can
+        // neither slip between the lookup and the running count nor start while
+        // this invocation is already in flight. Admitted before the invocation is
+        // recorded, so an invocation the log says started is one a shutdown can
+        // already see.
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.closed.load(Ordering::SeqCst) {
+            reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
+            return None;
+        }
+        if self.reloading.load(Ordering::SeqCst) {
+            reply(
+                frames,
+                refuse(
+                    id,
+                    Refusal::Busy,
+                    "the session is reloading; try again shortly",
+                ),
+            );
+            return None;
+        }
+        let table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((spec, command)) = table.get(name) else {
+            drop(table);
+            reply(
+                frames,
+                refuse(
+                    id,
+                    Refusal::UnknownCommand,
+                    format!("`{name}` is not a command this session hosts"),
+                ),
+            );
+            return None;
+        };
+        let spec = spec.clone();
+        let command = Arc::clone(command);
+        drop(table);
+        let Some(tracked) = self.running.enter() else {
+            reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
+            return None;
+        };
+        Some((spec, command, tracked))
+    }
+
+    /// The model's call in flight and the redaction in force, as of now.
+    fn call_context(
+        &self,
+    ) -> (
+        Option<ActiveCall>,
+        Option<crate::plugins::RedactionBoundary>,
+    ) {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let boundary = self
+            .redaction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        (active, boundary)
+    }
+
+    /// Record that a command was asked for, its name and arguments redacted.
+    fn record_invoked(
+        &self,
+        params: &InvokeParams,
+        call_id: Option<CallId>,
+        invocation_id: &InvocationId,
+        boundary: Option<&crate::plugins::RedactionBoundary>,
+    ) {
+        let mut name = params.name.clone();
+        let mut argv = params.argv.clone();
+        if let Some(pass) = boundary.and_then(|boundary| boundary.pass()) {
+            pass.text(&mut name);
+            for argument in &mut argv {
+                pass.text(argument);
+            }
+        }
+        self.emitter.commit(CommittedPayload::CommandInvoked {
+            call_id,
+            invocation_id: invocation_id.clone(),
+            name,
+            argv,
+        });
+    }
+
+    /// The command's output channels, with someone to ask when the call it runs
+    /// inside may ask.
+    fn command_io(
+        &self,
+        active: Option<&ActiveCall>,
+        boundary: Option<&crate::plugins::RedactionBoundary>,
+        frames: &mpsc::UnboundedSender<Frame>,
+        output: &Arc<Output>,
+    ) -> CommandIo {
+        let io = CommandIo::new(
+            Channel {
+                frames: frames.clone(),
+                output: Arc::clone(output),
+                stream: Stream::Stdout,
+            },
+            Channel {
+                frames: frames.clone(),
+                output: Arc::clone(output),
+                stream: Stream::Stderr,
+            },
+        );
+        let host = active.filter(|call| call.questions).and_then(|active| {
+            self.questions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+                .map(|wiring| {
+                    Arc::new(ModelQuestionHost {
+                        wiring,
+                        call_id: active.call_id.clone(),
+                        cancel: active.cancel.clone(),
+                        live: Arc::clone(&active.live),
+                        emitter: self.emitter.clone(),
+                        redaction: boundary.cloned(),
+                    }) as Arc<dyn QuestionHost>
+                })
+        });
+        match host {
+            Some(host) => io.with_question_host(host),
+            None => io,
+        }
+    }
+
+    /// Start the command on a task of its own.
+    ///
+    /// The future is spawned rather than awaited so a plugin that panics fails
+    /// its own invocation instead of the connection or the session.
+    ///
+    /// The session the command runs inside is in scope for its task, so a handle
+    /// on that same session refuses to be asked from in here rather than
+    /// queueing a turn behind the command that is waiting for it.
+    ///
+    /// It runs on the invocation runtime rather than this one, so a command that
+    /// blocks its thread leaves the caller's deadline pollable.
+    ///
+    /// A lone `--help` goes to the command first, so a command whose help depends
+    /// on something it only learns at run time can say it; `None` leaves the
+    /// answer to the spec.
+    fn spawn_command(
+        &self,
+        command: Arc<dyn Command>,
+        invocation: Invocation,
+        io: CommandIo,
+        wants_help: bool,
+    ) -> JoinHandle<SdkResult<Option<i32>>> {
+        let running_in = self.session.as_ref().map(|session| session.id());
+        invocations().spawn(async move {
+            let work = async move {
+                if wants_help {
+                    command.help(invocation, io).await
+                } else {
+                    command.invoke(invocation, io).await.map(Some)
+                }
+            };
+            match running_in {
+                Some(session) => crate::child::EXECUTING.scope(session, work).await,
+                None => work.await,
+            }
+        })
     }
 
     /// Record the invocation's end and let go of what said it was running.
@@ -1874,6 +1852,95 @@ impl Server {
             duration_ms: started.elapsed().as_millis() as u64,
         });
         drop(tracked);
+    }
+}
+
+/// Why an invocation was stopped before its command returned.
+enum Stopped {
+    HungUp,
+    CallInterrupted,
+    Shutdown,
+}
+
+impl Stopped {
+    /// What the shim is told, when it is still there to be told.
+    fn refusal(&self) -> Option<&'static str> {
+        match self {
+            Self::HungUp => None,
+            Self::CallInterrupted => Some("the call was interrupted"),
+            Self::Shutdown => Some("the invocation was cancelled"),
+        }
+    }
+}
+
+/// What a command's task answered.
+type Joined = Result<SdkResult<Option<i32>>, JoinError>;
+
+/// How the wait on a command ended.
+enum End {
+    Joined(Joined),
+    Stopped(Stopped),
+}
+
+/// What already stops an invocation from starting, if anything does.
+fn already_stopped(
+    call: Option<&CancellationToken>,
+    shutdown: &CancellationToken,
+) -> Option<Stopped> {
+    if call.is_some_and(CancellationToken::is_cancelled) {
+        return Some(Stopped::CallInterrupted);
+    }
+    shutdown.is_cancelled().then_some(Stopped::Shutdown)
+}
+
+/// Wait for a command to return, or for the first thing that stops it.
+async fn wait_for(
+    ran: &mut JoinHandle<SdkResult<Option<i32>>>,
+    call: Option<&CancellationToken>,
+    shutdown: &CancellationToken,
+    hung_up: impl Future<Output = ()>,
+) -> End {
+    // An interrupted call stops the command as well as a shim that hung up does:
+    // a shim that ignores SIGINT, or that was put in the background, never hangs
+    // up, and a child turn the command waits on would outlive the interrupt
+    // until the shell's SIGKILL, or forever. An invocation from outside any call
+    // has nothing to interrupt it.
+    let interrupted = async {
+        match call {
+            Some(cancel) => cancel.cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        () = interrupted => End::Stopped(Stopped::CallInterrupted),
+        () = shutdown.cancelled() => End::Stopped(Stopped::Shutdown),
+        joined = ran => End::Joined(joined),
+        () = hung_up => End::Stopped(Stopped::HungUp),
+    }
+}
+
+/// Give a command a bounded chance to stop its children and return after it sees
+/// `invocation.cancel`; one that ignores cancellation is aborted after that.
+async fn stop_command(ran: &mut JoinHandle<SdkResult<Option<i32>>>, cancel: &CancellationToken) {
+    cancel.cancel();
+    if tokio::time::timeout(COMMAND_CANCEL_GRACE, &mut *ran)
+        .await
+        .is_err()
+    {
+        ran.abort();
+        let _ = ran.await;
+    }
+}
+
+/// The exit code a finished command's task answered, `None` for help left to the
+/// spec, or why there is none.
+fn exit_of(joined: Joined) -> Result<Option<i32>, String> {
+    match joined {
+        Ok(Ok(code)) => Ok(code),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(join) if join.is_cancelled() => Err("the invocation was cancelled".to_owned()),
+        Err(_) => Err("the command panicked".to_owned()),
     }
 }
 
@@ -1927,6 +1994,15 @@ fn refuse(id: u64, refusal: Refusal, message: impl Into<String>) -> Frame {
         id,
         result: None,
         error: Some(RpcError::new(refusal, message)),
+    }))
+}
+
+fn answer(id: u64, exit_code: i32) -> Frame {
+    Frame::Reply(Box::new(Response {
+        jsonrpc: VERSION.to_owned(),
+        id,
+        result: Some(InvokeResult::new(exit_code)),
+        error: None,
     }))
 }
 
