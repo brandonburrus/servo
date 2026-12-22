@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Subagents
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
 
 A session can start other sessions to work for it. Each one, an **agent**, has its own
@@ -17,8 +17,8 @@ conversation, its own log, and one task. The model starts agents with the `agent
 the owner with `/agents`, and a script runs one with `servo run --agent`. This is the base
 the workflow feature (`F58`) builds on.
 
-Every command, flag, config key, file field, and SDK name below is a proposal until the
-owner approves this spec.
+The owner approved the commands, flags, config keys, file fields, and SDK names below. A
+change to one goes back to the owner before it is built.
 
 ## Constraints
 
