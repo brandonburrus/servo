@@ -9,7 +9,7 @@ reads your project, runs commands, changes files, and reports what it found.
 
 You can ask Servo to fix a failing test, explain an unfamiliar module, update a
 dependency, or carry out a multi-step change. It works in the folder where you
-start it and runs commands under a sandbox.
+start it. On macOS, it runs commands under a sandbox by default.
 
 ## What you can do with Servo
 
@@ -31,8 +31,9 @@ again.
 
 ## What stays under your control
 
-Servo keeps you in the loop. Commands run under a sandbox that limits writes and
-network access. When the sandbox refuses a command, Servo asks whether to deny
+Servo keeps you in the loop. On macOS, commands run under a sandbox that limits
+writes and network access by default. Other platforms run commands with your
+user permissions. When the sandbox refuses a command, Servo asks whether to deny
 it, allow the named access once, or run it without the sandbox.
 
 Every session is saved, every change to a git checkout gets a restore point, and

@@ -18,9 +18,11 @@ The model starts a job like this:
 job start --name tests -- npm test
 ```
 
-`job start` runs the exact command after `--` without a shell, in the session's
-working directory, with no input. It returns the job ID immediately and does not
-wait for output. IDs are whole numbers assigned in increasing order.
+`job start` runs the exact command after `--` without a shell, in the current
+working directory, with no input. A command like
+`cd subproject && job start -- npm test` runs the tests in `subproject`. It
+returns the job ID immediately and does not wait for output. IDs are whole
+numbers assigned in increasing order.
 
 Output goes to a private log in the session directory. Add `--name` to label a
 job in lists. A name is only a label. An ID names one job within its session.

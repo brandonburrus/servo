@@ -48,7 +48,8 @@ provider that needs a keychain key then fails on first use with an error naming
 the plugin.
 
 `context` is optional: setting `context.disabled` to `true` removes the
-`context` command, the tool-result meter, and the `core.edits` policy, and the
+`context` command, the tool-result meter, and the `core.edits` policy. While
+`compaction` is enabled its policy still applies edits; with both disabled, the
 model is sent the whole transcript.
 
 `compaction` is optional: setting `compaction.disabled` to `true` removes

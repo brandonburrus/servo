@@ -143,10 +143,13 @@ servo plugin disable context
 servo plugin disable compaction
 ```
 
-Disabling `context` removes the `context` command, the meter, and the edits.
-Disabling `compaction` removes `/compact` and automatic compaction. Compaction
-still works without the `context` plugin, but then the model cannot pin messages
-or check the window, and automatic compaction still needs a known window.
+Disabling `context` removes the `context` command and the meter. Disabling
+`compaction` removes `/compact` and automatic compaction.
+
+Edits already recorded are still applied by whichever of the two plugins stays
+enabled. To send the model the unedited history, disable both. Compaction still
+works without `context`, but then the model cannot pin messages or check the
+window, and automatic compaction still needs a known window.
 
 ## Recap
 
