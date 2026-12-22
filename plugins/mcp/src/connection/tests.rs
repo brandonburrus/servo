@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::DEFAULT_CALL_TIMEOUT;
 use crate::error::Kind;
 use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, entry, entry_with_env, eventually, resolved, shadowed};
@@ -691,6 +692,49 @@ async fn concurrent_in_flight_failures_do_not_replay_and_the_next_call_reconnect
     assert_eq!(fake.attempts(), 2);
 }
 
+/// [`server`], with the entry's own call timeout.
+fn server_with_timeout(fake: &Arc<Fake>, seconds: u64) -> Server {
+    let mut entry = entry("fixture", ConfigScope::User, USER_FILE);
+    entry.def.timeout_s = Some(seconds);
+    Server::new(entry, SecretsHandle::new(), fake.clone()).with_delays(Vec::new())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_shorter_call_timeout_drops_the_call_at_the_configured_time() {
+    let fake = Arc::new(Fake::serving());
+    let server = server_with_timeout(&fake, 5);
+    server.tools(cwd()).await.expect("connects");
+    let started = Instant::now();
+
+    let error = server
+        .call(cwd(), "slow", arguments(json!({ "ms": 10_000 })))
+        .await
+        .expect_err("the call times out");
+
+    assert!(
+        error.problem().contains("took longer than 5 seconds"),
+        "{}",
+        error.problem()
+    );
+    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_longer_call_timeout_lets_a_call_past_two_minutes_finish() {
+    let fake = Arc::new(Fake::serving());
+    let server = server_with_timeout(&fake, 600);
+    server.tools(cwd()).await.expect("connects");
+    let started = Instant::now();
+
+    server
+        .call(cwd(), "slow", arguments(json!({ "ms": 300_000 })))
+        .await
+        .expect("the call finishes inside its timeout");
+
+    assert!(started.elapsed() >= Duration::from_secs(300));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_not_replayed() {
     let fake = Arc::new(Fake::serving());
@@ -711,7 +755,11 @@ async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_n
             "{}",
             error.problem()
         );
-    assert!(started.elapsed() >= CALL_TIMEOUT, "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() >= DEFAULT_CALL_TIMEOUT,
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(fake.attempts(), 1, "the call was not repeated");
     let result = server
         .call(cwd(), "echo", arguments(json!({ "text": "next" })))

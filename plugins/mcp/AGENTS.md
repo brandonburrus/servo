@@ -22,7 +22,9 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - `connection.rs` owns one connection per server: started on first use by default
   (`mcp.<name>.start = "eager"` warms it from `SessionStart`), tool list
   cached until the server says it changed, reconnect with bounded retries on start,
-  never a repeat of a tool call that may already have taken effect. A `Starter` makes
+  never a repeat of a tool call that may already have taken effect. A server's
+  `timeout_s` bounds a tool call and raises the SSE idle limit with it; the config key
+  tree in core's `schema.rs` names it too. A `Starter` makes
   connections so tests can serve MCP from inside the process.
 - `client.rs` is the handshake every transport shares (`server/discover`, falling back
   to `initialize`). `stdio.rs`, `remote.rs`, `http.rs`, `sse.rs` are the transports;

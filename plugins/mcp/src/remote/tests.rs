@@ -162,6 +162,7 @@ fn request<'a>(
     headers: &[(&str, &str)],
 ) -> RemoteRequest<'a> {
     RemoteRequest {
+        call_timeout: crate::config::DEFAULT_CALL_TIMEOUT,
         server: "fixture",
         url,
         headers: headers

@@ -22,8 +22,7 @@ use sse_stream::Sse;
 use url::Url;
 
 use crate::http::{
-    EVENT_STREAM, HttpError, JSON, MAX_SSE_EVENT_SIZE, SSE_IDLE_TIMEOUT, client_builder,
-    event_stream, media_type_is,
+    EVENT_STREAM, HttpError, JSON, MAX_SSE_EVENT_SIZE, client_builder, event_stream, media_type_is,
 };
 
 /// How long the server has to send the `endpoint` event after the stream opens.
@@ -140,12 +139,14 @@ impl fmt::Debug for SseTransport {
     }
 }
 
-/// Open the stream, wait for the `endpoint` event, and return the transport.
+/// [`connect_with_idle`] at the default idle limit.
+#[cfg(test)]
 pub(crate) async fn connect(options: Connect) -> Result<SseTransport, LegacyError> {
-    connect_with_idle(options, SSE_IDLE_TIMEOUT).await
+    connect_with_idle(options, crate::http::SSE_IDLE_TIMEOUT).await
 }
 
-/// Open the stream with a chosen idle timeout between body chunks.
+/// Open the stream, wait for the `endpoint` event, and return the transport,
+/// which ends a stream quiet for `idle_timeout`.
 pub(crate) async fn connect_with_idle(
     options: Connect,
     idle_timeout: Duration,

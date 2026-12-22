@@ -1349,3 +1349,26 @@ fn a_removed_root_is_not_taken_for_a_plugin_when_a_key_is_located() {
         error.problem()
     );
 }
+
+#[test]
+fn an_mcp_servers_call_timeout_states_its_scope_and_timing_in_the_tree() {
+    let key = |key: &str| super::super::keys::parse(key).expect("a well-formed key");
+    let entry = deepest(&key("mcp.servers.github.timeout_s")).expect("a key");
+    assert_eq!(
+        (entry.name, entry.scope, entry.applies),
+        ("timeout_s", Scope::TrustGated, ConfigApply::Reload)
+    );
+    // The rest of the block still belongs to the plugin.
+    for other in [
+        "mcp.servers.github.command",
+        "mcp.servers.github",
+        "mcp.other",
+    ] {
+        assert!(located(other).is_ok(), "{other}");
+    }
+    assert_eq!(
+        located("mcp.servers.github.timeout_s").unwrap(),
+        KeyOwner::Plugin("mcp".into())
+    );
+    assert!(located("mcp.servers.github.timeout_s.below").is_err());
+}

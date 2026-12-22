@@ -17,7 +17,7 @@ use url::Url;
 use crate::client::{self, Client, ElicitationBridge, StartError};
 use crate::config::OAuthConfig;
 use crate::error::{Kind, McpError};
-use crate::http::{HttpClient, HttpError, oauth_http_client};
+use crate::http::{HttpClient, HttpError, SSE_IDLE_TIMEOUT, oauth_http_client};
 use crate::oauth;
 use crate::sse::{self, Connect, ENDPOINT_TIMEOUT, LegacyError, TokenSource};
 
@@ -31,6 +31,8 @@ pub(crate) struct RemoteRequest<'a> {
     pub headers: Vec<(String, String)>,
     /// A pre-registered OAuth client, when the entry names one.
     pub oauth: Option<&'a OAuthConfig>,
+    /// How long one tool call may run: a stream is not ended as idle before then.
+    pub call_timeout: Duration,
     /// Where stored OAuth credentials are read from.
     pub secrets: &'a SecretsHandle,
     /// The project root exposed to the server as an MCP root, when there is one.
@@ -115,12 +117,14 @@ async fn connect_http(
     manager: Option<AuthorizationManager>,
 ) -> Result<Client, StartError> {
     let headers = custom_headers(&request.headers)?;
-    let http = HttpClient::new().map_err(|error| {
-        StartError::Failed(format!(
-            "the HTTP client could not start: {}",
-            HttpError::from(error)
-        ))
-    })?;
+    let http = HttpClient::new()
+        .map_err(|error| {
+            StartError::Failed(format!(
+                "the HTTP client could not start: {}",
+                HttpError::from(error)
+            ))
+        })?
+        .outliving(request.call_timeout);
     let mut config = StreamableHttpClientTransportConfig::with_uri(request.url.as_str())
         .custom_headers(headers.into_iter().collect::<HashMap<_, _>>());
     let mut retry = ExponentialBackoff::default();
@@ -168,14 +172,16 @@ async fn connect_sse(
     endpoint_timeout: Duration,
 ) -> Result<Client, StartError> {
     let headers = custom_headers(&request.headers)?;
-    let transport = sse::connect(Connect {
+    let options = Connect {
         url: request.url.clone(),
         headers: headers.into_iter().collect(),
         token: manager.map(token_source),
         endpoint_timeout,
-    })
-    .await
-    .map_err(start_error)?;
+    };
+    let idle_timeout = SSE_IDLE_TIMEOUT.max(request.call_timeout);
+    let transport = sse::connect_with_idle(options, idle_timeout)
+        .await
+        .map_err(start_error)?;
     client::serve(
         transport,
         request.server,

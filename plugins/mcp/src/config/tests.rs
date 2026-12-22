@@ -147,6 +147,38 @@ fn servers_start_lazily_unless_configured_eager() {
 }
 
 #[test]
+fn a_call_timeout_is_two_minutes_unless_the_entry_sets_one() {
+    let unset = parse(json!({ "command": "run" })).unwrap();
+    assert_eq!(unset.call_timeout(), Duration::from_secs(120));
+    assert!(unset.to_json().get("timeout_s").is_none());
+
+    for entry in [
+        json!({ "command": "run", "timeout_s": 600 }),
+        json!({ "type": "http", "url": "https://h.example/mcp", "timeout_s": 600 }),
+        json!({ "type": "sse", "url": "https://h.example/sse", "timeout_s": 600 }),
+    ] {
+        let set = parse(entry).expect("parses");
+        assert_eq!(set.call_timeout(), Duration::from_secs(600));
+        assert_eq!(set.to_json()["timeout_s"], json!(600));
+        assert_eq!(parse(set.to_json()).expect("reparses"), set);
+    }
+    // A changed timeout is a changed definition, so a project approval lapses.
+    let set = parse(json!({ "command": "run", "timeout_s": 600 })).unwrap();
+    assert_ne!(set.definition_sha256(), unset.definition_sha256());
+}
+
+#[test]
+fn a_call_timeout_that_is_not_a_positive_whole_number_is_refused() {
+    for value in [json!(0), json!(-1), json!(1.5), json!("30"), json!(null)] {
+        let message = problem(parse(json!({ "command": "run", "timeout_s": value })));
+        assert!(
+            message.contains("`mcp.servers.github.timeout_s` must be a whole number of seconds"),
+            "{value}: {message}"
+        );
+    }
+}
+
+#[test]
 fn names_are_lower_case_words_that_fit_a_command_name() {
     assert!(is_valid_name("github"));
     assert!(is_valid_name("my-server2"));

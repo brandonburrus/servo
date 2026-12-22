@@ -65,6 +65,7 @@ Servers live under the top-level `mcp` plugin entry, keyed by server name:
 | `oauth` | object | http, sse | Optional pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only), `scopes` (array of strings), `callback_port` (integer 1024-65535). |
 | `description` | string | all | The command's index summary, sixty words at most. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
 | `start` | `"lazy"` \| `"eager"` | all | When the session starts the connection. Optional; `lazy` when absent, so a server starts the first time a command, listing, or status check needs it. `eager` starts the connection in the background when the session begins. |
+| `timeout_s` | integer | all | Seconds one tool call may run before the connection is dropped. Optional; a whole number above zero, 120 when absent. A remote server's SSE idle limit grows with a longer value. The `mcp-<name>` command also ends at its `bash` call's own timeout. A project file may set it under the server's approval, and a change applies after `/reload`. |
 
 A **value** in `env` or `headers` is either a plain string or a secret reference
 `{ "secret": "<name>" }`, resolved from the secret store when the server
@@ -269,7 +270,8 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   connects are limited to 15 seconds, and keepalive probes start after 30 seconds
   of silence, repeat every 15 seconds, and give up after three; there is no total
   request timeout. An SSE response body (streamable HTTP or legacy SSE) that sends
-  no bytes for 120 seconds ends with an idle error, so a half-open stream cannot
+  no bytes for 120 seconds, or for the server's `timeout_s` when that is longer,
+  ends with an idle error, so a half-open stream cannot
   hold a connection open forever. An expired MCP session is re-initialized. Only
   same-origin 307 and 308 redirects are followed, at most 10, so headers never
   leave the server's origin. A JSON reply or one SSE event over 16 MiB fails the
@@ -285,8 +287,8 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   fails in a way worth retrying (a remote server that is not answering yet) is tried
   again up to three times, after 0.5, 1, and 2 seconds, then fails the request; the
   next request starts a fresh cycle, so a server that recovers is picked up without a
-  reload. A tool call that has no result after 120 seconds or a tool listing after
-  60 seconds drops the connecting generation and fails with a reconnect hint. A
+  reload. A tool call that has no result after the server's `timeout_s` (120 seconds
+  unless set) or a tool listing after 60 seconds drops the connecting generation and fails with a reconnect hint. A
   request that is in flight when the connection closes or times out is not repeated,
   because a tool call may already have taken effect: it exits 1 and says to run the
   command again. A late failure from an older generation does not drop a newer

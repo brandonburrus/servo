@@ -45,9 +45,6 @@ const FAILURE_CACHE: Duration = Duration::from_secs(5);
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How long one tool call may take before the connection is dropped.
-const CALL_TIMEOUT: Duration = Duration::from_secs(120);
-
 /// The message rmcp uses for a streamable HTTP response stream that ended
 /// before its final response. A request is not safe to repeat after that.
 const STREAM_CLOSED: &str = "streamable HTTP response stream closed before its final response";
@@ -156,6 +153,7 @@ impl Starter for Transports {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
                 remote::start_http(RemoteRequest {
                     server: name,
+                    call_timeout: def.call_timeout(),
                     url,
                     headers,
                     oauth: oauth.as_ref(),
@@ -177,6 +175,7 @@ impl Starter for Transports {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
                 remote::start_sse(RemoteRequest {
                     server: name,
+                    call_timeout: def.call_timeout(),
                     url,
                     headers,
                     oauth: oauth.as_ref(),
@@ -691,20 +690,20 @@ impl Server {
                 drop_generation(&mut state, generation);
                 let detail = format!(
                     "calling tool `{tool}` took longer than {} seconds; the connection was dropped; run the command again to reconnect",
-                    CALL_TIMEOUT.as_secs()
+                    self.entry.def.call_timeout().as_secs()
                 );
                 Err(self.request_error(detail, said))
             }
         }
     }
 
-    /// `request` under [`CALL_TIMEOUT`], not counting the time the owner takes to
+    /// `request` under the server's call timeout, not counting the time the owner takes to
     /// answer a question the server asked: a budget that runs out while one is
     /// waiting starts again. `None` is a request that ran out of time.
     async fn within_budget<F: std::future::Future>(&self, request: F) -> Option<F::Output> {
         tokio::pin!(request);
         loop {
-            match tokio::time::timeout(CALL_TIMEOUT, &mut request).await {
+            match tokio::time::timeout(self.entry.def.call_timeout(), &mut request).await {
                 Ok(output) => return Some(output),
                 Err(_) if self.elicitation.waiting() => {}
                 Err(_) => return None,

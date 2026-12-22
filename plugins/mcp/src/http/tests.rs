@@ -555,6 +555,16 @@ async fn http_an_sse_stream_silent_for_the_idle_timeout_ends_with_an_error() {
     assert!(events.next().await.is_none());
 }
 
+#[test]
+fn a_stream_may_be_quiet_for_as_long_as_the_servers_call_may_run() {
+    let long = HttpClient::new()
+        .unwrap()
+        .outliving(Duration::from_secs(600));
+    assert_eq!(long.idle_timeout, Duration::from_secs(600));
+    let short = HttpClient::new().unwrap().outliving(Duration::from_secs(5));
+    assert_eq!(short.idle_timeout, SSE_IDLE_TIMEOUT);
+}
+
 #[tokio::test(start_paused = true)]
 async fn http_an_sse_stream_that_keeps_sending_data_is_not_closed_by_the_idle_timeout() {
     let chunks = stream::unfold(0u8, |sent| async move {

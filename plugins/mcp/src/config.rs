@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, SettingsLayer, Sha256Hex};
@@ -15,6 +16,8 @@ pub const MAX_NAME_LEN: usize = 28;
 
 /// The most words a server's description may spend on its index line.
 const MAX_DESCRIPTION_WORDS: usize = 60;
+/// How long a tool call may run when its server sets no `timeout_s`.
+pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Headers the transports set themselves, so a config cannot set them.
 const OWNED_HEADERS: &[&str] = &[
@@ -150,9 +153,18 @@ pub struct ServerDef {
     pub description: Option<String>,
     /// Whether the session starts this server before a command uses it.
     pub start: Start,
+    /// How many seconds one tool call may run, when the entry says.
+    pub timeout_s: Option<u64>,
 }
 
 impl ServerDef {
+    /// How long one tool call may run.
+    #[must_use]
+    pub fn call_timeout(&self) -> Duration {
+        self.timeout_s
+            .map_or(DEFAULT_CALL_TIMEOUT, Duration::from_secs)
+    }
+
     /// The command this server is reached through.
     #[must_use]
     pub fn command_name(&self) -> String {
@@ -235,6 +247,9 @@ impl ServerDef {
         }
         if self.start == Start::Eager {
             entry.insert("start".into(), Value::String(self.start.as_str().into()));
+        }
+        if let Some(seconds) = self.timeout_s {
+            entry.insert("timeout_s".into(), json!(seconds));
         }
         Value::Object(entry)
     }
@@ -362,6 +377,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             "cwd",
             "description",
             "start",
+            "timeout_s",
         ],
         _ => &[
             "type",
@@ -371,6 +387,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             "insecure",
             "description",
             "start",
+            "timeout_s",
         ],
     };
     for key in entry.keys() {
@@ -421,6 +438,19 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ));
         }
     };
+    let timeout_s =
+        match entry.get("timeout_s") {
+            None => None,
+            Some(value) => Some(value.as_u64().filter(|seconds| *seconds > 0).ok_or_else(
+                || {
+                    at.error(
+                        "timeout_s",
+                        "must be a whole number of seconds above zero",
+                        "omit it to give a tool call 120 seconds, or write `\"timeout_s\": 600`",
+                    )
+                },
+            )?),
+        };
     let transport = match kind {
         "stdio" => Transport::Stdio {
             command: required_string(&at, entry, "command")?,
@@ -472,6 +502,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         transport,
         description,
         start,
+        timeout_s,
     })
 }
 

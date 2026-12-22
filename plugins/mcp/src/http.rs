@@ -87,10 +87,10 @@ const TCP_KEEPALIVE_RETRIES: u32 = 3;
 
 /// How long an SSE response may send no bytes before its stream is ended.
 ///
-/// A valid call can run without interim events for as long as the connection layer's call
-/// timeout of 120 seconds, so the idle limit matches it; the call timeout bounds the POST
-/// stream, and this bounds a listener GET or a POST whose peer vanished without closing
-/// the socket.
+/// A valid call can run without interim events for as long as its server's call timeout,
+/// 120 seconds unless the entry sets one, so the idle limit matches it and grows with a
+/// longer one; the call timeout bounds the POST stream, and this bounds a listener GET or a
+/// POST whose peer vanished without closing the socket.
 pub(crate) const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The most redirects one request follows.
@@ -125,6 +125,13 @@ fn same_origin_redirects() -> reqwest::redirect::Policy {
 impl HttpClient {
     pub(crate) fn new() -> Result<Self, reqwest::Error> {
         Self::with_idle_timeout(SSE_IDLE_TIMEOUT)
+    }
+
+    /// The same client, whose streams may be quiet for as long as a call of
+    /// `call_timeout` may run.
+    pub(crate) fn outliving(mut self, call_timeout: Duration) -> Self {
+        self.idle_timeout = self.idle_timeout.max(call_timeout);
+        self
     }
 
     fn with_idle_timeout(idle_timeout: Duration) -> Result<Self, reqwest::Error> {

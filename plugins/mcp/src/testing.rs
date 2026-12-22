@@ -262,6 +262,7 @@ pub(crate) fn entry_with_env(
                 cwd: None,
             },
             description: None,
+            timeout_s: None,
         },
         scope,
         file: PathBuf::from(file),

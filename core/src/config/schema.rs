@@ -281,6 +281,29 @@ const ROOTS: &[Entry] = &[
     entry("theme", UserOnly, Restart, Node::String),
 ];
 
+/// The `mcp` plugin block, whose per-server keys that the tree names state
+/// their own scope and timing. The plugin checks the values.
+static MCP: Entry = entry(
+    "mcp",
+    TrustGated,
+    Reload,
+    Node::OpenObject(&[
+        entry("disabled", UserOnly, Reload, Node::Bool),
+        entry("hook_timeout_s", UserOnly, Reload, Node::Integer),
+        entry(
+            "servers",
+            TrustGated,
+            Reload,
+            Node::Map(&Node::OpenObject(&[entry(
+                "timeout_s",
+                TrustGated,
+                Reload,
+                Node::Integer,
+            )])),
+        ),
+    ]),
+);
+
 fn find<'a>(entries: &'a [Entry], name: &str) -> Option<&'a Entry> {
     entries.iter().find(|entry| entry.name == name)
 }
@@ -288,7 +311,10 @@ fn find<'a>(entries: &'a [Entry], name: &str) -> Option<&'a Entry> {
 /// The entry for a top-level key: a core domain, or else any plugin id. `None`
 /// for a root core reserves but no longer reads.
 fn root_entry(root: &str) -> Option<&'static Entry> {
-    find(ROOTS, root).or_else(|| (!is_reserved_root(root)).then_some(&PLUGIN))
+    find(ROOTS, root).or_else(|| match root {
+        "mcp" => Some(&MCP),
+        _ => (!is_reserved_root(root)).then_some(&PLUGIN),
+    })
 }
 
 /// The deepest entry `key` reaches: a segment the tree does not name stays with

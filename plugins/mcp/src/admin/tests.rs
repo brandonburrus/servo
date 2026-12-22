@@ -36,6 +36,7 @@ fn stdio_def(name: &str) -> ServerDef {
             cwd: None,
         },
         description: Some("Does a thing.".to_owned()),
+        timeout_s: None,
     }
 }
 
