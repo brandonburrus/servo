@@ -415,158 +415,202 @@ fn extract_models(
     let Some(models) = value.and_then(Value::as_object) else {
         return Ok(BTreeMap::new());
     };
-    let mut result = BTreeMap::new();
-    for (id, profile) in models {
-        let model_path = append(path, &[id]);
-        // A model's own capabilities replace its provider's one by one: each of
-        // efforts, echo, parts, system role, and request params is declared or it
-        // inherits.
-        let capabilities = match profile.get("capabilities") {
-            None => None,
-            Some(block) => {
-                let capabilities = append(&model_path, &["capabilities"]);
-                Some(ModelCapabilities {
-                    reasoning: reasoning_from(block.get("reasoning"), origins, &capabilities)?,
-                    parts: parts_from(
-                        block.get("parts"),
-                        origins,
-                        &append(&capabilities, &["parts"]),
-                    )?,
-                    system_role: system_role_from(
-                        block.get("system_role"),
-                        origins,
-                        &capabilities,
-                    )?,
-                    request_params: request_params_from(
-                        block.get("request_params"),
-                        origins,
-                        &capabilities,
-                    )?,
-                })
-            }
-        };
-        let request = request_from(
-            profile.get("request"),
-            origins,
-            &append(&model_path, &["request"]),
-            &format!("providers.{provider}.models.{id}"),
-        )?;
-        refuse_undeclared_knobs(
-            &request,
-            capabilities
-                .as_ref()
-                .and_then(|capabilities| capabilities.request_params.as_ref())
-                .or(provider_capabilities.request_params.as_ref()),
-            origins,
-            &model_path,
-            (provider, id),
-        )?;
-        let default_reasoning_effort = match profile.get("default_reasoning_effort") {
-            None => None,
-            Some(Value::String(value)) => {
-                let default_path = append(&model_path, &["default_reasoning_effort"]);
-                let effort = ReasoningEffort::parse(value.clone()).map_err(|error| {
-                    located(
-                        origins,
-                        &default_path,
-                        format!(
-                            "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {}",
-                            error.message()
-                        ),
-                        REASONING_CAPABILITIES_HINT,
-                    )
-                })?;
-                fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
-                    capabilities.efforts.as_deref()
-                }
-                let supported = capabilities
-                    .as_ref()
-                    .and_then(|capabilities| capabilities.reasoning.as_ref())
-                    .and_then(declared)
-                    .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
-                    .unwrap_or(&[]);
-                if !supported.contains(&effort) {
-                    let hint = if supported.is_empty() {
-                        REASONING_CAPABILITIES_HINT.to_owned()
-                    } else {
-                        format!(
-                            "use one of: {}, or declare `{effort}` in \
-                             providers.{provider}.capabilities.reasoning.efforts",
-                            supported
-                                .iter()
-                                .map(ReasoningEffort::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                    };
-                    return Err(located(
-                        origins,
-                        &default_path,
-                        format!(
-                            "providers.{provider}.models.{id}.default_reasoning_effort is `{effort}`, \
-                             which {provider}/{id} does not support"
-                        ),
-                        hint,
-                    ));
-                }
-                Some(effort)
-            }
-            Some(_) => {
-                return Err(wrong_type(
+    models
+        .iter()
+        .map(|(id, profile)| {
+            let model_path = append(path, &[id]);
+            let model = extract_model(
+                profile,
+                origins,
+                &model_path,
+                (provider, id),
+                provider_capabilities,
+            )?;
+            Ok((id.clone(), model))
+        })
+        .collect()
+}
+
+fn extract_model(
+    profile: &Value,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+    provider_capabilities: &ProviderCapabilities,
+) -> Result<ModelProfile, ConfigError> {
+    let owner = format!("providers.{provider}.models.{id}");
+    let capabilities = model_capabilities_from(profile.get("capabilities"), origins, model_path)?;
+    let request = request_from(
+        profile.get("request"),
+        origins,
+        &append(model_path, &["request"]),
+        &owner,
+    )?;
+    refuse_undeclared_knobs(
+        &request,
+        capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.request_params.as_ref())
+            .or(provider_capabilities.request_params.as_ref()),
+        origins,
+        model_path,
+        (provider, id),
+    )?;
+    let default_reasoning_effort = default_effort_from(
+        profile.get("default_reasoning_effort"),
+        origins,
+        model_path,
+        (provider, id),
+        capabilities.as_ref(),
+        provider_capabilities,
+    )?;
+    let context_window = context_window_from(
+        profile.get("context_window"),
+        origins,
+        model_path,
+        (provider, id),
+    )?;
+    let pricing = extract_pricing(
+        profile.get("pricing"),
+        origins,
+        &append(model_path, &["pricing"]),
+    )?;
+    let caching_path = append(model_path, &["caching"]);
+    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
+    Ok(ModelProfile {
+        default_reasoning_effort,
+        capabilities,
+        context_window,
+        pricing,
+        cache_rates,
+        caching,
+        request,
+    })
+}
+
+/// A model's own capabilities replace its provider's one by one: each of
+/// efforts, echo, parts, system role, and request params is declared or it
+/// inherits.
+fn model_capabilities_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    model_path: &KeyPath,
+) -> Result<Option<ModelCapabilities>, ConfigError> {
+    Ok(match value {
+        None => None,
+        Some(block) => {
+            let capabilities = append(model_path, &["capabilities"]);
+            Some(ModelCapabilities {
+                reasoning: reasoning_from(block.get("reasoning"), origins, &capabilities)?,
+                parts: parts_from(
+                    block.get("parts"),
                     origins,
-                    &append(&model_path, &["default_reasoning_effort"]),
-                    &format!("providers.{provider}.models.{id}.default_reasoning_effort"),
-                    "a string",
-                ));
+                    &append(&capabilities, &["parts"]),
+                )?,
+                system_role: system_role_from(block.get("system_role"), origins, &capabilities)?,
+                request_params: request_params_from(
+                    block.get("request_params"),
+                    origins,
+                    &capabilities,
+                )?,
+            })
+        }
+    })
+}
+
+fn default_effort_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+    capabilities: Option<&ModelCapabilities>,
+    provider_capabilities: &ProviderCapabilities,
+) -> Result<Option<ReasoningEffort>, ConfigError> {
+    Ok(match value {
+        None => None,
+        Some(Value::String(value)) => {
+            let default_path = append(model_path, &["default_reasoning_effort"]);
+            let effort = ReasoningEffort::parse(value.clone()).map_err(|error| {
+                located(
+                    origins,
+                    &default_path,
+                    format!(
+                        "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {}",
+                        error.message()
+                    ),
+                    REASONING_CAPABILITIES_HINT,
+                )
+            })?;
+            fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
+                capabilities.efforts.as_deref()
             }
-        };
-        let context_window = match profile.get("context_window") {
-            None => None,
-            Some(Value::Number(number)) if number.as_u64().is_some_and(|tokens| tokens > 0) => {
-                number.as_u64()
-            }
-            Some(_) => {
+            let supported = capabilities
+                .and_then(|capabilities| capabilities.reasoning.as_ref())
+                .and_then(declared)
+                .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
+                .unwrap_or(&[]);
+            if !supported.contains(&effort) {
+                let hint = if supported.is_empty() {
+                    REASONING_CAPABILITIES_HINT.to_owned()
+                } else {
+                    format!(
+                        "use one of: {}, or declare `{effort}` in \
+                         providers.{provider}.capabilities.reasoning.efforts",
+                        supported
+                            .iter()
+                            .map(ReasoningEffort::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
                 return Err(located(
                     origins,
-                    &append(&model_path, &["context_window"]),
+                    &default_path,
                     format!(
-                        "providers.{provider}.models.{id}.context_window must be a positive \
-                         whole number of tokens"
+                        "providers.{provider}.models.{id}.default_reasoning_effort is `{effort}`, \
+                         which {provider}/{id} does not support"
                     ),
-                    "write the model's context window as a whole number of tokens, \
-                     such as 200000",
+                    hint,
                 ));
             }
-        };
-        let pricing_path = append(&model_path, &["pricing"]);
-        let pricing = extract_pricing(profile.get("pricing"), origins, &pricing_path)?;
-        let caching_path = append(&model_path, &["caching"]);
-        let caching = extract_caching(
-            profile.get("caching"),
-            origins,
-            &caching_path,
-            &format!("providers.{provider}.models.{id}"),
-        )?;
-        let cache_rates = extract_cache_rates(
-            profile.get("caching"),
-            origins,
-            &caching_path,
-            &format!("providers.{provider}.models.{id}"),
-        )?;
-        result.insert(
-            id.clone(),
-            ModelProfile {
-                default_reasoning_effort,
-                capabilities,
-                context_window,
-                pricing,
-                cache_rates,
-                caching,
-                request,
-            },
-        );
-    }
-    Ok(result)
+            Some(effort)
+        }
+        Some(_) => {
+            return Err(wrong_type(
+                origins,
+                &append(model_path, &["default_reasoning_effort"]),
+                &format!("providers.{provider}.models.{id}.default_reasoning_effort"),
+                "a string",
+            ));
+        }
+    })
+}
+
+fn context_window_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+) -> Result<Option<u64>, ConfigError> {
+    Ok(match value {
+        None => None,
+        Some(Value::Number(number)) if number.as_u64().is_some_and(|tokens| tokens > 0) => {
+            number.as_u64()
+        }
+        Some(_) => {
+            return Err(located(
+                origins,
+                &append(model_path, &["context_window"]),
+                format!(
+                    "providers.{provider}.models.{id}.context_window must be a positive \
+                     whole number of tokens"
+                ),
+                "write the model's context window as a whole number of tokens, \
+                 such as 200000",
+            ));
+        }
+    })
 }
 
 /// What a refused price block points at, so the fix is a paste away.

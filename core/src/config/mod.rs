@@ -2270,17 +2270,35 @@ fn narrow_project_sandbox(
     };
     let base = extract::extract_sandbox(base, origins)?;
 
-    if let Some(mode) = sandbox_map.get("mode").and_then(Value::as_str)
-        && mode != base.mode
+    narrow_project_sandbox_mode(sandbox_map, &base.mode, source)?;
+    add_project_read_deny(sandbox_map, &base.read_deny, source)?;
+    check_project_env_allow(sandbox_map, &base.env_allow, source)?;
+    match sandbox_map
+        .get_mut("network")
+        .and_then(Value::as_object_mut)
     {
-        if base.mode == DEFAULT_SANDBOX_MODE && mode != DEFAULT_SANDBOX_MODE {
+        Some(network) => narrow_project_network(network, &base.network, source),
+        None => Ok(()),
+    }
+}
+
+/// A project may confine a user who allows no containment, and change nothing else.
+fn narrow_project_sandbox_mode(
+    sandbox_map: &serde_json::Map<String, Value>,
+    effective: &str,
+    source: &Path,
+) -> Result<(), ConfigError> {
+    if let Some(mode) = sandbox_map.get("mode").and_then(Value::as_str)
+        && mode != effective
+    {
+        if effective == DEFAULT_SANDBOX_MODE && mode != DEFAULT_SANDBOX_MODE {
             // Choosing containment where the user allowed none is narrower.
         } else if mode == DEFAULT_SANDBOX_MODE {
             return Err(ConfigError::file(
                 source,
                 format!(
                     "sets sandbox.mode from `{}` to `none`, which weakens the sandbox",
-                    base.mode
+                    effective
                 ),
                 "remove sandbox.mode from this project file, or set it in ~/.servo/config.json",
             ));
@@ -2289,15 +2307,23 @@ fn narrow_project_sandbox(
                 source,
                 format!(
                     "sets sandbox.mode to `{mode}`, which changes the user's confined executor `{}`",
-                    base.mode
+                    effective
                 ),
                 "remove sandbox.mode from this project file, or set it in ~/.servo/config.json",
             ));
         }
     }
+    Ok(())
+}
 
+/// The project's read denials are added to the user's.
+fn add_project_read_deny(
+    sandbox_map: &mut serde_json::Map<String, Value>,
+    effective: &[String],
+    source: &Path,
+) -> Result<(), ConfigError> {
     if let Some(values) = sandbox_map.get("read_deny") {
-        let mut combined = base.read_deny.clone();
+        let mut combined = effective.to_vec();
         for value in parse_project_strings(values, source, "sandbox.read_deny")? {
             if !combined.contains(&value) {
                 combined.push(value);
@@ -2308,17 +2334,25 @@ fn narrow_project_sandbox(
             Value::Array(combined.into_iter().map(Value::String).collect()),
         );
     }
+    Ok(())
+}
 
+/// Every variable a project passes through must be one the user already does.
+fn check_project_env_allow(
+    sandbox_map: &serde_json::Map<String, Value>,
+    effective: &[String],
+    source: &Path,
+) -> Result<(), ConfigError> {
     if let Some(values) = sandbox_map.get("env_allow") {
         for pattern in parse_project_strings(values, source, "sandbox.env_allow")? {
             let covered = if let Some(prefix) = pattern.strip_suffix('*') {
-                base.env_allow.iter().any(|allowed| {
+                effective.iter().any(|allowed| {
                     allowed
                         .strip_suffix('*')
                         .is_some_and(|allowed| prefix.starts_with(allowed))
                 })
             } else {
-                servo_agent_sdk::env_allowed(&pattern, &base.env_allow)
+                servo_agent_sdk::env_allowed(&pattern, effective)
             };
             if !covered {
                 return Err(ConfigError::file(
@@ -2331,13 +2365,16 @@ fn narrow_project_sandbox(
             }
         }
     }
+    Ok(())
+}
 
-    let Some(network) = sandbox_map
-        .get_mut("network")
-        .and_then(Value::as_object_mut)
-    else {
-        return Ok(());
-    };
+/// The network mode may only move toward `off`, an allow rule must sit inside a
+/// user allow rule, and deny rules accumulate.
+fn narrow_project_network(
+    network: &mut serde_json::Map<String, Value>,
+    effective: &NetworkPolicy,
+    source: &Path,
+) -> Result<(), ConfigError> {
     let requested = match network.get("mode").and_then(Value::as_str) {
         Some(text) => {
             let Some(mode) = NetworkMode::parse(text) else {
@@ -2352,13 +2389,13 @@ fn narrow_project_sandbox(
         None => None,
     };
     if let Some((text, mode)) = &requested
-        && network_rank(*mode) > network_rank(base.network.mode)
+        && network_rank(*mode) > network_rank(effective.mode)
     {
         return Err(ConfigError::file(
             source,
             format!(
                 "sets sandbox.network.mode to `{text}`, which is wider than `{}`",
-                base.network.mode
+                effective.mode
             ),
             "remove sandbox.network.mode from this project file, or set it in ~/.servo/config.json",
         ));
@@ -2366,14 +2403,13 @@ fn narrow_project_sandbox(
 
     if let Some(values) = network.get("allow") {
         let allow = parse_project_rules(values, source, "sandbox.network.allow")?;
-        if base.network.mode == NetworkMode::Allowlist
+        if effective.mode == NetworkMode::Allowlist
             && requested
                 .as_ref()
                 .is_none_or(|(_, mode)| *mode == NetworkMode::Allowlist)
         {
             for rule in &allow {
-                if !base
-                    .network
+                if !effective
                     .allow
                     .iter()
                     .any(|allowed| rule_covered(rule, allowed))
@@ -2393,7 +2429,7 @@ fn narrow_project_sandbox(
 
     if let Some(values) = network.get("deny") {
         let deny = parse_project_rules(values, source, "sandbox.network.deny")?;
-        let mut combined = base.network.deny.clone();
+        let mut combined = effective.deny.clone();
         for rule in deny {
             if !combined.contains(&rule) {
                 combined.push(rule);
