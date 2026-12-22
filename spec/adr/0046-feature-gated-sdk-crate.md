@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0044: Feature-gated SDK crate"
+title: "ADR-0046: Feature-gated SDK crate"
 description: "The single MIT SDK crate is split by cargo features so protocol-only consumers compile without the plugin runtime, pricing, palette, or process implementation."
 tags: [spec, adr, sdk, plugin]
 status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T15:00:00Z" }
 ---
 
-# ADR-0044: Feature-gated SDK crate
+# ADR-0046: Feature-gated SDK crate
 
 **Status**: Accepted
 **Date**: 2026-12-21

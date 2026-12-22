@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0045: Canonical content blocks, opaque provider payloads, and protocol schema v3"
+title: "ADR-0047: Canonical content blocks, opaque provider payloads, and protocol schema v3"
 description: "Assistant and tool messages carry ordered content blocks with opaque provider state; model.response deduplicates the stored reply through reply_blob, reports reasoning tokens, and moves to event schema and SDK API version 3 with encoder version 6."
 tags: [spec, adr, protocol, providers]
 status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T16:00:00Z" }
 ---
 
-# ADR-0045: Canonical content blocks, opaque provider payloads, and protocol schema v3
+# ADR-0047: Canonical content blocks, opaque provider payloads, and protocol schema v3
 
 **Status**: Accepted
 **Date**: 2026-12-21

@@ -33,7 +33,9 @@ the [ADRs](adr/index.md) record decisions.
   `S345` (folded into `S331`), `M11`, and `M12`. `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S477` was also issued twice; the
-  code-review re-verification slice was renumbered `S504`. Milestone numbers in
+  code-review re-verification slice was renumbered `S504`. `S478`-`S482` and
+  `F121` went to lazy credentials and live statuses, so the code-review slices
+  first given those IDs are `S505`-`S509` under `F123`. Milestone numbers in
   historical ADRs refer to the plan as it stood then; [`adr/index.md`](adr/index.md)
   maps them onto this one.
 - **Slices** name the command, key, protocol method, event, or visible action
@@ -739,7 +741,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
   - [x] **F81 — Rust SDK distribution** (M3)
     - [x] **S440** — Rename crates to the `servo-agent` prefix while keeping the `servo` binary and default-on TUI feature. ([ADR-0010](adr/0010-publishable-crates.md))
-    - [x] **S452** — Set manifest publish flags, make the CLI a library plus thin binary, and move the fixture binary to E2E. ([ADR-0039](adr/0039-published-set-from-manifests.md), [ADR-0013](adr/0013-publish-the-secrets-plugin.md), [ADR-0016](adr/0016-publish-the-sandbox-plugin.md), [ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md), [ADR-0024](adr/0024-publish-the-skills-plugin.md))
+    - [x] **S452** — Set manifest publish flags, make the CLI a library plus thin binary, and move the fixture binary to E2E. ([ADR-0041](adr/0041-published-set-from-manifests.md), [ADR-0013](adr/0013-publish-the-secrets-plugin.md), [ADR-0016](adr/0016-publish-the-sandbox-plugin.md), [ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md), [ADR-0024](adr/0024-publish-the-skills-plugin.md))
     - [x] **S453** — Release through the repository skill: one release PR, then local publish, tag, and GitHub Release. ([ADR-0014](adr/0014-local-releases-with-the-release-skill.md))
     - [x] **S213** — Publish manifest-defined crates in dependency order through the release skill and publish script.
   - [ ] **F80 — Version compatibility** (M16) (P5)
@@ -751,15 +753,15 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
   - [ ] **F122 — SDK contract pass** (M9) (after `F79`, before `F53`, `F65`, `F80`, `F82`, `F83`)
-    - [ ] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0043](adr/0043-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0044](adr/0044-feature-gated-sdk-crate.md), [ADR-0045](adr/0045-canonical-content-blocks-and-protocol-v3.md))
+    - [ ] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0045](adr/0045-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0046](adr/0046-feature-gated-sdk-crate.md), [ADR-0047](adr/0047-canonical-content-blocks-and-protocol-v3.md))
 - [ ] **E12 — Code review remediation**
-  - [ ] **F121 — Code review remediation** (P1)
+  - [ ] **F123 — Code review remediation** (P1)
     - [x] **S504** — Re-verify every review finding at current HEAD and record the owner decision keeping three CI jobs advisory.
-    - [x] **S478** — Add CI containment and invariants, supply-chain and plugin dependency checks, OTLP feature, and harness cleanup.
-    - [x] **S479** — Derive publishing from manifests, add preflight and dist profile, accept shipped ADRs, and pin tooling.
-    - [x] **S480** — Triage every unverified lead in §12 with a reproducing test or an ADR-recorded residual risk.
-    - [x] **S481** — Apply independent security and robustness fixes across config, broker, Git, MCP, CLI, and context matching.
-    - [x] **S482** — Bind trust to content hashes, narrow project config keys, and stop projects raising limits or cost caps.
+    - [x] **S505** — Add CI containment and invariants, supply-chain and plugin dependency checks, OTLP feature, and harness cleanup.
+    - [x] **S506** — Derive publishing from manifests, add preflight and dist profile, accept shipped ADRs, and pin tooling.
+    - [x] **S507** — Triage every unverified lead in §12 with a reproducing test or an ADR-recorded residual risk.
+    - [x] **S508** — Apply independent security and robustness fixes across config, broker, Git, MCP, CLI, and context matching.
+    - [x] **S509** — Bind trust to content hashes, narrow project config keys, and stop projects raising limits or cost caps.
     - [x] **S483** — Harden sandbox defaults for reads, environment, lookups, approvals, workspace denies, and private temp directories.
     - [x] **S484** — Harden broker and redaction boundaries, dispatcher authentication, spill redaction, and credential handling.
     - [x] **S485** — Neutralize MCP and secret-prefix abuse, validate project definitions, centralize escaping, and gate verb access.

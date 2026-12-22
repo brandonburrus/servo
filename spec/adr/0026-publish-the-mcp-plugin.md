@@ -32,7 +32,7 @@ Publish `servo-agent-plugin-mcp`, keeping the
   earlier crates stay published with the same names and licenses; the SDK
   remains the only MIT crate. The plugin depends only on `servo-agent-sdk` among
   workspace crates, and its dev-dependencies are published crates.
-- **Order:** [ADR-0039](0039-published-set-from-manifests.md) derives the
+- **Order:** [ADR-0041](0041-published-set-from-manifests.md) derives the
   published set and dependency order from the manifests. The release skill
   checks the derived published set in the crates.io sparse index.
 - **Release procedure:** the local release flow in

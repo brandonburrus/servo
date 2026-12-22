@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0042: Triage of the unverified review leads"
+title: "ADR-0044: Triage of the unverified review leads"
 description: "The leads that remained unconfirmed at review closure are tested, shown to be closed by shipped code, or accepted as residual risk with the boundary that contains them."
 tags: [spec, adr, security, sandbox, plugins]
 status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T12:00:00Z" }
 ---
 
-# ADR-0042: Triage of the unverified review leads
+# ADR-0044: Triage of the unverified review leads
 
 **Status**: Accepted
 **Date**: 2026-12-21
@@ -65,7 +65,7 @@ with the boundary that contains it.
   moved; the merge commit for the PR records the SDK breaking change. The
   history before this PR is not rewritten.
 - **0.7.0 on crates.io.** The workspace is at 0.9.0 and the published set is
-  derived from the manifests ([ADR-0039](0039-published-set-from-manifests.md));
+  derived from the manifests ([ADR-0041](0041-published-set-from-manifests.md));
   the registry contents for older patch releases are release history and are
   not an open code question.
 - **reqwest no-provider trust roots.** The workspace pins reqwest 0.12 with
@@ -87,7 +87,7 @@ with the boundary that contains it.
   no controlling terminal. Revisit if a future executor can deny terminal
   ioctls without breaking PTY output.
 - **Redaction hook timeout and truncation split.** A faulting redaction hook
-  fails closed (ADR-0041): the tool result is denied and no unredacted output is
+  fails closed (ADR-0043): the tool result is denied and no unredacted output is
   committed. Output that is truncated before redaction runs is redacted first
   and then cut at the host boundary; a secret that spans the cut is already
   redacted in the retained prefix. Paths without a host-boundary backstop are
@@ -121,4 +121,4 @@ with the boundary that contains it.
 
 - [ADR-0015](0015-macos-containment-policy-and-egress.md): macOS containment.
 - [ADR-0025](0025-mcp-client.md): MCP trust and OAuth.
-- [ADR-0041](0041-hook-fault-policy-and-staged-events.md): hook fault policy.
+- [ADR-0043](0043-hook-fault-policy-and-staged-events.md): hook fault policy.

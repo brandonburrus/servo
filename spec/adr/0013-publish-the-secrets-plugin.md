@@ -32,7 +32,7 @@ Publish `servo-agent-plugin-secrets`, keeping the
 - **Published set:** `servo-agent-plugin-secrets` sets `publish = true` and
   ships its own `LICENSE.md`. The ADR-0010 crates stay published with the
   same names and licenses; the SDK remains the only MIT crate.
-- **Order:** [ADR-0039](0039-published-set-from-manifests.md) derives the
+- **Order:** [ADR-0041](0041-published-set-from-manifests.md) derives the
   published set and dependency order from the manifests. The plugin depends
   only on the SDK, so it precedes the CLI that consumes it.
 - **Fixtures stay out of release builds:** the plugin's `fixtures` feature adds
@@ -44,7 +44,7 @@ Publish `servo-agent-plugin-secrets`, keeping the
   arrangement from [ADR-0012](0012-publish-releases-with-oidc.md) applies. The
   owner's manual `0.1.0` bootstrap covers the published crates, and each needs its
   own Trusted Publisher entry. Later releases derive the set from the manifests
-  under ADR-0039.
+  under ADR-0041.
 
 ## Alternatives Considered
 

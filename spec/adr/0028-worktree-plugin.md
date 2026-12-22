@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust
 
-**Status**: Accepted, amended by [ADR-0040](0040-content-bound-trust-and-host-enforced-narrowing.md)
+**Status**: Accepted, amended by [ADR-0042](0042-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md)
@@ -54,7 +54,7 @@ The CLI links the plugin in its composition root and calls the plugin's
 library for creation and for the `session ls` branch column. The crate
 therefore joins the published set, under the `servo-agent`
 prefix and FSL-1.1-MIT with a `LICENSE.md`.
-[ADR-0039](0039-published-set-from-manifests.md) derives its membership and
+[ADR-0041](0041-published-set-from-manifests.md) derives its membership and
 order from the manifests; `scripts/publish-crates.sh` and the release skill
 package and check the derived published set.
 

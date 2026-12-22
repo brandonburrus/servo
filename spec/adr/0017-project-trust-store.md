@@ -9,7 +9,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 
 # ADR-0017: Project trust is a versioned user store keyed by canonical project root
 
-**Status**: Accepted, amended by [ADR-0040](0040-content-bound-trust-and-host-enforced-narrowing.md)
+**Status**: Accepted, amended by [ADR-0042](0042-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)

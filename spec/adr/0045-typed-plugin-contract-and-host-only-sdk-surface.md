@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0043: Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors"
+title: "ADR-0045: Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors"
 description: "The SDK plugin contract moves to owned per-point hook traits, hides host construction behind the host feature, composes context policies with explicit wraps and hook order with HookPhase, and separates provider, session, secret, and plugin errors behind stable codes and serializable envelopes."
 tags: [spec, adr, plugin, sdk]
 status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T12:00:00Z" }
 ---
 
-# ADR-0043: Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors
+# ADR-0045: Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors
 
 **Status**: Accepted
 **Date**: 2026-12-21
@@ -45,7 +45,7 @@ carrying a typed patch (`UserMessagePatch`, `ModelRequestPatch`,
 carry no decision. The host applies a patch only on a valid answer; a fault
 discards it. This supersedes the untyped `Hook`/`HookEvent`/`HookOutcome` shape
 of [ADR-0003](0003-fixed-loop-drivable-sessions.md) and the shared
-`Hook::fault_policy` of [ADR-0041](0041-hook-fault-policy-and-staged-events.md):
+`Hook::fault_policy` of [ADR-0043](0043-hook-fault-policy-and-staged-events.md):
 each point trait has its own `phase()` and `fault_policy()` default, with
 gating points `FailClosed` and observer points `FailOpen`.
 
