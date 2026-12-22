@@ -708,6 +708,10 @@ pub enum ReplyEnd {
     Complete,
     /// The model hit its output token limit: the reply is cut off mid-thought.
     Truncated,
+    /// The model declined, or the endpoint's content filter ended the reply
+    /// (finish reason `refusal` or `content_filter`): whatever text there is is
+    /// what was said instead of an answer to the task.
+    Refused,
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }

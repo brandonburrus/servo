@@ -1456,6 +1456,7 @@ async fn drive(driver: ChildDriver) -> Option<Error> {
         // How the reply ended travels with it: a reply the output limit cut off, or
         // an interrupt stopped, is text the caller must not take for the answer.
         let end = match reason {
+            TurnReason::Completed if session.last_reply_refused() => ReplyEnd::Refused,
             TurnReason::Completed if session.last_reply_truncated() => ReplyEnd::Truncated,
             TurnReason::Completed => ReplyEnd::Complete,
             TurnReason::Interrupted | TurnReason::Stopped | TurnReason::Error => {
@@ -1813,6 +1814,25 @@ mod tests {
                     }),
                 ])
                 .boxed());
+            }
+            // `refused:` declines in words and `filtered:` is cut by the endpoint's
+            // content filter: both are text that is not an answer.
+            for (prefix, ending) in [
+                ("refused:", FinishReason::REFUSAL),
+                ("filtered:", "content_filter"),
+            ] {
+                if asked.starts_with(prefix) {
+                    return Ok(futures::stream::iter(vec![
+                        Ok(ModelDelta::Text {
+                            text: "I can't help with that".to_owned(),
+                        }),
+                        Ok(ModelDelta::Finish {
+                            finish_reason: FinishReason::new(ending),
+                            usage: servo_agent_sdk::Usage::default(),
+                        }),
+                    ])
+                    .boxed());
+                }
             }
             if asked.starts_with("partial:") {
                 return Ok(futures::stream::iter(vec![Ok(ModelDelta::Text {
@@ -3221,6 +3241,30 @@ mod tests {
             .expect("a reply that hit the limit is still a reply");
         assert_eq!(cut.reply, "half a sent");
         assert_eq!(cut.end, servo_agent_sdk::ReplyEnd::Truncated);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A refusal or a filtered reply finishes its turn like any other, and its
+    /// text is still handed back, but the caller is told it is no answer.
+    #[tokio::test]
+    async fn a_spawn_says_when_the_reply_was_refused_or_filtered() {
+        let dir = tempdir("child-reply-refused");
+        let (handle, _host) = handle(&dir, 0);
+
+        for task in ["refused: say it", "filtered: say it"] {
+            let spawned = handle
+                .spawn(servo_agent_sdk::ChildSpec::new(task))
+                .await
+                .expect("a refusal is still a reply");
+
+            assert_eq!(spawned.reply, "I can't help with that", "{task}");
+            assert_eq!(spawned.end, servo_agent_sdk::ReplyEnd::Refused, "{task}");
+            assert_eq!(
+                spawned.session.ask("say it").await.expect("it answers"),
+                "echo: say it",
+                "{task}: the child is still usable"
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

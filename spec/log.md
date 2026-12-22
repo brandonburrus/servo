@@ -15,6 +15,10 @@
   `extra_body` is still refused at session start, although providers are now built on
   first use. Updated [config](tech/config.md),
   [providers](tech/providers.md), and [surfaces](tech/surfaces.md).
+- A child session's first turn that ends as `refusal` or `content_filter` reports
+  `ReplyEnd::Refused` (a breaking SDK change), so compaction keeps the history instead
+  of committing a refusal as its summary. Updated
+  [plugin system](tech/plugin-system.md) and [providers](tech/providers.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between

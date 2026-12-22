@@ -692,6 +692,9 @@ pub struct Session {
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
+    /// Whether that reply was a refusal or one the endpoint's content filter
+    /// ended, which a parent must not take for an answer to its task.
+    last_reply_refused: bool,
     /// The served models this session has already named in a `served_model`
     /// warning, so a gateway that always answers with the same alias says so once.
     /// In memory only: a resume names an alias again.
@@ -810,6 +813,7 @@ impl Session {
             tools_disabled: false,
             tools_refused: false,
             last_reply_truncated: false,
+            last_reply_refused: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
             steered: BTreeSet::new(),
@@ -1037,6 +1041,7 @@ impl Session {
             tools_disabled: false,
             tools_refused: false,
             last_reply_truncated: false,
+            last_reply_refused: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
             steered: BTreeSet::new(),
@@ -1406,6 +1411,13 @@ impl Session {
     #[must_use]
     pub fn last_reply_truncated(&self) -> bool {
         self.last_reply_truncated
+    }
+
+    /// Whether the last turn's final reply was a refusal or was ended by the
+    /// endpoint's content filter.
+    #[must_use]
+    pub fn last_reply_refused(&self) -> bool {
+        self.last_reply_refused
     }
 
     /// Hand the hooks the handle a command running in this session is given, so a
@@ -2826,6 +2838,7 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.last_reply_truncated = false;
+        self.last_reply_refused = false;
         self.degrade_noted.store(false, Ordering::Relaxed);
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
@@ -3033,6 +3046,8 @@ impl Session {
                 // that hit the limit can be followed by another in the same turn when
                 // steered input arrived, and the answer is the last one.
                 self.last_reply_truncated = finish.is_length();
+                self.last_reply_refused =
+                    finish.is_refusal() || finish.as_str() == CONTENT_FILTER_FINISH;
                 if finish.is_length() {
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
@@ -3086,7 +3101,7 @@ impl Session {
             | FinishReason::TOOL_CALLS
             | FinishReason::ERROR => return,
             FinishReason::REFUSAL => ("refusal", "the model declined the request".to_owned()),
-            "content_filter" => (
+            CONTENT_FILTER_FINISH => (
                 "content_filter",
                 "the endpoint's content filter ended the reply".to_owned(),
             ),
@@ -4482,6 +4497,9 @@ fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Lef
 
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
+
+/// The ending an endpoint's content filter gives a reply it cut.
+const CONTENT_FILTER_FINISH: &str = "content_filter";
 
 /// The kind of input a part is and the blob it cites, when it is an attachment.
 fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {

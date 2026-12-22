@@ -61,8 +61,9 @@ of what it is shown. It runs on the `summarizer`
 model role in your config, or on the default model when you have not set one, so
 you can point it at a cheaper model than the one doing the work.
 
-If the summarizer fails, answers with nothing, is interrupted, or is cut off at its
-output limit, nothing changes. Servo does not discard turns to make room, and a
+If the summarizer fails, answers with nothing, refuses or has its answer ended by the
+endpoint's content filter, is interrupted, or is cut off at its output limit, nothing
+changes. Servo does not discard turns to make room, and a
 half-written summary never replaces anything: the conversation stays as it was and
 you are told why. The summary is redacted for secrets before it is recorded, like
 anything else the log holds. If you interrupt the turn or a hook runs out of time
