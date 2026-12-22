@@ -134,9 +134,10 @@ impl ChatCompletions {
 /// Servo reads one text answer. A request for several answers, log probabilities,
 /// audio, or search annotations is paid for and then thrown away, which is worse
 /// than a refusal because nothing says it happened. It runs over `extra_body` when
-/// the provider is configured and built, and over the merged body at encode time,
-/// so neither a configured value, a request param, nor a hook can send one. `null` is the knob
-/// unset, and `n` of 1 or `logprobs` of false asks for nothing extra.
+/// the provider is configured and built, and over the merged body of every request
+/// about to be sent ([`refuse_unsendable`]), so neither a configured value, a
+/// request param, nor a hook can send one. `null` is the knob unset, and `n` of 1
+/// or `logprobs` of false asks for nothing extra.
 pub(super) fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> {
     let set = |key: &str| body.get(key).filter(|value| !value.is_null());
     let refuse = |key: &str, why: String| {
@@ -232,6 +233,17 @@ fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Res
         ));
     }
     Ok(())
+}
+
+/// The refusals for a request about to be sent, over the body the endpoint would
+/// get. [`encode_body`] does not make them: `servo session inspect request`
+/// re-encodes history with it, and a record of what an older build sent has to
+/// verify whatever this build would now refuse.
+fn refuse_unsendable(extra_body: &Map<String, Value>, params: &Map<String, Value>) -> Result<()> {
+    let mut body = extra_body.clone();
+    body.extend(params.clone());
+    refuse_discarded_answers(&body)?;
+    validate_knobs(params, &body)
 }
 
 /// A `tool_choice` the endpoint will take: one of the three strings a model
@@ -389,8 +401,6 @@ pub(crate) fn encode_body(
     for (key, value) in &req.params {
         body.insert(key.clone(), value.clone());
     }
-    refuse_discarded_answers(&body)?;
-    validate_knobs(&req.params, &body)?;
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     // The canonical effort wins over `extra_body` and `params` for this key, and
     // an absent one leaves no stale value from either behind.
@@ -458,6 +468,7 @@ impl Provider for ChatCompletions {
     }
 
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
+        refuse_unsendable(&self.extra_body, &req.params)?;
         encode_body(&self.model, &self.extra_body, req)
     }
 
@@ -5732,11 +5743,14 @@ mod tests {
             for (key, value) in refused_knobs() {
                 let mut request = request();
                 request.params.insert(key.to_owned(), value.clone());
-                let text = invalid_text(encode_body("test-model", &Map::new(), &request));
+                let text = invalid_text(subject(Map::new()).encode(&request));
                 assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
 
-                let extra = Map::from_iter([(key.to_owned(), value)]);
-                let text = invalid_text(encode_body("test-model", &extra, &self::request()));
+                // Set after the build, which refuses it, to reach the check over
+                // the merged body.
+                let mut provider = subject(Map::new());
+                provider.extra_body = Map::from_iter([(key.to_owned(), value)]);
+                let text = invalid_text(provider.encode(&self::request()));
                 assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
             }
         }
@@ -5769,9 +5783,10 @@ mod tests {
                     ("temperature".to_owned(), json!(0.2)),
                 ]),
             ] {
-                ChatCompletions::with_key(&endpoint(extra.clone()), "test-model", "sk-test")
-                    .expect("a harmless knob builds");
-                encode_body("test-model", &extra, &request()).expect("and encodes");
+                ChatCompletions::with_key(&endpoint(extra), "test-model", "sk-test")
+                    .expect("a harmless knob builds")
+                    .encode(&request())
+                    .expect("and encodes");
             }
         }
 

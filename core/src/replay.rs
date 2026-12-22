@@ -1740,6 +1740,40 @@ mod tests {
     /// The encoder can still refuse what the record describes — a document that is
     /// not a PDF, in a transcript this build cannot send — and that refusal names
     /// the seq rather than passing the error off as a mismatch.
+    /// The refusals protect a request about to be sent. A record is history: an
+    /// older build sent `n: 2`, and what it sent can still be re-encoded.
+    #[test]
+    fn a_record_of_a_request_this_build_would_refuse_to_send_still_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let messages = vec![user("list the tree")];
+        let without = encoder()
+            .encode(&ModelRequest {
+                system_prompt: PROMPT.to_owned(),
+                messages: messages.clone(),
+                tools: ToolDefinition::bash(),
+                params: Map::new(),
+                reasoning_effort: None,
+                cache_markers: false,
+                media: servo_agent_sdk::Media::default(),
+                dialect: Default::default(),
+            })
+            .expect("encodes");
+        let mut sent: Value = serde_json::from_slice(&without.body).expect("json");
+        sent["n"] = serde_json::json!(2);
+        let sent = serde_json::to_vec(&sent).expect("serializes");
+        let recipe = Recipe {
+            params: Map::from_iter([("n".to_owned(), serde_json::json!(2))]),
+            ..Recipe::new(PROMPT, messages, &["msg_1"])
+        };
+        let seq = seeded.emitter.next_seq();
+        seeded.record_at(seq, recipe, None, None, &sent);
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        assert_eq!(replayed.body, sent);
+    }
+
     #[test]
     fn a_request_this_build_cannot_encode_is_refused_as_such() {
         let seeded = Seeded::new();
