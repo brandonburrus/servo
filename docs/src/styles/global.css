@@ -1555,27 +1555,18 @@ body.has-no-chrome {
   padding-bottom: 5px;
   font-size: 0.8rem;
   font-weight: 450;
-  color: var(--dim);
+  color: var(--prose);
 }
 
 .sidebar-children .sidebar-page-icon {
   width: 12px;
   height: 12px;
   margin-top: calc((1lh - 12px) / 2);
-  opacity: 0.62;
-}
-
-.sidebar-children a:hover .sidebar-page-icon {
-  opacity: 1;
 }
 
 .sidebar-children a[aria-current='page'] {
   color: var(--prose);
   font-weight: 560;
-}
-
-.sidebar-children a[aria-current='page'] .sidebar-page-icon {
-  opacity: 1;
 }
 
 .sidebar-children a.is-external .sidebar-label {
