@@ -137,16 +137,37 @@ pub(crate) enum Load {
 /// What a command line loads before it answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Needs {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) trust: Trust,
     /// `None` for a verb that registers no plugin set of its own.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) plugins: Option<Load>,
     /// Whether the command drives async work.
     pub(crate) runtime: bool,
     /// The verb reads or writes the user config file itself, so `-c`, which
     /// changes one run, does not apply to it.
     pub(crate) writes_config: bool,
+}
+
+impl Needs {
+    /// The trust policy of a verb that reads project config without asking.
+    pub(crate) fn policy(self) -> Result<ProjectConfigPolicy, Fail> {
+        match self.trust {
+            Trust::Under(policy) => Ok(policy),
+            Trust::Unread | Trust::Ask => Err(Fail::new(
+                "this command declares no trust policy",
+                "this is a bug in servo",
+            )),
+        }
+    }
+
+    /// How a verb that registers a plugin set registers it.
+    pub(crate) fn plugin_set(self) -> Result<Load, Fail> {
+        self.plugins.ok_or_else(|| {
+            Fail::new(
+                "this command declares no plugin set",
+                "this is a bug in servo",
+            )
+        })
+    }
 }
 
 /// A command that answers from its arguments, or from stores it opens itself.
@@ -215,11 +236,9 @@ const DIAGNOSIS: Needs = Needs {
 /// The plugin a verb is the command line of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) id: &'static str,
     /// What the verb says when the settings turned the plugin off, or `None`
     /// for a verb that answers without it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) off: Option<&'static str>,
 }
 
@@ -265,7 +284,6 @@ pub(crate) struct Verb {
     /// What the command loads before it answers.
     pub(crate) needs: Needs,
     /// The plugin the verb fronts, when it fronts one.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) plugin: Option<Owner>,
 }
 

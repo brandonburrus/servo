@@ -359,6 +359,17 @@ fn listing_with_no_servers_prints_the_header_and_exits_0() {
 }
 
 #[test]
+fn listing_still_answers_with_the_mcp_plugin_disabled() {
+    let ran = invoke(
+        &Workspace::new(r#"{ "mcp": { "disabled": true } }"#),
+        listing(false),
+    );
+
+    assert_eq!(ran.code.expect("lists"), 0);
+    assert_eq!(ran.out, "NAME  TYPE  SCOPE  STATUS  TOOLS  SOURCE\n");
+}
+
+#[test]
 fn a_server_whose_program_does_not_exist_is_a_failed_row_and_not_a_failed_command() {
     let config =
         format!(r#"{{ "mcp": {{ "servers": {{ "ghost": {{ "command": "{NO_PROGRAM}" }} }} }} }}"#);

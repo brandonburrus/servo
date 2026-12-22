@@ -18,12 +18,14 @@ use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
 
 use crate::args::{Fail, SecretArgs};
 use crate::style;
+use crate::verbs::Verb;
 
 /// Run one `servo secret` form. Usage, configuration, and keychain failures
 /// use the CLI's two-line error and exit 2; a missing secret on `get` exits 1
 /// after printing the same two-line error shape.
-pub(crate) fn run(args: SecretArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    let plugins = crate::app::load_plugins(overrides)?;
+pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = crate::app::sources_for(verb.needs, overrides)?;
+    let (_, plugins) = crate::app::load(verb, &sources)?;
     let store = store_of(&plugins)?;
     let mut stdout = io::stdout().lock();
     match args {
@@ -39,28 +41,15 @@ pub(crate) fn run(args: SecretArgs, overrides: &[ConfigOverride]) -> Result<u8, 
     }
 }
 
-/// The registered store, or a two-line error naming a disabled plugin and how
-/// to turn it back on.
+/// The registered store, or a two-line error for a build that links none. A
+/// disabled plugin is refused before this, by the loader.
 fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
-    if let Some(store) = set.secret_store() {
-        return Ok(store);
-    }
-    let disabled = set
-        .installed()
-        .iter()
-        .find(|installed| installed.manifest.id == "secrets")
-        .is_some_and(|installed| !installed.enabled);
-    if disabled {
-        Err(Fail::new(
-            "the `secrets` plugin is disabled, so no secret store is available",
-            "remove `secrets.disabled` from your config to enable it",
-        ))
-    } else {
-        Err(Fail::new(
+    set.secret_store().ok_or_else(|| {
+        Fail::new(
             "this build has no `secrets` plugin, so no secret store is available",
             "build with the `secrets` plugin linked",
-        ))
-    }
+        )
+    })
 }
 
 fn store_error(error: SdkError) -> Fail {

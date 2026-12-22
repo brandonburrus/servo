@@ -4,6 +4,8 @@ use servo_agent_core::PluginSettings;
 use tokio::io::AsyncWriteExt;
 
 use super::*;
+use crate::plugins;
+use servo_agent_core::PluginSet;
 
 /// A `Write` a test can read back.
 #[derive(Clone, Default)]
@@ -27,6 +29,12 @@ async fn every_write_reaches_the_stream_without_a_flush_from_the_caller() {
     out.write_all(b"one ").await.unwrap();
     out.write_all(b"two").await.unwrap();
     assert_eq!(*sink.0.lock().unwrap(), b"one two");
+}
+
+/// The refusal `servo skill ls` gives over a build configured by `settings`.
+fn require_enabled(set: &PluginSet) -> Result<(), Fail> {
+    let ls = crate::verbs::resolve(crate::args::HelpTopic::Skill, "ls").expect("a verb");
+    crate::app::require_plugin(set, ls.plugin)
 }
 
 fn set_with(settings: &PluginSettings) -> PluginSet {
@@ -53,6 +61,12 @@ fn a_disabled_plugin_says_how_to_turn_it_back_on() {
     assert!(
         fail.to_string().contains("`skills` plugin is off"),
         "{fail}"
+    );
+    assert!(
+        fail.message()
+            .contains("turn it on with `servo plugin enable skills`"),
+        "{}",
+        fail.message()
     );
     assert!(
         fail.message().contains("servo plugin enable skills"),

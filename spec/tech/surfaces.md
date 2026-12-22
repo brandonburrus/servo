@@ -55,7 +55,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo config set <key> <value>` | Set one key in the user file, keeping comments, trailing commas, and key order, creating missing blocks and the file (`0600`, directories `0700`). The value is JSON when it parses and text otherwise; a value starting with `-` is still the value. The whole candidate file is validated before the write, and a refusal leaves it untouched (`Hint: …; nothing was written`). Prints `Set <key> in <path>` and `Applies: after /reload\|next session\|restart`, which is when a running servo applies it; a new `servo` reads it at once. `<plugin>.disabled` is `servo plugin enable\|disable`, with its refusals |
 | `servo config unset <key>` | Remove one key, keeping everything else, the block it was in included; an absent key says it was not set (exit 0), and an unknown absent key exits 2. Reported as `set` is |
 | `servo config edit` | Open a draft of the user file (beside it, `0600`) in `$VISUAL`, else `$EDITOR`, run through `sh` so an editor with arguments works. A nonzero exit leaves the config untouched (exit 2); an unchanged draft says so; a draft that does not validate, or a config that changed while the editor was open, is refused and the draft is kept and named. No lock is held while the editor runs. On success prints `Wrote <path>` and one `Applies:` line per timing with the changed keys |
-| `servo -c <key>=<value> [-c …] [command]` | Override one config key for this invocation, above the environment and below the dedicated flags; repeatable, in order, before the command. Refused with `servo config` and `servo plugin enable\|disable`, which write the user file and would check the write against the override |
+| `servo -c <key>=<value> [-c …] [command]` | Override one config key for this invocation, above the environment and below the dedicated flags; repeatable, in order, before the command. Refused with `servo config`, `servo mcp add\|rm`, and `servo plugin enable\|disable`, which write the user file and would check the write against the override |
 | `servo doctor [--json \| -d \| --diagnostic]` | Check the install, configuration and its sources, plugins, credentials (`S288`), workspace trust, terminal capability, Git, and the local log in that fixed order, never reading secret values or the keychain, starting a session, writing state, or making a network request. Human output aligns `<id>  STATUS  <summary>` under `Servo doctor: <status>` and `version: <servo --version line>`, with indented `- <detail>` rows and `hint:` lines; `--json` prints the bounded `schema_version: 1` report (`schema_version`, `version`, `status`, and fixed-order `checks`, each with `id`, `status`, `summary`, `hint`, and `data`) even when a check fails; `-d`/`--diagnostic` prints an ASCII-safe, 32 KiB-bounded plain bundle with home paths normalized to `~`, check data JSON, and a truncation marker past the cap. Statuses are `pass`, `warn`, `fail`, and `skip`; overall status is `fail` if any check fails, else `warn` if any warns, else `pass`; exit `1` only for `fail` and `0` otherwise. Outside a Git repository trust is skipped and Git reports no repository instead of failing. Config and plugin checks use collecting loaders so every problem is reported at once; `-d` and `--json` conflict. Visible in `servo help` and allowed under `SERVO_BASH` |
 | `servo run [-r\|--resume[=ID]] [--effort LEVEL\|--thinking LEVEL] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one a person started in this directory |
 
@@ -105,8 +105,19 @@ been pointed at an endpoint yet it still validates the rest of the configuration
 answers. `servo run` and every command that makes a session still require a model.
 
 A command whose surface was disabled or is not implemented exits 2. For example,
-with the TUI disabled, `servo session resume` directs the user to headless
-resume. A missing feature and a typo must not look alike.
+a build without the TUI directs `servo session resume` to headless resume. A
+missing feature and a typo must not look alike.
+
+A command whose plugin the settings turned off exits 2 and gives the same hint
+whichever command it is ("turn it on with `servo plugin enable <id>`"): `secret`,
+`skill`, `usage`, `run --worktree`, and, for a disabled frontend, bare `servo` and
+`session resume`. `servo mcp` and `servo sandbox status` answer with their plugin
+off.
+
+Each command reads config under the trust policy its verb declares and registers
+plugins through one function (`cli/src/plugins.rs`), so every set, `servo sandbox
+status`'s included, gets the workspace's host context
+([plugin system](plugin-system.md)).
 
 When `SERVO_BASH` is set, the process was started by a command the agent's bash tool
 spawned. Commands that would cause the agent trouble or expose sensitive information

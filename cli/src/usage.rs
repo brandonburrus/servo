@@ -6,18 +6,15 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{
-    ConfigOverride, EVENTS_FILE, PluginSet, ProjectConfigPolicy, SESSION_ENV, SessionStore,
-    Sources, load_prompt_config,
-};
-use servo_agent_plugin_budgeting::PLUGIN_ID;
+use servo_agent_core::{ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources};
 use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
 use servo_agent_sdk::PriceTable;
 
-use crate::app::{fail_from, fail_plugin, sources_at};
+use crate::app::sources_for;
 use crate::args::{Access, Fail, UsageArgs};
 use crate::out::Out;
-use crate::{plugins, sessions, table};
+use crate::verbs::Verb;
+use crate::{sessions, table};
 
 /// The variable the host sets in every command a session runs.
 const SESSION_ID_ENV: &str = "SERVO_SESSION_ID";
@@ -95,21 +92,6 @@ fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fai
             "`servo session ls` shows what is stored",
         )),
     }
-}
-
-/// The plugin is on, or the reason `servo usage` has nothing to report with.
-fn require_enabled(set: &PluginSet) -> Result<(), Fail> {
-    let on = set
-        .installed()
-        .iter()
-        .any(|installed| installed.manifest.id == PLUGIN_ID && installed.enabled);
-    if on {
-        return Ok(());
-    }
-    Err(Fail::new(
-        "the `budgeting` plugin is off, so there is no usage report",
-        "turn it on with `servo plugin enable budgeting`",
-    ))
 }
 
 /// What `servo usage` says: the report for stdout, and what it passed over.
@@ -222,10 +204,13 @@ fn rooted_in_session(sources: Sources) -> Sources {
 }
 
 /// The report `args` asks for, over `sources`.
-fn report_for(sources: &Sources, args: &UsageArgs, access: Access) -> Result<Said, Fail> {
-    let setup = load_prompt_config(sources).map_err(fail_from)?;
-    let set = plugins::load_unvalidated(&setup, sources).map_err(fail_plugin)?;
-    require_enabled(&set)?;
+fn report_for(
+    verb: &Verb,
+    sources: &Sources,
+    args: &UsageArgs,
+    access: Access,
+) -> Result<Said, Fail> {
+    let (setup, _) = crate::app::load(verb, sources)?;
 
     let (store, _) = sessions::store_in(sources)?;
     let inside = sources.env.get(SESSION_ID_ENV).map(String::as_str);
@@ -240,12 +225,9 @@ fn report_for(sources: &Sources, args: &UsageArgs, access: Access) -> Result<Sai
 }
 
 /// Run `servo usage` and return its exit status.
-pub(crate) fn run(args: UsageArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    // A report reads stored records and prices that only the user's own config
-    // can state, so a project that is not trusted is left out rather than refused:
-    // there is nothing in it to ask about.
-    let sources = sources_at(None, ProjectConfigPolicy::IgnoreUntrusted, overrides)?;
-    let said = report_for(&rooted_in_session(sources), &args, Access::from_env())?;
+pub(crate) fn run(args: UsageArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = sources_for(verb.needs, overrides)?;
+    let said = report_for(verb, &rooted_in_session(sources), &args, Access::from_env())?;
     for warning in &said.warnings {
         eprintln!(
             "{}",

@@ -16,33 +16,47 @@ fn setup(entry: &str) -> (tempfile::TempDir, Sources) {
 }
 
 fn report(sources: &Sources) -> Report {
-    let setup = load_sandbox_config(sources).expect("sandbox config loads");
-    let set = servo_agent_core::PluginSet::load(
-        &plugins::builtins(),
-        &setup.plugins,
-        plugins::REQUIRED,
+    let status = crate::verbs::resolve(crate::args::HelpTopic::Sandbox, "status")
+        .expect("`sandbox status` is a verb");
+    report_for(status, sources).expect("a report")
+}
+
+/// Records the workspace each registration was told it serves.
+struct HostSpy(std::sync::Arc<std::sync::Mutex<Vec<Option<PathBuf>>>>);
+
+impl servo_agent_sdk::Plugin for HostSpy {
+    fn manifest(&self) -> servo_agent_sdk::Manifest {
+        servo_agent_sdk::Manifest::new("host_spy", "0.0.0", "records the host")
+    }
+
+    fn register(
+        &self,
+        _registry: &mut servo_agent_sdk::Registry,
+        config: &servo_agent_sdk::PluginConfig,
+    ) -> servo_agent_sdk::Result<()> {
+        let cwd = config.host().cwd().map(ToOwned::to_owned);
+        self.0.lock().expect("not poisoned").push(cwd);
+        Ok(())
+    }
+}
+
+/// The extra plugin is installed process-wide, which nextest's process per test
+/// keeps to this one.
+#[test]
+fn status_registers_plugins_for_the_workspace_it_reports_on() {
+    let seen = std::sync::Arc::default();
+    plugins::install(
         "servo",
-    )
-    .expect("plugins load");
-    let servo_home = sources
-        .servo_home()
-        .map(|home| crate::sessions::absolute_home(&home))
-        .transpose()
-        .expect("servo home resolves");
-    let user_home = crate::app::user_home(&sources.env);
-    let user_config = sources
-        .user_config
-        .as_ref()
-        .map(|path| crate::sessions::absolute_home(path))
-        .transpose()
-        .expect("user config resolves");
-    let paths = StatusPaths {
-        servo_home,
-        user_home,
-        user_config,
-        cwd: sources.cwd.clone(),
-    };
-    describe(&setup.sandbox.mode, &setup, &set, &paths)
+        vec![std::sync::Arc::new(HostSpy(std::sync::Arc::clone(&seen)))],
+    );
+    let (_dir, sources) = setup(r#"{"sandbox": {"mode": "none"}}"#);
+
+    report(&sources);
+
+    assert_eq!(
+        *seen.lock().expect("not poisoned"),
+        [Some(sources.cwd.clone())]
+    );
 }
 
 #[test]

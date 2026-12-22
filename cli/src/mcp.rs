@@ -11,8 +11,8 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, ProjectConfigPolicy, ProjectContent, ProjectTrustGate, Sources, TrustError,
-    TrustStore, edit_plugin_setting, load_prompt_config_report, plugin_config,
+    ConfigOverride, ProjectContent, ProjectTrustGate, Sources, TrustError, TrustStore,
+    edit_plugin_setting, load_prompt_config_report, plugin_config,
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
@@ -66,14 +66,18 @@ struct Loaded {
 /// listing still answers there and says what it left out; a write to that project is
 /// refused by core when it is asked for.
 fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
-    let sources = sources
-        .clone()
-        .with_project_config(ProjectConfigPolicy::SkipUntrusted);
+    let sources = sources.clone().with_project_config(verb.needs.policy()?);
     let (setup, skipped) = load_prompt_config_report(&sources).map_err(app::fail_from)?;
     let host = app::host_context(&sources);
     let resolved =
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
-    let set = plugins::load_unvalidated(&setup, &sources).map_err(app::fail_plugin)?;
+    let set = plugins::register(
+        &setup.plugins,
+        &setup.pricing,
+        &sources,
+        verb.needs.plugin_set()?,
+    )
+    .map_err(app::fail_plugin)?;
     let slot = SecretsSlot::new();
     slot.provide(set.secret_store());
     let secrets = slot.handle();

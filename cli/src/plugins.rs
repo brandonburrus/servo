@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Map;
-use servo_agent_core::{ConfigOverride, CorePlugin, PluginError, PluginSet, Sources, admin};
+use servo_agent_core::{
+    ConfigOverride, CorePlugin, PluginError, PluginSet, PluginSettings, Sources, admin,
+};
 use servo_agent_sdk::{
     Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable, PromptAdornment,
     PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
@@ -23,8 +25,7 @@ use servo_agent_sdk::{
 
 use crate::args::Fail;
 use crate::out::Out;
-#[cfg(test)]
-use servo_agent_core::PluginSettings;
+use crate::verbs::{self, Load, Verb};
 
 /// The ids this build cannot start a session without.
 ///
@@ -311,12 +312,9 @@ impl From<PluginListing> for Row {
 /// build has jobs and you turned it off" is the answer someone debugging a
 /// missing command is looking for, and leaving the row out would read as "this
 /// build has no jobs".
-pub(crate) fn ls(json: bool, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    let set = crate::app::load_plugins_to_list(
-        None,
-        servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        overrides,
-    )?;
+pub(crate) fn ls(json: bool, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = crate::app::sources_for(verb.needs, overrides)?;
+    let (_, set) = crate::app::load(verb, &sources)?;
     let rows = rows(&set);
     let mut out = Out::stdout();
     if json {
@@ -347,11 +345,15 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
 /// Enable or disable one plugin in the user config, refused as
 /// `servo plugin enable|disable` refuses it, without printing anything.
 pub(crate) fn toggle(name: &str, enabled: bool) -> Result<PluginToggle, Fail> {
-    let sources = Sources::from_process()
-        .map_err(crate::app::fail_from)?
-        .with_project_config(servo_agent_core::ProjectConfigPolicy::RequireTrust);
+    let sources = crate::app::sources_for(verbs::PLUGIN_ADMIN, &[])?;
     let setup = servo_agent_core::load_prompt_config(&sources).map_err(crate::app::fail_from)?;
-    let set = load_unvalidated(&setup, &sources).map_err(crate::app::fail_plugin)?;
+    let set = register(
+        &setup.plugins,
+        &setup.pricing,
+        &sources,
+        verbs::PLUGIN_ADMIN.plugin_set()?,
+    )
+    .map_err(crate::app::fail_plugin)?;
     let runtime = admin::runtime_view_parts(
         setup.runtime.default_provider_api().as_deref(),
         Some(setup.runtime.sandbox_mode()),
@@ -388,37 +390,36 @@ fn lift_config(error: servo_agent_core::ConfigError) -> PluginError {
     lifted
 }
 
-/// Load the plugin set without checking the selected provider and executor.
+/// Register `builtins` from a workspace's settings. Every plugin set the command
+/// line builds comes through here, so each is handed the workspace's host context
+/// and the configured prices.
 ///
-/// A listing and a toggle have to work even when the configuration names an
-/// unregistered provider or executor, so enabling the plugin that supplies it can
-/// repair the config. Validation happens on the candidate and after the write.
-pub(crate) fn load_unvalidated(
-    setup: &servo_agent_core::PromptSetup,
+/// Neither kind of [`Load`] checks the selected provider and executor: a listing
+/// and a toggle have to work when the configuration names an unregistered one, so
+/// that enabling the plugin which supplies it can repair the config.
+pub(crate) fn register_from(
+    builtins: &[Arc<dyn Plugin>],
+    settings: &PluginSettings,
+    pricing: &PriceTable,
     sources: &Sources,
+    load: Load,
 ) -> Result<PluginSet, PluginError> {
-    PluginSet::load_for_administration_in(
-        &builtins(),
-        &setup.plugins,
-        REQUIRED,
-        program(),
-        &crate::app::host_context(sources).with_extension(setup.pricing.clone()),
-    )
+    let register = match load {
+        Load::Full => PluginSet::load_in,
+        Load::Listing => PluginSet::load_for_administration_in,
+    };
+    let host = crate::app::host_context(sources).with_extension(pricing.clone());
+    register(builtins, settings, REQUIRED, program(), &host)
 }
 
-/// Load and validate the plugin set for a config read without a model.
-pub(crate) fn load_set(
-    setup: &servo_agent_core::PromptSetup,
+/// [`register_from`] over the plugins this build installs.
+pub(crate) fn register(
+    settings: &PluginSettings,
+    pricing: &PriceTable,
     sources: &Sources,
-    enabling: bool,
+    load: Load,
 ) -> Result<PluginSet, PluginError> {
-    load_settings(
-        &setup.plugins,
-        &setup.runtime,
-        &setup.pricing,
-        sources,
-        enabling,
-    )
+    register_from(&builtins(), settings, pricing, sources, load)
 }
 
 /// Check plugin settings a config edit would produce: every plugin's own
@@ -457,19 +458,14 @@ pub(crate) fn check_settings(
 /// an external program is missing, so only turning one on insists that every
 /// program can run.
 fn load_settings(
-    settings: &servo_agent_core::PluginSettings,
+    settings: &PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
     pricing: &PriceTable,
     sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
-    let load = if enabling {
-        PluginSet::load_in
-    } else {
-        PluginSet::load_for_administration_in
-    };
-    let host = crate::app::host_context(sources).with_extension(pricing.clone());
-    let set = load(&builtins(), settings, REQUIRED, program(), &host)?;
+    let load = if enabling { Load::Full } else { Load::Listing };
+    let set = register(settings, pricing, sources, load)?;
     set.validate_runtime(runtime)?;
     Ok(set)
 }
@@ -481,7 +477,13 @@ pub(crate) fn load_validated(
     enabling: bool,
 ) -> Result<(servo_agent_core::PromptSetup, PluginSet), PluginError> {
     let setup = servo_agent_core::load_prompt_config(sources).map_err(lift_config)?;
-    let set = load_set(&setup, sources, enabling)?;
+    let set = load_settings(
+        &setup.plugins,
+        &setup.runtime,
+        &setup.pricing,
+        sources,
+        enabling,
+    )?;
     Ok((setup, set))
 }
 

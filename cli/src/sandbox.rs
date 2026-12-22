@@ -4,30 +4,47 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use servo_agent_core::{ConfigOverride, SandboxSetup, Sources, load_sandbox_config};
-use servo_agent_sdk::SandboxPosture;
+use servo_agent_sdk::{PriceTable, SandboxPosture};
 
 use crate::args::Fail;
 use crate::out::Out;
 use crate::plugins;
+use crate::verbs::Verb;
 
 const SCHEMA_VERSION: u32 = 1;
 
-pub(crate) fn status(json_output: bool, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    let sources = Sources::from_process().map_err(|error| {
-        Fail::new(
-            format!("the config could not be read: {error}"),
-            "check the user and project config files",
-        )
-    })?;
-    let sources = sources.with_overrides(overrides);
+pub(crate) fn status(
+    json_output: bool,
+    verb: &Verb,
+    overrides: &[ConfigOverride],
+) -> Result<u8, Fail> {
+    let sources = crate::app::sources_for(verb.needs, overrides)?;
+    let report = report_for(verb, &sources)?;
+    let mut out = Out::stdout();
+    if json_output {
+        let value = report.json();
+        out.line(serde_json::to_string_pretty(&value).map_err(|error| {
+            Fail::new(
+                format!("the sandbox report could not be serialized: {error}"),
+                "this is a bug in servo",
+            )
+        })?)?;
+    } else {
+        out.text(report.human())?;
+    }
+    Ok(0)
+}
+
+fn report_for(verb: &Verb, sources: &Sources) -> Result<Report, Fail> {
     // The source stays in the line: a problem in a file, `$SERVO_*`, or `-c`
     // has to say which, or the reader cannot find what to fix.
-    let setup: SandboxSetup = load_sandbox_config(&sources).map_err(crate::app::fail_from)?;
-    let set = servo_agent_core::PluginSet::load(
-        &plugins::builtins(),
+    let setup: SandboxSetup = load_sandbox_config(sources).map_err(crate::app::fail_from)?;
+    // No prices: a posture report costs nothing, and this read resolves no model.
+    let set = plugins::register(
         &setup.plugins,
-        plugins::REQUIRED,
-        "servo",
+        &PriceTable::default(),
+        sources,
+        verb.needs.plugin_set()?,
     )
     .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;
     let servo_home = sources
@@ -59,21 +76,7 @@ pub(crate) fn status(json_output: bool, overrides: &[ConfigOverride]) -> Result<
         user_config,
         cwd: sources.cwd.clone(),
     };
-    let report = describe(&mode, &setup, &set, &paths);
-    drop(set);
-    let mut out = Out::stdout();
-    if json_output {
-        let value = report.json();
-        out.line(serde_json::to_string_pretty(&value).map_err(|error| {
-            Fail::new(
-                format!("the sandbox report could not be serialized: {error}"),
-                "this is a bug in servo",
-            )
-        })?)?;
-    } else {
-        out.text(report.human())?;
-    }
-    Ok(0)
+    Ok(describe(&mode, &setup, &set, &paths))
 }
 
 struct StatusPaths {

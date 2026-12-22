@@ -250,7 +250,8 @@ fn a_disabled_plugin_refuses_to_create_and_names_itself() {
         .expect_err("disabled");
     assert!(fail.to_string().contains("`worktree` plugin"), "{fail}");
     assert!(
-        fail.message().contains("servo plugin enable worktree"),
+        fail.message()
+            .contains("turn it on with `servo plugin enable worktree`"),
         "{}",
         fail.message()
     );

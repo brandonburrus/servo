@@ -7,16 +7,13 @@ use std::io::Write;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use servo_agent_core::{
-    ConfigOverride, PluginSet, ProjectConfigPolicy, load_prompt_config, plugin_config,
-};
+use servo_agent_core::{ConfigOverride, plugin_config};
 use servo_agent_plugin_skills::{Audience, PLUGIN_ID, skill_command};
 use servo_agent_sdk::{CommandIo, Invocation};
 use tokio::io::AsyncWrite;
 
-use crate::app::{fail_from, fail_plugin, host_context, sources_at};
+use crate::app::{host_context, sources_for};
 use crate::args::{Access, Fail, SkillArgs};
-use crate::plugins;
 use crate::verbs::Verb;
 
 /// Who `servo skill` is answering: the model when a bash tool call ran it, and a
@@ -36,10 +33,8 @@ pub(crate) fn run(
     verb: &Verb,
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
-    let sources = sources_at(None, ProjectConfigPolicy::RequireTrust, overrides)?;
-    let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let set = plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)?;
-    require_enabled(&set)?;
+    let sources = sources_for(verb.needs, overrides)?;
+    let (setup, _) = crate::app::load(verb, &sources)?;
 
     let host = host_context(&sources);
     let config = plugin_config(&setup.plugins, PLUGIN_ID, &host);
@@ -62,21 +57,6 @@ pub(crate) fn run(
         .map_err(|error| Fail::new(error.to_string(), "this is a bug in servo"))?;
     // A command's code reaches the shell the way any process's does: its low byte.
     Ok(code.rem_euclid(256) as u8)
-}
-
-/// The plugin is on, or the reason `servo skill` has nothing to ask.
-fn require_enabled(set: &PluginSet) -> Result<(), Fail> {
-    let on = set
-        .installed()
-        .iter()
-        .any(|installed| installed.manifest.id == PLUGIN_ID && installed.enabled);
-    if on {
-        return Ok(());
-    }
-    Err(Fail::new(
-        "the `skills` plugin is off, so there are no skills to list or load",
-        "turn it on with `servo plugin enable skills`",
-    ))
 }
 
 /// A writer that puts every write on its stream before it returns.

@@ -174,7 +174,9 @@ gitignored.
 - **`-c` is passed, not ambient.** `Sources::from_process()` carries no
   command-line overrides. A new config read takes `Invocation.overrides` and adds
   them with `Sources::with_overrides` (in the CLI, through `app::sources_at`), or
-  it silently ignores `-c`. `cargo nextest` does not rebuild the `servo` binary
+  it silently ignores `-c`. A command reads config and plugins as its verb's
+  needs say (`app::sources_for`, `app::load`), and every plugin set is built by
+  `plugins::register`, never `PluginSet::load*` directly. `cargo nextest` does not rebuild the `servo` binary
   for `-p servo-agent-e2e` alone, so build it first or use `task test:e2e`.
 - Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
   workspace-wide; if a crate ever needs it, that is an ADR.

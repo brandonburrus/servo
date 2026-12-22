@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::json;
-use servo_agent_core::PluginSettings;
+use servo_agent_core::{PluginSet, PluginSettings};
 use std::collections::BTreeMap;
 
 use servo_agent_sdk::{PriceCatalog, Pricing, Rates};
@@ -67,6 +67,12 @@ fn sources(gathered: &Gathered) -> Vec<(&str, Option<&str>)> {
         .collect();
     seen.sort_unstable();
     seen
+}
+
+/// The refusal `servo usage` gives over a build configured by `settings`.
+fn require_enabled(set: &PluginSet) -> Result<(), Fail> {
+    let usage = crate::verbs::resolve(crate::args::HelpTopic::Root, "usage").expect("a verb");
+    crate::app::require_plugin(set, usage.plugin)
 }
 
 fn set_with(settings: &PluginSettings) -> PluginSet {
@@ -782,5 +788,33 @@ fn a_session_the_store_could_not_list_is_a_warning_in_the_report_too() {
             .ends_with("\n1 session could not be read and is not counted: 01BAD\n"),
         "{}",
         said.stdout
+    );
+}
+
+#[test]
+fn a_report_is_read_through_the_loader_and_refused_with_the_plugin_off() {
+    let usage = crate::verbs::resolve(crate::args::HelpTopic::Root, "usage").expect("a verb");
+    let args = UsageArgs {
+        session: None,
+        since: None,
+        json: false,
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let config = dir.path().join("config.json");
+    let sources = Sources::new(dir.path())
+        .with_user_config(&config)
+        .with_env("SERVO_HOME", &dir.path().join("home").to_string_lossy());
+
+    std::fs::write(&config, "{}").expect("config written");
+    let said = report_for(usage, &sources, &args, Access::Human).expect("a report");
+    assert!(!said.stdout.is_empty());
+
+    std::fs::write(&config, r#"{"budgeting": {"disabled": true}}"#).expect("config written");
+    let fail = report_for(usage, &sources, &args, Access::Human)
+        .err()
+        .expect("the plugin is off");
+    assert_eq!(
+        fail.to_string(),
+        "the `budgeting` plugin is off, so there is no usage report"
     );
 }

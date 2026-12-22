@@ -14,7 +14,7 @@ use std::time::Duration;
 use servo_agent_core::{
     Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
 };
-use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, TuiConfig};
+use servo_agent_core::{ConfigOverride, TuiConfig};
 use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
 use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_SUFFIX};
 use servo_agent_sdk::Reaped;
@@ -33,6 +33,7 @@ use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
+use crate::verbs::Verb;
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -48,6 +49,7 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
 pub(crate) async fn run(
     args: RunArgs,
     access: Access,
+    verb: &Verb,
     overrides: Vec<ConfigOverride>,
 ) -> Result<u8, Fail> {
     let RunArgs {
@@ -106,14 +108,8 @@ pub(crate) async fn run(
     if let Some(policy) = approve {
         open = open.with_approval(policy);
     }
-    let manager = Manager::with_startup(
-        None,
-        ProjectConfigPolicy::RequireTrust,
-        None,
-        None,
-        overrides,
-    )
-    .placing_at_once();
+    let manager =
+        Manager::with_startup(None, verb.needs.policy()?, None, None, overrides).placing_at_once();
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
         // for another.

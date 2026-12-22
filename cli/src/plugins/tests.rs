@@ -537,13 +537,14 @@ fn listing_works_without_selection_validation_but_set_rejects_it() {
         .expect("write");
     let sources = Sources::new(dir.path()).with_user_config(&path);
     let setup = servo_agent_core::load_prompt_config(&sources).expect("structural config loads");
-    let set = load_unvalidated(&setup, &sources).expect("listing needs no runtime validation");
+    let set = register(&setup.plugins, &setup.pricing, &sources, Load::Listing)
+        .expect("listing needs no runtime validation");
     assert!(
         admin::listing(&set, REQUIRED)
             .iter()
             .any(|row| row.id == "core")
     );
-    let error = load_set(&setup, &sources, true).expect_err("unknown provider api is rejected");
+    let error = load_validated(&sources, true).expect_err("unknown provider api is rejected");
     assert!(error.problem().contains("unknown_api"), "{error}");
     let error = validate_candidate(&sources, "tui", false).expect_err("candidate is invalid too");
     assert!(error.problem().contains("unknown_api"), "{error}");
@@ -553,8 +554,7 @@ fn listing_works_without_selection_validation_but_set_rejects_it() {
             r#"{"model":{"default":"local/gpt"},"providers":{"local":{"api":"chat_completions","base_url":"http://x","api_key_env":"K"}},"sandbox":{"mode":"none"}}"#,
         )
         .expect("write");
-    let setup = servo_agent_core::load_prompt_config(&sources).expect("loads");
-    load_set(&setup, &sources, true).expect("registered ids validate");
+    load_validated(&sources, true).expect("registered ids validate");
     validate_candidate(&sources, "tui", false).expect("disabling tui keeps the build valid");
     validate_candidate(&sources, "tui", true).expect("enabling tui is valid");
 }

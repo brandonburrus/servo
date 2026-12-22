@@ -374,9 +374,9 @@ fn every_plugin_set_a_session_or_an_administration_path_builds_is_handed_the_pri
     let setup = load_prompt_config(&sources).expect("loads");
 
     prepare_from(sources.clone(), Some("openai/gpt-5"), None).expect("a session start");
-    plugins::load_unvalidated(&setup, &sources).expect("a listing");
-    plugins::load_set(&setup, &sources, true).expect("a toggle on");
-    plugins::load_set(&setup, &sources, false).expect("a toggle off");
+    plugins::register(&setup.plugins, &setup.pricing, &sources, Load::Listing).expect("a listing");
+    plugins::load_validated(&sources, true).expect("a toggle on");
+    plugins::load_validated(&sources, false).expect("a toggle off");
     plugins::check_settings(&setup.plugins, &setup.runtime, &setup.pricing, &sources)
         .expect("a config edit");
 
@@ -1468,4 +1468,88 @@ fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
         !child.text().contains("ask-user"),
         "a child session never lists ask-user"
     );
+}
+
+/// The verb a `servo` command line runs.
+fn verb_of(line: &[&str]) -> &'static Verb {
+    crate::args::parse_invocation(line.iter().map(std::ffi::OsString::from))
+        .expect("a command line")
+        .verb
+}
+
+#[test]
+fn a_verb_loads_its_config_and_plugins() {
+    let dir = tree(&[("home/config.json", "{}")]);
+    let (_, set) = load(verb_of(&["secret", "ls"]), &sources_in(dir.path(), ".")).expect("loads");
+    assert!(set.secret_store().is_some());
+}
+
+#[test]
+fn a_verb_whose_plugin_is_off_says_how_to_turn_it_on() {
+    for (line, plugin, problem) in [
+        (
+            &["secret", "ls"][..],
+            "secrets",
+            "the `secrets` plugin is disabled, so no secret store is available",
+        ),
+        (
+            &["skill"][..],
+            "skills",
+            "the `skills` plugin is off, so there are no skills to list or load",
+        ),
+        (
+            &["usage"][..],
+            "budgeting",
+            "the `budgeting` plugin is off, so there is no usage report",
+        ),
+    ] {
+        let config = format!(r#"{{"{plugin}": {{"disabled": true}}}}"#);
+        let dir = tree(&[("home/config.json", config.as_str())]);
+
+        let fail =
+            load(verb_of(line), &sources_in(dir.path(), ".")).expect_err("the plugin is off");
+
+        assert_eq!(fail, Fail::new(problem, enable_hint(plugin)));
+    }
+}
+
+#[test]
+fn a_verb_that_answers_without_its_plugin_loads_with_it_off() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"sandbox": {"disabled": true}, "mcp": {"disabled": true}}"#,
+    )]);
+    for line in [&["mcp", "ls"][..], &["sandbox", "status"][..]] {
+        load(verb_of(line), &sources_in(dir.path(), ".")).expect("answers without the plugin");
+    }
+}
+
+#[test]
+fn a_verb_that_declares_no_plugin_set_or_policy_cannot_load_one() {
+    let dir = tree(&[("home/config.json", "{}")]);
+    let verb = verb_of(&["session", "ls"]);
+
+    let fail = load(verb, &sources_in(dir.path(), ".")).expect_err("declares no set");
+    assert!(
+        fail.message().contains("declares no plugin set"),
+        "{}",
+        fail.message()
+    );
+    let fail = sources_for(verb.needs, &[]).expect_err("declares no policy");
+    assert!(
+        fail.message().contains("declares no trust policy"),
+        "{}",
+        fail.message()
+    );
+}
+
+#[test]
+fn a_verbs_sources_carry_its_trust_policy_and_the_overrides() {
+    let overrides = [ConfigOverride::parse("sandbox.mode=none").expect("an override")];
+
+    let sources =
+        sources_for(verb_of(&["usage"]).needs, &overrides).expect("the process's sources");
+
+    assert_eq!(sources.project_config, ProjectConfigPolicy::IgnoreUntrusted);
+    assert_eq!(sources.overrides, overrides);
 }

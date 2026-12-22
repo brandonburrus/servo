@@ -376,7 +376,7 @@ impl Worktrees {
 fn disabled() -> Fail {
     Fail::new(
         "the `worktree` plugin is disabled, so no worktree can be created",
-        "run `servo plugin enable worktree`",
+        crate::app::enable_hint(servo_agent_plugin_worktree::ID),
     )
 }
 

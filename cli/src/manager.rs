@@ -36,6 +36,7 @@ use crate::run;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::trust;
+use crate::verbs::Load;
 use crate::worktree::{Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
@@ -499,9 +500,8 @@ impl Manager {
             .or_else(|| self.cwd.clone());
         let policy = self.policy();
         let frontend = self.frontend.clone();
-        let sources = app::sources_at(cwd.as_deref(), policy, &self.overrides)?;
-        let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
-        let set = plugins::load_unvalidated(&setup, &sources).map_err(app::fail_plugin)?;
+        let (sources, setup, set) =
+            app::load_at(cwd.as_deref(), policy, Load::Listing, &self.overrides)?;
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -990,8 +990,8 @@ impl SessionControl for Manager {
             trust::Decision::Quit => return Ok(StartupAnswer::stop()),
             trust::Decision::Continue { policy, warning } => (policy, warning),
         };
-        let (plugins, tui) =
-            app::load_plugins_and_tui_at_policy(self.cwd.as_deref(), policy, &self.overrides)
+        let (_, setup, plugins) =
+            app::load_at(self.cwd.as_deref(), policy, Load::Full, &self.overrides)
                 .map_err(failed)?;
         *self
             .policy
@@ -1003,7 +1003,7 @@ impl SessionControl for Manager {
             commands: Some(plugins::commands(&plugins)),
             prompt_adornments: Some(plugins::adornments(&plugins)),
             statuses: Some(plugins::statuses(&plugins)),
-            presentation: Some(presentation_of(&tui)),
+            presentation: Some(presentation_of(&setup.tui)),
         })
     }
 
@@ -1091,8 +1091,13 @@ impl SessionSurfaces for Manager {
 #[async_trait]
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
-        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy(), &self.overrides)
-            .map_err(failed)?;
+        let (_, _, set) = app::load_at(
+            self.cwd.as_deref(),
+            self.policy(),
+            Load::Listing,
+            &self.overrides,
+        )
+        .map_err(failed)?;
         Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
     }
 
@@ -1209,7 +1214,7 @@ impl Manager {
     fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
         let sources = app::sources_at(Some(dir), self.policy(), &self.overrides)?;
         let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
-        let set = plugins::load_unvalidated(&setup, &sources)
+        let set = plugins::register(&setup.plugins, &setup.pricing, &sources, Load::Listing)
             .map_err(|error| Fail::new(error.problem(), error.hint()))?;
         let enabled = set
             .enabled()

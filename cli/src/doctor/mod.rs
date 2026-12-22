@@ -6,9 +6,7 @@ mod report;
 
 use std::io::Write;
 
-use servo_agent_core::{
-    ConfigOverride, ProjectConfigPolicy, ProjectRoot, Sources, diagnose_config, diagnose_plugins,
-};
+use servo_agent_core::{ConfigOverride, ProjectRoot, diagnose_config, diagnose_plugins};
 
 use crate::args::{DoctorArgs, Fail};
 use crate::doctor::checks::{
@@ -17,12 +15,11 @@ use crate::doctor::checks::{
 };
 use crate::doctor::render::{HomeNormalization, render_bundle, render_human, render_json};
 use crate::doctor::report::DoctorReport;
+use crate::verbs::Verb;
 
 /// Run the requested doctor output format and return the process exit code.
-pub(crate) fn run(mode: DoctorArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    let sources = Sources::from_process()?
-        .with_project_config(ProjectConfigPolicy::SkipUntrusted)
-        .with_overrides(overrides);
+pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = crate::app::sources_for(verb.needs, overrides)?;
     let config = diagnose_config(&sources);
     let plugin_diagnosis = config.settings.as_ref().map(|settings| {
         diagnose_plugins(

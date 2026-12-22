@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::args::Fail;
 use crate::hint;
 use crate::plugins;
+use crate::verbs::{Load, Needs, Owner, Verb};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy,
@@ -236,14 +237,8 @@ fn prepare_from(
     let config = load_with(&sources, selected).map_err(fail_from)?;
     let plugins = match reused_plugins {
         Some(plugins) => plugins,
-        None => PluginSet::load_in(
-            &plugins::builtins(),
-            &config.plugins,
-            plugins::REQUIRED,
-            plugins::program(),
-            &host_context(&sources).with_extension(config.price_table()),
-        )
-        .map_err(fail_plugin)?,
+        None => plugins::register(&config.plugins, &config.price_table(), &sources, Load::Full)
+            .map_err(fail_plugin)?,
     };
     plugins.validate_config(&config).map_err(fail_plugin)?;
     let store = plugins.secret_store();
@@ -298,10 +293,11 @@ pub(crate) struct Rendered {
 
 /// The prompt alone, which needs no model: `inspect` has to answer on a machine
 /// that has not been pointed at an endpoint yet.
-pub(crate) async fn render_prompt(overrides: &[ConfigOverride]) -> Result<Rendered, Fail> {
-    let sources = Sources::from_process()
-        .map_err(fail_from)?
-        .with_overrides(overrides);
+pub(crate) async fn render_prompt(
+    needs: Needs,
+    overrides: &[ConfigOverride],
+) -> Result<Rendered, Fail> {
+    let sources = sources_for(needs, overrides)?;
     render_prompt_from(sources, plugins::builtins()).await
 }
 
@@ -310,12 +306,12 @@ async fn render_prompt_from(
     builtins: Vec<Arc<dyn servo_agent_sdk::Plugin>>,
 ) -> Result<Rendered, Fail> {
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let plugins = PluginSet::load_in(
+    let plugins = plugins::register_from(
         &builtins,
         &setup.plugins,
-        plugins::REQUIRED,
-        plugins::program(),
-        &host_context(&sources).with_extension(setup.pricing.clone()),
+        &setup.pricing,
+        &sources,
+        Load::Full,
     )
     .map_err(fail_plugin)?;
     plugins
@@ -332,29 +328,6 @@ async fn render_prompt_from(
     Ok(Rendered { prompt, plugins })
 }
 
-/// The build's plugins, registered by the settings, without a model.
-///
-/// Listing plugins and running a single plugin command are the two questions that
-/// have to answer on a machine with no endpoint configured: what this build
-/// installs, and what each plugin registers, does not depend on which model
-/// serves it.
-pub(crate) fn load_plugins(overrides: &[ConfigOverride]) -> Result<PluginSet, Fail> {
-    load_plugins_at(None, overrides)
-}
-
-/// [`load_plugins`], for a session that runs somewhere other than where the
-/// command was typed.
-///
-/// `cwd` is the directory the project layers are read from, as in [`prepare`]: a
-/// resumed session runs in the directory it was stored in, so the settings that
-/// decide which plugins this build has are that directory's and not the resume's.
-pub(crate) fn load_plugins_at(
-    cwd: Option<&Path>,
-    overrides: &[ConfigOverride],
-) -> Result<PluginSet, Fail> {
-    load_plugins_at_policy(cwd, ProjectConfigPolicy::RequireTrust, overrides)
-}
-
 /// Where a config read for `cwd` comes from: this process, under the command
 /// line's `-c` overrides and a trust policy.
 pub(crate) fn sources_at(
@@ -365,6 +338,64 @@ pub(crate) fn sources_at(
     Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd)
         .with_project_config(policy)
         .with_overrides(overrides))
+}
+
+/// Where a verb's config comes from, under the trust policy its needs name.
+pub(crate) fn sources_for(needs: Needs, overrides: &[ConfigOverride]) -> Result<Sources, Fail> {
+    sources_at(None, needs.policy()?, overrides)
+}
+
+/// A verb's config and the plugins registered from it, as its needs say, refusing
+/// a verb that cannot answer because its plugin is off.
+pub(crate) fn load(verb: &Verb, sources: &Sources) -> Result<(PromptSetup, PluginSet), Fail> {
+    let setup = load_prompt_config(sources).map_err(fail_from)?;
+    let set = plugins::register(
+        &setup.plugins,
+        &setup.pricing,
+        sources,
+        verb.needs.plugin_set()?,
+    )
+    .map_err(fail_plugin)?;
+    require_plugin(&set, verb.plugin)?;
+    Ok((setup, set))
+}
+
+/// The refusal for a verb that cannot answer while its plugin is off.
+pub(crate) fn require_plugin(set: &PluginSet, owner: Option<Owner>) -> Result<(), Fail> {
+    let Some(Owner {
+        id,
+        off: Some(problem),
+    }) = owner
+    else {
+        return Ok(());
+    };
+    let off = set
+        .installed()
+        .iter()
+        .any(|installed| installed.manifest.id == id && !installed.enabled);
+    if off {
+        return Err(Fail::new(problem, enable_hint(id)));
+    }
+    Ok(())
+}
+
+/// How every refusal says to turn a plugin back on.
+pub(crate) fn enable_hint(plugin: &str) -> String {
+    format!("turn it on with `servo plugin enable {plugin}`")
+}
+
+/// [`load`] for the surface, which has a workspace and an answered trust question
+/// in place of a verb.
+pub(crate) fn load_at(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    load: Load,
+    overrides: &[ConfigOverride],
+) -> Result<(Sources, PromptSetup, PluginSet), Fail> {
+    let (sources, setup) = load_prompt_at_policy(cwd, policy, overrides)?;
+    let set =
+        plugins::register(&setup.plugins, &setup.pricing, &sources, load).map_err(fail_plugin)?;
+    Ok((sources, setup, set))
 }
 
 /// The validated non-model config for a workspace and trust policy.
@@ -378,57 +409,10 @@ pub(crate) fn load_prompt_at_policy(
     Ok((sources, setup))
 }
 
-/// The plugin set registered from an already loaded workspace config.
-pub(crate) fn plugins_from_setup(
-    sources: &Sources,
-    setup: &PromptSetup,
-) -> Result<PluginSet, Fail> {
-    PluginSet::load_in(
-        &plugins::builtins(),
-        &setup.plugins,
-        plugins::REQUIRED,
-        plugins::program(),
-        &host_context(sources).with_extension(setup.pricing.clone()),
-    )
-    .map_err(fail_plugin)
-}
-
-pub(crate) fn load_plugins_at_policy(
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
-) -> Result<PluginSet, Fail> {
-    let (sources, setup) = load_prompt_at_policy(cwd, policy, overrides)?;
-    plugins_from_setup(&sources, &setup)
-}
-
-/// The plugin set and terminal settings from one workspace read.
-pub(crate) fn load_plugins_and_tui_at_policy(
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
-) -> Result<(PluginSet, TuiConfig), Fail> {
-    let (sources, setup) = load_prompt_at_policy(cwd, policy, overrides)?;
-    let plugins = plugins_from_setup(&sources, &setup)?;
-    Ok((plugins, setup.tui))
-}
-
-/// [`load_plugins_at_policy`] for a listing, which has to name a plugin whose
-/// program is missing so that it can be turned off.
-pub(crate) fn load_plugins_to_list(
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
-) -> Result<PluginSet, Fail> {
-    let sources = sources_at(cwd, policy, overrides)?;
-    let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)
-}
-
 /// The terminal settings a surface starts on, read once from a session's own
 /// workspace.
 ///
-/// `cwd` is the same override [`load_plugins_at_policy`] takes and for the same
+/// `cwd` is the same override [`load_at`] takes and for the same
 /// reason: a resumed session runs where it was stored, so resuming project A from
 /// project B shows A's settings rather than B's. A config this cannot read is a
 /// display setting's failure, not a reason to refuse to open, so each setting

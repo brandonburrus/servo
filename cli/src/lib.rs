@@ -103,7 +103,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
         Command::Run(run_args) => match runtime(needs) {
-            Ok(runtime) => match runtime.block_on(run::run(run_args, access, overrides)) {
+            Ok(runtime) => match runtime.block_on(run::run(run_args, access, verb, overrides)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             },
@@ -148,7 +148,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             needs,
             overrides,
         ),
-        Command::Secret(secret_args) => match secrets::run(secret_args, &overrides) {
+        Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -156,11 +156,13 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Doctor(mode) => match doctor::run(mode, &overrides) {
+        Command::Sandbox(SandboxArgs::Status { json }) => {
+            match sandbox::status(json, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Doctor(mode) => match doctor::run(mode, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -168,7 +170,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Usage(usage_args) => match usage::run(usage_args, &overrides) {
+        Command::Usage(usage_args) => match usage::run(usage_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -176,7 +178,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json, &overrides) {
+        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -241,7 +243,7 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
-    let rendered = match runtime.block_on(app::render_prompt(overrides)) {
+    let rendered = match runtime.block_on(app::render_prompt(needs, overrides)) {
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
@@ -354,7 +356,10 @@ fn surface(
             return usage(fail);
         }
     };
-    let plugins_on = match app::plugins_from_setup(&sources, &setup) {
+    let registered = needs.plugin_set().and_then(|load| {
+        plugins::register(&setup.plugins, &setup.pricing, &sources, load).map_err(app::fail_plugin)
+    });
+    let plugins_on = match registered {
         Ok(plugins) => plugins,
         Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
@@ -374,7 +379,7 @@ fn surface(
         return match plugins::owner(id).ok().flatten() {
             Some(plugin) => missing(
                 &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
-                &format!("remove `{plugin}.disabled` to start it"),
+                &app::enable_hint(plugin),
             ),
             None => missing(problem, hint),
         };
