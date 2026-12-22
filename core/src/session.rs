@@ -2052,6 +2052,7 @@ impl Session {
         // must leave nothing behind but a blob no record cites.
         let attachments = self
             .prepare_attachments(attachments)
+            .await
             // A driver answers its sender once the turn's start is recorded, and
             // a refused message records none.
             .inspect_err(|error| self.report_turn_start(Err(error.clone())))?;
@@ -2631,7 +2632,7 @@ impl Session {
     ///
     /// All are checked before any is stored: a message with one bad file is
     /// refused whole rather than sent short.
-    fn prepare_attachments(&self, attachments: Vec<Attachment>) -> Result<Vec<ContentPart>> {
+    async fn prepare_attachments(&self, attachments: Vec<Attachment>) -> Result<Vec<ContentPart>> {
         if attachments.is_empty() {
             return Ok(Vec::new());
         }
@@ -2653,27 +2654,39 @@ impl Session {
             }
             kinds.push(kind);
         }
-        let Some(store) = &self.settings.blobs else {
+        let Some(store) = self.settings.blobs.clone() else {
             return Err(Error::Invalid(
                 "this session has no blob store, so it cannot keep an attachment".to_owned(),
             ));
         };
+        let stored = blocking(move || {
+            attachments
+                .into_iter()
+                .zip(kinds)
+                .map(|(attachment, kind)| {
+                    let blob = store.write(attachment.bytes()).map_err(|error| {
+                        Error::Other(format!(
+                            "attachment `{}` could not be stored: {error}",
+                            attachment.name()
+                        ))
+                    })?;
+                    let part = kind.content_part(blob.clone(), attachment.name());
+                    Ok((part, blob, attachment.into_bytes()))
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .await?;
         let mut held = self
             .media
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut parts = Vec::with_capacity(kinds.len());
-        for (attachment, kind) in attachments.into_iter().zip(kinds) {
-            let blob = store.write(attachment.bytes()).map_err(|error| {
-                Error::Other(format!(
-                    "attachment `{}` could not be stored: {error}",
-                    attachment.name()
-                ))
-            })?;
-            parts.push(kind.content_part(blob.clone(), attachment.name()));
-            held.insert(blob, attachment.into_bytes());
-        }
-        Ok(parts)
+        Ok(stored
+            .into_iter()
+            .map(|(part, blob, bytes)| {
+                held.insert(blob, bytes);
+                part
+            })
+            .collect())
     }
 
     /// Put into `request` the note that stands in for each attachment the model
@@ -2708,37 +2721,51 @@ impl Session {
     /// Read from the store the first time a resumed session cites one, and checked
     /// against its own name then: a blob that no longer hashes to its reference
     /// must not be sent as though it did.
-    fn load_media(&self, messages: &[Message]) -> Result<Media> {
+    async fn load_media(&self, messages: &[Message]) -> Result<Media> {
+        let missing: BTreeSet<BlobRef> = {
+            let held = self
+                .media
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            messages
+                .iter()
+                .filter_map(|message| match message {
+                    Message::User { content, .. } => Some(content),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(attachment_of)
+                .map(|(_, blob)| blob)
+                .filter(|blob| held.get(blob).is_none())
+                .cloned()
+                .collect()
+        };
+        let read = match missing.first() {
+            None => Vec::new(),
+            Some(first) => {
+                let store = self.settings.blobs.clone().ok_or_else(|| {
+                    Error::Other(format!(
+                        "attachment {first} cannot be read back: this session has no blob store"
+                    ))
+                })?;
+                blocking(move || {
+                    missing
+                        .into_iter()
+                        .map(|blob| {
+                            let bytes = stored_attachment(&*store, &blob)?;
+                            Ok((blob, bytes))
+                        })
+                        .collect::<Result<Vec<_>>>()
+                })
+                .await?
+            }
+        };
         let mut held = self
             .media
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for message in messages {
-            let Message::User { content, .. } = message else {
-                continue;
-            };
-            for part in content {
-                let Some((_, blob)) = attachment_of(part) else {
-                    continue;
-                };
-                if held.get(blob).is_some() {
-                    continue;
-                }
-                let store = self.settings.blobs.as_ref().ok_or_else(|| {
-                    Error::Other(format!(
-                        "attachment {blob} cannot be read back: this session has no blob store"
-                    ))
-                })?;
-                let bytes = store.read(blob).map_err(|error| {
-                    Error::Other(format!("attachment {blob} could not be read: {error}"))
-                })?;
-                if blob.as_str().strip_prefix("sha256:") != Some(sha256_hex(&bytes).as_str()) {
-                    return Err(Error::Other(format!(
-                        "attachment {blob} does not match its hash; the stored copy was changed"
-                    )));
-                }
-                held.insert(blob.clone(), bytes);
-            }
+        for (blob, bytes) in read {
+            held.insert(blob, bytes);
         }
         Ok(held.clone())
     }
@@ -3499,6 +3526,32 @@ impl Session {
 
     fn mint(&self, prefix: &str) -> String {
         self.ids.next(prefix)
+    }
+}
+
+/// The bytes `blob` names, checked against its hash: the store is on disk, where
+/// something else may have changed them.
+fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
+    let bytes = store
+        .read(blob)
+        .map_err(|error| Error::Other(format!("attachment {blob} could not be read: {error}")))?;
+    if blob.as_str().strip_prefix("sha256:") != Some(sha256_hex(&bytes).as_str()) {
+        return Err(Error::Other(format!(
+            "attachment {blob} does not match its hash; the stored copy was changed"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Run blocking or CPU-heavy work on the blocking pool, so the runtime's thread
+/// keeps driving every other session meanwhile. A panic in `work` unwinds here.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(done) => done,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => Err(Error::Other(format!("the work did not finish: {error}"))),
     }
 }
 

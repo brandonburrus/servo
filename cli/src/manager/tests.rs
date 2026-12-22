@@ -1190,7 +1190,10 @@ async fn a_new_session_is_opened_as_its_options_say() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
     let (endpoint, sent) = refusing_endpoint();
-    let config = LEVELS.replace("https://api.example.test/v1", &endpoint);
+    // The endpoint answers one request, and a title's would race the turn's for it.
+    let config = LEVELS
+        .replace("https://api.example.test/v1", &endpoint)
+        .replacen('{', r#"{"session": {"auto_title": false},"#, 1);
     let forwarded = Arc::new(Recorded::default());
     let params = serde_json::json!({ "servo_probe": 7 });
     let open = OpenOptions::headless()

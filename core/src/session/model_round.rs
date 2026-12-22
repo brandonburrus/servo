@@ -139,7 +139,7 @@ impl<'a> ModelRound<'a> {
                 ),
             });
         }
-        match self.session.load_media(&request.messages) {
+        match self.session.load_media(&request.messages).await {
             Ok(media) => request.media = media,
             Err(error) => {
                 return Err(Round::Failed {
@@ -148,22 +148,6 @@ impl<'a> ModelRound<'a> {
                     said: Reply::default(),
                 });
             }
-        }
-        // The record names the hash of the text about to be sent, so a hook that
-        // replaced the prompt leaves a hash whose bytes were never written: the
-        // session stored the prompt it started with, not this one. A store that
-        // cannot take it fails the round rather than cite what cannot be read.
-        if request.system_prompt != self.session.prompt.text()
-            && let Some(store) = &self.session.settings.blobs
-            && let Err(error) = store.write(request.system_prompt.as_bytes())
-        {
-            return Err(Round::Failed {
-                error: Error::Other(format!(
-                    "the system prompt a hook wrote could not be stored: {error}"
-                )),
-                // Nothing was asked of the model, so nothing was said.
-                said: Reply::default(),
-            });
         }
         // The transcript plus the recorded policy id and edit count reproduce a
         // built-in policy's view on replay. A hook, host redaction, refused
@@ -178,19 +162,23 @@ impl<'a> ModelRound<'a> {
         } else {
             false
         };
-        let (messages_blob, tools_blob) =
-            match self.session.rewritten(&request, needs_messages_blob) {
-                Ok(blobs) => blobs,
-                Err(error) => {
-                    return Err(Round::Failed {
-                        error,
-                        // Nothing was asked of the model, so nothing was said.
-                        said: Reply::default(),
-                    });
-                }
-            };
+        let request = Arc::new(request);
+        let (messages_blob, tools_blob) = match self
+            .session
+            .store_request(&request, needs_messages_blob)
+            .await
+        {
+            Ok(blobs) => blobs,
+            Err(error) => {
+                return Err(Round::Failed {
+                    error,
+                    // Nothing was asked of the model, so nothing was said.
+                    said: Reply::default(),
+                });
+            }
+        };
         Ok(BuiltRequest {
-            request: Arc::new(request),
+            request,
             message_count,
             message_ids_hash,
             context_policy: Some(policy_id),
@@ -232,12 +220,19 @@ impl<'a> ModelRound<'a> {
             let stream_redaction = stream_redaction.clone();
             let partial = &partial;
             async move {
-                let wire = provider.encode(&request)?;
-                // Hashed from what is about to be sent, not from the session's
-                // prompt: a `model.request` hook may have rewritten it, and the
-                // record has to name the text the model will actually read.
-                let system_prompt_sha256 = sha256_hex(request.system_prompt.as_bytes());
-                let body_sha256 = sha256_hex(&wire.body);
+                // Encoding and hashing walk the whole conversation, so they run
+                // off the thread every session is driven on.
+                let (encoder, asked) = (Arc::clone(&provider), Arc::clone(&request));
+                let (wire, system_prompt_sha256, body_sha256) = blocking(move || {
+                    let wire = encoder.encode(&asked)?;
+                    // Hashed from what is about to be sent, not from the session's
+                    // prompt: a `model.request` hook may have rewritten it, and
+                    // the record has to name the text the model will actually read.
+                    let system_prompt_sha256 = sha256_hex(asked.system_prompt.as_bytes());
+                    let body_sha256 = sha256_hex(&wire.body);
+                    Ok((wire, system_prompt_sha256, body_sha256))
+                })
+                .await?;
                 emitter.commit(CommittedPayload::ModelRequest {
                     turn_id: turn_id.clone(),
                     req_id: req_id.clone(),
@@ -432,39 +427,71 @@ impl<'a> ModelRound<'a> {
     }
 }
 
+/// The blobs a rewritten request's message list and tool list are stored in.
+///
+/// The message list is stored only when replay cannot recompute it from the
+/// transcript and the recorded context policy; the tool list whenever it is
+/// not the built-in schema.
+fn rewritten(
+    store: &dyn BlobStore,
+    request: &ModelRequest,
+    store_messages: bool,
+) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
+    let mut messages = None;
+    if store_messages {
+        let bytes = listed(&request.messages, "messages")?;
+        messages = Some(store.write(&bytes).map_err(|error| {
+            Error::Other(format!(
+                "the messages a hook wrote could not be stored: {error}"
+            ))
+        })?);
+    }
+    let mut tools = None;
+    if request.tools != ToolDefinition::bash() {
+        let bytes = listed(&request.tools, "tools")?;
+        tools = Some(store.write(&bytes).map_err(|error| {
+            Error::Other(format!(
+                "the tools a hook wrote could not be stored: {error}"
+            ))
+        })?);
+    }
+    Ok((messages, tools))
+}
+
 impl Session {
-    /// The blobs a rewritten request's message list and tool list are stored in.
-    ///
-    /// The message list is stored only when replay cannot recompute it from the
-    /// transcript and the recorded context policy; the tool list whenever it is
-    /// not the built-in schema.
-    pub(super) fn rewritten(
+    /// Store what a replay of `request` cannot recompute: a system prompt a hook
+    /// wrote, and the lists [`rewritten`] names. Off the runtime, since a list
+    /// can be the whole conversation.
+    async fn store_request(
         &self,
-        request: &ModelRequest,
+        request: &Arc<ModelRequest>,
         store_messages: bool,
     ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
-        let Some(store) = &self.settings.blobs else {
+        let Some(store) = self.settings.blobs.clone() else {
             return Ok((None, None));
         };
-        let mut messages = None;
-        if store_messages {
-            let bytes = listed(&request.messages, "messages")?;
-            messages = Some(store.write(&bytes).map_err(|error| {
-                Error::Other(format!(
-                    "the messages a hook wrote could not be stored: {error}"
-                ))
-            })?);
+        // The record names the hash of the text about to be sent, so a hook that
+        // replaced the prompt leaves a hash whose bytes were never written: the
+        // session stored the prompt it started with, not this one. A store that
+        // cannot take it fails the round rather than cite what cannot be read.
+        let store_prompt = request.system_prompt != self.prompt.text();
+        if !store_prompt && !store_messages && request.tools == ToolDefinition::bash() {
+            return Ok((None, None));
         }
-        let mut tools = None;
-        if request.tools != ToolDefinition::bash() {
-            let bytes = listed(&request.tools, "tools")?;
-            tools = Some(store.write(&bytes).map_err(|error| {
-                Error::Other(format!(
-                    "the tools a hook wrote could not be stored: {error}"
-                ))
-            })?);
-        }
-        Ok((messages, tools))
+        let request = Arc::clone(request);
+        blocking(move || {
+            if store_prompt {
+                store
+                    .write(request.system_prompt.as_bytes())
+                    .map_err(|error| {
+                        Error::Other(format!(
+                            "the system prompt a hook wrote could not be stored: {error}"
+                        ))
+                    })?;
+            }
+            rewritten(&*store, &request, store_messages)
+        })
+        .await
     }
 
     /// Hash the canonical parsed reply the log verifies against, without storing

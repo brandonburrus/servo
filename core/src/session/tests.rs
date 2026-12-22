@@ -13742,3 +13742,189 @@ async fn the_entries_are_lent_rather_than_copied_out() {
         .collect();
     assert_eq!(said, ["hi", "hello"]);
 }
+
+/// Something only a task on the runtime can answer, so a call that waits for the
+/// answer gets one only when it is not holding the runtime's thread.
+#[derive(Clone, Debug)]
+struct NeedsTheRuntime(tokio::sync::mpsc::UnboundedSender<std::sync::mpsc::Sender<()>>);
+
+impl NeedsTheRuntime {
+    /// Must be made on the runtime that answers, which is a test's one thread.
+    fn start() -> Self {
+        let (asks, mut asked) =
+            tokio::sync::mpsc::unbounded_channel::<std::sync::mpsc::Sender<()>>();
+        tokio::spawn(async move {
+            while let Some(answer) = asked.recv().await {
+                let _ = answer.send(());
+            }
+        });
+        Self(asks)
+    }
+
+    fn ask(&self, what: &str) -> super::Result<()> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        self.0.send(answer).expect("the answering task is alive");
+        answered
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(|_| super::Error::Other(format!("{what} held the runtime's thread")))
+    }
+}
+
+#[async_trait]
+impl Provider for NeedsTheRuntime {
+    fn id(&self) -> &str {
+        "chat_completions"
+    }
+
+    fn encode(&self, request: &ModelRequest) -> super::Result<WireRequest> {
+        self.ask("the encode")?;
+        Answers::default().encode(request)
+    }
+
+    fn encoder_version(&self) -> u32 {
+        Answers::default().encoder_version()
+    }
+
+    async fn send(
+        &self,
+        wire: WireRequest,
+        cancel: CancellationToken,
+    ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+        Answers::default().send(wire, cancel).await
+    }
+}
+
+/// A blob store whose every call waits on the runtime.
+#[derive(Debug)]
+struct AsksTheRuntime {
+    runtime: NeedsTheRuntime,
+    blobs: Captures,
+}
+
+impl super::BlobStore for AsksTheRuntime {
+    fn write(&self, bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
+        self.runtime.ask("a blob write")?;
+        self.blobs.write(bytes)
+    }
+
+    fn read(&self, blob: &servo_agent_sdk::BlobRef) -> super::Result<Vec<u8>> {
+        self.runtime.ask("a blob read")?;
+        self.blobs.read(blob)
+    }
+}
+
+#[tokio::test]
+async fn a_request_is_encoded_off_the_runtime() {
+    let cwd = std::env::temp_dir();
+    let provider = Arc::new(NeedsTheRuntime::start());
+    let mut session = session_with(&cwd, &Keeps::default(), provider);
+
+    session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+}
+
+/// An attachment can be tens of megabytes, both when it is stored and when a
+/// session reads it back to send it again.
+#[tokio::test]
+async fn an_attachment_is_stored_and_read_back_off_the_runtime() {
+    let cwd = std::env::temp_dir();
+    let mut session = session_with(&cwd, &Keeps::default(), Arc::new(Answers::default()));
+    session.settings.blobs = Some(Arc::new(AsksTheRuntime {
+        runtime: NeedsTheRuntime::start(),
+        blobs: Captures::default(),
+    }));
+    let cancel = CancellationToken::new();
+    session
+        .send_with(
+            "look",
+            vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+            &cancel,
+        )
+        .await
+        .expect("the attachment is stored");
+    // As a resumed session stands: the log cites the blob, the bytes are on disk.
+    *session.media.lock().expect("no test poisons the lock") = Default::default();
+
+    session
+        .send("again", &cancel)
+        .await
+        .expect("the attachment is read back");
+}
+
+#[tokio::test]
+async fn the_list_a_request_cites_is_stored_off_the_runtime() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    // A view the log cannot reproduce is stored whole.
+    let mut session = session_with(&cwd, &keeps, Arc::new(Answers::default()))
+        .with_context_policy(Arc::new(OwnView));
+    session.settings.blobs = Some(Arc::new(AsksTheRuntime {
+        runtime: NeedsTheRuntime::start(),
+        blobs: Captures::default(),
+    }));
+
+    session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    assert!(
+        keeps.events().iter().any(|event| matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ModelRequest {
+                messages_blob: Some(_),
+                ..
+            }
+        )),
+        "the request cites the stored list"
+    );
+}
+
+#[derive(Debug)]
+struct OwnView;
+
+impl ContextPolicy for OwnView {
+    fn id(&self) -> &str {
+        "test.own"
+    }
+
+    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<Message> {
+        snapshot.messages.clone()
+    }
+}
+
+/// Moving the encode to another thread must not turn its panic into an error.
+#[tokio::test]
+#[should_panic(expected = "the encoder broke")]
+async fn a_panic_while_encoding_still_unwinds_the_turn() {
+    struct Panics;
+
+    #[async_trait]
+    impl Provider for Panics {
+        fn id(&self) -> &str {
+            "chat_completions"
+        }
+
+        fn encode(&self, _request: &ModelRequest) -> super::Result<WireRequest> {
+            panic!("the encoder broke");
+        }
+
+        fn encoder_version(&self) -> u32 {
+            1
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            unreachable!("nothing was encoded")
+        }
+    }
+
+    let cwd = std::env::temp_dir();
+    let mut session = session_with(&cwd, &Keeps::default(), Arc::new(Panics));
+    let _ = session.send("hi", &CancellationToken::new()).await;
+}
