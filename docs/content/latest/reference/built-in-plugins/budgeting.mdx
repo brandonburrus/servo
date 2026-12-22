@@ -6,7 +6,7 @@ order: 28
 
 `budgeting` stops a session once it has used what you allowed it. It counts four
 things over the whole session, ends a turn or refuses a request when one of them
-reaches its limit. It does nothing until you set a limit. [Budgets](/docs/concepts/budgets/) explains the idea; this page lists
+reaches its limit. It stops nothing until you set a limit. [Budgets](/docs/concepts/budgets/) explains the idea; this page lists
 every setting, hook, and message.
 
 - Plugin id: `budgeting`. It is optional and enabled by default.
@@ -17,14 +17,17 @@ every setting, hook, and message.
 
 ## Hooks
 
-The plugin registers hooks only when at least one limit is set, so an install with
-no limits runs none. `servo plugin ls` shows what is registered, by wire name.
+The plugin always registers the `ModelResponse` reply recorder, so live usage and
+cache counts stay recorded. It registers the `TurnStart` and `ModelRequest` gates
+only when at least one limit is set, so an install with no limits stops nothing and
+never reads the session log. `servo plugin ls` shows what is registered, by wire
+name.
 
 | Point | Wire name | Priority | Does |
 |---|---|---|---|
-| `TurnStart` | `turn_start` | 0 | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
-| `ModelRequest` | `model_request` | 900 | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
-| `ModelResponse` | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
+| `TurnStart` (limits only) | `turn_start` | 0 | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
+| `ModelRequest` (limits only) | `model_request` | 900 | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
+| `ModelResponse` (always) | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
 reason `stopped` and the plugin and reason in `stopped_by`:
@@ -39,7 +42,7 @@ yields, so no timeout can interrupt it, and it holds the runtime until the read 
 done: about half a second for a 150 MB log in a release build, once per session and
 again after each `/reload`.
 
-The budgeting hooks at `TurnStart` and `ModelRequest` are gating hooks and fail
+When registered, the budgeting hooks at `TurnStart` and `ModelRequest` are gating hooks and fail
 closed: if one fails or times out, the hook stays active, the session records
 `plugin.error`, and the turn stops with `the hook faulted: <message>` rather than
 running unbounded. `RecordReply` at `ModelResponse` is an observer and fails open:

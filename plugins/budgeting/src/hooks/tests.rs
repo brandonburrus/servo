@@ -134,8 +134,9 @@ impl Rig {
             .expect("the hook answers")
     }
 
-    fn totals(&self) -> Totals {
-        self.ctx.with_state(|budget: &mut Budget| budget.totals)
+    fn totals(&self) -> Tally {
+        self.ctx
+            .with_state(|budget: &mut Budget| budget.totals.clone())
     }
 
     fn ratio(&self) -> f64 {
@@ -828,7 +829,7 @@ async fn a_reply_adds_its_tokens_and_priced_cost_and_never_stops_the_turn() {
         "a reply is not a point to stop at"
     );
     let totals = rig.totals();
-    assert_eq!(totals.tokens, 110_000);
+    assert_eq!(totals.tokens(), 110_000);
     // $1.00 in plus $0.30 out.
     assert_eq!(totals.cost_units, crate::cost::from_usd(1.3));
 }
@@ -929,7 +930,7 @@ async fn a_reply_from_an_unpriced_or_unknown_model_adds_tokens_and_no_cost() {
     for rig in [unpriced, unknown] {
         rig.answer(5, 7).await;
         let totals = rig.totals();
-        assert_eq!((totals.tokens, totals.cost_units), (12, 0));
+        assert_eq!((totals.tokens(), totals.cost_units), (12, 0));
     }
 }
 
@@ -1013,7 +1014,7 @@ async fn a_resumed_sessions_tokens_and_cost_are_priced_at_todays_prices() {
         rig.start_turn("turn_2").await,
         stopped_turn("budget reached: $1.00 of $1.00")
     );
-    assert_eq!(rig.totals().tokens, 100_000);
+    assert_eq!(rig.totals().tokens(), 100_000);
 }
 
 #[tokio::test]
@@ -1038,7 +1039,7 @@ async fn a_forks_copied_requests_are_not_its_spend() {
     .build();
 
     assert_eq!(rig.start_turn("turn_2").await, TurnStartAnswer::Continue);
-    assert_eq!(rig.totals(), Totals::default());
+    assert_eq!(rig.totals(), Tally::default());
 }
 
 #[tokio::test]
@@ -1159,7 +1160,7 @@ async fn a_log_that_is_a_symbolic_link_fails_closed() {
         reason.ends_with("a symbolic link, which is not followed"),
         "{reason}"
     );
-    assert_eq!(rig.totals(), Totals::default(), "nothing was counted");
+    assert_eq!(rig.totals(), Tally::default(), "nothing was counted");
 }
 
 #[tokio::test]
@@ -1177,7 +1178,7 @@ async fn a_log_that_cannot_be_opened_fails_closed_at_a_request_too() {
         reason.starts_with("budget cannot be checked: could not read "),
         "{reason}"
     );
-    assert_eq!(rig.totals(), Totals::default(), "nothing was counted");
+    assert_eq!(rig.totals(), Tally::default(), "nothing was counted");
 }
 
 #[tokio::test]
@@ -1200,4 +1201,28 @@ async fn the_log_is_read_once_per_session() {
     rig.ask_small().await;
 
     assert_eq!(rig.totals().requests, 2);
+}
+
+#[tokio::test]
+async fn with_no_limit_the_reply_recorder_still_counts_usage_and_cache() {
+    let rig = Setup {
+        prices: PriceTable::new().with_model(
+            "openai",
+            "gpt-5",
+            Pricing::per_mtok(1.0, 10.0).unwrap(),
+        ),
+        model: Some(("openai", "gpt-5")),
+        ..Setup::default()
+    }
+    .build();
+
+    rig.answer_cached(100, 20, Some(40)).await;
+
+    let totals = rig.totals();
+    assert_eq!(totals.turns(), 0, "no request gate runs without a limit");
+    assert_eq!(totals.requests(), 0);
+    assert_eq!(totals.tokens(), 120);
+    assert_eq!(totals.cached_tokens(), Some(40));
+    assert_eq!(totals.cache_hit_rate(), Some(0.4));
+    assert_eq!(totals.cost_usd(), Some(0.0003));
 }

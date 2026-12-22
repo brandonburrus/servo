@@ -41,7 +41,7 @@ fn the_manifest_names_the_plugin_and_leaves_the_hook_timeout_to_the_host() {
 }
 
 #[test]
-fn with_no_limit_configured_it_registers_no_hook_at_all() {
+fn with_no_limit_configured_it_registers_only_the_reply_recorder() {
     for settings in [
         serde_json::json!({}),
         serde_json::json!({"limits": {}}),
@@ -49,7 +49,16 @@ fn with_no_limit_configured_it_registers_no_hook_at_all() {
         serde_json::json!({"limits": {"turns": null}}),
     ] {
         let contributions = registered(settings.clone()).expect("registers");
-        assert!(contributions.hooks().is_empty(), "{settings}");
+        let hooks: Vec<(HookPoint, servo_agent_sdk::HookPhase)> = contributions
+            .hooks()
+            .iter()
+            .map(|registered| (registered.point(), registered.phase()))
+            .collect();
+        assert_eq!(
+            hooks,
+            [(HookPoint::ModelResponse, servo_agent_sdk::HookPhase::Normal)],
+            "{settings}"
+        );
     }
 }
 
@@ -276,10 +285,9 @@ async fn run_model_request(contributions: &Contributions, ctx: &SessionCtx) -> M
         .expect("the hook answers")
 }
 
-/// `/reload` swaps the hooks and keeps the session's plugin state. A plugin
-/// whose limits were taken out registers no hook, so what the session sent
-/// meanwhile is in the log and nowhere in that state: limits that come back have
-/// to be judged from the log, not from totals that stopped at the first reload.
+/// `/reload` swaps the hooks and keeps the session's plugin state. Limits that
+/// come back after a reload that had none must be judged from the log, not from
+/// totals that stopped at the first reload.
 #[tokio::test]
 async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_log() {
     let home = tempfile::tempdir().unwrap();
@@ -294,7 +302,11 @@ async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_l
     );
 
     let without = registered_in(serde_json::json!({}), host()).expect("registers");
-    assert!(without.hooks().is_empty(), "no limit, no hook");
+    assert_eq!(
+        without.hooks().len(),
+        1,
+        "no limit still records replies, without the gates"
+    );
     write_log(home.path(), 2, 10);
 
     let after = registered_in(limited, host()).expect("registers");

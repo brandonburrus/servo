@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use servo_agent_sdk::protocol::{EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage};
 
+use crate::usage::Day;
+
 /// The requests one session sent, in the order it sent them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ledger {
@@ -450,14 +452,9 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
     parse_reader(std::io::BufReader::new(log))
 }
 
-/// The `YYYY-MM-DD` a timestamp opens with, when it opens with one.
+/// The `YYYY-MM-DD` a timestamp opens with, when it opens with a real day.
 fn day_of(ts: &str) -> Option<String> {
-    let day = ts.get(..10)?;
-    let shaped = day.bytes().enumerate().all(|(index, byte)| match index {
-        4 | 7 => byte == b'-',
-        _ => byte.is_ascii_digit(),
-    });
-    shaped.then(|| day.to_owned())
+    Day::parse(ts.get(..10)?).map(|day| day.as_str().to_owned())
 }
 
 /// Logs written the way the store writes them, for this module's tests and the

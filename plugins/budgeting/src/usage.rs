@@ -16,7 +16,7 @@ use servo_agent_sdk::{PriceTable, Pricing};
 
 use crate::cost;
 use crate::ledger;
-use crate::totals::{group_digits, grouped};
+use crate::totals::{grouped, usd};
 
 /// A stored session to report on: what to call it, and where its log is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,16 +112,16 @@ pub struct Outcome {
 
 /// What one row, or the total, counts.
 #[derive(Clone, Debug, PartialEq)]
-struct Figures {
-    turns: u64,
-    requests: u64,
-    input_tokens: u64,
-    output_tokens: u64,
+pub struct Figures {
+    pub(crate) turns: u64,
+    pub(crate) requests: u64,
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
     /// Input tokens served from the provider's cache; `None` when no request counted
     /// here reported it, which says nothing about whether a cache was used.
-    cached_tokens: Option<u64>,
+    pub(crate) cached_tokens: Option<u64>,
     /// Input tokens written into the provider's cache; `None` as `cached_tokens` is.
-    cache_write_tokens: Option<u64>,
+    pub(crate) cache_write_tokens: Option<u64>,
     /// The share of input tokens served from the cache, `0.0..=1.0`, over the
     /// requests that reported `cached_tokens`; `None` when none did or they sent no
     /// input.
@@ -130,18 +130,79 @@ struct Figures {
     cost_usd: Option<f64>,
 }
 
+impl Figures {
+    #[must_use]
+    pub fn turns(&self) -> u64 {
+        self.turns
+    }
+
+    #[must_use]
+    pub fn requests(&self) -> u64 {
+        self.requests
+    }
+
+    #[must_use]
+    pub fn input_tokens(&self) -> u64 {
+        self.input_tokens
+    }
+
+    #[must_use]
+    pub fn output_tokens(&self) -> u64 {
+        self.output_tokens
+    }
+
+    #[must_use]
+    pub fn cached_tokens(&self) -> Option<u64> {
+        self.cached_tokens
+    }
+
+    #[must_use]
+    pub fn cache_write_tokens(&self) -> Option<u64> {
+        self.cache_write_tokens
+    }
+
+    #[must_use]
+    pub fn cache_hit_rate(&self) -> Option<f64> {
+        self.cache_hit_rate
+    }
+
+    #[must_use]
+    pub fn cost_usd(&self) -> Option<f64> {
+        self.cost_usd
+    }
+}
+
 /// One day on one model.
 #[derive(Clone, Debug, PartialEq)]
-struct Row {
+pub struct Row {
     day: String,
     /// `provider/model`.
     model: String,
     figures: Figures,
 }
 
+impl Row {
+    /// The UTC day the row covers, as `YYYY-MM-DD`.
+    #[must_use]
+    pub fn day(&self) -> &str {
+        &self.day
+    }
+
+    /// The `provider/model` the row covers.
+    #[must_use]
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    #[must_use]
+    pub fn figures(&self) -> &Figures {
+        &self.figures
+    }
+}
+
 /// What the report's first line names.
 #[derive(Clone, Debug, PartialEq)]
-enum Heading {
+pub enum Heading {
     Session { id: String, title: Option<String> },
     All,
 }
@@ -171,6 +232,54 @@ impl Report {
         self.skipped.extend(more);
         self.skipped.sort_by(|a, b| a.id.cmp(&b.id));
         self
+    }
+
+    /// What the report's first line names.
+    #[must_use]
+    pub fn heading(&self) -> &Heading {
+        &self.heading
+    }
+
+    /// The earliest UTC day counted, when the query asked for one.
+    #[must_use]
+    pub fn since(&self) -> Option<&Day> {
+        self.since.as_ref()
+    }
+
+    /// How many sessions' logs were read.
+    #[must_use]
+    pub fn sessions(&self) -> usize {
+        self.sessions
+    }
+
+    /// The per-day, per-model rows, in day and model order.
+    #[must_use]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// The totals over every row.
+    #[must_use]
+    pub fn total(&self) -> &Figures {
+        &self.total
+    }
+
+    /// Requests on a model neither the config nor the catalog has a price for.
+    #[must_use]
+    pub fn unpriced_requests(&self) -> u64 {
+        self.unpriced_requests
+    }
+
+    /// Requests whose reply reported no input and no output tokens.
+    #[must_use]
+    pub fn no_usage_requests(&self) -> u64 {
+        self.no_usage_requests
+    }
+
+    /// Sessions that were asked about and could not be read.
+    #[must_use]
+    pub fn skipped(&self) -> &[Unreadable] {
+        &self.skipped
     }
 
     /// The report as text: the scope line, then `draw_table` for the table, then
@@ -337,19 +446,9 @@ impl Report {
     }
 }
 
-/// A cost as the table shows it: `-` for none, four places under a dollar and two
-/// from a dollar up.
-///
-/// A request costs fractions of a cent, which two places would show as `$0.00` and
-/// so as free; from a dollar up the cents are the whole of what is worth reading.
+/// A cost as the table shows it: `-` for none, else the shared money formatter.
 fn cost_cell(cost_usd: Option<f64>) -> String {
-    let Some(usd) = cost_usd else {
-        return "-".to_owned();
-    };
-    let places = if usd < 1.0 { 4 } else { 2 };
-    let text = format!("{usd:.places$}");
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    format!("${}.{fraction}", group_digits(whole))
+    cost_usd.map_or_else(|| "-".to_owned(), usd)
 }
 
 /// A token count the provider may not have reported, as the table shows it: `-`
@@ -417,37 +516,76 @@ fn cells(day: &str, model: &str, figures: &Figures) -> Vec<String> {
     ]
 }
 
-/// What one row, or the total, has counted so far.
-#[derive(Default)]
-struct Tally {
-    /// A turn is told apart by its session too: ids are only unique within one.
-    turns: HashSet<(usize, TurnId)>,
-    requests: u64,
-    input_tokens: u64,
-    output_tokens: u64,
+/// What one row, the total, or a live session has counted so far.
+///
+/// This is the one accumulator behind both the stored-session report and the
+/// budget enforcement: every request is tallied through [`Self::record`] (or
+/// [`Self::add_request`] and [`Self::add_reply`] live), and both paths price in
+/// [`cost`] units, so the report and the stop agree to the last unit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tally {
+    /// Turns that sent at least one request. A turn is told apart by its session
+    /// in [`Self::record`]: ids are only unique within one.
+    pub(crate) turns: u64,
+    pub(crate) turn_ids: HashSet<(usize, TurnId)>,
+    pub(crate) requests: u64,
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
     /// Cache read and write tokens, `None` until a request reports one: the provider
     /// sends them only sometimes, and a total with nothing behind it is not a zero.
-    cached_tokens: Option<u64>,
-    cache_write_tokens: Option<u64>,
+    pub(crate) cached_tokens: Option<u64>,
+    pub(crate) cache_write_tokens: Option<u64>,
     /// What the hit rate is taken over: the cached tokens, held to the input they are
     /// part of, and the input, of the requests that reported cached tokens only.
-    hit_cached: u64,
-    hit_input: u64,
+    pub(crate) hit_cached: u64,
+    pub(crate) hit_input: u64,
     /// Requests on a model with a price, and with none.
-    priced: u64,
-    unpriced: u64,
+    pub(crate) priced: u64,
+    pub(crate) unpriced: u64,
     /// Requests whose reply reported no tokens at all. A round with no reply (it was
     /// refused, failed, or interrupted) is not one: nothing was reported either way.
-    no_usage: u64,
+    pub(crate) no_usage: u64,
     /// What the priced requests cost, in [`cost`] units, so that a sum of any length
-    /// is exact and becomes dollars once. The budget is enforced in the same units,
-    /// so the report and the stop agree to the last unit.
-    cost_units: u128,
+    /// is exact and becomes dollars once.
+    pub(crate) cost_units: u128,
 }
 
 impl Tally {
-    fn add(&mut self, session: usize, record: &ledger::RequestRecord, price: Option<&Pricing>) {
-        self.turns.insert((session, record.turn_id.clone()));
+    /// What a session's log says it used, at the prices in force today.
+    ///
+    /// A request on a model with no price adds its tokens and nothing to the cost.
+    pub(crate) fn from_ledger(ledger: &ledger::Ledger, prices: &PriceTable) -> Self {
+        let mut tally = Self::default();
+        for record in &ledger.requests {
+            let price = prices.get(&record.provider, &record.model);
+            tally.record(0, record, price.as_ref());
+        }
+        tally
+    }
+
+    /// One more request is going out, the first of its turn when `opens_turn`.
+    pub fn add_request(&mut self, opens_turn: bool) {
+        self.requests += 1;
+        self.turns += u64::from(opens_turn);
+    }
+
+    /// A reply came back with `usage`, from a model priced at `price` or not at all.
+    ///
+    /// The bytes are counted once: the cached and written tokens are parts of the
+    /// input, so only the cost tells them apart.
+    pub fn add_reply(&mut self, usage: servo_agent_sdk::protocol::Usage, price: Option<&Pricing>) {
+        self.accumulate(usage, price);
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        session: usize,
+        record: &ledger::RequestRecord,
+        price: Option<&Pricing>,
+    ) {
+        if self.turn_ids.insert((session, record.turn_id.clone())) {
+            self.turns += 1;
+        }
         self.requests += 1;
         let usage = record.usage.unwrap_or_default();
         if record
@@ -456,6 +594,10 @@ impl Tally {
         {
             self.no_usage += 1;
         }
+        self.accumulate(usage, price);
+    }
+
+    fn accumulate(&mut self, usage: servo_agent_sdk::protocol::Usage, price: Option<&Pricing>) {
         self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens);
         if let Some(cached) = usage.cached_tokens {
@@ -479,22 +621,79 @@ impl Tally {
         }
     }
 
+    /// Turns that sent at least one request.
+    #[must_use]
+    pub fn turns(&self) -> u64 {
+        self.turns
+    }
+
+    /// Model rounds, however many attempts each took.
+    #[must_use]
+    pub fn requests(&self) -> u64 {
+        self.requests
+    }
+
+    #[must_use]
+    pub fn input_tokens(&self) -> u64 {
+        self.input_tokens
+    }
+
+    #[must_use]
+    pub fn output_tokens(&self) -> u64 {
+        self.output_tokens
+    }
+
+    /// Input plus output tokens the providers reported.
+    #[must_use]
+    pub fn tokens(&self) -> u64 {
+        self.input_tokens.saturating_add(self.output_tokens)
+    }
+
+    #[must_use]
+    pub fn cached_tokens(&self) -> Option<u64> {
+        self.cached_tokens
+    }
+
+    #[must_use]
+    pub fn cache_write_tokens(&self) -> Option<u64> {
+        self.cache_write_tokens
+    }
+
+    #[must_use]
+    pub fn cache_hit_rate(&self) -> Option<f64> {
+        (self.hit_input > 0).then(|| self.hit_cached as f64 / self.hit_input as f64)
+    }
+
     /// The cost of what was priced, or `None` when requests were counted and none
     /// of them could be: `$0.00` would claim they were free.
-    fn cost_usd(&self) -> Option<f64> {
+    #[must_use]
+    pub fn cost_usd(&self) -> Option<f64> {
         (self.unpriced == 0 || self.priced > 0).then(|| cost::to_usd(self.cost_units))
     }
 
-    fn figures(&self) -> Figures {
+    /// Requests on a model with no known price.
+    #[must_use]
+    pub fn unpriced_requests(&self) -> u64 {
+        self.unpriced
+    }
+
+    /// Requests whose reply reported no input and no output tokens.
+    #[must_use]
+    pub fn no_usage_requests(&self) -> u64 {
+        self.no_usage
+    }
+
+    /// The tally as the report's numbers.
+    #[must_use]
+    pub fn figures(&self) -> Figures {
         Figures {
-            turns: self.turns.len() as u64,
+            turns: self.turns,
             requests: self.requests,
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
             cached_tokens: self.cached_tokens,
             cache_write_tokens: self.cache_write_tokens,
-            cache_hit_rate: (self.hit_input > 0)
-                .then(|| self.hit_cached as f64 / self.hit_input as f64),
+            cache_hit_rate: self.cache_hit_rate(),
             cost_usd: self.cost_usd(),
         }
     }
@@ -554,8 +753,8 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
             let key = (record.day.clone(), model);
             rows.entry(key)
                 .or_default()
-                .add(index, &record, price.as_ref());
-            total.add(index, &record, price.as_ref());
+                .record(index, &record, price.as_ref());
+            total.record(index, &record, price.as_ref());
         }
     }
 

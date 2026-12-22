@@ -7,7 +7,7 @@ order: 27
 Servo's loop has no cap of its own. A model that keeps calling tools runs until
 the task ends, a command fails for good, or you interrupt it, and every request
 carries the whole conversation so far. The `budgeting` plugin adds the cap you
-choose. It does nothing until you set a limit, and a build without it never
+choose. It stops nothing until you set a limit, and a build without it never
 stops a session for what it has used.
 
 This page is about limits on a session's use. It is unrelated to the `budgets`
@@ -64,8 +64,10 @@ servo -c budgeting.limits.requests=20 run "tidy the changelog"
 ```
 
 A change reaches a session that is already open on its next `/reload`, and every
-new process on its next start. With no limit set the plugin registers nothing, so
-an install that never asked for a cap pays nothing for the feature.
+new process on its next start. With no limit set the plugin never stops a turn or a
+request: it registers no gate and does not read the log, only the reply recorder
+that keeps the live usage and cache counts, so an install that never asked for a
+cap pays almost nothing for the feature.
 
 ## Pricing
 
@@ -297,7 +299,7 @@ Hint: check that the session log is readable, or remove the limits under budgeti
 ```
 
 The fix is the log: check that it is readable and whole. Removing every limit also
-gets past the check, because a plugin with no limit reads nothing, but that gives up
+gets past the check, because without a limit the plugin never reads the log, but that gives up
 the cap.
 
 With a `cost` limit set, a session model with no known price stops the turn before

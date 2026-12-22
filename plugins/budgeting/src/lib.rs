@@ -3,8 +3,10 @@
 //!
 //! The limits count the whole session (turns, requests, tokens, and cost), and a
 //! resumed session carries what it had used, because the totals are rebuilt from the
-//! session's own event log. With no limit configured the plugin registers nothing,
-//! so an install that never asked for a cap is unbounded, as it always was.
+//! session's own event log. The reply recorder runs even with no limit configured,
+//! so live usage and cache counts stay recorded and a surface can read them; the
+//! request and turn-start gates are registered only when a limit is set, so without
+//! one no turn or request is ever stopped and the log is not read.
 //!
 //! The model is never told its budget: budgets are the owner's concern, and a stop
 //! ends the turn without adding anything to the conversation.
@@ -73,10 +75,6 @@ impl Plugin for Budgeting {
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
-        // With nothing capped there is nothing to watch: no hook runs on any turn.
-        if !settings.limits.any() {
-            return Ok(());
-        }
         let host = config.host();
         let shared = Arc::new(Config {
             generation: hooks::next_generation(),
@@ -87,8 +85,10 @@ impl Plugin for Budgeting {
             prices: host.extension::<PriceTable>().cloned().unwrap_or_default(),
             servo_home: host.servo_home().map(ToOwned::to_owned),
         });
-        registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
-        registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
+        if shared.limits.any() {
+            registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
+            registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
+        }
         registry.hook_model_response(Arc::new(RecordReply(shared)));
         Ok(())
     }

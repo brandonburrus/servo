@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::protocol::{Message, ToolDefinition};
-use servo_agent_sdk::{PriceCatalog, Rates, Tier};
+use servo_agent_sdk::protocol::{Message, ToolDefinition, Usage};
+use servo_agent_sdk::{PriceCatalog, PriceTable, Pricing, Rates, Tier};
 
 use super::*;
-use crate::ledger::RequestRecord;
+use crate::ledger::{Ledger, RequestRecord};
 use servo_agent_sdk::protocol::{ReqId, TurnId};
 
 fn usage(input_tokens: u64, output_tokens: u64) -> Usage {
@@ -51,11 +51,11 @@ fn a_ledger_is_totalled_by_turn_request_token_and_cost() {
         ],
     };
 
-    let totals = Totals::from_ledger(&ledger, &priced());
+    let totals = Tally::from_ledger(&ledger, &priced());
 
     assert_eq!(totals.turns, 2, "turns that sent a request");
     assert_eq!(totals.requests, 3);
-    assert_eq!(totals.tokens, 1_800_000);
+    assert_eq!(totals.tokens(), 1_800_000);
     // 1.5M in at $1 and 0.3M out at $10: $1.50 + $3.00.
     assert_eq!(totals.cost_units, cost::from_usd(4.5));
 }
@@ -63,8 +63,8 @@ fn a_ledger_is_totalled_by_turn_request_token_and_cost() {
 #[test]
 fn an_empty_ledger_has_used_nothing() {
     assert_eq!(
-        Totals::from_ledger(&Ledger::default(), &priced()),
-        Totals::default()
+        Tally::from_ledger(&Ledger::default(), &priced()),
+        Tally::default()
     );
 }
 
@@ -82,9 +82,9 @@ fn a_request_on_an_unpriced_model_counts_its_tokens_and_adds_no_cost() {
         ],
     };
 
-    let totals = Totals::from_ledger(&ledger, &priced());
+    let totals = Tally::from_ledger(&ledger, &priced());
 
-    assert_eq!(totals.tokens, 3_000_000);
+    assert_eq!(totals.tokens(), 3_000_000);
     assert_eq!(
         totals.cost_units,
         cost::from_usd(1.0),
@@ -107,10 +107,10 @@ fn a_free_model_is_priced_at_zero_and_a_request_with_no_reply_adds_only_itself()
         ],
     };
 
-    let totals = Totals::from_ledger(&ledger, &free);
+    let totals = Tally::from_ledger(&ledger, &free);
 
     assert_eq!(totals.cost_units, 0);
-    assert_eq!(totals.tokens, 18_000_000);
+    assert_eq!(totals.tokens(), 18_000_000);
     assert_eq!(
         totals.requests, 2,
         "a round that got no reply still went out"
@@ -119,7 +119,7 @@ fn a_free_model_is_priced_at_zero_and_a_request_with_no_reply_adds_only_itself()
 
 #[test]
 fn a_live_request_counts_its_turn_only_when_it_opens_one() {
-    let mut totals = Totals::default();
+    let mut totals = Tally::default();
     totals.add_request(true);
     totals.add_request(false);
     totals.add_request(false);
@@ -129,14 +129,14 @@ fn a_live_request_counts_its_turn_only_when_it_opens_one() {
 
 #[test]
 fn a_live_reply_adds_tokens_and_priced_cost() {
-    let mut totals = Totals::default();
+    let mut totals = Tally::default();
     totals.add_reply(
         usage(2_000_000, 100_000),
         Pricing::per_mtok(1.0, 10.0).ok().as_ref(),
     );
     totals.add_reply(usage(10, 5), None);
 
-    assert_eq!(totals.tokens, 2_100_015);
+    assert_eq!(totals.tokens(), 2_100_015);
     assert_eq!(totals.cost_units, cost::from_usd(3.0));
 }
 
@@ -145,7 +145,7 @@ fn a_live_reply_adds_tokens_and_priced_cost() {
 #[test]
 fn a_live_reply_counts_its_cached_tokens_once_in_tokens_and_at_the_cache_rate_in_cost() {
     let price = Pricing::new(Rates::per_mtok(1.0, 10.0, Some(0.1), None).unwrap());
-    let mut totals = Totals::default();
+    let mut totals = Tally::default();
 
     totals.add_reply(
         Usage::new(
@@ -157,7 +157,7 @@ fn a_live_reply_counts_its_cached_tokens_once_in_tokens_and_at_the_cache_rate_in
         Some(&price),
     );
 
-    assert_eq!(totals.tokens, 2_100_000);
+    assert_eq!(totals.tokens(), 2_100_000);
     // 0.5M fresh at $1, 1.5M cached at $0.10, 0.1M out at $10.
     assert_eq!(totals.cost_units, cost::from_usd(1.65));
 }
@@ -182,7 +182,7 @@ fn a_request_on_a_model_only_the_catalog_prices_is_counted_toward_the_cost() {
         )],
     };
 
-    let totals = Totals::from_ledger(&ledger, &catalog);
+    let totals = Tally::from_ledger(&ledger, &catalog);
 
     // $1.00 in and $1.00 out, from a table that states no price of its own.
     assert_eq!(totals.cost_units, cost::from_usd(2.0));
@@ -204,7 +204,7 @@ fn a_price_the_config_states_beats_the_catalogs_in_the_totals() {
         )],
     };
 
-    let totals = Totals::from_ledger(&ledger, &catalog);
+    let totals = Tally::from_ledger(&ledger, &catalog);
 
     assert_eq!(totals.cost_units, cost::from_usd(0.5), "no catalog output");
 }
@@ -222,7 +222,7 @@ fn a_request_past_a_catalog_tier_is_priced_at_the_tier_and_one_below_it_is_not()
         ],
     };
 
-    let totals = Totals::from_ledger(&ledger, &catalog_pricing(tiered));
+    let totals = Tally::from_ledger(&ledger, &catalog_pricing(tiered));
 
     // $0.20 + $0.10 at the base, then $0.400002 + $0.15 at the tier.
     assert_eq!(totals.cost_units, 850_002_000_000);
@@ -235,7 +235,7 @@ fn a_cost_projection_is_priced_at_the_tier_the_input_falls_in() {
         rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
     }]);
     let capped = limits(None, None, None, Some(0.5));
-    let used = Totals::default();
+    let used = Tally::default();
 
     // 250,000 in at the tier's $2 is exactly $0.50; at the base $1 it would be
     // $0.25 and a hundred thousand more tokens would still fit.
@@ -248,49 +248,49 @@ fn each_limit_stops_exactly_at_its_cap_and_not_before() {
     let cases = [
         (
             limits(Some(10), None, None, None),
-            Totals {
+            Tally {
                 turns: 9,
-                ..Totals::default()
+                ..Tally::default()
             },
-            Totals {
+            Tally {
                 turns: 10,
-                ..Totals::default()
+                ..Tally::default()
             },
             "budget reached: 10 of 10 turns",
         ),
         (
             limits(None, Some(20), None, None),
-            Totals {
+            Tally {
                 requests: 19,
-                ..Totals::default()
+                ..Tally::default()
             },
-            Totals {
+            Tally {
                 requests: 20,
-                ..Totals::default()
+                ..Tally::default()
             },
             "budget reached: 20 of 20 requests",
         ),
         (
             limits(None, None, Some(2_000_000), None),
-            Totals {
-                tokens: 1_999_999,
-                ..Totals::default()
+            Tally {
+                input_tokens: 1_999_999,
+                ..Tally::default()
             },
-            Totals {
-                tokens: 2_004_213,
-                ..Totals::default()
+            Tally {
+                input_tokens: 2_004_213,
+                ..Tally::default()
             },
             "budget reached: 2,004,213 of 2,000,000 tokens",
         ),
         (
             limits(None, None, None, Some(2.0)),
-            Totals {
+            Tally {
                 cost_units: cost::from_usd(1.999),
-                ..Totals::default()
+                ..Tally::default()
             },
-            Totals {
+            Tally {
                 cost_units: cost::from_usd(2.04),
-                ..Totals::default()
+                ..Tally::default()
             },
             "budget reached: $2.04 of $2.00",
         ),
@@ -319,7 +319,7 @@ fn a_resumed_log_that_cost_exactly_the_cap_has_reached_it() {
     let one_dollar_per_mtok =
         PriceTable::new().with_model("openai", "gpt-5", Pricing::per_mtok(1.0, 1.0).unwrap());
 
-    let totals = Totals::from_ledger(&ledger, &one_dollar_per_mtok);
+    let totals = Tally::from_ledger(&ledger, &one_dollar_per_mtok);
 
     assert_eq!(
         totals
@@ -331,10 +331,10 @@ fn a_resumed_log_that_cost_exactly_the_cap_has_reached_it() {
 
 #[test]
 fn a_total_exactly_on_the_cap_is_reached() {
-    let at = Totals {
-        tokens: 2_000_000,
+    let at = Tally {
+        input_tokens: 2_000_000,
         cost_units: cost::from_usd(2.0),
-        ..Totals::default()
+        ..Tally::default()
     };
     assert!(
         at.reached(&limits(None, None, Some(2_000_000), None), true)
@@ -349,11 +349,12 @@ fn a_total_exactly_on_the_cap_is_reached() {
 #[test]
 fn with_several_limits_hit_at_once_the_first_in_order_is_reported() {
     let all = limits(Some(1), Some(1), Some(1), Some(0.5));
-    let spent = Totals {
+    let spent = Tally {
         turns: 5,
         requests: 5,
-        tokens: 5,
+        input_tokens: 5,
         cost_units: cost::from_usd(5.0),
+        ..Tally::default()
     };
 
     assert_eq!(
@@ -373,28 +374,29 @@ fn with_several_limits_hit_at_once_the_first_in_order_is_reported() {
     let only_cost = limits(Some(1), None, None, Some(0.5));
     assert_eq!(
         spent.reached(&only_cost, false).as_deref(),
-        Some("budget reached: $5.00 of $0.50")
+        Some("budget reached: $5.00 of $0.5000")
     );
 }
 
 #[test]
 fn a_limit_that_is_not_set_is_never_reached() {
-    let spent = Totals {
+    let spent = Tally {
         turns: 99,
         requests: 99,
-        tokens: u64::MAX,
+        input_tokens: u64::MAX,
         cost_units: cost::from_usd(1e12),
+        ..Tally::default()
     };
     assert_eq!(spent.reached(&Limits::default(), true), None);
 }
 
 #[test]
 fn counts_in_a_reason_carry_thousands_separators_and_costs_carry_cents() {
-    let big = Totals {
+    let big = Tally {
         requests: 1_200,
-        tokens: 1_234_567_890,
+        input_tokens: 1_234_567_890,
         cost_units: cost::from_usd(1234.5),
-        ..Totals::default()
+        ..Tally::default()
     };
     assert_eq!(
         big.reached(&limits(None, Some(1_000), None, None), true)
@@ -415,9 +417,9 @@ fn counts_in_a_reason_carry_thousands_separators_and_costs_carry_cents() {
 
 #[test]
 fn a_cost_below_a_cent_is_shown_to_the_tenth_of_a_cent_it_matters_at() {
-    let spent = Totals {
+    let spent = Tally {
         cost_units: cost::from_usd(0.0012),
-        ..Totals::default()
+        ..Tally::default()
     };
     assert_eq!(
         spent
@@ -429,9 +431,9 @@ fn a_cost_below_a_cent_is_shown_to_the_tenth_of_a_cent_it_matters_at() {
 
 #[test]
 fn a_request_is_refused_when_its_input_alone_would_cross_the_token_limit() {
-    let used = Totals {
-        tokens: 1_990_000,
-        ..Totals::default()
+    let used = Tally {
+        input_tokens: 1_990_000,
+        ..Tally::default()
     };
     let capped = limits(None, None, Some(2_000_000), None);
 
@@ -453,9 +455,9 @@ fn a_request_is_refused_when_its_input_alone_would_cross_the_token_limit() {
 
 #[test]
 fn a_small_projection_is_shown_exactly_rather_than_rounded() {
-    let used = Totals {
-        tokens: 400,
-        ..Totals::default()
+    let used = Tally {
+        input_tokens: 400,
+        ..Tally::default()
     };
     assert_eq!(
         used.would_exceed(&limits(None, None, Some(500), None), 234, None)
@@ -466,9 +468,9 @@ fn a_small_projection_is_shown_exactly_rather_than_rounded() {
 
 #[test]
 fn a_request_is_refused_when_its_input_alone_would_cross_the_cost_limit() {
-    let used = Totals {
+    let used = Tally {
         cost_units: cost::from_usd(1.9),
-        ..Totals::default()
+        ..Tally::default()
     };
     let capped = limits(None, None, None, Some(2.0));
     let price = Pricing::per_mtok(10.0, 30.0).ok();
@@ -492,7 +494,7 @@ fn a_request_is_refused_when_its_input_alone_would_cross_the_cost_limit() {
 fn a_cost_projection_exactly_on_the_cap_fits_and_one_unit_over_does_not() {
     let cheapest = Pricing::per_mtok(0.000_001, 0.0).ok();
     let capped = limits(None, None, None, Some(0.000_001));
-    let used = Totals::default();
+    let used = Tally::default();
 
     assert_eq!(
         used.would_exceed(&capped, 1_000_000, cheapest.as_ref()),
@@ -509,7 +511,7 @@ fn a_cost_projection_exactly_on_the_cap_fits_and_one_unit_over_does_not() {
 fn a_cost_projection_after_nine_dimes_fits_a_tenth_and_not_a_hair_more() {
     let price = Pricing::per_mtok(1.0, 1.0).ok();
     let capped = limits(None, None, None, Some(1.0));
-    let mut used = Totals::default();
+    let mut used = Tally::default();
     for _ in 0..9 {
         used.add_reply(usage(100_000, 0), price.as_ref());
     }
@@ -529,7 +531,7 @@ fn the_largest_counts_at_the_largest_price_saturate_the_cost_and_reach_any_limit
         cache_read_micros_per_mtok: None,
         cache_write_micros_per_mtok: None,
     });
-    let mut used = Totals::default();
+    let mut used = Tally::default();
     used.add_reply(usage(u64::MAX, u64::MAX), Some(&top));
     used.add_reply(usage(u64::MAX, u64::MAX), Some(&top));
     let capped = limits(None, None, None, Some(1e20));
@@ -537,7 +539,7 @@ fn the_largest_counts_at_the_largest_price_saturate_the_cost_and_reach_any_limit
     assert_eq!(used.cost_units, u128::MAX, "saturated, not wrapped");
     assert!(used.reached(&capped, true).is_some());
     assert!(
-        Totals::default()
+        Tally::default()
             .would_exceed(&capped, u64::MAX, Some(&top))
             .is_some()
     );
@@ -545,9 +547,9 @@ fn the_largest_counts_at_the_largest_price_saturate_the_cost_and_reach_any_limit
 
 #[test]
 fn a_cost_projection_needs_a_price_and_an_unpriced_model_is_not_guessed() {
-    let used = Totals {
+    let used = Tally {
         cost_units: cost::from_usd(1.9),
-        ..Totals::default()
+        ..Tally::default()
     };
     assert_eq!(
         used.would_exceed(&limits(None, None, None, Some(2.0)), 999_999_999, None),
@@ -557,10 +559,10 @@ fn a_cost_projection_needs_a_price_and_an_unpriced_model_is_not_guessed() {
 
 #[test]
 fn tokens_are_judged_before_cost_and_an_unset_limit_predicts_nothing() {
-    let used = Totals {
-        tokens: 90,
+    let used = Tally {
+        input_tokens: 90,
         cost_units: cost::from_usd(1.9),
-        ..Totals::default()
+        ..Tally::default()
     };
     let price = Pricing::per_mtok(1_000_000.0, 0.0).ok();
     let both = limits(None, None, Some(100), Some(2.0));
@@ -577,9 +579,9 @@ fn tokens_are_judged_before_cost_and_an_unset_limit_predicts_nothing() {
 
 #[test]
 fn a_projection_that_overflows_a_count_still_exceeds_rather_than_wrapping() {
-    let used = Totals {
-        tokens: u64::MAX - 1,
-        ..Totals::default()
+    let used = Tally {
+        input_tokens: u64::MAX - 1,
+        ..Tally::default()
     };
     assert!(
         used.would_exceed(&limits(None, None, Some(5), None), 10, None)

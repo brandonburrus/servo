@@ -1,70 +1,19 @@
 //! What a session has used so far, whether it has reached a limit, and how to say so.
 
-use std::collections::HashSet;
 use std::io;
 
 use serde::Serialize;
-use servo_agent_sdk::protocol::{ModelRequest, Usage};
-use servo_agent_sdk::{PriceTable, Pricing, estimate_tokens};
+use servo_agent_sdk::protocol::ModelRequest;
+use servo_agent_sdk::{Pricing, estimate_tokens};
 
 use crate::cost;
-use crate::ledger::Ledger;
 use crate::settings::Limits;
+use crate::usage::Tally;
 
 /// How far the byte estimate is trusted to be wrong in either direction.
 const RATIO_RANGE: (f64, f64) = (0.25, 4.0);
 
-/// A session's use of each dimension a limit can cap.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Totals {
-    /// Turns that sent at least one model request.
-    pub turns: u64,
-    /// Model rounds, however many attempts each took.
-    pub requests: u64,
-    /// Input plus output tokens the providers reported.
-    pub tokens: u64,
-    /// What the requests whose model has a price cost, in [`cost`] units.
-    pub cost_units: u128,
-}
-
-impl Totals {
-    /// What a session's log says it used, at the prices in force today.
-    ///
-    /// A request on a model with no price adds its tokens and nothing to the cost.
-    pub(crate) fn from_ledger(ledger: &Ledger, prices: &PriceTable) -> Self {
-        let mut totals = Self::default();
-        let mut turns = HashSet::new();
-        for record in &ledger.requests {
-            totals.requests += 1;
-            turns.insert(&record.turn_id);
-            if let Some(usage) = record.usage {
-                totals.add_reply(usage, prices.get(&record.provider, &record.model).as_ref());
-            }
-        }
-        totals.turns = turns.len() as u64;
-        totals
-    }
-
-    /// One more request is going out, the first of its turn when `opens_turn`.
-    pub(crate) fn add_request(&mut self, opens_turn: bool) {
-        self.requests += 1;
-        self.turns += u64::from(opens_turn);
-    }
-
-    /// A reply came back with `usage`, from a model priced at `price` or not at all.
-    ///
-    /// `tokens` counts input plus output once: the cached and written tokens are
-    /// parts of the input, so only the cost tells them apart.
-    pub(crate) fn add_reply(&mut self, usage: Usage, price: Option<&Pricing>) {
-        self.tokens = self
-            .tokens
-            .saturating_add(usage.input_tokens)
-            .saturating_add(usage.output_tokens);
-        if let Some(price) = price {
-            self.cost_units = self.cost_units.saturating_add(cost::of_usage(usage, price));
-        }
-    }
-
+impl Tally {
     /// The first configured limit already used up, as the reason to stop.
     ///
     /// The order is turns, requests, tokens, cost. `judge_turns` is off once a
@@ -87,7 +36,7 @@ impl Totals {
         };
         turns
             .or_else(|| count(self.requests, limits.requests, "requests"))
-            .or_else(|| count(self.tokens, limits.tokens, "tokens"))
+            .or_else(|| count(self.tokens(), limits.tokens, "tokens"))
             .or_else(|| {
                 limits
                     .cost_units()
@@ -114,7 +63,7 @@ impl Totals {
         price: Option<&Pricing>,
     ) -> Option<String> {
         let tokens = limits.tokens.and_then(|limit| {
-            let after = self.tokens.saturating_add(next_input_tokens);
+            let after = self.tokens().saturating_add(next_input_tokens);
             (after > limit).then(|| {
                 format!(
                     "budget reached: the next request would bring tokens to about {} of {}",
@@ -165,11 +114,18 @@ pub(crate) fn group_digits(digits: &str) -> String {
     grouped
 }
 
-/// Cost units as USD to the cent, or to the hundredth of a cent below a cent, where
-/// a limit small enough to reach is otherwise shown as `$0.00 of $0.00`.
+/// Cost units as USD in the shared money format.
 fn dollars(units: u128) -> String {
-    let usd = cost::to_usd(units);
-    let places = if usd > 0.0 && usd < 0.01 { 4 } else { 2 };
+    usd(cost::to_usd(units))
+}
+
+/// A USD amount as every usage and budget surface shows it: four places under a
+/// dollar, two from a dollar up, with thousands separators in the whole part.
+///
+/// A request costs fractions of a cent, which two places would show as `$0.00` and
+/// so as free; from a dollar up the cents are the whole of what is worth reading.
+pub(crate) fn usd(usd: f64) -> String {
+    let places = if usd < 1.0 { 4 } else { 2 };
     let text = format!("{usd:.places$}");
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
     format!("${}.{fraction}", group_digits(whole))

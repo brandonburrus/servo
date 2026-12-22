@@ -2023,3 +2023,43 @@ fn the_json_keeps_a_title_as_written_and_leaves_the_escaping_to_json() {
         "JSON escapes it on its own; nothing is rewritten"
     );
 }
+
+#[test]
+fn the_public_tally_and_report_accessors_expose_every_figure() {
+    let report = simple_report();
+    assert_eq!(report.heading(), &Heading::All);
+    assert_eq!(report.since(), None);
+    assert_eq!(report.sessions(), 3);
+    assert_eq!(report.rows().len(), 1);
+    assert_eq!(report.rows()[0].day(), "2026-12-18");
+    assert_eq!(report.rows()[0].model(), "openai/gpt-5");
+    assert_eq!(report.rows()[0].figures().requests(), 5);
+    assert_eq!(report.total().turns(), 2);
+    assert_eq!(report.total().input_tokens(), 1_234_567);
+    assert_eq!(report.total().cost_usd(), Some(0.0123));
+    assert_eq!(report.unpriced_requests(), 0);
+    assert_eq!(report.no_usage_requests(), 0);
+    assert!(report.skipped().is_empty());
+
+    let mut tally = Tally::default();
+    tally.add_request(true);
+    let price = Pricing::per_mtok(1.0, 10.0).unwrap();
+    tally.add_reply(
+        servo_agent_sdk::protocol::Usage::new(100, 20, Some(40), Some(10)),
+        Some(&price),
+    );
+    assert_eq!(tally.turns(), 1);
+    assert_eq!(tally.requests(), 1);
+    assert_eq!(tally.input_tokens(), 100);
+    assert_eq!(tally.output_tokens(), 20);
+    assert_eq!(tally.tokens(), 120);
+    assert_eq!(tally.cached_tokens(), Some(40));
+    assert_eq!(tally.cache_write_tokens(), Some(10));
+    assert_eq!(tally.cache_hit_rate(), Some(0.4));
+    assert_eq!(tally.unpriced_requests(), 0);
+    assert_eq!(tally.no_usage_requests(), 0);
+    let figures = tally.figures();
+    assert_eq!(figures.cached_tokens(), Some(40));
+    assert_eq!(figures.cache_hit_rate(), Some(0.4));
+    assert!(figures.cost_usd().is_some());
+}

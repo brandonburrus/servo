@@ -116,8 +116,8 @@ prices and the model additively.
   reports no usage (an endpoint that ignores `stream_options.include_usage`)
   contributes zero to `tokens` and `cost`, so those caps never trip for it; the
   plugin warns once per model when a reply reports zero tokens under such a limit,
-  and the usage report counts those requests in `no_usage_requests`. With none set the plugin registers no hook, so an install that never
-  asked for a cap is unbounded, as before. `predictive_stopping` (default on; a
+  and the usage report counts those requests in `no_usage_requests`. With none set the plugin registers only the reply recorder and no gate, so an install that never
+  asked for a cap is unbounded and never stops on usage, as before. `predictive_stopping` (default on; a
   `null` is the default, as it is for a limit, so the plugin accepts what core
   lets a trusted project set) refuses a request whose estimated input would cross `tokens` or `cost`; output is
   unknowable before the reply, so a limit can still be overshot by one reply.

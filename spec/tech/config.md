@@ -689,7 +689,7 @@ Future domains, owned by existing roadmap slices, are:
   and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin
-  registers no hooks. They count the whole session: `turns` are Servo turns that
+  registers only the reply recorder, which never stops a turn or reads the log. They count the whole session: `turns` are Servo turns that
   sent at least one model request, `requests` are model rounds (a retry of one round
   is not another), `tokens` are input plus output as the provider reports them,
   and `cost` is priced per request at the model's price: its `pricing`, else the models.dev

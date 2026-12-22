@@ -56,7 +56,7 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `mcp` is optional. Setting `mcp.disabled` to `true` removes the `mcp-<server>` commands, the lifecycle hooks, and `/mcp`, and no MCP server starts. `servo mcp` keeps working, because it edits configuration rather than a session.
 
-`budgeting` is optional: setting `budgeting.disabled` to `true` removes the limits and `servo usage`, which reports the plugin off. With no limit set it registers nothing, so it costs a session nothing until you configure a cap.
+`budgeting` is optional: setting `budgeting.disabled` to `true` removes the limits and `servo usage`, which reports the plugin off. With no limit set it registers no gate, only a reply recorder, so it never stops a session until you configure a cap.
 
 ## Configuration blocks
 

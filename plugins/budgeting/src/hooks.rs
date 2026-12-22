@@ -23,7 +23,8 @@ use crate::UNPRICED_COST_PREFIX;
 use crate::UNPRICED_COST_SUFFIX;
 use crate::ledger;
 use crate::settings::Limits;
-use crate::totals::{self, Totals};
+use crate::totals;
+use crate::usage::Tally;
 
 /// The next registration's generation: every `register` of the plugin takes one.
 static GENERATIONS: AtomicU64 = AtomicU64::new(1);
@@ -55,7 +56,7 @@ pub(crate) struct Config {
 struct Budget {
     /// The registration the totals were rebuilt from the log under, if any.
     seeded: Option<u64>,
-    totals: Totals,
+    totals: Tally,
     /// The turn the last `TurnStart` announced.
     turn: Option<TurnId>,
     /// The turn already counted in `totals.turns`.
@@ -73,7 +74,7 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             seeded: None,
-            totals: Totals::default(),
+            totals: Tally::default(),
             turn: None,
             counted: None,
             warned_no_usage: BTreeSet::new(),
@@ -108,15 +109,15 @@ async fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
     }
     // A host with no servo home keeps no sessions, so there is no log to read.
     let totals = match &config.servo_home {
-        None => Totals::default(),
+        None => Tally::default(),
         Some(home) => {
             let path = ledger::log_path(home, ctx.session_id().as_str());
             let read_path = path.clone();
             let prices = config.prices.clone();
             let read = tokio::task::spawn_blocking(move || match ledger::read(&read_path) {
-                Ok(ledger) => Ok(Totals::from_ledger(&ledger, &prices)),
+                Ok(ledger) => Ok(Tally::from_ledger(&ledger, &prices)),
                 // No file is a session that has not written anything yet.
-                Err(error) if error.is_missing() => Ok(Totals::default()),
+                Err(error) if error.is_missing() => Ok(Tally::default()),
                 Err(error) => Err(format!(
                     "{UNCHECKABLE_PREFIX} could not read {}: {error}",
                     read_path.display()
@@ -182,7 +183,7 @@ impl TurnStartHook for CheckTurn {
         }
         let totals = ctx.with_state(|budget: &mut Budget| {
             budget.turn = Some(input.turn);
-            budget.totals
+            budget.totals.clone()
         });
         if let Some(reason) = totals.reached(&self.0.limits, true) {
             return Ok(TurnStartAnswer::stop(reason));
@@ -217,7 +218,7 @@ impl ModelRequestHook for GateRequest {
             // With no `TurnStart` seen there is no way to say the turn was counted,
             // so it counts again: the error that stops sooner.
             let opens = budget.turn.is_none() || budget.counted != budget.turn;
-            (budget.totals, opens)
+            (budget.totals.clone(), opens)
         });
         // Turns are judged where a turn starts. Here the turn is under way, and a
         // used-up turn limit means it is the last one allowed.
