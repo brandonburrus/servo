@@ -1524,12 +1524,23 @@ body.has-no-chrome {
 }
 
 .sidebar-children > ul {
+  position: relative;
   min-height: 0;
   margin-top: 4px;
   margin-left: 18px;
   padding-left: 9px;
   overflow: hidden;
   gap: 2px;
+}
+
+.sidebar-children > ul::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--rule) 86%, transparent);
 }
 
 .sidebar-children[data-collapsed='true'] {
