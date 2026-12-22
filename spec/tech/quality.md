@@ -144,9 +144,10 @@ Wiring the base budget into `task verify` is separate work.
   numeric pass/fail threshold and do not run in CI.
 - **Fuzzing:** `fuzz/` is an out-of-workspace cargo-fuzz crate (own `[workspace]` table,
   `publish = false`, nightly-only, never compiled by the workspace build) with targets for
-  the SSE parser, shell framing, JSONC writer, torn-tail repair, and context-files parser.
-  `.github/workflows/fuzz.yml` runs each target for 60 seconds nightly and on manual
-  dispatch, never on pull requests, and uploads crash artifacts on failure.
+  the SSE parser, shell framing, JSONC writer, torn-tail repair, context-files parser, and
+  the sandbox's egress broker request framing, request parser, and denial log message
+  parser. `.github/workflows/fuzz.yml` runs each target for 45 seconds nightly and on
+  manual dispatch, never on pull requests, and uploads crash artifacts on failure.
 - **Evals (manual baseline):**
   - The Harbor installed-agent adapter installs the Linux musl `servo` binary in each task container and runs `servo run --no-stream --json -` with a writable `SERVO_HOME`. It parses `model.response` usage and `turn.finished` completions from `servo.jsonl`, captures stderr and the exit status in `servo.stderr` and `servo.exit_code` sidecar artifacts, and prices tokens from a fixed table: $2.00 per million input tokens, $0.10 per million cached input tokens, and $10.00 per million output tokens. `task benchmark` checks the runtime prerequisites, builds the musl binary, and runs the fixed subset.
   - Results go to one JSON report per run: pass, fail, or infrastructure error per task, tokens, cost, and wall time, with totals and an aggregate pass rate. Infrastructure errors are excluded from the pass rate and named in a note.

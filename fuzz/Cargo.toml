@@ -55,6 +55,20 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "broker_request"
+path = "fuzz_targets/broker_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "denial_message"
+path = "fuzz_targets/denial_message.rs"
+test = false
+doc = false
+bench = false
+
 # The fuzz crate has its own toolchain and lockfile and is deliberately outside
 # the workspace, so `cargo build`, `task verify`, and releases never compile it.
 [workspace]

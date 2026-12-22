@@ -16,6 +16,100 @@ use crate::audit::Audit;
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
 
+/// A request line and its headers, read but not yet authenticated.
+pub(crate) struct RequestHead<'a> {
+    pub(crate) method: &'a str,
+    target: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) headers: Vec<&'a str>,
+}
+
+impl<'a> RequestHead<'a> {
+    /// Parse the request line and headers, without the closing blank line.
+    /// `None` is a request the broker answers with 400.
+    pub(crate) fn parse(head: &'a [u8]) -> Option<Self> {
+        let mut lines = std::str::from_utf8(head).ok()?.split("\r\n");
+        let request_line = lines.next()?;
+        if request_line.contains(['\r', '\n', '\0']) {
+            return None;
+        }
+        let mut parts = request_line.split_whitespace();
+        let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let headers: Vec<&str> = lines.collect();
+        headers
+            .iter()
+            .all(|line| valid_header_line(line))
+            .then_some(Self {
+                method,
+                target,
+                version,
+                headers,
+            })
+    }
+
+    pub(crate) fn is_connect(&self) -> bool {
+        self.method.eq_ignore_ascii_case("CONNECT")
+    }
+
+    /// Where the request is going. `None` is a request the broker answers with
+    /// 400.
+    pub(crate) fn destination(&self) -> Option<Destination> {
+        let target = self.target;
+        if self.is_connect() {
+            let rule = HostPort::parse(target)?;
+            return Some(Destination {
+                host: rule.host,
+                port: rule.port.unwrap_or(443),
+                forward_target: String::new(),
+                forwarded_host: None,
+            });
+        }
+        let (authority, forward_target) = if let Some(rest) = strip_http_scheme(target) {
+            let end = rest.find(['/', '?']).unwrap_or(rest.len());
+            let authority = rest[..end].to_owned();
+            let path = if end == rest.len() {
+                "/".to_owned()
+            } else if rest[end..].starts_with('/') {
+                rest[end..].to_owned()
+            } else {
+                format!("/{}", &rest[end..])
+            };
+            (authority, path)
+        } else if target == "*" || target.starts_with('/') {
+            let host_header = header_value(&self.headers, "host")?;
+            if host_header.is_empty() {
+                return None;
+            }
+            (host_header.to_owned(), target.to_owned())
+        } else {
+            return None;
+        };
+        let rule = HostPort::parse(&authority)?;
+        let port = rule.port.unwrap_or(80);
+        let host_header = format_host_header(&rule.host, port, 80);
+        Some(Destination {
+            host: rule.host,
+            port,
+            forward_target,
+            forwarded_host: Some(host_header),
+        })
+    }
+}
+
+/// The destination a request names, and what of it is sent on.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Destination {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    /// The origin-form target to send on; empty for `CONNECT`.
+    pub(crate) forward_target: String,
+    /// The `Host` header to send on; none for `CONNECT`.
+    pub(crate) forwarded_host: Option<String>,
+}
+
 fn hop_header(name: &str, connection_tokens: &[String]) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower == "host"
@@ -65,29 +159,11 @@ pub(crate) fn handle_connection(
         .position(|window| window == b"\r\n\r\n")
         .map(|position| position + 4)
         .unwrap_or(head.len());
-    let Ok(head_text) = std::str::from_utf8(&head[..split.saturating_sub(4)]) else {
+    let Some(request) = RequestHead::parse(&head[..split.saturating_sub(4)]) else {
         return reject(&mut client, 400, "Bad Request");
     };
-    let mut lines = head_text.split("\r\n");
-    let Some(request_line) = lines.next() else {
-        return reject(&mut client, 400, "Bad Request");
-    };
-    if request_line.contains(['\r', '\n', '\0']) {
-        return reject(&mut client, 400, "Bad Request");
-    }
-    let mut parts = request_line.split_whitespace();
-    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
-    else {
-        return reject(&mut client, 400, "Bad Request");
-    };
-    if parts.next().is_some() {
-        return reject(&mut client, 400, "Bad Request");
-    }
-    let headers: Vec<&str> = lines.collect();
-    if headers.iter().any(|line| !valid_header_line(line)) {
-        return reject(&mut client, 400, "Bad Request");
-    }
-    let proxy_auth = header_value(&headers, "proxy-authorization").map(str::to_owned);
+    let headers = &request.headers;
+    let proxy_auth = header_value(headers, "proxy-authorization").map(str::to_owned);
     // Only what a request needs is copied out: the refusals kept beside it grow
     // with every rejection and are never part of authenticating one.
     let authenticated = {
@@ -129,41 +205,15 @@ pub(crate) fn handle_connection(
         }
     };
 
-    let is_connect = method.eq_ignore_ascii_case("CONNECT");
-    let (host, port, forward_target, forwarded_host) = if is_connect {
-        match HostPort::parse(target) {
-            Some(rule) => (rule.host, rule.port.unwrap_or(443), String::new(), None),
-            None => return reject(&mut client, 400, "Bad Request"),
-        }
-    } else {
-        let (authority, forward_target) = if let Some(rest) = strip_http_scheme(target) {
-            let end = rest.find(['/', '?']).unwrap_or(rest.len());
-            let authority = rest[..end].to_owned();
-            let path = if end == rest.len() {
-                "/".to_owned()
-            } else if rest[end..].starts_with('/') {
-                rest[end..].to_owned()
-            } else {
-                format!("/{}", &rest[end..])
-            };
-            (authority, path)
-        } else if target == "*" || target.starts_with('/') {
-            let Some(host_header) = header_value(&headers, "host") else {
-                return reject(&mut client, 400, "Bad Request");
-            };
-            if host_header.is_empty() {
-                return reject(&mut client, 400, "Bad Request");
-            }
-            (host_header.to_owned(), target.to_owned())
-        } else {
-            return reject(&mut client, 400, "Bad Request");
-        };
-        let Some(rule) = HostPort::parse(&authority) else {
-            return reject(&mut client, 400, "Bad Request");
-        };
-        let port = rule.port.unwrap_or(80);
-        let host_header = format_host_header(&rule.host, port, 80);
-        (rule.host, port, forward_target, Some(host_header))
+    let is_connect = request.is_connect();
+    let Some(Destination {
+        host,
+        port,
+        forward_target,
+        forwarded_host,
+    }) = request.destination()
+    else {
+        return reject(&mut client, 400, "Bad Request");
     };
 
     let granted = extra_allow.iter().any(|rule| rule.matches(&host, port));
@@ -214,7 +264,7 @@ pub(crate) fn handle_connection(
     let framing = if is_connect {
         Framing::Empty
     } else {
-        match request_framing(&headers) {
+        match request_framing(headers) {
             Ok(framing) => framing,
             Err(FramingError::BadRequest) => return reject(&mut client, 400, "Bad Request"),
             Err(FramingError::Unsupported) => {
@@ -224,7 +274,7 @@ pub(crate) fn handle_connection(
     };
     let mut expect_continue = false;
     if !is_connect {
-        for line in &headers {
+        for line in headers {
             let Some((name, value)) = line.split_once(':') else {
                 continue;
             };
@@ -270,7 +320,7 @@ pub(crate) fn handle_connection(
     }
 
     let mut connection_tokens = Vec::new();
-    for line in &headers {
+    for line in headers {
         if let Some((name, value)) = line.split_once(':')
             && name.trim().eq_ignore_ascii_case("connection")
         {
@@ -283,11 +333,12 @@ pub(crate) fn handle_connection(
         }
     }
     let mut out = Vec::new();
+    let (method, version) = (request.method, request.version);
     out.extend_from_slice(format!("{method} {forward_target} {version}\r\n").as_bytes());
     if let Some(host_header) = forwarded_host {
         out.extend_from_slice(format!("Host: {host_header}\r\n").as_bytes());
     }
-    for line in &headers {
+    for line in headers {
         if line.is_empty() {
             continue;
         }
@@ -364,3 +415,6 @@ pub(crate) fn reject(client: &mut TcpStream, code: u16, reason: &str) -> std::io
         format!("HTTP/1.1 {code} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     client.write_all(response.as_bytes())
 }
+
+#[cfg(test)]
+mod tests;

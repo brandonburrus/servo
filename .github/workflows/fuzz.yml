@@ -39,22 +39,28 @@ jobs:
         run: cargo install --locked cargo-fuzz@0.13.2
       - name: Fuzz SSE parser
         working-directory: fuzz
-        run: cargo +nightly fuzz run sse_parser -- -max_total_time=60
+        run: cargo +nightly fuzz run sse_parser -- -max_total_time=45
       - name: Fuzz shell framing
         working-directory: fuzz
-        run: cargo +nightly fuzz run shell_sentinel -- -max_total_time=60
+        run: cargo +nightly fuzz run shell_sentinel -- -max_total_time=45
       - name: Fuzz JSONC writer
         working-directory: fuzz
-        run: cargo +nightly fuzz run jsonc_writer -- -max_total_time=60
+        run: cargo +nightly fuzz run jsonc_writer -- -max_total_time=45
       - name: Fuzz torn-tail repair
         working-directory: fuzz
-        run: cargo +nightly fuzz run torn_tail_repair -- -max_total_time=60
+        run: cargo +nightly fuzz run torn_tail_repair -- -max_total_time=45
       - name: Fuzz context-files parser
         working-directory: fuzz
-        run: cargo +nightly fuzz run context_files_parser -- -max_total_time=60
+        run: cargo +nightly fuzz run context_files_parser -- -max_total_time=45
       - name: Fuzz broker request framing
         working-directory: fuzz
-        run: cargo +nightly fuzz run broker_framing -- -max_total_time=60
+        run: cargo +nightly fuzz run broker_framing -- -max_total_time=45
+      - name: Fuzz broker request parser
+        working-directory: fuzz
+        run: cargo +nightly fuzz run broker_request -- -max_total_time=45
+      - name: Fuzz denial message parser
+        working-directory: fuzz
+        run: cargo +nightly fuzz run denial_message -- -max_total_time=45
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
