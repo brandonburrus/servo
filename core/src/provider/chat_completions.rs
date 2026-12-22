@@ -23,7 +23,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     ApiError, BlobRef, CallId, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
-    ModelRequest, ReasoningEcho, ServedBy, SystemRole, ToolCall, Usage, WireRequest,
+    ModelRequest, ReasoningEcho, ReasoningField, ServedBy, SystemRole, ToolCall, Usage,
+    WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
@@ -1196,6 +1197,7 @@ fn wire_message(
             tool_calls,
             reasoning,
             reasoning_details,
+            reasoning_field,
             ..
         } => {
             let mut object = Map::new();
@@ -1215,6 +1217,16 @@ fn wire_message(
             // field at all, or the same transcript encodes differently than it
             // did before.
             match dialect.reasoning_echo {
+                // Nothing names a shape, so a thought goes back only where it came
+                // from: an endpoint that answered under `reasoning` was never sent
+                // it, and a strict one rejects a field it does not know.
+                ReasoningEcho::Undeclared => {
+                    if let Some(reasoning) = reasoning
+                        && reasoning_field.is_none()
+                    {
+                        object.insert("reasoning_content".to_owned(), json!(reasoning));
+                    }
+                }
                 ReasoningEcho::ReasoningContent => {
                     if let Some(reasoning) = reasoning {
                         object.insert("reasoning_content".to_owned(), json!(reasoning));
@@ -1435,13 +1447,21 @@ impl WireServed {
     }
 }
 
-/// The thought of one message or chunk: `reasoning_content`, else `reasoning`.
-/// An empty one is not a thought, so a blank in one spelling does not hide the
-/// other.
-fn thought(reasoning_content: Option<String>, reasoning: Option<String>) -> Option<String> {
+/// The thought of one message or chunk: `reasoning_content`, else `reasoning`,
+/// with the field it came from when that was `reasoning`. An empty one is not a
+/// thought, so a blank in one spelling does not hide the other.
+fn thought(
+    reasoning_content: Option<String>,
+    reasoning: Option<String>,
+) -> Option<(String, Option<ReasoningField>)> {
     reasoning_content
         .filter(|text| !text.is_empty())
-        .or_else(|| reasoning.filter(|text| !text.is_empty()))
+        .map(|text| (text, None))
+        .or_else(|| {
+            reasoning
+                .filter(|text| !text.is_empty())
+                .map(|text| (text, Some(ReasoningField::Reasoning)))
+        })
 }
 
 /// The structured reasoning entries a message or chunk carried, verbatim. Only a
@@ -1456,10 +1476,17 @@ fn details_of(value: Option<Value>) -> Option<Vec<Value>> {
 
 /// One reasoning delta, when there is a thought or entries to carry. Entries with
 /// no text yield an empty `text`, which a surface draws as nothing.
-fn reasoning_delta(text: Option<String>, details: Option<Vec<Value>>) -> Option<ModelDelta> {
-    (text.is_some() || details.is_some()).then(|| ModelDelta::Reasoning {
-        text: text.unwrap_or_default(),
-        details,
+fn reasoning_delta(
+    thought: Option<(String, Option<ReasoningField>)>,
+    details: Option<Vec<Value>>,
+) -> Option<ModelDelta> {
+    (thought.is_some() || details.is_some()).then(|| {
+        let (text, field) = thought.unwrap_or_default();
+        ModelDelta::Reasoning {
+            text,
+            details,
+            field,
+        }
     })
 }
 
@@ -1812,6 +1839,7 @@ mod tests {
             }],
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         });
         request.messages.push(Message::Tool {
             tool_call_id: CallId::new("call_7"),
@@ -2264,7 +2292,8 @@ mod tests {
             deltas[0],
             ModelDelta::Reasoning {
                 text: "counting".into(),
-                details: None
+                details: None,
+                field: None,
             }
         );
         assert_eq!(
@@ -2300,7 +2329,8 @@ mod tests {
             deltas[0],
             ModelDelta::Reasoning {
                 text: "thinking".into(),
-                details: None
+                details: None,
+                field: None,
             }
         );
         assert_eq!(deltas[1], ModelDelta::Text { text: "hi".into() });
@@ -3762,6 +3792,7 @@ mod tests {
             reasoning: Some("counting".to_owned()),
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2]["reasoning_content"], "counting");
@@ -3778,6 +3809,7 @@ mod tests {
             reasoning: None,
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2].get("reasoning_content"), None);
@@ -3792,6 +3824,7 @@ mod tests {
             reasoning: None,
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2]["content"], "on it");
@@ -3919,6 +3952,7 @@ mod tests {
             }],
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         }
     }
 
@@ -4210,6 +4244,7 @@ mod tests {
                 reasoning: reasoning.map(str::to_owned),
                 name: None,
                 reasoning_details,
+                reasoning_field: None,
             }
         }
 
@@ -4303,6 +4338,7 @@ mod tests {
                     reasoning: None,
                     name: Some("servo".to_owned()),
                     reasoning_details: None,
+                    reasoning_field: None,
                 },
             ];
             let body = body(&req);
@@ -4761,6 +4797,62 @@ mod tests {
             );
         }
 
+        /// A thought the endpoint sent as `reasoning`, as the transcript holds it.
+        fn from_reasoning(text: &str) -> Message {
+            let mut message = assistant(Some(text), None);
+            if let Message::Assistant {
+                reasoning_field, ..
+            } = &mut message
+            {
+                *reasoning_field = Some(servo_agent_sdk::ReasoningField::Reasoning);
+            }
+            message
+        }
+
+        /// Nothing declared: an endpoint that answered under `reasoning` was never
+        /// sent it back, and a strict one rejects the field it does not know.
+        #[test]
+        fn an_undeclared_echo_sends_back_only_what_arrived_as_reasoning_content() {
+            for text in ["counting", ""] {
+                let req = with_assistant(from_reasoning(text), Dialect::default());
+                assert_eq!(
+                    echoed(&body(&req)["messages"][2]),
+                    (None, None, None),
+                    "{text:?}"
+                );
+            }
+        }
+
+        /// A request to a `reasoning_content` endpoint keeps the bytes it had.
+        #[test]
+        fn an_undeclared_echo_of_reasoning_content_encodes_to_the_pinned_bytes() {
+            let mut req = with_assistant(assistant(Some("counting"), None), Dialect::default());
+            req.tools.clear();
+            let wire = subject(Map::new()).encode(&req).expect("encodes");
+            assert_eq!(
+                String::from_utf8(wire.body).expect("utf-8"),
+                r#"{"messages":[{"content":"You are servo.","role":"system"},{"content":"make notes.txt","role":"user"},{"content":"three","reasoning_content":"counting","role":"assistant"}],"model":"test-model","stream":true,"stream_options":{"include_usage":true}}"#
+            );
+        }
+
+        /// A declaration, from config or the catalog, names the field for every
+        /// thought, however it arrived.
+        #[test]
+        fn a_declared_echo_sends_a_reasoning_thought_under_the_field_it_names() {
+            let counting = json!("counting");
+            for (echo, expected) in [
+                (
+                    ReasoningEcho::ReasoningContent,
+                    (Some(&counting), None, None),
+                ),
+                (ReasoningEcho::Reasoning, (None, Some(&counting), None)),
+                (ReasoningEcho::None, (None, None, None)),
+            ] {
+                let req = with_assistant(from_reasoning("counting"), echoing(echo));
+                assert_eq!(echoed(&body(&req)["messages"][2]), expected, "{echo:?}");
+            }
+        }
+
         #[test]
         fn the_reasoning_echo_sends_the_text_under_reasoning() {
             let req = with_assistant(
@@ -4891,7 +4983,7 @@ mod tests {
             for delta in deltas {
                 match delta {
                     ModelDelta::Text { text } => folded.text.push_str(text),
-                    ModelDelta::Reasoning { text, details } => {
+                    ModelDelta::Reasoning { text, details, .. } => {
                         folded.reasoning.push_str(text);
                         if let Some(details) = details {
                             crate::reasoning_details::append(
@@ -5309,6 +5401,51 @@ mod tests {
         fn an_empty_reasoning_content_does_not_hide_the_reasoning_beside_it() {
             let whole = br#"{"choices":[{"message":{"reasoning_content":"","reasoning":"kept"}}]}"#;
             assert_eq!(thought_of(&decode_body(whole).expect("decodes")), "kept");
+        }
+
+        /// The field each piece of thought says it arrived in.
+        fn fields_of(deltas: &[ModelDelta]) -> Vec<Option<servo_agent_sdk::ReasoningField>> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    ModelDelta::Reasoning { text, field, .. } if !text.is_empty() => Some(*field),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// Which field a thought arrived in decides whether it goes back, so it
+        /// travels with the text, streamed or whole.
+        #[tokio::test]
+        async fn a_thought_says_when_it_arrived_as_reasoning() {
+            use servo_agent_sdk::ReasoningField;
+            for (spelling, field) in [
+                ("reasoning", Some(ReasoningField::Reasoning)),
+                ("reasoning_content", None),
+            ] {
+                let whole = json!({"choices": [{
+                    "message": {spelling: "counting", "content": "three"},
+                    "finish_reason": "stop"}]})
+                .to_string();
+                let chunk = |delta: Value| json!({"choices": [{"delta": delta}]}).to_string();
+                let chunks = [
+                    chunk(json!({spelling: "coun"})),
+                    chunk(json!({spelling: "ting", "content": "three"})),
+                    json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}).to_string(),
+                ];
+                let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+
+                let decoded = decode_body(whole.as_bytes()).expect("decodes");
+                assert_eq!(fields_of(&decoded), [field], "{spelling}, whole");
+                assert_eq!(
+                    fields_of(&streamed(&chunks).await),
+                    [field, field],
+                    "{spelling}, streamed"
+                );
+            }
+
+            let both = br#"{"choices":[{"message":{"reasoning_content":"a","reasoning":"b"}}]}"#;
+            assert_eq!(fields_of(&decode_body(both).expect("decodes")), [None]);
         }
 
         #[tokio::test]

@@ -151,7 +151,7 @@ publishes a fact; failing that, it sends the default. It never probes an endpoin
 and never learns a capability from an error, so what nothing speaks to is sent.
 
 - `capabilities.system_role` is `"system"` (the default) or `"developer"`, the role of the first message. Newer OpenAI models want `"developer"`.
-- `capabilities.reasoning.echo` chooses how the reasoning a model produced goes back with later requests: `"reasoning_content"` (the default), `"reasoning"`, `"reasoning_details"`, or `"none"`. Servo reads a reply's reasoning from either spelling and keeps an endpoint's `reasoning_details` exactly as sent, so it can send them back unchanged.
+- `capabilities.reasoning.echo` chooses how the reasoning a model produced goes back with later requests: `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, or `"none"`. Servo reads a reply's reasoning from either spelling and keeps an endpoint's `reasoning_details` exactly as sent, so it can send them back unchanged. With nothing declared and nothing in the catalog, only reasoning that arrived as `reasoning_content` is sent back; reasoning that arrived as `reasoning` is shown and recorded but not sent, so declare an echo if your endpoint wants it.
 - `models.<id>.request` sets `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, and `seed` for one model, and `capabilities.request_params` lists which of them the model accepts. A knob the declaration or the catalog says the model lacks fails at startup, naming the key, instead of on the first request.
 
 A request that asks for more than one answer (`n` above 1), log probabilities, spoken

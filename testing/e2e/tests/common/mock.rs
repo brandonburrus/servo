@@ -296,6 +296,9 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
             "content": reply.text.clone().unwrap_or_default(),
             "tool_calls": tool_calls,
         });
+        for (field, thought) in thoughts(reply) {
+            message[field] = json!(thought);
+        }
         if let Some(refusal) = &reply.refusal {
             message["content"] = Value::Null;
             message["refusal"] = json!(refusal);
@@ -322,6 +325,11 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
     // scripted reply is still written as one whole answer in the scenario file;
     // this is what puts it on the wire.
     let mut events = Vec::new();
+    for (field, thought) in thoughts(reply) {
+        for piece in pieces(thought) {
+            events.push(json!({"choices": [{"index": 0, "delta": {field: piece}}]}));
+        }
+    }
     if let Some(text) = &reply.text {
         for piece in pieces(text) {
             events.push(json!({"choices": [{"index": 0, "delta": {"content": piece}}]}));
@@ -355,6 +363,16 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
     }
     body.push_str("data: [DONE]\n\n");
     ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// The thought a reply scripts, under the field or fields it names.
+fn thoughts(reply: &Reply) -> impl Iterator<Item = (&'static str, &String)> {
+    [
+        ("reasoning_content", &reply.reasoning_content),
+        ("reasoning", &reply.reasoning),
+    ]
+    .into_iter()
+    .filter_map(|(field, thought)| Some((field, thought.as_ref()?)))
 }
 
 /// `body` with the fields a gateway adds at the top level to say who answered.

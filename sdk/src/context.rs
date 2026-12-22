@@ -341,6 +341,7 @@ mod tests {
             reasoning: None,
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         }
     }
 

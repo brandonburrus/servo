@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    BlobRef, EventPayload, FinishReason, MsgId, ReqId, SessionId, ToolCall, Usage,
+    BlobRef, EventPayload, FinishReason, MsgId, ReasoningField, ReqId, SessionId, ToolCall, Usage,
 };
 
 use crate::hash::sha256_hex;
@@ -173,6 +173,9 @@ pub(crate) struct ParsedReply {
     /// with it, or the entries a signed echo depends on could change unnoticed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reasoning_details: Option<Vec<serde_json::Value>>,
+    /// The field `reasoning` arrived in, when not `reasoning_content`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reasoning_field: Option<ReasoningField>,
     pub(crate) tool_calls: Vec<ToolCall>,
     #[serde(default)]
     pub(crate) finish_reason: Option<FinishReason>,
@@ -229,6 +232,7 @@ pub fn response(
         text,
         reasoning,
         reasoning_details,
+        reasoning_field,
         thought_ms,
         tool_calls,
         finish_reason,
@@ -269,6 +273,7 @@ pub fn response(
         text,
         reasoning.as_deref(),
         reasoning_details.as_deref(),
+        *reasoning_field,
         tool_calls,
         finish_reason,
         usage,
@@ -299,6 +304,7 @@ fn reconcile(
     text: &str,
     reasoning: Option<&str>,
     reasoning_details: Option<&[serde_json::Value]>,
+    reasoning_field: Option<ReasoningField>,
     tool_calls: &[ToolCall],
     finish_reason: &FinishReason,
     usage: &Usage,
@@ -319,6 +325,9 @@ fn reconcile(
     }
     if parsed.reasoning_details.as_deref() != reasoning_details {
         return Err(mismatch("reasoning_details"));
+    }
+    if parsed.reasoning_field != reasoning_field {
+        return Err(mismatch("reasoning_field"));
     }
     if parsed.tool_calls != tool_calls {
         return Err(mismatch("tool_calls"));
@@ -420,6 +429,7 @@ mod tests {
                 latency_ms: 1,
                 raw_blob: self.put_blob(&blob),
                 interrupted: false,
+                reasoning_field: None,
             });
             seq
         }
@@ -446,6 +456,7 @@ mod tests {
                 interrupted: false,
                 reasoning_details: None,
                 served: None,
+                reasoning_field: None,
             });
             seq
         }
@@ -524,6 +535,7 @@ mod tests {
             interrupted: false,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         });
 
         let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
@@ -605,6 +617,7 @@ mod tests {
             finish_reason: Some(FinishReason::new(FinishReason::STOP)),
             usage: Usage::default(),
             reasoning_details: None,
+            reasoning_field: None,
         };
 
         let value: serde_json::Value =
@@ -811,6 +824,7 @@ mod tests {
             interrupted: true,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         });
 
         let read =
@@ -986,6 +1000,63 @@ mod tests {
         assert!(super::response(&seeded.store, &seeded.id, seq).is_err());
     }
 
+    /// The mark that keeps a thought from being sent back is part of the record,
+    /// so a blob and an event that disagree on it are not the same reply.
+    #[test]
+    fn a_response_lookup_checks_which_field_the_reasoning_arrived_in() {
+        let seeded = Seeded::new();
+        let blob = |field: Option<&str>| {
+            let mut value = json!({
+                "text": "the answer",
+                "reasoning": "a thought",
+                "tool_calls": [],
+                "finish_reason": "stop",
+                "usage": Usage::default(),
+            });
+            if let Some(field) = field {
+                value["reasoning_field"] = field.into();
+            }
+            serde_json::to_vec(&value).unwrap()
+        };
+        let recorded = |blob: Vec<u8>, field: Option<ReasoningField>| {
+            let seq = seeded.emitter.next_seq();
+            seeded.emitter.commit(EventPayload::ModelResponse {
+                req_id: ReqId::from("req_1"),
+                msg_id: MsgId::from("msg_1"),
+                text: "the answer".to_owned(),
+                reasoning: Some("a thought".to_owned()),
+                reasoning_details: None,
+                served: None,
+                thought_ms: None,
+                tool_calls: Vec::new(),
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage::default(),
+                latency_ms: 1,
+                raw_blob: seeded.put_blob(&blob),
+                interrupted: false,
+                reasoning_field: field,
+            });
+            super::response(&seeded.store, &seeded.id, seq)
+        };
+
+        for (in_blob, in_event) in [
+            (Some("reasoning"), Some(ReasoningField::Reasoning)),
+            (None, None),
+        ] {
+            recorded(blob(in_blob), in_event).expect("a verified reply");
+        }
+        for (in_blob, in_event) in [
+            (None, Some(ReasoningField::Reasoning)),
+            (Some("reasoning"), None),
+        ] {
+            let refusal = recorded(blob(in_blob), in_event).unwrap_err().to_string();
+            assert!(
+                refusal.contains("does not match the `reasoning_field` recorded"),
+                "{refusal}"
+            );
+        }
+    }
+
     /// A blob written before the field existed still agrees with an event that
     /// has none, and a reply without details writes the bytes it always did.
     #[test]
@@ -1008,6 +1079,7 @@ mod tests {
             tool_calls: Vec::new(),
             finish_reason: Some(FinishReason::new(FinishReason::STOP)),
             usage: Usage::default(),
+            reasoning_field: None,
         };
         let value: serde_json::Value = serde_json::from_slice(&parsed.to_bytes()).unwrap();
         assert!(value.get("reasoning_details").is_none(), "{value}");

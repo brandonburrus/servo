@@ -45,6 +45,12 @@
   [protocols](tech/protocols.md) and [providers](tech/providers.md).
 - A knob the cached catalog refuses names the cache file beside
   `capabilities.request_params` as the ways out. Updated [config](tech/config.md).
+- With no declared or cataloged echo, only a thought that arrived as
+  `reasoning_content` is sent back; one that arrived as `reasoning` is recorded with
+  `reasoning_field` and not sent. Updated [providers](tech/providers.md),
+  [config](tech/config.md), [protocols](tech/protocols.md), the
+  [roadmap](ROADMAP.md), and
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between

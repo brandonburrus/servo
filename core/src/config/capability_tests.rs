@@ -641,12 +641,23 @@ mod resolution {
     }
 
     #[test]
-    fn the_echo_is_declared_else_the_catalog_else_reasoning_content() {
+    fn the_echo_is_declared_else_the_catalog_else_undeclared() {
         let mut config = loaded(json!({}), json!({}));
         assert_eq!(
             profile(&config).dialect.reasoning_echo,
-            ReasoningEcho::ReasoningContent,
+            ReasoningEcho::Undeclared,
             "default"
+        );
+        // Declaring the field the encoder defaults to is still a declaration: it
+        // sends every thought under it, however the thought arrived.
+        assert_eq!(
+            profile(&loaded(
+                json!({}),
+                json!({"capabilities": {"reasoning": {"echo": "reasoning_content"}}}),
+            ))
+            .dialect
+            .reasoning_echo,
+            ReasoningEcho::ReasoningContent
         );
 
         config.catalog = ModelCatalog::from_catalog(
@@ -700,7 +711,7 @@ mod resolution {
     }
 
     #[test]
-    fn a_catalog_entry_without_a_reasoning_field_leaves_the_default_echo() {
+    fn a_catalog_entry_without_a_reasoning_field_leaves_the_echo_undeclared() {
         let mut config = loaded(json!({}), json!({}));
         config.catalog = ModelCatalog::from_catalog(
             &catalog_of(&json!({"interleaved": true, "tool_call": true})),
@@ -709,7 +720,7 @@ mod resolution {
         .unwrap();
         assert_eq!(
             profile(&config).dialect.reasoning_echo,
-            ReasoningEcho::ReasoningContent
+            ReasoningEcho::Undeclared
         );
     }
 

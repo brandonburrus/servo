@@ -1375,6 +1375,7 @@ mod tests {
                 interrupted: false,
                 reasoning_details: None,
                 served: None,
+                reasoning_field: None,
             },
         )
     }

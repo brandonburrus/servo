@@ -4711,6 +4711,7 @@ mod tests {
                 "text": "uses pattern-secret",
             })]),
             name: None,
+            reasoning_field: None,
         };
         assert!(pass.message(&mut message));
         let details = message.reasoning_details().expect("details kept");
@@ -4729,6 +4730,7 @@ mod tests {
             reasoning: None,
             reasoning_details: Some(vec![serde_json::json!({"text": "fine"})]),
             name: None,
+            reasoning_field: None,
         };
         assert!(!pass.message(&mut clean));
     }

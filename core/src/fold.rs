@@ -247,6 +247,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 msg_id,
                 reasoning,
                 reasoning_details,
+                reasoning_field,
                 text,
                 tool_calls,
                 interrupted,
@@ -268,6 +269,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     reasoning,
                     reasoning_details,
                     name: None,
+                    reasoning_field,
                 });
             }
             // A person's command has no call to answer, so it is a message of its
@@ -483,8 +485,8 @@ mod tests {
     }
 
     use servo_agent_sdk::{
-        BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReqId,
-        SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
+        BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReasoningField,
+        ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
     };
 
     use super::*;
@@ -616,6 +618,7 @@ mod tests {
             interrupted,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         }
     }
 
@@ -722,6 +725,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             }
         );
         assert_eq!(
@@ -785,6 +789,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             }
         );
         assert_eq!(
@@ -1352,6 +1357,43 @@ mod tests {
             committed(3, reply),
         ]);
         assert_eq!(snapshot.messages[1].reasoning_details(), Some(&details[..]));
+    }
+
+    /// The mark that keeps a `reasoning` thought from being sent back has to
+    /// survive a resume, and a log written before it existed has none.
+    #[test]
+    fn the_field_a_thought_arrived_in_folds_onto_the_assistant_message() {
+        let marked_as = |field: Option<ReasoningField>| {
+            let mut reply = response("req_1", "msg_2", "done", Vec::new(), false);
+            let EventPayload::ModelResponse {
+                reasoning,
+                reasoning_field,
+                ..
+            } = &mut reply
+            else {
+                unreachable!("response() builds a model.response");
+            };
+            *reasoning = Some("a thought".to_owned());
+            *reasoning_field = field;
+            let snapshot = fold([
+                committed(1, created()),
+                committed(2, user("msg_1", "hi")),
+                committed(3, reply),
+            ]);
+            let Message::Assistant {
+                reasoning_field, ..
+            } = &snapshot.messages[1]
+            else {
+                panic!("a reply folds to an assistant message");
+            };
+            *reasoning_field
+        };
+
+        assert_eq!(
+            marked_as(Some(ReasoningField::Reasoning)),
+            Some(ReasoningField::Reasoning)
+        );
+        assert_eq!(marked_as(None), None);
     }
 
     #[test]

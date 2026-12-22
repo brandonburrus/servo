@@ -1462,6 +1462,7 @@ mod tests {
             interrupted,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         }
     }
 
@@ -1890,6 +1891,7 @@ mod tests {
             interrupted: false,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         };
         let user = EventPayload::UserMessage {
             msg_id: MsgId::from("msg_0"),

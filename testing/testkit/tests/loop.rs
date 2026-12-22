@@ -894,6 +894,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
         ModelDelta::Reasoning {
             text: "think first".to_owned(),
             details: None,
+            field: None,
         },
         ModelDelta::Text {
             text: "answer".to_owned(),

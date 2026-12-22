@@ -3492,6 +3492,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             },
             Message::user("second"),
             Message::Assistant {
@@ -3500,6 +3501,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             },
         ];
         assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));
@@ -4123,6 +4125,7 @@ mod tests {
                     reasoning: None,
                     name: None,
                     reasoning_details: None,
+                    reasoning_field: None,
                 },
             ),
             (
@@ -4201,6 +4204,7 @@ mod tests {
                     reasoning: None,
                     name: None,
                     reasoning_details: None,
+                    reasoning_field: None,
                 },
             ),
             (

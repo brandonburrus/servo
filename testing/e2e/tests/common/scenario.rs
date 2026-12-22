@@ -85,6 +85,12 @@ pub struct Reply {
     /// from the moment the reply is sent.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// The model's thought, sent as `reasoning_content`.
+    #[serde(default)]
+    pub reasoning_content: Option<String>,
+    /// The model's thought under the other spelling, `reasoning`.
+    #[serde(default)]
+    pub reasoning: Option<String>,
     /// Text the endpoint refuses with, sent as `refusal` with no `content`.
     #[serde(default)]
     pub refusal: Option<String>,

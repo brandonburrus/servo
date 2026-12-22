@@ -23,8 +23,8 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
     Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
+    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall,
+    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -3672,6 +3672,7 @@ impl Session {
             thought_ms: reply.thought_ms,
             raw_blob: blob,
             interrupted,
+            reasoning_field: reply.reasoning_field,
         });
         // A reply that reports no usage (zero, or an interrupted one) says nothing
         // about the context's size, so the last reading stands.
@@ -3686,6 +3687,7 @@ impl Session {
                 reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
                 reasoning_details: reply.reasoning_details,
                 name: None,
+                reasoning_field: reply.reasoning_field,
             },
         ));
         self.announcing = None;
@@ -3741,6 +3743,7 @@ impl Session {
             tool_calls: reply.calls(),
             finish_reason: Some(finish.clone()),
             usage: reply.usage,
+            reasoning_field: reply.reasoning_field,
         };
         let bytes = parsed.to_bytes();
         match &self.settings.blobs {
@@ -4708,6 +4711,7 @@ impl StreamedReply {
                         &ModelDelta::Reasoning {
                             text,
                             details: None,
+                            field: None,
                         },
                     )
                 {
@@ -4763,6 +4767,7 @@ impl StreamedReply {
                 &ModelDelta::Reasoning {
                     text,
                     details: None,
+                    field: None,
                 },
             )
         {
@@ -4953,6 +4958,9 @@ struct Reply {
     req_id: ReqId,
     /// What the model thought before it said anything, in the order it arrived.
     reasoning: String,
+    /// The field that thought arrived in, when all of it came from somewhere
+    /// other than `reasoning_content`.
+    reasoning_field: Option<ReasoningField>,
     /// The structured entries that came with the reasoning, in arrival order.
     reasoning_details: Option<Vec<serde_json::Value>>,
     /// Who the endpoint said served the reply. Event-only: it never reaches the
@@ -4974,6 +4982,7 @@ impl Default for Reply {
         Self {
             req_id: ReqId::from("req_unknown"),
             reasoning: String::new(),
+            reasoning_field: None,
             reasoning_details: None,
             served: None,
             text: String::new(),
@@ -4996,7 +5005,20 @@ struct PartialCall {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Reasoning { text, details } => {
+            ModelDelta::Reasoning {
+                text,
+                details,
+                field,
+            } => {
+                // Marked only when every fragment carried the mark: one fragment
+                // of `reasoning_content` makes the whole thought that.
+                if !text.is_empty() {
+                    self.reasoning_field = if self.reasoning.is_empty() {
+                        field
+                    } else {
+                        self.reasoning_field.and(field)
+                    };
+                }
                 self.reasoning.push_str(&text);
                 if let Some(details) = details {
                     crate::reasoning_details::append(
@@ -7967,6 +7989,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             },
         ));
         session.transcript.push((
@@ -7984,6 +8007,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             },
         ));
 
@@ -8715,6 +8739,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             },
         ));
 
@@ -9490,6 +9515,7 @@ mod tests {
         let mut first = vec![Ok(ModelDelta::Reasoning {
             text: "look first".to_owned(),
             details: None,
+            field: None,
         })];
         first.extend(running("printf 'ran'"));
         let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
@@ -9551,10 +9577,12 @@ mod tests {
             Ok(ModelDelta::Reasoning {
                 text: "a".to_owned(),
                 details: Some(vec![first.clone()]),
+                field: None,
             }),
             Ok(ModelDelta::Reasoning {
                 text: "b".to_owned(),
                 details: Some(vec![second.clone()]),
+                field: None,
             }),
             Ok(ModelDelta::Text {
                 text: "done".to_owned(),
@@ -9606,6 +9634,7 @@ mod tests {
             Ok(ModelDelta::Reasoning {
                 text: "plain".to_owned(),
                 details: None,
+                field: None,
             }),
             Ok(ModelDelta::Text {
                 text: "done".to_owned(),
@@ -9642,6 +9671,7 @@ mod tests {
                     "index": 0,
                     "text": "session-secret thought",
                 })]),
+                field: None,
             }),
             Ok(ModelDelta::Text {
                 text: "done".to_owned(),
@@ -9884,10 +9914,12 @@ mod tests {
         reply.apply(ModelDelta::Reasoning {
             text: "a".to_owned(),
             details: Some(vec![serde_json::json!({"n": 1})]),
+            field: None,
         });
         reply.apply(ModelDelta::Reasoning {
             text: "b".to_owned(),
             details: None,
+            field: None,
         });
         reply.apply(ModelDelta::Reasoning {
             text: "c".to_owned(),
@@ -9895,6 +9927,7 @@ mod tests {
                 serde_json::json!({"n": 2}),
                 serde_json::json!({"n": 3}),
             ]),
+            field: None,
         });
         assert_eq!(reply.reasoning, "abc");
         assert_eq!(
@@ -9932,6 +9965,7 @@ mod tests {
             reply.apply(ModelDelta::Reasoning {
                 text: String::new(),
                 details: Some(vec![text(fragment, signature)]),
+                field: None,
             });
         }
         assert_eq!(reply.reasoning, "");
@@ -9951,11 +9985,13 @@ mod tests {
             details: Some(vec![
                 serde_json::json!({"type": "reasoning.encrypted", "data": "d"}),
             ]),
+            field: None,
         };
         assert_eq!(super::delta_event(&req_id, &only_details), None);
         let spoken = ModelDelta::Reasoning {
             text: "hm".to_owned(),
             details: None,
+            field: None,
         };
         assert!(matches!(
             super::delta_event(&req_id, &spoken),
@@ -9980,6 +10016,7 @@ mod tests {
                 Ok(ModelDelta::Reasoning {
                     text: "look first".to_owned(),
                     details: None,
+                    field: None,
                 }),
             ),
             (
@@ -9987,6 +10024,7 @@ mod tests {
                 Ok(ModelDelta::Reasoning {
                     text: " then look again".to_owned(),
                     details: None,
+                    field: None,
                 }),
             ),
             (
@@ -11675,6 +11713,7 @@ mod tests {
                 interrupted: false,
                 reasoning_details: None,
                 served: None,
+                reasoning_field: None,
             },
             EventPayload::ToolStarted {
                 call_id: CallId::from("call_a"),
@@ -12432,6 +12471,71 @@ mod tests {
         }
     }
 
+    /// A thought that arrived as `reasoning` is marked in the record, the
+    /// transcript, and the parsed blob, so neither this session nor a resumed one
+    /// sends it back unasked. One fragment of `reasoning_content` makes the reply
+    /// a `reasoning_content` reply.
+    #[tokio::test]
+    async fn a_reply_is_marked_only_when_all_its_thought_arrived_as_reasoning() {
+        use servo_agent_sdk::ReasoningField::Reasoning;
+        for (fragments, marked) in [
+            (vec![("a", Some(Reasoning)), ("b", Some(Reasoning))], true),
+            (vec![("a", None), ("b", None)], false),
+            (vec![("a", Some(Reasoning)), ("b", None)], false),
+            (vec![("a", None), ("b", Some(Reasoning))], false),
+            // A fragment with no text, only structured entries, says nothing
+            // about where the text came from.
+            (vec![("", None), ("b", Some(Reasoning))], true),
+            (vec![("a", Some(Reasoning)), ("", None)], true),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let captures = Arc::new(Captures::default());
+            let mut config = settings(&cwd);
+            config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+            let mut reply: Vec<super::Result<ModelDelta>> = fragments
+                .iter()
+                .map(|(text, field)| {
+                    Ok(ModelDelta::Reasoning {
+                        text: (*text).to_owned(),
+                        details: None,
+                        field: *field,
+                    })
+                })
+                .collect();
+            reply.extend(saying("done", FinishReason::STOP));
+            let mut session = session_with_settings(&cwd, &keeps, config, Plays::new([reply]));
+
+            session
+                .send("think", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+
+            let expected = marked.then_some(Reasoning);
+            let replies = committed_of(&keeps, on_reply);
+            let servo_agent_sdk::EventPayload::ModelResponse {
+                reasoning_field,
+                raw_blob,
+                ..
+            } = &replies[0]
+            else {
+                panic!("a reply: {replies:?}");
+            };
+            assert_eq!(*reasoning_field, expected, "{fragments:?}");
+            let parsed: crate::response::ParsedReply =
+                serde_json::from_slice(&captures.bytes(raw_blob)).expect("a parsed reply");
+            assert_eq!(parsed.reasoning_field, expected, "{fragments:?}");
+            assert!(
+                matches!(
+                    session.messages().last(),
+                    Some(Message::Assistant { reasoning_field, .. }) if *reasoning_field == expected
+                ),
+                "{fragments:?}: {:?}",
+                session.messages()
+            );
+        }
+    }
+
     /// The reply is persisted in its parsed blob and announced before the
     /// `model.response` hook sees it, and a final reply never reaches a request
     /// hook: the host redacts the reply before writing either record, so the
@@ -12448,6 +12552,7 @@ mod tests {
                 Ok(ModelDelta::Reasoning {
                     text: "session-secret thought".to_owned(),
                     details: None,
+                    field: None,
                 }),
                 Ok(ModelDelta::Text {
                     text: "session-secret answer".to_owned(),
@@ -12830,6 +12935,7 @@ mod tests {
             Ok(ModelDelta::Reasoning {
                 text: "thinking session-".to_owned(),
                 details: None,
+                field: None,
             }),
             Ok(ModelDelta::Text {
                 text: "answer".to_owned(),

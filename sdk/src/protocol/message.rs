@@ -100,6 +100,9 @@ pub enum Message {
         /// `reasoning`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_details: Option<Vec<Value>>,
+        /// The field `reasoning` arrived in, when not `reasoning_content`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_field: Option<ReasoningField>,
         /// Which assistant spoke. Read through [`Message::name`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -134,6 +137,7 @@ impl Message {
             reasoning: None,
             reasoning_details: None,
             name: None,
+            reasoning_field: None,
         }
     }
 
@@ -382,9 +386,15 @@ pub enum SystemRole {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningEcho {
-    /// A plain `reasoning_content` string on the assistant message, which is what
-    /// the encoder has always sent.
+    /// Neither config nor the catalog names a shape, so only what arrived as
+    /// `reasoning_content` goes back, under that name, which is what the encoder
+    /// has always sent. A thought marked with another
+    /// [`ReasoningField`] is not echoed: an endpoint that was never sent it may
+    /// reject a request that carries it.
     #[default]
+    Undeclared,
+    /// A plain `reasoning_content` string on the assistant message, whichever
+    /// field the thought arrived in.
     ReasoningContent,
     /// A plain `reasoning` string.
     Reasoning,
@@ -392,6 +402,15 @@ pub enum ReasoningEcho {
     ReasoningDetails,
     /// Nothing: the endpoint ignores or rejects an echo.
     None,
+}
+
+/// The wire field a reply's reasoning text arrived in, recorded only when that
+/// was not `reasoning_content`. A log written before the field existed holds only
+/// `reasoning_content` text, so absent means exactly that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningField {
+    Reasoning,
 }
 
 /// The places an OpenAI-compatible endpoint's wire format varies, as the encoder
@@ -508,6 +527,9 @@ pub enum ModelDelta {
         /// endpoint that streams them beside the text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         details: Option<Vec<Value>>,
+        /// The field `text` arrived in, when not `reasoning_content`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<ReasoningField>,
     },
     /// Who the endpoint says served the reply. Sent once, before `Finish`.
     Served(ServedBy),
@@ -545,6 +567,7 @@ mod tests {
             reasoning: None,
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         };
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(
@@ -655,6 +678,7 @@ mod tests {
         let delta = ModelDelta::Reasoning {
             text: "weighing it".to_owned(),
             details: None,
+            field: None,
         };
         let json = serde_json::to_value(&delta).unwrap();
         assert_eq!(
@@ -776,6 +800,7 @@ mod tests {
             reasoning: Some("weighing it".to_owned()),
             name: None,
             reasoning_details: None,
+            reasoning_field: None,
         };
         let json = serde_json::to_value(&thought).unwrap();
         assert_eq!(json["reasoning"], "weighing it");
@@ -990,6 +1015,7 @@ mod tests {
             reasoning: None,
             reasoning_details: None,
             name: Some(String::new()),
+            reasoning_field: None,
         };
         assert_eq!(blank.name(), None);
         let tool = Message::Tool {
@@ -1008,6 +1034,7 @@ mod tests {
             reasoning: Some("a".to_owned()),
             reasoning_details: Some(details.clone()),
             name: Some("helper".to_owned()),
+            reasoning_field: None,
         };
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(json["name"], "helper");
@@ -1095,6 +1122,7 @@ mod tests {
         let delta = ModelDelta::Reasoning {
             text: "a".to_owned(),
             details: Some(details.clone()),
+            field: None,
         };
         let json = serde_json::to_value(&delta).unwrap();
         assert_eq!(json["details"], serde_json::json!(details));
@@ -1105,7 +1133,8 @@ mod tests {
             serde_json::from_value::<ModelDelta>(legacy).unwrap(),
             ModelDelta::Reasoning {
                 text: "a".to_owned(),
-                details: None
+                details: None,
+                field: None,
             }
         );
     }
@@ -1115,7 +1144,7 @@ mod tests {
         let dialect = Dialect::default();
         assert!(dialect.is_default());
         assert_eq!(dialect.system_role, SystemRole::System);
-        assert_eq!(dialect.reasoning_echo, ReasoningEcho::ReasoningContent);
+        assert_eq!(dialect.reasoning_echo, ReasoningEcho::Undeclared);
         assert!(!dialect.strict_tools);
         assert!(
             !Dialect {
@@ -1124,13 +1153,16 @@ mod tests {
             }
             .is_default()
         );
-        assert!(
-            !Dialect {
-                reasoning_echo: ReasoningEcho::None,
-                ..Dialect::default()
-            }
-            .is_default()
-        );
+        for reasoning_echo in [ReasoningEcho::None, ReasoningEcho::ReasoningContent] {
+            assert!(
+                !Dialect {
+                    reasoning_echo,
+                    ..Dialect::default()
+                }
+                .is_default(),
+                "{reasoning_echo:?}"
+            );
+        }
         assert!(
             !Dialect {
                 strict_tools: true,
@@ -1158,6 +1190,7 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), dialect);
         for (echo, name) in [
+            (ReasoningEcho::Undeclared, "undeclared"),
             (ReasoningEcho::ReasoningContent, "reasoning_content"),
             (ReasoningEcho::Reasoning, "reasoning"),
             (ReasoningEcho::ReasoningDetails, "reasoning_details"),
@@ -1169,7 +1202,7 @@ mod tests {
             serde_json::from_value::<Dialect>(serde_json::json!({"system_role": "developer"}))
                 .unwrap()
                 .reasoning_echo,
-            ReasoningEcho::ReasoningContent
+            ReasoningEcho::Undeclared
         );
         assert!(serde_json::from_value::<SystemRole>(serde_json::json!("assistant")).is_err());
     }

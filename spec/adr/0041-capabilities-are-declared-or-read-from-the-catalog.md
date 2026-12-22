@@ -61,8 +61,8 @@ sent. A declaration always wins.**
    replaces its provider's, as `parts` and `reasoning.efforts` already do). The catalog
    fact is read for the configured provider and model through the same
    provider-then-agreement lookup `S456` uses for a context window. The default is the
-   behavior that exists today: `system` role, `reasoning_content` echo, every part kind,
-   no knob sent, nothing refused on declaration grounds.
+   behavior that exists today: `system` role, the echo of `reasoning_content` thoughts
+   and no others, every part kind, no knob sent, nothing refused on declaration grounds.
 2. **Unknown means sent.** A capability that neither config nor the catalog speaks to
    is not refused and not withheld. This is how an undeclared `capabilities.parts`
    already behaves (every kind is sent), and it is the only choice that cannot break a
@@ -126,7 +126,11 @@ published fact is declared, or sent.
 
 - **Easier**: every capability has one precedence rule and one place to read it, and
   a replay is independent of the cache and the network. A configuration that worked
-  before keeps working, because every new default sends what was sent.
+  before keeps working, because every new default sends what was sent. Reading a second
+  spelling of the thought is not a reason to start sending it: with no declared or
+  cataloged echo, a thought that arrived as `reasoning` is recorded and shown but not
+  sent back, so the reply records which field it arrived in (`reasoning_field`), and a
+  log without the mark holds only `reasoning_content`.
 - **Harder**: an unlisted or self-hosted model with an unusual dialect needs a
   declaration. The catalog cache schema grows, and its provider-then-agreement lookup
   now serves two kinds of fact.

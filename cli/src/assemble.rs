@@ -2488,6 +2488,7 @@ pub(crate) mod tests {
                 interrupted: false,
                 reasoning_details: None,
                 served: None,
+                reasoning_field: None,
             },
             EventPayload::ToolStarted {
                 call_id: CallId::from("call_a"),

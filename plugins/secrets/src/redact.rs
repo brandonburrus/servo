@@ -1252,6 +1252,7 @@ mod tests {
                     reasoning: Some("reasoning stored-secret-value".to_owned()),
                     name: None,
                     reasoning_details: None,
+                    reasoning_field: None,
                 },
                 Message::Tool {
                     tool_call_id: CallId::from("call_1"),
@@ -1529,8 +1530,7 @@ mod tests {
                         name: "bash".to_owned(),
                         arguments_raw: "not-json sk-abcdefghijklmnopqrstuvwxyz".to_owned(),
                     },
-                ], name: None, reasoning_details: None,
-            }],
+                ], name: None, reasoning_details: None, reasoning_field: None, }],
             tools: Vec::new(),
             params: serde_json::Map::new(),
             cache_markers: false, dialect: Default::default(),

@@ -1870,6 +1870,7 @@ mod tests {
             interrupted: false,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         }
     }
 
@@ -2635,6 +2636,7 @@ mod tests {
                 interrupted: true,
                 reasoning_details: None,
                 served: None,
+                reasoning_field: None,
             });
             trace.observe(&EventPayload::TurnFinished {
                 turn_id: TurnId::from("turn-1"),

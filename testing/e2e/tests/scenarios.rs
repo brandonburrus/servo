@@ -425,6 +425,11 @@ fn a_refusing_endpoint_ends_the_turn_with_its_text_and_a_refusal_warning() {
 }
 
 #[test]
+fn a_thought_is_sent_back_only_the_way_it_arrived_unless_an_echo_is_declared() {
+    common::run("reasoning-echo");
+}
+
+#[test]
 fn a_spent_quota_is_not_retried_and_is_logged_as_one() {
     common::run("quota-not-retried");
 }

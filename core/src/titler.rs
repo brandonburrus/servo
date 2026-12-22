@@ -435,6 +435,7 @@ mod tests {
             Ok(ModelDelta::Reasoning {
                 text: "thinking about it".to_owned(),
                 details: None,
+                field: None,
             }),
             Ok(ModelDelta::Text {
                 text: "The title".to_owned(),

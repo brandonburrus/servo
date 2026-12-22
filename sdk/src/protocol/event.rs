@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::protocol::{
     ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Dialect, Escalation, FinishReason,
-    ForkedFrom, HookPoint, QuestionId, QuestionOutcome, ReasoningEffort, ServedBy, ToolCall, Usage,
-    id_type,
+    ForkedFrom, HookPoint, QuestionId, QuestionOutcome, ReasoningEffort, ReasoningField, ServedBy,
+    ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -551,6 +551,10 @@ pub enum EventPayload {
         /// rebuilt from `reasoning`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_details: Option<Vec<Value>>,
+        /// The field `reasoning` arrived in, when not `reasoning_content`, so a
+        /// resumed session echoes it the way the live one did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_field: Option<ReasoningField>,
         /// Who the endpoint says served this reply. Event-only: it is a fact
         /// about the wire reply, not part of what the transcript replays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1175,6 +1179,7 @@ mod tests {
             interrupted: false,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["reasoning"], "counting");
@@ -1198,6 +1203,7 @@ mod tests {
             interrupted: false,
             reasoning_details: None,
             served: None,
+            reasoning_field: None,
         };
         let json = serde_json::to_value(&quiet).unwrap();
         assert!(json.get("reasoning").is_none());
@@ -1669,6 +1675,7 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
+            reasoning_field: None,
         }
     }
 

@@ -725,6 +725,7 @@ mod tests {
                 interrupted: false,
                 reasoning_details: None,
                 served: None,
+                reasoning_field: None,
             });
         }
 
@@ -999,6 +1000,7 @@ mod tests {
             interrupted: false,
             reasoning_details: Some(details.clone()),
             served: None,
+            reasoning_field: None,
         });
         seeded.say("msg_3", "and then?");
         let transcript = vec![
@@ -1009,6 +1011,7 @@ mod tests {
                 reasoning: Some("counting".to_owned()),
                 name: None,
                 reasoning_details: Some(details.clone()),
+                reasoning_field: None,
             },
             user("and then?"),
         ];
@@ -1035,6 +1038,57 @@ mod tests {
         let first = seeded.replay(first).expect("the first record replays");
         assert!(first.verified());
         assert!(first.body_text().contains("\"role\":\"system\""));
+    }
+
+    /// A replay rebuilds the transcript from the log, so it has to bring back the
+    /// mark that kept a `reasoning` thought out of the request it re-encodes.
+    #[test]
+    fn a_request_that_held_back_a_reasoning_thought_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        seeded.emitter.commit(EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_2"),
+            text: "three".to_owned(),
+            reasoning: Some("counting".to_owned()),
+            reasoning_field: Some(servo_agent_sdk::ReasoningField::Reasoning),
+            reasoning_details: None,
+            served: None,
+            thought_ms: None,
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+        });
+        seeded.say("msg_3", "and then?");
+        let transcript = vec![
+            user("list the tree"),
+            Message::Assistant {
+                content: "three".to_owned(),
+                tool_calls: Vec::new(),
+                reasoning: Some("counting".to_owned()),
+                reasoning_field: Some(servo_agent_sdk::ReasoningField::Reasoning),
+                reasoning_details: None,
+                name: None,
+            },
+            user("and then?"),
+        ];
+        let seq = seeded.record(Recipe::new(
+            PROMPT,
+            transcript,
+            &["msg_1", "msg_2", "msg_3"],
+        ));
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+
+        assert!(replayed.verified());
+        assert!(
+            !replayed.body_text().contains("counting"),
+            "{}",
+            replayed.body_text()
+        );
     }
 
     /// The knobs a model's profile sends ride `params`, which the record keeps, so
@@ -1158,6 +1212,7 @@ mod tests {
                 reasoning: None,
                 name: None,
                 reasoning_details: None,
+                reasoning_field: None,
             },
             // The folded result is the header plus the output, not the raw
             // output: a replay that skipped the header would send a different

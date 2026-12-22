@@ -36,6 +36,9 @@ reply:
       retry-after-ms: "1500"      # on normal ones; a value may hold `{now+3s}` or
       Retry-After: "{now+3s}"     # `{now-3s}`, which becomes the HTTP date that far
                                   # from the moment the reply is sent
+    reasoning_content: "weighed"  # the thought, sent as `message.reasoning_content`
+    reasoning: "weighed"          # or under `reasoning`, the other spelling
+                                  # (`delta.*` in pieces, when streamed)
     refusal: "I can't help"       # sent as `message.refusal` (`delta.refusal` when
                                   # streamed) with no content, in place of `text`
     finish_reason: content_filter # the ending, in place of `stop` (`tool_calls`

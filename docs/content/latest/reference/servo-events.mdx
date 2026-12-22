@@ -28,7 +28,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `dialect?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
 | `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
-| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`, `cache_write_tokens?`, `reasoning_tokens?`}, `served?`, `reasoning_details?`, `latency_ms`, `raw_blob`, `interrupted` |
+| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `reasoning_field?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`, `cache_write_tokens?`, `reasoning_tokens?`}, `served?`, `reasoning_details?`, `latency_ms`, `raw_blob`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
@@ -178,8 +178,10 @@ added to it, and is left out when the endpoint reports none.
 service_tier?}`, with each member left out when the endpoint did not send it, and
 the whole field left out when it sent none. `reasoning_details` is the endpoint's
 structured reasoning array, kept exactly as it arrived so a later request can echo it
-back unchanged, and present only when the reply had some. A reply that ended in a
-refusal records the refusal as `text` and `refusal` as `finish_reason`.
+back unchanged, and present only when the reply had some. `reasoning_field` is
+`reasoning` when the thought arrived under that field instead of `reasoning_content`,
+and left out otherwise. A reply that ended in a refusal records the refusal as `text`
+and `refusal` as `finish_reason`.
 
 `model.retry` and `model.error` name the failure in `error_kind`: `connect`,
 `timeout`, `http_status`, `stream`, `decode`, `other`, and two the endpoint's error
@@ -193,7 +195,7 @@ omits it otherwise. Only the fact is recorded: the markers are part of the
 bytes sent and never of the log, and a replay builds them again from the flag.
 
 `model.request` also carries `dialect`, `{system_role, reasoning_echo,
-strict_tools}`, when any member is off its default (`system`, `reasoning_content`,
+strict_tools}`, when any member is off its default (`system`, `undeclared`,
 `false`), and omits it otherwise. It is the resolved capabilities the encoder wrote
 the request in, so a replay encodes the same bytes without your config or the
 models.dev cache. The request knobs of a model's `request` object other than
@@ -212,7 +214,7 @@ The default `core.identity` view builds the next request in log order:
 | `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
 | `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
 | `developer.message` | `{role:"developer", content}`; a wake trigger stays metadata on the event and adds no user message |
-| `model.response` | `{role:"assistant", content: text, reasoning?, reasoning_details?, tool_calls}` |
+| `model.response` | `{role:"assistant", content: text, reasoning?, reasoning_details?, reasoning_field?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
 | `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
 | `shell.started` | Nothing; only the end of a command is a message |
