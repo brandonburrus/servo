@@ -1021,8 +1021,8 @@ at the size of the band, so the two read as one kind of object.
   table starts at its first command.
 - **Headings say what each list is.** Ordinary commands, the ones no kind
   names, sit under **Slash Commands**. Commands that name a kind follow under
-  the kind's name in the plural, and a **Shortcuts** table sits between those
-  command tables and **Skills**. Each heading is a bold line above its table,
+  the kind's name in the plural, and a **Shortcuts** section sits between those
+  command tables and **Skills**. Each heading is a bold line above its list,
   with one blank line after it.
 - **A kind of command is a table of its own.** Commands that name a kind, such
   as skills, follow the ones a build ships in their own table under the kind's
@@ -1030,12 +1030,15 @@ at the size of the band, so the two read as one kind of object.
   **Skills** table sits at the very bottom of the listing, after every other
   table. The list that opens as a command is typed marks them `[Skill]` instead,
   since its rows are not grouped.
-- **Shortcuts sit between commands and skills.** The **Shortcuts** table lists
-  the common prompt gestures and default keys in the same two-column grid:
-  `@` to mention a file, `!` to run a shell command, `/` to run a command or
-  skill, and the edit, newline, completion, alternate submit, output toggle,
-  interrupt, cancel, prompt recall, and follow keys. Keys are the keymap's
-  defaults; `/keybinds` shows and changes them.
+- **Shortcuts sit between commands and skills.** The **Shortcuts** section is
+  a borderless, compact multi-column list of the common prompt gestures and
+  default keys — `@` for file mentions, `!` for shell commands, `/` for
+  commands and skills, and the edit, newline, completion, alternate submit,
+  output toggle, interrupt, cancel, prompt recall, and follow keys. It is not a
+  table: entries flow into three columns when the width affords them, two or
+  one when it does not, and wrap inside their column. Each key stays inline
+  code, drawn in the accent cyan, with its action in the ordinary tone beside
+  it. Keys are the keymap's defaults; `/keybinds` shows and changes them.
 - **One row is one line.** A description that does not fit the terminal gives up
   its end, ending in `…`, before the row wraps; an alias note is kept until it
   would leave the description less than a dozen cells, and dropped then (`/help

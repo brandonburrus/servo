@@ -2090,9 +2090,9 @@ fn help_lists_the_commands_this_build_has() {
 
     surface.type_at("/help\r");
     // The listing draws whole, already scrolled to its last rows: the
-    // shortcuts table at the end, past the plugin commands and the built-ins
+    // shortcuts list at the end, past the plugin commands and the built-ins
     // (`/help` included) above it.
-    surface.wait_for("Edit the prompt in your editor");
+    surface.wait_for("for file mentions");
     surface.page_up_to("Shortcuts");
     surface.page_up_to("/fixture-thing");
     // Page up to the first of the built-ins, then further to an alias suffix in
@@ -2178,7 +2178,7 @@ fn a_switched_surface_still_completes() {
     // scrolled to its last rows, so wait for the shortcuts there, then page up to
     // `/quit` and the alias column of a built-in's row.
     surface.type_at("/he\r\r");
-    surface.wait_for("Edit the prompt in your editor");
+    surface.wait_for("for file mentions");
     surface.page_up_to("/quit");
     surface.page_up_to("/mcp [command]");
     surface.page_up_to("alias:");

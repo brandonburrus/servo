@@ -171,7 +171,7 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
 /// its own, so it is named once, at the end of the description, where a reader
 /// who has already read what the command does learns the shorter way to say it.
 /// Commands of a kind get a table of their own under the kind's name, placed by
-/// the canonical order; a **Shortcuts** table of the prompt gestures and their
+/// the canonical order; a **Shortcuts** list of the prompt gestures and their
 /// default keys sits between those tables and skills, and skills end the listing
 /// under **Skills**.
 fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
@@ -194,7 +194,7 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
                 .position(|doc| doc.kind != kind)
                 .map_or(docs.len() - start, |offset| offset + 1);
         if kind.as_deref() == Some("Skill") && !shortcuts_written {
-            push_section(&mut text, "Shortcuts", &table_rows(&shortcut_rows(), width));
+            push_section(&mut text, "Shortcuts", &shortcuts(width));
             shortcuts_written = true;
         }
         let table = table(&docs[start..end], width);
@@ -205,7 +205,7 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
         start = end;
     }
     if !shortcuts_written {
-        push_section(&mut text, "Shortcuts", &table_rows(&shortcut_rows(), width));
+        push_section(&mut text, "Shortcuts", &shortcuts(width));
     }
     text
 }
@@ -218,59 +218,220 @@ fn push_section(text: &mut String, heading: &str, table: &str) {
     let _ = write!(text, "**{}**\n\n{}", cell(heading), table);
 }
 
-/// The common shortcuts the listing teaches, in the same two-column table as a
-/// command: the gesture or default key as it is pressed and what it does. The
-/// keys come from the keymap's defaults so the listing names what the prompt
-/// listens for.
-fn shortcut_rows() -> Vec<Row> {
+/// The common shortcuts the listing teaches, in the compact key-and-action
+/// phrasing of Claude Code's shortcut list. The keys come from the keymap's
+/// defaults so the listing names what the prompt listens for.
+fn shortcut_rows() -> Vec<Shortcut> {
     let key = |action: KeyAction| {
         Key::parse(action.def().keys[0])
             .expect("a default key is one this surface parses")
             .spelled()
     };
-    let rows = [
-        ("@".to_owned(), "Mention a file in the message"),
-        ("!".to_owned(), "Run a shell command without the model"),
-        ("/".to_owned(), "Run a slash command or skill"),
-        (key(KeyAction::Edit), "Edit the prompt in your editor"),
-        (key(KeyAction::Newline), "Start a new line in the prompt"),
-        (
-            key(KeyAction::Complete),
-            "Complete a command or file mention",
-        ),
-        (
-            key(KeyAction::SubmitAlternate),
-            "Queue a message while a turn runs",
-        ),
-        (
-            key(KeyAction::ToggleOutput),
-            "Expand or collapse the newest output",
-        ),
-        (
-            key(KeyAction::Interrupt),
-            "Interrupt the turn, or clear or leave when idle",
-        ),
-        (
-            key(KeyAction::Cancel),
-            "Close the list, cancel the turn, or dismiss a question",
-        ),
-        (
-            format!(
+    vec![
+        Shortcut {
+            key: "@".to_owned(),
+            action: "for file mentions".to_owned(),
+        },
+        Shortcut {
+            key: "!".to_owned(),
+            action: "for shell commands".to_owned(),
+        },
+        Shortcut {
+            key: "/".to_owned(),
+            action: "for commands and skills".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Edit),
+            action: "to edit the prompt in your editor".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Newline),
+            action: "to add a line".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Complete),
+            action: "to complete commands and file mentions".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::SubmitAlternate),
+            action: "to queue a message while a turn runs".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::ToggleOutput),
+            action: "to expand or collapse the newest output".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Interrupt),
+            action: "to interrupt, clear, or leave".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Cancel),
+            action: "to close a list, cancel a turn, or dismiss a question".to_owned(),
+        },
+        Shortcut {
+            key: format!(
                 "{} / {}",
                 key(KeyAction::CursorUp),
                 key(KeyAction::CursorDown)
             ),
-            "Recall earlier prompts or move between lines",
-        ),
-        (key(KeyAction::Follow), "Follow the newest output again"),
-    ];
-    rows.into_iter()
-        .map(|(spelled, summary)| Row {
-            spelled,
-            summary: summary.to_owned(),
-            aliases: Vec::new(),
-        })
-        .collect()
+            action: "to recall prompts or move between lines".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Follow),
+            action: "to follow the newest output".to_owned(),
+        },
+    ]
+}
+
+/// One shortcut as the listing shows it: the key as it is pressed and the
+/// action it does, written as a phrase continuing the key (`@ for file
+/// mentions`, `Ctrl+E to edit the prompt in your editor`).
+struct Shortcut {
+    key: String,
+    action: String,
+}
+
+/// The **Shortcuts** section: key and action items flowed into compact
+/// borderless columns, the way Claude Code lists its shortcuts, with each key
+/// still in inline code for the accent colour. Narrow surfaces fall back to
+/// fewer columns and then to one, and items too wide for their column wrap
+/// inside it.
+fn shortcuts(width: Option<usize>) -> String {
+    let entries = shortcut_rows();
+    let available = width.map(|width| width.saturating_sub(2 * MARK));
+    let columns = match available {
+        Some(available) if available >= 84 => 3,
+        Some(available) if available >= 44 => 2,
+        _ => 1,
+    }
+    .min(entries.len());
+    let gap = 2usize;
+    let column_width = match available {
+        Some(available) => {
+            (available.saturating_sub(gap * columns.saturating_sub(1)) / columns).max(1)
+        }
+        None => 1_000_000,
+    };
+    let wrapped: Vec<Vec<ShortcutLine>> = entries
+        .iter()
+        .map(|shortcut| wrap_shortcut(shortcut, column_width))
+        .collect();
+    let target = wrapped
+        .iter()
+        .map(Vec::len)
+        .sum::<usize>()
+        .div_ceil(columns);
+    let mut groups: Vec<Vec<Vec<ShortcutLine>>> = Vec::with_capacity(columns);
+    let mut next = 0;
+    for column in 0..columns {
+        let left = columns - column - 1;
+        let mut group = Vec::new();
+        if left == 0 {
+            group.extend(wrapped[next..].iter().cloned());
+            next = wrapped.len();
+        } else {
+            let mut height = 0;
+            while next < wrapped.len() && wrapped.len() - next > left {
+                let lines = wrapped[next].len();
+                if !group.is_empty() && height + lines > target {
+                    break;
+                }
+                height += lines;
+                group.push(wrapped[next].clone());
+                next += 1;
+                if height >= target {
+                    break;
+                }
+            }
+        }
+        groups.push(group);
+    }
+    let height = |group: &[Vec<ShortcutLine>]| group.iter().map(Vec::len).sum::<usize>();
+    // Keep the first column as tall as any other so every row starts in the
+    // first column: a row opening with padding spaces would read as an indented
+    // code block to Markdown.
+    for index in (1..groups.len()).rev() {
+        while height(&groups[index]) > height(&groups[0]) && !groups[index].is_empty() {
+            let moved = groups[index].remove(0);
+            groups[index - 1].push(moved);
+        }
+    }
+    let lines: Vec<Vec<ShortcutLine>> = groups
+        .into_iter()
+        .map(|group| group.into_iter().flatten().collect())
+        .collect();
+    let rows = lines.iter().map(Vec::len).max().unwrap_or(0);
+    let mut text = String::new();
+    for row in 0..rows {
+        let last = lines
+            .iter()
+            .rposition(|column| column.get(row).is_some())
+            .unwrap_or(0);
+        let mut line = String::new();
+        for (index, column) in lines.iter().enumerate().take(last + 1) {
+            let item = column.get(row);
+            if let Some(item) = item {
+                line.push_str(&item.markdown);
+            }
+            if index < last {
+                let pad = column_width.saturating_sub(item.map_or(0, |item| item.cells));
+                line.push_str(&" ".repeat(pad + gap));
+            }
+        }
+        text.push_str(line.trim_end());
+        if row + 1 < rows {
+            text.push_str("  \n");
+        } else {
+            text.push('\n');
+        }
+    }
+    text
+}
+
+/// One wrapped line of a shortcut, with its markdown and the cells it draws in.
+#[derive(Clone)]
+struct ShortcutLine {
+    markdown: String,
+    cells: usize,
+}
+
+/// Wrap a shortcut's action to `room` cells, leaving its key whole on the first
+/// line and marking the key as inline code so it takes the accent colour.
+fn wrap_shortcut(shortcut: &Shortcut, room: usize) -> Vec<ShortcutLine> {
+    let room = room.max(1);
+    let mut rest: Vec<&str> = shortcut.action.split_whitespace().collect();
+    let mut lines = Vec::new();
+    let mut first = true;
+    while first || !rest.is_empty() {
+        let mut markdown = if first {
+            format!("`{}`", shortcut.key)
+        } else {
+            String::new()
+        };
+        let mut used = if first { list::cells(&shortcut.key) } else { 0 };
+        let mut any_word = false;
+        while let Some(word) = rest.first().copied() {
+            let word_cells = list::cells(word);
+            let separator = usize::from(first || any_word);
+            let wider = used + separator + word_cells > room;
+            if wider && (any_word || first) {
+                break;
+            }
+            if separator == 1 {
+                markdown.push(' ');
+            }
+            markdown.push_str(word);
+            used += separator + word_cells;
+            any_word = true;
+            rest.remove(0);
+        }
+        lines.push(ShortcutLine {
+            markdown,
+            cells: used,
+        });
+        first = false;
+    }
+    lines
 }
 
 /// One table of commands: a row each, the command as it is typed and what it does.
@@ -3549,7 +3710,7 @@ mod tests {
     }
 
     /// The listing teaches the common gestures and default keys between the
-    /// commands and the skills, in the same headerless two-column table.
+    /// commands and the skills, as a compact list rather than a table.
     #[test]
     fn help_lists_common_shortcuts_between_commands_and_skills() {
         let mut docs = crate::surface::listed(&builtins());
@@ -3566,26 +3727,100 @@ mod tests {
             .split_once("\n**Skills**")
             .expect("skills follow")
             .0;
-        assert!(section.starts_with("| | |\n| - | - |\n"), "{section}");
-        for row in [
-            "| `@` | Mention a file in the message |",
-            "| `!` | Run a shell command without the model |",
-            "| `/` | Run a slash command or skill |",
-            "| `Ctrl+E` | Edit the prompt in your editor |",
-            "| `Shift+Enter` | Start a new line in the prompt |",
-            "| `Tab` | Complete a command or file mention |",
-            "| `Ctrl+Enter` | Queue a message while a turn runs |",
-            "| `Ctrl+O` | Expand or collapse the newest output |",
-            "| `Ctrl+C` | Interrupt the turn, or clear or leave when idle |",
-            "| `Esc` | Close the list, cancel the turn, or dismiss a question |",
-            "| `Up / Down` | Recall earlier prompts or move between lines |",
-            "| `Ctrl+End` | Follow the newest output again |",
-        ] {
-            assert!(
-                section.lines().any(|line| line == row),
-                "{row:?} missing: {section}"
-            );
-        }
+        assert!(
+            !section.contains('|'),
+            "shortcuts are not a table: {section}"
+        );
+        let lines: Vec<&str> = section.lines().map(|line| line.trim_end()).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "`@` for file mentions",
+                "`!` for shell commands",
+                "`/` for commands and skills",
+                "`Ctrl+E` to edit the prompt in your editor",
+                "`Shift+Enter` to add a line",
+                "`Tab` to complete commands and file mentions",
+                "`Ctrl+Enter` to queue a message while a turn runs",
+                "`Ctrl+O` to expand or collapse the newest output",
+                "`Ctrl+C` to interrupt, clear, or leave",
+                "`Esc` to close a list, cancel a turn, or dismiss a question",
+                "`Up / Down` to recall prompts or move between lines",
+                "`Ctrl+End` to follow the newest output",
+            ],
+            "{section}"
+        );
+    }
+
+    /// On a terminal the shortcuts flow into columns, and an item too wide for
+    /// its column wraps there without turning the section into a table.
+    #[test]
+    fn help_shortcuts_flow_into_columns_and_wrap_inside_them() {
+        let docs = crate::surface::listed(&builtins());
+        let wide = listing(docs.clone(), Some(120));
+        let wide_section = wide
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("a shortcuts section")
+            .1;
+        assert!(!wide_section.contains('|'), "{wide_section}");
+        let rows = rendered_rows(&wide, 120 - MARK);
+        assert!(
+            rows.iter().any(|row| {
+                row.contains("for file mentions") && row.contains("to complete commands and file")
+            }),
+            "wide terminals put shortcuts in columns: {rows:#?}"
+        );
+        let palette = servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        );
+        let chrome = crate::markdown::Chrome::new(&palette);
+        let lines = crate::markdown::render(&wide, 120 - MARK, chrome);
+        let row = lines
+            .iter()
+            .find(|line| {
+                let text: String = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect();
+                text.contains("for file mentions")
+            })
+            .expect("the shortcuts row");
+        let key = row
+            .spans
+            .iter()
+            .find(|span| span.content.contains('@'))
+            .expect("the @ key");
+        let mention = row
+            .spans
+            .iter()
+            .find(|span| span.content == "for")
+            .unwrap_or_else(|| panic!("no action span: {row:#?}"));
+        assert_eq!(
+            key.style.fg, chrome.accent.fg,
+            "the key keeps the accent colour: {row:?}"
+        );
+        assert_ne!(
+            mention.style.fg, chrome.accent.fg,
+            "the action stays plain: {row:?}"
+        );
+        let narrow = listing(docs, Some(40));
+        let narrow_section = narrow
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("a shortcuts section")
+            .1;
+        assert!(!narrow_section.contains('|'), "{narrow_section}");
+        let rows = rendered_rows(&narrow, 40 - MARK);
+        assert!(
+            rows.iter().any(|row| row.contains("question")),
+            "a long shortcut wraps inside its column: {rows:#?}"
+        );
+        assert!(
+            rows.iter().all(|row| list::cells(row) < 40),
+            "every shortcut stays inside the terminal: {rows:#?}"
+        );
     }
 
     fn doc(name: &str, usage: &str, summary: &str) -> CommandDoc {
@@ -3664,15 +3899,11 @@ mod tests {
         for width in [200, 120, 100, 80, 60] {
             let said = listing(docs.clone(), Some(width));
             let rows = rendered_rows(&said, width - MARK);
-            // Every row of every table is one line: a command or shortcut
-            // wrapping onto a second line would be a second row drawn between
-            // the same borders.
+            // Every row of every command table is one line: a command wrapping
+            // onto a second line would be a second row drawn between the same
+            // borders. The shortcuts are a list and may wrap.
             let drawn = rows.iter().filter(|row| row.contains('│')).count();
-            assert_eq!(
-                drawn,
-                docs.len() + shortcut_rows().len(),
-                "at {width} cells: {rows:#?}"
-            );
+            assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
             assert!(
                 rows.iter().all(|row| list::cells(row) < width),
                 "at {width} cells: {rows:#?}"
@@ -3725,8 +3956,8 @@ mod tests {
             "{shipped}"
         );
         assert!(
-            shortcuts.contains("| `@` | Mention a file in the message |"),
-            "{shortcuts}"
+            shortcuts.contains("`@` for file mentions"),
+            "the shortcuts sit between the commands and skills: {shortcuts}"
         );
         assert!(
             skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
@@ -3770,7 +4001,7 @@ mod tests {
             "the macro sits in the table before skills: {said}"
         );
         assert!(
-            between.contains("| `Ctrl+E` | Edit the prompt in your editor |"),
+            between.contains("`Ctrl+E` to edit the prompt in your editor"),
             "the shortcuts sit before skills: {said}"
         );
         assert!(
