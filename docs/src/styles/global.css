@@ -1534,6 +1534,10 @@ body.has-no-chrome {
   pointer-events: none;
 }
 
+.sidebar-children[data-collapsed='true'] > ul {
+  margin-top: 0;
+}
+
 .sidebar-children a {
   gap: 8px;
   padding-top: 5px;
