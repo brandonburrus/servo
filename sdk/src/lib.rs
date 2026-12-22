@@ -69,7 +69,7 @@ pub use executor::{
 };
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, Page, PageContent,
-    PageRow, PickItem, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PageDetail, PageRow, PickItem, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{

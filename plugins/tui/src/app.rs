@@ -780,7 +780,11 @@ pub(crate) enum Action {
     /// Run this `/name` line here rather than sending it.
     Slash(String),
     /// Load the skills named mid-prompt, then send `line` with them.
-    InlineSkills { line: String, skills: Vec<String> },
+    InlineSkills {
+        line: String,
+        skills: Vec<String>,
+        steer: bool,
+    },
     /// Run this command for the person, without a turn: what follows a typed `!`.
     Shell(String),
     /// Write the line in the person's own editor.
@@ -3015,18 +3019,23 @@ impl App {
         if !named.warnings.is_empty() {
             self.mention_notes.push((line.clone(), named.warnings));
         }
+        let mode = match alternate {
+            true => self.submit_while_running.inverse(),
+            false => self.submit_while_running,
+        };
+        let steer = self.status.busy() && mode == SubmitWhileRunning::Steer;
         // A skill named anywhere in the line is loaded and the whole line is sent
         // as its arguments: a slash only commands the surface when it opens the
         // line, so `/okf` in a sentence names the skill the model would otherwise
         // have to find for itself.
         if !skills.is_empty() {
-            return Action::InlineSkills { line, skills };
+            return Action::InlineSkills {
+                line,
+                skills,
+                steer,
+            };
         }
-        let mode = match alternate {
-            true => self.submit_while_running.inverse(),
-            false => self.submit_while_running,
-        };
-        match self.status.busy() && mode == SubmitWhileRunning::Steer {
+        match steer {
             true => Action::Steer(line),
             false => Action::Send(line),
         }
@@ -3252,6 +3261,28 @@ impl App {
     /// Drop what was said about a line that will never become a user message.
     pub(crate) fn discard_mention_notes(&mut self, line: &str) {
         self.mention_notes.retain(|(noted, _)| noted != line);
+    }
+
+    /// Take what was said about `line` off this app, so it can follow the line
+    /// to the app a placement move puts up.
+    pub(crate) fn take_mention_notes(&mut self, line: &str) -> Vec<String> {
+        let mut notes = Vec::new();
+        self.mention_notes.retain(|(noted, warnings)| {
+            if noted == line {
+                notes.extend(warnings.iter().cloned());
+                false
+            } else {
+                true
+            }
+        });
+        notes
+    }
+
+    /// Put what was said about `line` back beside the line it belongs to.
+    pub(crate) fn restore_mention_notes(&mut self, line: &str, notes: Vec<String>) {
+        if !notes.is_empty() {
+            self.mention_notes.push((line.to_owned(), notes));
+        }
     }
 
     /// The turn the surface is showing, if one is running.
@@ -7418,6 +7449,7 @@ last line\n",
             Action::InlineSkills {
                 line: "What is /okf ?".to_owned(),
                 skills: vec!["okf".to_owned()],
+                steer: false,
             }
         );
 
@@ -7428,6 +7460,7 @@ last line\n",
             Action::InlineSkills {
                 line: "please /REFERENCE and /review and /okf and /review now".to_owned(),
                 skills: vec!["okf".to_owned(), "review".to_owned()],
+                steer: false,
             },
             "aliases resolve to the canonical name and a repeated name loads once"
         );
@@ -7475,7 +7508,7 @@ last line\n",
         let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
         app.candidates = skills().candidates;
         chars(&mut app, "What is /okf about @notes.txt and @missing.txt");
-        let Action::InlineSkills { line, skills } = pressed(&mut app, KeyCode::Enter) else {
+        let Action::InlineSkills { line, skills, .. } = pressed(&mut app, KeyCode::Enter) else {
             panic!("a prompt naming a skill loads it");
         };
         let wire = app.wire(&line);
@@ -7518,6 +7551,32 @@ last line\n",
             "the note waited for the skill turn its line became"
         );
         assert!(app.mention_notes.is_empty());
+    }
+
+    /// A line naming a skill steers while a turn runs, under the same setting
+    /// and alternate key as a line naming none.
+    #[test]
+    fn an_inline_skill_line_steers_while_a_turn_runs_when_its_submit_mode_steers() {
+        let mut app = skills();
+        app.status = Status::Working;
+        for (mode, modifiers, steers) in [
+            (SubmitWhileRunning::Steer, KeyModifiers::NONE, true),
+            (SubmitWhileRunning::Steer, KeyModifiers::CONTROL, false),
+            (SubmitWhileRunning::Queue, KeyModifiers::NONE, false),
+            (SubmitWhileRunning::Queue, KeyModifiers::CONTROL, true),
+        ] {
+            app.submit_while_running = mode;
+            app.input.replace("use /okf now");
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                Action::InlineSkills {
+                    line: "use /okf now".to_owned(),
+                    skills: vec!["okf".to_owned()],
+                    steer: steers,
+                },
+                "{mode} with {modifiers:?}"
+            );
+        }
     }
 
     /// A shifted arrow scrolls the transcript even while a list stands open.

@@ -99,8 +99,16 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
             continue;
         };
         match &event.payload {
-            EventPayload::UserMessage { msg_id, .. } => {
+            EventPayload::UserMessage { msg_id, .. }
+            | EventPayload::DeveloperMessage { msg_id, .. } => {
                 ledger.open(&held, msg_id, event, seq);
+            }
+            EventPayload::ShellFinished {
+                msg_id, command, ..
+            } => {
+                if let Some(position) = ledger.open(&held, msg_id, event, seq) {
+                    ledger.messages[position].commands.push(command.clone());
+                }
             }
             EventPayload::ModelResponse {
                 msg_id, tool_calls, ..
@@ -234,7 +242,7 @@ fn seqs(inspection: &Inspection) -> BTreeSet<u64> {
 
 /// Give each record the line the log holds for it. A seq the log had no line for
 /// stays without one, which is how a surface knows to say so.
-fn attach(inspection: &mut Inspection, lines: &BTreeMap<u64, String>) {
+fn attach(inspection: &mut Inspection, lines: &BTreeMap<u64, std::sync::Arc<str>>) {
     for record in inspection
         .messages
         .iter_mut()
@@ -291,6 +299,9 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted,
+            reasoning_details: None,
+            reasoning_field: None,
+            served: None,
         }
     }
 
@@ -822,6 +833,105 @@ mod tests {
             .expect("the line is read");
         assert!(line.len() > 300_000, "{} bytes", line.len());
         assert!(line.ends_with(r#"word "}]}"#), "the end of it is there");
+    }
+
+    /// A context edit names every message at once: each record shares the edit's one
+    /// line instead of holding a copy of a huge line for every name.
+    #[tokio::test]
+    async fn records_from_one_long_context_edit_share_its_line() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let log = dir.path().join("events.jsonl");
+        let mut events: Vec<Event> = (1..=100)
+            .map(|at| committed(at, user(&format!("msg_{at}"), "said")))
+            .collect();
+        let named: Vec<MsgId> = (1..=100)
+            .map(|at| MsgId::from(format!("msg_{at}")))
+            .collect();
+        events.push(committed(
+            101,
+            EventPayload::ContextEdit {
+                op: ContextOp::Drop,
+                msg_ids: named,
+                text: Some("x".repeat(1_000_000)),
+            },
+        ));
+        std::fs::write(&log, log_of(&events)).expect("the log is written");
+        let inspection = inspect_fanout(&fanout_over(events, Some(&log))).await;
+        let shared = inspection.messages[0].records[1]
+            .json
+            .as_ref()
+            .expect("the edit's line is read");
+        assert_eq!(inspection.messages.len(), 100);
+        for message in &inspection.messages {
+            let line = message.records[1]
+                .json
+                .as_ref()
+                .expect("the edit's line is read");
+            assert!(
+                Arc::ptr_eq(shared, line),
+                "{} copied the edit's line",
+                message.id
+            );
+        }
+    }
+
+    /// Developer messages and finished shell commands are folded messages too, so
+    /// they are listed with their records and the command the shell message became.
+    #[test]
+    fn developer_and_shell_messages_are_listed_with_their_records() {
+        let events = vec![
+            committed(
+                1,
+                EventPayload::DeveloperMessage {
+                    msg_id: MsgId::from("dev_1"),
+                    content: "wake up".to_owned(),
+                    trigger: None,
+                },
+            ),
+            committed(
+                2,
+                EventPayload::ShellFinished {
+                    shell_id: CallId::from("sh_1"),
+                    msg_id: MsgId::from("sh_msg_1"),
+                    command: "echo hello".to_owned(),
+                    exit_code: Some(0),
+                    signal: None,
+                    timed_out: false,
+                    interrupted: false,
+                    duration_ms: 3,
+                    output_inline: "hello\n".to_owned(),
+                    output_path: None,
+                    output_bytes: 6,
+                    output_lines: 1,
+                    binary: false,
+                },
+            ),
+        ];
+        let inspection = inspect(&events);
+        let listed: Vec<(&str, &str, &str)> = inspection
+            .messages
+            .iter()
+            .map(|message| {
+                (
+                    message.id.as_str(),
+                    message.role.as_str(),
+                    message.kind.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("dev_1", "developer", "developer.message"),
+                ("sh_msg_1", "user", "shell.finished")
+            ]
+        );
+        assert_eq!(inspection.messages[0].records[0].seq, 1);
+        assert_eq!(inspection.messages[1].records[0].seq, 2);
+        assert!(inspection.messages[0].bytes > 0);
+        assert!(inspection.messages[1].bytes > 0);
+        assert!(inspection.messages[0].commands.is_empty());
+        assert_eq!(inspection.messages[1].commands, ["echo hello"]);
     }
 
     /// A log that exists and cannot be read is the reason the lines are missing, said

@@ -605,8 +605,9 @@ pub struct Inspection {
 pub struct InspectedMessage {
     /// The id an edit names it by.
     pub id: crate::protocol::MsgId,
-    /// `user` or `assistant`. A tool result is counted into the assistant message
-    /// that made the call, as it is for a context edit.
+    /// `user`, `assistant`, or `developer`. A tool result is counted into the
+    /// assistant message that made the call, as it is for a context edit, and a
+    /// finished `!` shell command folds into a `user` message.
     pub role: String,
     /// The text the message adds to the transcript, in bytes, with the results of
     /// its tool calls: the size `context` reports for it.
@@ -615,7 +616,8 @@ pub struct InspectedMessage {
     pub tokens: u64,
     /// The `seq` of the record the message was written from.
     pub seq: u64,
-    /// The type of that record: `user.message` or `model.response`.
+    /// The type of that record, such as `user.message`, `developer.message`,
+    /// `shell.finished`, or `model.response`.
     pub kind: String,
     /// The command line of each call the message made that ran, in the order they
     /// ran. Empty for a message that ran nothing.
@@ -661,14 +663,15 @@ pub struct StoredRecord {
     /// Its type: `tool.started`, `model.response`, and the rest of the event schema.
     pub kind: String,
     /// The line the log holds for it, verbatim and whole, or `None` when the log on
-    /// disk has no such line to give.
-    pub json: Option<String>,
+    /// disk has no such line to give. Shared between records that come from the same
+    /// line, so a context edit naming many messages does not copy it for each one.
+    pub json: Option<Arc<str>>,
 }
 
 impl StoredRecord {
     /// The record `kind` at `seq`, with `json` when the log gave it.
     #[must_use]
-    pub fn new(seq: u64, kind: impl Into<String>, json: Option<String>) -> Self {
+    pub fn new(seq: u64, kind: impl Into<String>, json: Option<Arc<str>>) -> Self {
         Self {
             seq,
             kind: kind.into(),

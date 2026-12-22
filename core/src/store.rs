@@ -1822,8 +1822,9 @@ fn read_log(dir: &Path) -> Result<Read, StoreError> {
 /// What [`raw_records`] found in the log.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct RawRecords {
-    /// The line the log holds for each wanted seq it holds, verbatim.
-    pub(crate) lines: std::collections::BTreeMap<u64, String>,
+    /// The line the log holds for each wanted seq it holds, verbatim. Shared so
+    /// every record that names the line holds it without copying it.
+    pub(crate) lines: std::collections::BTreeMap<u64, std::sync::Arc<str>>,
     /// The numbers, counted from 1, of the complete lines that are not a record: not a
     /// JSON object, not UTF-8, with no `seq`, or repeating a `seq` an earlier line had.
     /// Opening the session would have refused such a log; one that was damaged while it
@@ -1875,8 +1876,10 @@ pub(crate) fn raw_records(
         match seq {
             Some(seq) if seen.insert(seq) => {
                 if wanted.contains(&seq) {
-                    raw.lines
-                        .insert(seq, String::from_utf8_lossy(text).into_owned());
+                    raw.lines.insert(
+                        seq,
+                        std::sync::Arc::from(String::from_utf8_lossy(text).into_owned()),
+                    );
                 }
             }
             _ => raw.damaged.push(index + 1),
@@ -2401,10 +2404,10 @@ mod tests {
         let found = raw_records(&path, &wanted(&[2, 3])).expect("the log reads");
         assert_eq!(found.lines.len(), 2);
         assert_eq!(
-            found.lines[&2],
+            found.lines[&2].as_ref(),
             "{\"seq\":2,\"type\":\"b\",\"later\":[1, 2]}"
         );
-        assert_eq!(found.lines[&3], "{\"seq\":3,\"type\":\"c\"}");
+        assert_eq!(found.lines[&3].as_ref(), "{\"seq\":3,\"type\":\"c\"}");
         assert!(found.damaged.is_empty());
     }
 
@@ -2461,7 +2464,7 @@ mod tests {
             b"{\"seq\":1,\"n\":\"first\"}\n{\"seq\":1,\"n\":\"second\"}\n{\"seq\":2}\n{\"seq\":2}\n",
         );
         let found = raw_records(&path, &wanted(&[1])).expect("the log reads");
-        assert_eq!(found.lines[&1], "{\"seq\":1,\"n\":\"first\"}");
+        assert_eq!(found.lines[&1].as_ref(), "{\"seq\":1,\"n\":\"first\"}");
         assert_eq!(found.damaged, [2, 4]);
     }
 
@@ -2472,7 +2475,7 @@ mod tests {
         let line = format!("{{\"seq\":1,\"output\":\"{long}\"}}");
         let (_dir, path) = raw_log(format!("{line}\n").as_bytes());
         let found = raw_records(&path, &wanted(&[1])).expect("the log reads");
-        assert_eq!(found.lines[&1], line);
+        assert_eq!(found.lines[&1].as_ref(), line);
     }
 
     /// A link planted where the log should be is not followed, so what it points at is

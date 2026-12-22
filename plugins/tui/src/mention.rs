@@ -44,7 +44,7 @@ pub(crate) struct Attachments {
 }
 
 /// A file a sent line carried, as the transcript says it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mentioned {
     pub(crate) path: String,
     pub(crate) lines: usize,

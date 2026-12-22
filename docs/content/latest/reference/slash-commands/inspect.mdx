@@ -16,7 +16,7 @@ Each row is one message:
 | Column | Meaning |
 |---|---|
 | Message | The id an edit of the context names it by. |
-| Role | `user` or `assistant`. A tool result is counted into the assistant message that made the call. |
+| Role | `user`, `developer`, or `assistant`. A tool result is counted into the assistant message that made the call, and a finished `!` shell command folds into a `user` message. |
 | Tokens | The estimated size of the message, with the results of its calls. It is the size [`context`](/reference/built-in-plugins/context/) reports, in tokens instead of bytes. |
 | Record | The log record the message was written from: its place in the log and its type. |
 | Commands | What the message ran: `-` for nothing, the command for one, and the count then the first for several. |
@@ -24,8 +24,10 @@ Each row is one message:
 Press `Enter` on a row to open it. The page then shows every record about that message,
 in log order, each exactly as the log stores it, with nothing cut or reformatted: the
 record the message was written from, the start and end of each call it made, the plugin
-commands those calls invoked, the approvals they asked for, and the context edits that
-name the message. `Esc` goes back to the table and `Esc` again closes the page. See
+commands those calls invoked, the approvals they asked for, a person's shell command
+and its result, and the context edits that name the message. A row's records are read
+from the log only when you open it, and are held while it stays open. `Esc` goes back
+to the table and `Esc` again closes the page. See
 [Keybinds](/reference/keybinds/#page).
 
 A record the log has no line for is named as missing where its line would be. If something

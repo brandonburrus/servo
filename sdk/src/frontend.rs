@@ -5,6 +5,7 @@
 //! given [`FrontendServices`] to print, ask, and switch sessions through, and it is
 //! written once for every frontend rather than once per surface.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -440,6 +441,73 @@ pub enum PageContent {
     },
 }
 
+/// What opening a [`PageRow`] shows, as text drawn exactly as given.
+///
+/// A detail is either text already in hand or a provider that produces it when the
+/// person opens the row. A table of many rows should use [`lazy`](Self::lazy) for
+/// details that are expensive to build or would hold every record at once; the
+/// provider runs only when the detail is read, not when the row is built or drawn.
+#[derive(Clone)]
+pub struct PageDetail {
+    source: Arc<DetailSource>,
+}
+
+enum DetailSource {
+    Text(Arc<str>),
+    Lazy(Arc<dyn Fn() -> String + Send + Sync>),
+}
+
+impl PageDetail {
+    /// A detail whose text is already in hand.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            source: Arc::new(DetailSource::Text(Arc::from(text.into()))),
+        }
+    }
+
+    /// A detail produced when it is read, which is when the person opens the row.
+    #[must_use]
+    pub fn lazy(provider: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self {
+            source: Arc::new(DetailSource::Lazy(Arc::new(provider))),
+        }
+    }
+
+    /// The detail's text. A lazy provider runs each time this is called, so a
+    /// frontend showing the same open detail across frames should hold the result.
+    #[must_use]
+    pub fn text(&self) -> Cow<'_, str> {
+        match &*self.source {
+            DetailSource::Text(text) => Cow::Borrowed(text),
+            DetailSource::Lazy(provider) => Cow::Owned(provider()),
+        }
+    }
+}
+
+impl fmt::Debug for PageDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &*self.source {
+            DetailSource::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            DetailSource::Lazy(_) => f.write_str("Lazy"),
+        }
+    }
+}
+
+impl PartialEq for PageDetail {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.source, &other.source) {
+            return true;
+        }
+        match (&*self.source, &*other.source) {
+            (DetailSource::Text(left), DetailSource::Text(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for PageDetail {}
+
 /// One row of a table page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -449,7 +517,7 @@ pub struct PageRow {
     pub cells: Vec<String>,
     /// What opening the row shows, as text drawn exactly as given. A row with none
     /// does nothing when it is opened.
-    pub detail: Option<String>,
+    pub detail: Option<PageDetail>,
 }
 
 impl PageRow {
@@ -462,10 +530,20 @@ impl PageRow {
         }
     }
 
-    /// The same row with something to open.
+    /// The same row with text already in hand to open.
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some(PageDetail::new(detail));
+        self
+    }
+
+    /// The same row with a detail produced only when the person opens it.
+    #[must_use]
+    pub fn with_detail_lazy(
+        mut self,
+        provider: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.detail = Some(PageDetail::lazy(provider));
         self
     }
 }
@@ -1100,7 +1178,29 @@ mod tests {
         let bare = PageRow::new(["a"]);
         assert_eq!(bare.detail, None);
         let rich = PageRow::new(["a"]).with_detail("the whole record");
-        assert_eq!(rich.detail.as_deref(), Some("the whole record"));
+        assert_eq!(
+            rich.detail.as_ref().map(|detail| detail.text()),
+            Some(Cow::Borrowed("the whole record"))
+        );
         assert_eq!(rich.cells, bare.cells, "a detail leaves the cells alone");
+    }
+
+    /// A lazy detail runs when it is read, and cloning a row shares its provider
+    /// rather than building the detail again.
+    #[test]
+    fn a_lazy_detail_is_built_only_when_read() {
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&reads);
+        let row = PageRow::new(["a"]).with_detail_lazy(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            "built on open".to_owned()
+        });
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let cloned = row.clone();
+        assert_eq!(cloned, row, "a clone shares the same provider");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let detail = row.detail.as_ref().expect("a detail");
+        assert_eq!(detail.text(), "built on open");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

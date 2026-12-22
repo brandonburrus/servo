@@ -1264,6 +1264,8 @@ fn inspection_page(inspection: &Inspection) -> Page {
         .messages
         .iter()
         .map(|message| {
+            let message = message.clone();
+            let unread = inspection.unread.clone();
             PageRow::new([
                 message.id.to_string(),
                 message.role.clone(),
@@ -1271,7 +1273,7 @@ fn inspection_page(inspection: &Inspection) -> Page {
                 format!("seq {} {}", message.seq, message.kind),
                 commands_cell(&message.commands),
             ])
-            .with_detail(records_text(message, inspection.unread.as_deref()))
+            .with_detail_lazy(move || records_text(&message, unread.as_deref()))
         })
         .collect();
     let count = rows.len();
@@ -3476,13 +3478,13 @@ mod tests {
         said.records = vec![StoredRecord::new(
             1,
             "user.message",
-            Some(r#"{"seq":1,"type":"user.message"}"#.to_owned()),
+            Some(r#"{"seq":1,"type":"user.message"}"#.into()),
         )];
         let mut ran = InspectedMessage::new(MsgId::from("msg_2"), "assistant", 3, "model.response");
         ran.tokens = 1_250;
         ran.commands = vec!["ls -la".to_owned(), "cargo test".to_owned()];
         ran.records = vec![
-            StoredRecord::new(3, "model.response", Some(r#"{"seq":3}"#.to_owned())),
+            StoredRecord::new(3, "model.response", Some(r#"{"seq":3}"#.into())),
             StoredRecord::new(4, "tool.started", None),
         ];
         let mut one = InspectedMessage::new(MsgId::from("msg_3"), "assistant", 9, "model.response");
@@ -3526,12 +3528,14 @@ mod tests {
         let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
             panic!("the inspection is a table");
         };
+        let text =
+            |detail: Option<&servo_agent_sdk::PageDetail>| detail.map(|d| d.text().into_owned());
         assert_eq!(
-            rows[0].detail.as_deref(),
+            text(rows[0].detail.as_ref()).as_deref(),
             Some("seq 1  user.message\n{\"seq\":1,\"type\":\"user.message\"}")
         );
         assert_eq!(
-            rows[1].detail.as_deref(),
+            text(rows[1].detail.as_ref()).as_deref(),
             Some(
                 "seq 3  model.response\n{\"seq\":3}\n\nseq 4  tool.started: not in the log on disk"
             )
@@ -3550,7 +3554,7 @@ mod tests {
             panic!("the inspection is a table");
         };
         for row in &rows {
-            let detail = row.detail.as_deref().expect("a detail");
+            let detail = row.detail.as_ref().expect("a detail").text();
             assert!(
                 detail
                     .starts_with("Problem with the log: this session keeps no log on disk\n\nseq "),
@@ -3575,7 +3579,30 @@ mod tests {
             .run("", &said, Fake::inspecting(inspection()))
             .await
             .expect("the session is inspected");
-        assert_eq!(said.pages(), [inspection_page(&inspection())]);
+        let [shown] = said.pages().try_into().expect("one page");
+        let expected = inspection_page(&inspection());
+        assert_eq!(shown.title, expected.title);
+        let (
+            servo_agent_sdk::PageContent::Table {
+                columns: got_columns,
+                rows: got_rows,
+            },
+            servo_agent_sdk::PageContent::Table { columns, rows },
+        ) = (&shown.content, &expected.content)
+        else {
+            panic!("the inspection is a table");
+        };
+        assert_eq!(got_columns, columns);
+        let cells = |rows: &[servo_agent_sdk::PageRow]| {
+            rows.iter().map(|row| row.cells.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(cells(got_rows), cells(rows));
+        let detail =
+            |row: &servo_agent_sdk::PageRow| row.detail.as_ref().map(|d| d.text().into_owned());
+        assert_eq!(
+            got_rows.iter().map(detail).collect::<Vec<_>>(),
+            rows.iter().map(detail).collect::<Vec<_>>()
+        );
         assert!(said.said().is_empty(), "the conversation is left alone");
     }
 

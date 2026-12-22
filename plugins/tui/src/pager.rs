@@ -28,7 +28,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Page, PageContent};
+use servo_agent_sdk::{Page, PageContent, PageDetail};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::list;
@@ -118,7 +118,7 @@ struct Shape {
 
 struct Row {
     cells: Vec<String>,
-    detail: Option<String>,
+    detail: Option<PageDetail>,
 }
 
 enum Content {
@@ -148,6 +148,9 @@ pub(crate) struct Pager {
     cursor: list::Window,
     /// The row whose detail is open, while one is.
     opened: Option<usize>,
+    /// The open row's detail, built and spelled once when it is opened rather than
+    /// on every frame.
+    opened_detail: Option<String>,
     /// The first line of text drawn.
     scroll: usize,
     shape: Cell<Shape>,
@@ -169,7 +172,7 @@ impl Pager {
                     .into_iter()
                     .map(|row| Row {
                         cells: row.cells.iter().map(|text| one_line(text)).collect(),
-                        detail: row.detail.map(|text| spell(&text)),
+                        detail: row.detail,
                     })
                     .collect();
                 let natural = columns
@@ -202,6 +205,7 @@ impl Pager {
             content,
             cursor: list::Window::default(),
             opened: None,
+            opened_detail: None,
             scroll: 0,
             shape: Cell::new(Shape {
                 rows: rows.max(1),
@@ -256,7 +260,13 @@ impl Pager {
     /// leave, which is when `Esc` closes the page instead.
     fn back(&mut self) -> bool {
         self.scroll = 0;
-        self.opened.take().is_some()
+        if self.opened.take().is_some() {
+            self.opened_detail = None;
+            self.wrapped.borrow_mut().take();
+            true
+        } else {
+            false
+        }
     }
 
     /// Open the row the cursor is on, if it has something to open.
@@ -265,13 +275,16 @@ impl Pager {
             return;
         }
         let picked = self.cursor.picked;
-        if self
+        let detail = self
             .rows()
             .get(picked)
-            .is_some_and(|row| row.detail.is_some())
-        {
+            .and_then(|row| row.detail.as_ref())
+            .map(|detail| spell(&detail.text()));
+        if let Some(detail) = detail {
             self.opened = Some(picked);
+            self.opened_detail = Some(detail);
             self.scroll = 0;
+            self.wrapped.borrow_mut().take();
         }
     }
 
@@ -326,7 +339,7 @@ impl Pager {
     fn body(&self) -> Option<&str> {
         match (&self.content, self.opened) {
             (Content::Text(text), _) => Some(text),
-            (Content::Table { rows, .. }, Some(row)) => rows.get(row)?.detail.as_deref(),
+            (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref(),
             (Content::Table { .. }, None) => None,
         }
     }
@@ -1121,6 +1134,32 @@ mod tests {
         assert!(clamped[1].contains("word"), "{clamped:?}");
         assert!(clamped[10].contains("word"), "{clamped:?}");
         assert!(clamped[11].contains(" of "), "{clamped:?}");
+    }
+
+    /// A lazy detail is not built while the table is drawn, is built once when the
+    /// row opens, and is built again only after it is closed and reopened.
+    #[test]
+    fn a_lazy_detail_is_built_only_when_opened_and_kept_while_open() {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = std::sync::Arc::clone(&reads);
+        let row = PageRow::new(["msg_1"]).with_detail_lazy(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            "record 1".to_owned()
+        });
+        let mut pager = Pager::new(Page::table("Messages", ["Message"], vec![row]), 24);
+        let drawn = frame(&pager, 80, 24).join("\n");
+        assert!(!drawn.contains("record 1"), "{drawn}");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        press(&mut pager, KeyCode::Enter);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        for _ in 0..2 {
+            let drawn = frame(&pager, 80, 24).join("\n");
+            assert!(drawn.contains("record 1"), "{drawn}");
+        }
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        press(&mut pager, KeyCode::Esc);
+        press(&mut pager, KeyCode::Enter);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     /// The text of a detail is drawn as given, with a character a terminal acts on
