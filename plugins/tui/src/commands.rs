@@ -3799,11 +3799,11 @@ mod tests {
             .find(|span| span.content == "for")
             .unwrap_or_else(|| panic!("no action span: {row:#?}"));
         assert_eq!(
-            key.style.fg, chrome.accent.fg,
-            "the key keeps the accent colour: {row:?}"
+            key.style.fg, chrome.mention.fg,
+            "a mention key is blue, not the accent cyan: {row:?}"
         );
         assert_ne!(
-            mention.style.fg, chrome.accent.fg,
+            mention.style.fg, chrome.mention.fg,
             "the action stays plain: {row:?}"
         );
         let narrow = listing(docs, Some(40));

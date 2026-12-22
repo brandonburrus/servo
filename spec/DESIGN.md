@@ -149,7 +149,7 @@ into, fenced code blocks and tables share one rounded grammar; the field is the
 brightest of the three because it is the one thing you look at while you wait,
 and a reply's frames sit a step quieter.
 
-Colour is spent on jobs, not on decoration: thirteen roles, each named for the
+Colour is spent on jobs, not on decoration: seventeen roles, each named for the
 thing it says. The page is the theme's: a theme that paints one draws on it, and a
 theme that does not (or a terminal that cannot take it) leaves the terminal's own
 background showing. Over the page the surface spends two fills, the turn band and
@@ -166,7 +166,7 @@ the row under the completion cursor.
 
 ## Colors
 
-Thirteen roles, each resolved once per process by `Palette::for_terminal` from
+Seventeen roles, each resolved once per process by `Palette::for_terminal` from
 the active theme, `COLORTERM` (`truecolor`/`24bit`) and the presence of
 `NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
 `theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
@@ -179,15 +179,19 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | Role | `dark` | `light` | Says |
 |---|---|---|---|
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
-| `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
+| `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a key moved off its default on the `/keybinds` screen |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command in the prompt, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
-| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn, the `Steering Messages` dock, odd headings (H1, H3, H5) |
+| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5) |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
+| `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
+| `Mention` | `#709fff` | `#2d5fc9` | a typed `@` mention in the prompt and an `@` in inline code |
+| `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
+| `Shell` | `#ff9d2e` | `#9e4700` | a typed `!` shell line's border and send control, and a `!` in inline code |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
 | `Page` | `#201d26` | `#fdf6e3` | the page the whole surface is drawn on, where the theme paints one |
@@ -195,7 +199,8 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#201d26`) / `light` (`#fdf6e3`): prose
 13.55 / 15.39, dim 5.75 / 6.20, faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 /
 5.78, queued 7.12 / 5.46, steer 6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
-heading 6.91 / 5.71. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
+heading 6.91 / 5.71, key 9.45 / 5.60, mention 6.40 / 5.42, paste 6.40 / 5.99,
+shell 7.99 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.38 / 4.75 on the band). Prose on the band is 12.70 / 14.72 and on the
 selected row 10.79 / 13.25, and dim is 5.40 / 5.93 on the band and 4.58 / 5.34 on
 the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
@@ -205,7 +210,7 @@ second surface competing with the words on it.
 
 ### Themes
 
-A theme is a complete table: twelve role tones, fourteen code-group tones (see
+A theme is a complete table: sixteen role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
 names are reserved.
 
@@ -218,7 +223,8 @@ names are reserved.
 | `ansi` | none | the terminal's default ink | no exact tone: every role and code group is one of the terminal's 16 colours |
 
 **High contrast.** In both high-contrast themes every text role holds 7:1 against
-the page, the band and the selected row (the lowest is 7.30 in each), faint holds
+the page, the band and the selected row (the lowest is 7.30 in `dark` and 7.06 in
+`light`), faint holds
 4.5:1 against all three (4.73 and 4.74), and every code group holds 7:1 against the
 page (7.30 and 7.32). Prose is 21.00 against the page. The fills sit a step off it:
 the band `#151515` and the selected row `#2a2a2a` on black, `#f0f0f0` and
@@ -250,9 +256,10 @@ built-in is ignored. The file format and errors are in
 ### Named Rules
 
 **The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
-Green is your turn and even headings, never a success. Blue is the send control
-and odd headings. Cyan is `$`, the spinner, inline code and a key moved off its
-default, never a command's outcome.
+Green is your turn, even headings and key caps, never a success. Blue is the send
+control, odd headings and mentions. Cyan is `$`, the spinner, inline code, a typed
+slash command and the `/` shortcut, never a command's outcome. Orange is a queued
+send and shell mode. Purple is a held paste.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
 selected completion row. The page itself is the theme's, and optional: `dark`,
@@ -269,7 +276,8 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
+`Key` → `LightGreen`, `Mention` → `Blue`, `Paste` → `Magenta`, `Shell` →
+`Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
 paints nothing. A code group falls back the same way, to the slot its hue family has
@@ -514,32 +522,38 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Field and send control
 
-- **Shape:** `╭───╮` / `│ text → │` / `╰───╯`, border in `DIM`, text in `PROSE`.
-- **The border is dim on purpose**: the field recedes and the `→` is the only
-  colour inside it.
+- **Shape:** `╭───╮` / `│ text → │` / `╰───╯`, border in `DIM` (or `SHELL` orange
+  while a typed `!` turns the field into a shell line), text in `PROSE`.
+- **The border is dim on purpose** outside shell mode so the field recedes, while
+  prompt text the surface handles in a special way takes a role of its own: a
+  typed leading `/` command is `ACCENT` through its name, a typed `@` mention is
+  `MENTION` blue through the path, and a paste is `PASTE` purple as shown or held.
+  A pasted slash, `!` or `@` is plain `PROSE`.
 - **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
-  when the line will start a turn. While a turn is running the word for what the
-  line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
+  when the line will start a turn, and `SHELL` orange on a shell line. While a turn
+  is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
   line joins the running turn, `Queue` with a `QUEUED` orange arrow when it waits
   behind it, as `tui.submit_while_running` says. `Ctrl+Enter` and `Enter` both
   submit. On a terminal that reports a bare modifier key, holding Ctrl or Option
   turns the word and the arrow to the other mode, `Queue` in `QUEUED` orange where
-  `Enter` steers, and letting go turns them back. A terminal that does not report
-  it gets the arrow in `Enter`'s tone with no word: it could not follow the key,
-  and a word is a claim about one key of two.
+  `Enter` steers, and letting go turns them back; the shell line has no word
+  because it only runs between turns. A terminal that does not report it gets the
+  arrow in `Enter`'s tone with no word: it could not follow the key, and a word is
+  a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
-- **A paste too large to read in the field is one dim word.** It stands as
+- **A paste too large to read in the field is one purple word.** It stands as
   `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
-  `DIM`, so it reads as a stand-in rather than as typed text. The caret crosses it
+  `PASTE`, so it reads as a stand-in rather than as typed text. The caret crosses it
   and a delete removes it as one character, and the words it stands for go to the
   model whole.
-- **A line that starts with a typed `!` runs rather than sends.** The field does
-  not change; the status row says `Enter Run`, and the line becomes a command
-  block (see Command block). A pasted `!` is the model's and keeps the ordinary
-  hints. When a held paste is part of the command, the first `Enter` brings the
-  line back with the paste written out in full and a `WARN` note, and the second
-  runs it: a command is the one place where what runs must be what was read.
+- **A line that starts with a typed `!` runs rather than sends.** The prompt
+  field's border and send control turn `SHELL` orange, the status row says
+  `Enter Run`, and the line becomes a command block (see Command block). A pasted
+  `!` is the model's and keeps the ordinary hints. When a held paste is part of
+  the command, the first `Enter` brings the line back with the paste written out
+  in full and a `WARN` note, and the second runs it: a command is the one place
+  where what runs must be what was read.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
   default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
   `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Ctrl+C` stop.
@@ -922,10 +936,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   question box, force-stop question), never the order the code branches. Four
   cells, left to right: the keys, the context, the label,
   and `Fixed` against the right edge on an action that cannot move. The keys are
-  spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: `PROSE`
-  on the defaults, `ACCENT` when they differ from them, and `no key` in `FAINT`
-  when the action has none. The context is `DIM`, the label `PROSE`, `Fixed`
-  `FAINT`. The keys and context columns are as wide as their widest cell over every
+  spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: each key
+  cap in `KEY` green with the `+` in `PROSE`, and `no key` in `FAINT` when the
+  action has none. The context is `DIM`, the label `PROSE`, or `ACCENT` on a row
+  whose keys differ from the defaults, and `Fixed` is `FAINT`. The keys and context columns are as wide as their widest cell over every
   row, not the rows on screen, so the columns do not move as the list scrolls; on a
   narrow terminal the columns give way for the label, which keeps at least ten cells:
   the context goes first, then `Fixed`, and only then are the keys cut with `…`, so
@@ -952,8 +966,8 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   Enter starts a rebind, Ctrl+R resets the row, Esc or Ctrl+C closes. These are the
   screen's own and are not bindings: typing is the search, so a letter cannot also
   be a command, and the keys cannot be moved from the file.
-- **`ACCENT` here means a person's own.** It marks keys that are not the defaults
-  and nothing else on the screen.
+- **`ACCENT` here means a person's own.** It marks the label of a row whose keys
+  are not the defaults and nothing else on the screen; every key cap stays `KEY`.
 - `/keybinds` is this screen. The surface draws and moves it itself, as it does a
   picker, and the session's output waits until it closes.
 
@@ -1037,8 +1051,9 @@ at the size of the band, so the two read as one kind of object.
   output toggle, interrupt, cancel, prompt recall, and follow keys. It is not a
   table: entries flow into three columns when the width affords them, two or
   one when it does not, and wrap inside their column. Each key stays inline
-  code, drawn in the accent cyan, with its action in the ordinary tone beside
-  it. Keys are the keymap's defaults; `/keybinds` shows and changes them.
+  code, drawn by what it means: `@` in `MENTION` blue, `!` in `SHELL` orange, `/`
+  in the accent cyan, and a key chord with its key caps in `KEY` green and `+` and
+  `/` in `PROSE`, with its action in the ordinary tone beside it. Keys are the keymap's defaults; `/keybinds` shows and changes them.
 - **One row is one line.** A description that does not fit the terminal gives up
   its end, ending in `…`, before the row wraps; an alias note is kept until it
   would leave the description less than a dozen cells, and dropped then (`/help

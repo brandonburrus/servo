@@ -10,6 +10,7 @@
 //! was, and the reason is returned beside it for the surface to say.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::input::Draft;
@@ -92,6 +93,8 @@ impl Refused {
 /// One `@` in a line, with the spellings of the path it may be naming.
 #[derive(Debug, PartialEq, Eq)]
 struct Token {
+    /// Where the mention sits in the line, in bytes.
+    range: Range<usize>,
     /// The mention as it was written, `@` and quotes included.
     written: String,
     /// The paths it may mean, most likely first: as written, and with the
@@ -126,6 +129,7 @@ fn tokens(draft: &Draft) -> Vec<Token> {
         {
             let end = at + 2 + close + 1;
             found.push(Token {
+                range: at..end,
                 written: text[at..end].to_owned(),
                 paths: vec![quoted[..close].to_owned()],
             });
@@ -141,6 +145,7 @@ fn tokens(draft: &Draft) -> Vec<Token> {
                 paths.push(stripped.to_owned());
             }
             found.push(Token {
+                range: at..end,
                 written: text[at..end].to_owned(),
                 paths,
             });
@@ -148,6 +153,11 @@ fn tokens(draft: &Draft) -> Vec<Token> {
         at = end.max(at + 1);
     }
     found
+}
+
+/// Where the mentions `draft` contains sit, in order, for drawing them apart.
+pub(crate) fn ranges(draft: &Draft) -> Vec<Range<usize>> {
+    tokens(draft).into_iter().map(|token| token.range).collect()
 }
 
 /// The files `draft` names that can be read, after it, and what to say about the

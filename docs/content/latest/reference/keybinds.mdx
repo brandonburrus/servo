@@ -19,7 +19,7 @@ The terminal interface uses different keys depending on what has focus: the prom
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
@@ -164,9 +164,9 @@ The screen takes the place of the transcript and the prompt until you close it, 
 
 | Column | Shows |
 |---|---|
-| Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Keys that differ from the defaults are in the accent colour, and an action with none reads `no key`. |
+| Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Each key cap is green, the `+` and `, ` separators are ordinary text, and an action with none reads `no key`. |
 | Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, or `force_stop`. |
-| Action | What the action does. A **Fixed** action says so at the right edge and cannot be changed. |
+| Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
 Once you type, the search line counts the rows that match (`6 of 49`). When the list is longer than the box, the bottom edge says which rows are showing, for example rows 1 to 17 of 49. The status row teaches the keys that apply at each step.
 

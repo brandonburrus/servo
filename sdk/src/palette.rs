@@ -4,7 +4,7 @@
 //! gets a [`Paint`] back, so no call site can reach past the palette and pick a
 //! colour of its own: if a hue is on the screen, it was decided here.
 //!
-//! The table is a [`Theme`]: twelve role tones, fourteen code tones for the
+//! The table is a [`Theme`]: sixteen role tones, fourteen code tones for the
 //! highlighted snippets in a reply, and optionally the page the surface draws
 //! on. A [`Palette`] is a theme resolved for one terminal. When the terminal says
 //! it has 24-bit colour the tones are exact; otherwise each role falls back to
@@ -58,6 +58,14 @@ pub enum Role {
     Warn,
     /// A heading in a reply.
     Heading,
+    /// A key in a binding or a shortcut: the keys, without the `+` between them.
+    Key,
+    /// A file mention: the `@` and the path it names.
+    Mention,
+    /// Text held as a paste rather than typed in.
+    Paste,
+    /// The field in shell mode, and the control that runs a `!` command.
+    Shell,
     /// The band behind a turn. A fill, with no ink of its own.
     Band,
     /// The row the completion list has under its cursor. A fill.
@@ -69,7 +77,7 @@ pub enum Role {
 
 impl Role {
     /// Every role.
-    pub const ALL: [Role; 13] = [
+    pub const ALL: [Role; 17] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -80,6 +88,10 @@ impl Role {
         Role::Alert,
         Role::Warn,
         Role::Heading,
+        Role::Key,
+        Role::Mention,
+        Role::Paste,
+        Role::Shell,
         Role::Band,
         Role::Selected,
         Role::Page,
@@ -87,7 +99,7 @@ impl Role {
 
     /// The roles every theme gives a tone, which is every role but
     /// [`Role::Page`].
-    pub const TONED: [Role; 12] = [
+    pub const TONED: [Role; 16] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -98,6 +110,10 @@ impl Role {
         Role::Alert,
         Role::Warn,
         Role::Heading,
+        Role::Key,
+        Role::Mention,
+        Role::Paste,
+        Role::Shell,
         Role::Band,
         Role::Selected,
     ];
@@ -116,6 +132,10 @@ impl Role {
             Role::Alert => "alert",
             Role::Warn => "warn",
             Role::Heading => "heading",
+            Role::Key => "key",
+            Role::Mention => "mention",
+            Role::Paste => "paste",
+            Role::Shell => "shell",
             Role::Band => "band",
             Role::Selected => "selected",
             Role::Page => "page",
@@ -292,7 +312,7 @@ pub struct Theme {
     ground: Ground,
     slots_only: bool,
     page: Option<Rgb>,
-    roles: [Rgb; 12],
+    roles: [Rgb; 16],
     code: [Rgb; 14],
 }
 
@@ -612,6 +632,10 @@ impl Palette {
             Role::Alert => Tone::LightRed,
             Role::Warn => Tone::LightYellow,
             Role::Heading => Tone::LightGreen,
+            Role::Key => Tone::LightGreen,
+            Role::Mention => Tone::Blue,
+            Role::Paste => Tone::Magenta,
+            Role::Shell => Tone::Yellow,
             Role::Band | Role::Selected | Role::Page => Tone::Reset,
         }
     }

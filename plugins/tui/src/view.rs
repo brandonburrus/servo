@@ -74,9 +74,9 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
-    /// The placeholders in the prompt, which stand for a paste too large to show
-    /// and are drawn dim so they read as a stand-in rather than as typed text.
-    pub(crate) held: Vec<Range<usize>>,
+    /// Stretches of the prompt drawn in a role of their own: pasted text, typed
+    /// mentions, and a typed slash command, in that order of precedence.
+    pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
@@ -186,14 +186,42 @@ pub(crate) struct View<'a> {
     pub(crate) turn_start: usize,
 }
 
+/// What in the field is drawn apart from plain typed text: a paste, a typed
+/// leading slash command, and typed file mentions on an ordinary line. A paste
+/// takes precedence over the other marks.
+fn prompt_marks(draft: &crate::input::Draft) -> Vec<(Range<usize>, Role)> {
+    let mut marks: Vec<(Range<usize>, Role)> = draft
+        .pasted
+        .iter()
+        .cloned()
+        .map(|range| (range, Role::Paste))
+        .collect();
+    if draft.typed_at(0) && draft.text.starts_with('/') {
+        let end = draft
+            .text
+            .find(char::is_whitespace)
+            .unwrap_or(draft.text.len());
+        marks.push((0..end, Role::Accent));
+    } else if !draft.text.starts_with(['/', '!']) {
+        marks.extend(
+            crate::mention::ranges(draft)
+                .into_iter()
+                .map(|range| (range, Role::Mention)),
+        );
+    }
+    marks
+}
+
 impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
+        let draft = app.input.as_draft();
+        let prompt = app.input.text();
         Self {
             blocks: &app.blocks,
-            prompt: app.input.text(),
+            prompt,
             cursor: app.input.cursor(),
-            held: app.input.held(),
-            shell: app.input.typed_at(0) && app.input.text().starts_with('!'),
+            marks: prompt_marks(&draft),
+            shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
             cwd: &app.cwd,
@@ -2628,7 +2656,9 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
-    let border = view.palette.style(Role::Dim);
+    let border = view
+        .palette
+        .style(if view.shell { Role::Shell } else { Role::Dim });
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
@@ -2656,20 +2686,25 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
             .get(first + index)
             .map(String::as_str)
             .unwrap_or_default();
-        let text = clamp(row_text, room);
+        let (text, cut) = prompt_clamp(row_text, room);
         // Only the row the control is on gives up its cells to it: every other row
         // runs to the right edge, and a row that stopped short of it put the field's
         // border two cells inside itself.
         let taken = if last { tailed } else { 0 };
-        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + taken + 1);
+        let drawn_cells = cells(text) + usize::from(cut);
+        let pad = width.saturating_sub(FIELD_INSET + drawn_cells + taken + 1);
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
-        // A row cut to fit is no longer a stretch of the prompt, so only an intact
-        // one can say which of its characters stand for a paste.
         match offsets.get(first + index) {
-            Some(&at) if text == row_text => {
-                spans.extend(marked(&text, at, &view.held, view.palette.style(Role::Dim)));
+            Some(&at) => {
+                spans.extend(marked_ranges(text, at, &view.marks, view.palette));
+                if cut {
+                    match mark_style(at + text.len(), &view.marks, view.palette) {
+                        Some(style) => spans.push(Span::styled("…", style)),
+                        None => spans.push(Span::raw("…")),
+                    }
+                }
             }
-            _ => spans.push(Span::raw(text)),
+            None => spans.push(Span::raw(text.to_owned())),
         }
         spans.push(Span::raw(" ".repeat(pad)));
         if last {
@@ -2717,6 +2752,12 @@ fn send(view: &View<'_>) -> Arrow {
     if view.prompt.is_empty() {
         return Arrow {
             style: view.palette.style(Role::Dim),
+            word: None,
+        };
+    }
+    if view.shell {
+        return Arrow {
+            style: view.palette.style(Role::Shell),
             word: None,
         };
     }
@@ -4048,6 +4089,45 @@ fn prompt_offsets(prompt: &str, width: usize) -> Vec<usize> {
     offsets
 }
 
+/// The style a mark gives the byte at `at`, if one covers it.
+fn mark_style(at: usize, marks: &[(Range<usize>, Role)], palette: &Palette) -> Option<Style> {
+    marks
+        .iter()
+        .find(|(range, _)| range.contains(&at))
+        .map(|(_, role)| palette.style(*role))
+}
+
+/// `text`, a stretch of the prompt starting at byte `at`, as spans with each mark
+/// drawn in the role it carries. Where marks overlap, the first one listed wins.
+fn marked_ranges(
+    text: &str,
+    at: usize,
+    marks: &[(Range<usize>, Role)],
+    palette: &Palette,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut run = String::new();
+    let mut run_style: Option<Style> = None;
+    for (index, ch) in text.char_indices() {
+        let style = mark_style(at + index, marks, palette);
+        if !run.is_empty() && style != run_style {
+            spans.push(match run_style {
+                Some(style) => Span::styled(std::mem::take(&mut run), style),
+                None => Span::raw(std::mem::take(&mut run)),
+            });
+        }
+        run_style = style;
+        run.push(ch);
+    }
+    if !run.is_empty() {
+        spans.push(match run_style {
+            Some(style) => Span::styled(run, style),
+            None => Span::raw(run),
+        });
+    }
+    spans
+}
+
 /// `text`, a stretch of the prompt starting at byte `at`, as spans with the
 /// placeholders in `held` drawn in `held_style`.
 fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Vec<Span<'static>> {
@@ -4232,6 +4312,20 @@ fn one_line(text: &str, width: usize) -> String {
         .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
         .collect();
     clamp(flat.trim(), width)
+}
+
+/// The longest prefix of `line` that fits in `width` cells, and whether it had to
+/// stop short of the whole line.
+fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
+    let mut used = 0usize;
+    for (at, ch) in line.char_indices() {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width {
+            return (&line[..at], true);
+        }
+        used += wide;
+    }
+    (line, false)
 }
 
 fn clamp(line: &str, width: usize) -> String {
@@ -4437,7 +4531,7 @@ mod tests {
             blocks,
             prompt: "run the tests",
             cursor: "run the tests".len(),
-            held: Vec::new(),
+            marks: Vec::new(),
             shell: false,
             model: "claude-sonnet-5",
             effort: None,
@@ -9105,16 +9199,16 @@ mod tests {
         start..end
     }
 
-    /// A placeholder stands in for text that is not in the field, and reads as a
-    /// stand-in: dim, where the words around it are the prose's own ink.
+    /// A paste stands out from what was typed around it: the placeholder too large
+    /// to show is purple, as is any text that arrived as a paste.
     #[test]
-    fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
+    fn a_paste_is_drawn_purple_among_the_words_typed_around_it() {
         let blocks = vec![turn("run the tests")];
         let status = Status::Idle;
         let mut view = view(&blocks, &status);
         view.prompt = "read [Pasted 42 lines] now";
         view.cursor = view.prompt.len();
-        view.held = vec![within(5, 22)];
+        view.marks = vec![(within(5, 22), Role::Paste)];
         let frame = probe_at(&view, 64, 12);
         let row = frame.row(8);
         let at = |word: &str| {
@@ -9123,10 +9217,10 @@ mod tests {
         };
         let label = row.find("[Pasted").expect("the label is drawn");
         let label = row[..label].chars().count();
-        assert_eq!(frame.hue(label, 8), hue(Role::Dim));
+        assert_eq!(frame.hue(label, 8), hue(Role::Paste));
         assert_eq!(
             frame.hue(label + 16, 8),
-            hue(Role::Dim),
+            hue(Role::Paste),
             "its last character"
         );
         let typed = at("r").expect("the words before it are drawn");
@@ -9140,6 +9234,106 @@ mod tests {
             hue(Role::Prose),
             "and so do the words after"
         );
+    }
+
+    /// Only the syntax the surface acts on is marked, and a paste is opaque text:
+    /// a slash or an `@` that arrived in one means nothing.
+    #[test]
+    fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
+        let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
+            text: text.to_owned(),
+            pasted,
+        };
+        assert_eq!(
+            prompt_marks(&draft("/help jobs", Vec::new())),
+            vec![(within(0, 5), Role::Accent)]
+        );
+        assert_eq!(
+            prompt_marks(&draft("read @src/main.rs now", Vec::new())),
+            vec![(within(5, 17), Role::Mention)]
+        );
+        assert!(prompt_marks(&draft("!rg @src", Vec::new())).is_empty());
+        assert_eq!(
+            prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)])),
+            vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
+        );
+        assert_eq!(
+            prompt_marks(&draft("hi @src/x", vec![within(3, 9)])),
+            vec![(within(3, 9), Role::Paste)]
+        );
+    }
+
+    #[test]
+    fn the_typed_slash_command_and_mentions_are_drawn_in_their_roles() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "read @src/main.rs now";
+        view.cursor = view.prompt.len();
+        view.marks = vec![(within(5, 17), Role::Mention)];
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(8);
+        let col = |needle: &str| row[..row.find(needle).unwrap()].chars().count();
+        let mention = col("@src/main.rs");
+        assert_eq!(frame.hue(col("read"), 8), hue(Role::Prose));
+        assert_eq!(frame.hue(mention, 8), hue(Role::Mention), "the `@`");
+        assert_eq!(
+            frame.hue(mention + "@src/main.rs".len() - 1, 8),
+            hue(Role::Mention),
+            "the whole mention"
+        );
+        assert_eq!(frame.hue(col("now"), 8), hue(Role::Prose));
+
+        view.prompt = "/help jobs";
+        view.cursor = view.prompt.len();
+        view.marks = vec![(within(0, 5), Role::Accent)];
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(8);
+        let slash = row[..row.find("/help").unwrap()].chars().count();
+        assert_eq!(frame.hue(slash, 8), hue(Role::Accent), "the command");
+        assert_eq!(frame.hue(slash + "/help".len() - 1, 8), hue(Role::Accent));
+        assert_eq!(
+            frame.hue(slash + "/help jobs".len() - 1, 8),
+            hue(Role::Prose),
+            "the argument is ordinary text"
+        );
+    }
+
+    /// A paste the field cuts off keeps its purple through the ellipsis.
+    #[test]
+    fn a_truncated_paste_is_still_purple() {
+        let marks = vec![(within(0, 18), Role::Paste)];
+        let palette = palette();
+        assert_eq!(
+            mark_style(14, &marks, palette),
+            Some(palette.style(Role::Paste)),
+            "the ellipsis takes the ink of the character it stands in for"
+        );
+        assert_eq!(
+            mark_style(18, &marks, palette),
+            None,
+            "text past the paste keeps the plain ink"
+        );
+    }
+
+    /// Shell mode turns the field's outline and its action orange.
+    #[test]
+    fn shell_mode_colours_the_field_and_the_arrow() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "!ls";
+        view.cursor = view.prompt.len();
+        view.shell = true;
+        let frame = probe_at(&view, 64, 12);
+        let orange = hue(Role::Shell);
+        assert_eq!(frame.hue(0, 7), orange, "the top corner");
+        assert_eq!(frame.hue(0, 8), orange, "the left edge");
+        assert_eq!(frame.hue(63, 8), orange, "the right edge");
+        let arrow = frame.row(8).chars().position(|cell| cell == '→');
+        assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(orange));
+        assert!(!frame.row(8).contains("Steer"));
+        assert!(!frame.row(8).contains("Queue"));
     }
 
     /// A placeholder cut across rows by the wrap is dim on every row, because each

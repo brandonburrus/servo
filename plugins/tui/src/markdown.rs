@@ -38,6 +38,10 @@ pub(crate) struct Chrome {
     pub accent: Style,
     pub heading: Style,
     pub steer: Style,
+    pub prose: Style,
+    pub key: Style,
+    pub mention: Style,
+    pub shell: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
@@ -53,6 +57,10 @@ impl Chrome {
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             steer: palette.style(Role::Steer),
+            prose: palette.style(Role::Prose),
+            key: palette.style(Role::Key),
+            mention: palette.style(Role::Mention),
+            shell: palette.style(Role::Shell),
             code: Code::ALL.map(|group| palette.code_style(group)),
         }
     }
@@ -69,6 +77,10 @@ impl Chrome {
             accent: Style::new(),
             heading: Style::new(),
             steer: Style::new(),
+            prose: Style::new(),
+            key: Style::new(),
+            mention: Style::new(),
+            shell: Style::new(),
             code: [Style::new(); 14],
         }
     }
@@ -931,13 +943,19 @@ fn inline_spans(
                 append_styled(&mut out, text, style);
             }
             Token::Code { code, em } => {
-                let code_style = decorate(base_style.patch(chrome.accent), *em, underline, false);
-                if let Some((name, args)) = usage(code) {
-                    append_styled(&mut out, name, code_style);
-                    let args_style = decorate(base_style.patch(chrome.dim), *em, underline, false);
-                    append_styled(&mut out, &format!(" [{args}]"), args_style);
+                if let Some(spans) = shortcut_spans(code, base_style, chrome, *em, underline) {
+                    out.extend(spans);
                 } else {
-                    append_styled(&mut out, code, code_style);
+                    let code_style =
+                        decorate(base_style.patch(chrome.accent), *em, underline, false);
+                    if let Some((name, args)) = usage(code) {
+                        append_styled(&mut out, name, code_style);
+                        let args_style =
+                            decorate(base_style.patch(chrome.dim), *em, underline, false);
+                        append_styled(&mut out, &format!(" [{args}]"), args_style);
+                    } else {
+                        append_styled(&mut out, code, code_style);
+                    }
                 }
             }
             Token::Html { html, em } => {
@@ -1732,6 +1750,105 @@ fn wrap_spans_to_cell(spans: &[Span<'static>], col_width: usize) -> Vec<Vec<Span
     rows.into_iter()
         .map(|row| trim_spans_start(&trim_spans_end(&row.spans)))
         .collect()
+}
+
+/// Shortcut keys in inline code carry their own semantic roles: special prompt
+/// prefixes, and the caps of a key chord (with `+` and `/` left in prose).
+fn shortcut_spans(
+    code: &str,
+    base: Style,
+    chrome: Chrome,
+    em: Modifier,
+    underline: bool,
+) -> Option<Vec<Span<'static>>> {
+    let role = match code {
+        "@" => "mention",
+        "!" => "shell",
+        _ => "",
+    };
+    if !role.is_empty() {
+        let style = if role == "mention" {
+            base.patch(chrome.mention)
+        } else {
+            base.patch(chrome.shell)
+        };
+        return Some(vec![Span::styled(
+            code.to_owned(),
+            decorate(style, em, underline, false),
+        )]);
+    }
+    if !is_key_chord(code) {
+        return None;
+    }
+    let mut spans = Vec::new();
+    let mut word = String::new();
+    let key_style = decorate(base.patch(chrome.key), em, underline, false);
+    let prose_style = decorate(base.patch(chrome.prose), em, underline, false);
+    for ch in code.chars() {
+        if ch == '+' || ch == '/' {
+            append_styled(&mut spans, &word, key_style);
+            word.clear();
+            append_styled(&mut spans, &ch.to_string(), prose_style);
+        } else {
+            word.push(ch);
+        }
+    }
+    append_styled(&mut spans, &word, key_style);
+    Some(spans)
+}
+
+fn is_key_chord(code: &str) -> bool {
+    if !code.contains('+') && !code.contains('/') {
+        return is_key_name(code);
+    }
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut has_plus = false;
+    for ch in code.chars() {
+        if ch == '+' || ch == '/' {
+            if word.trim().is_empty() {
+                return false;
+            }
+            words.push(word.trim().to_owned());
+            word.clear();
+            has_plus |= ch == '+';
+        } else {
+            word.push(ch);
+        }
+    }
+    if word.trim().is_empty() {
+        return false;
+    }
+    words.push(word.trim().to_owned());
+    let modifier = |word: &str| matches!(word, "Ctrl" | "Alt" | "Shift" | "Cmd" | "Option");
+    let key = |word: &str| is_key_name(word) || word.chars().count() == 1;
+    (has_plus
+        && words.iter().any(|word| modifier(word))
+        && words.iter().all(|word| modifier(word) || key(word)))
+        || (!has_plus && words.iter().all(|word| is_key_name(word)))
+}
+
+fn is_key_name(word: &str) -> bool {
+    matches!(
+        word,
+        "Enter"
+            | "Esc"
+            | "Tab"
+            | "Space"
+            | "Backspace"
+            | "Delete"
+            | "Insert"
+            | "Up"
+            | "Down"
+            | "Left"
+            | "Right"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+    ) || word
+        .strip_prefix('F')
+        .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)))
 }
 
 /// `/help` spells a command with its arguments — a space and a bracketed
@@ -3062,5 +3179,33 @@ mod tests {
                 "no row is drawn past its width: {row:?}"
             );
         }
+    }
+
+    /// Inline code in the shortcut list reads as what each gesture is: `@` is a
+    /// mention, `!` a shell command, `/` the accent, and a key chord is green with
+    /// its `+` and `/` left in the prose ink.
+    #[test]
+    fn shortcut_keys_are_coloured_by_what_they_do() {
+        let lines = render(
+            "`@` mentions, `!` shell, `/` commands, `Ctrl+E` edit, `Up / Down` move",
+            120,
+        );
+        let style_of = |text: &str| {
+            lines
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .find(|span| span.content == text)
+                .unwrap_or_else(|| panic!("no span {text:?}: {lines:#?}"))
+                .style
+        };
+        let chrome = chrome();
+        assert_eq!(style_of("@").fg, chrome.mention.fg);
+        assert_eq!(style_of("!").fg, chrome.shell.fg);
+        assert_eq!(style_of("/").fg, chrome.accent.fg);
+        assert_eq!(style_of("Ctrl").fg, chrome.key.fg);
+        assert_eq!(style_of("E").fg, chrome.key.fg);
+        assert_eq!(style_of("+").fg, chrome.prose.fg);
+        assert_eq!(style_of("Up").fg, chrome.key.fg);
+        assert_eq!(style_of("Down").fg, chrome.key.fg);
     }
 }
