@@ -3316,3 +3316,26 @@ fn preparing_a_dispatcher_outside_a_runtime_says_so_instead_of_panicking() {
         "{error}"
     );
 }
+
+/// While a new command table is only prepared, its shims are already on disk,
+/// so a call could reach a command the live table does not host.
+#[tokio::test]
+async fn a_command_invoked_while_a_reload_is_pending_is_asked_to_try_again() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    let pending = dispatcher
+        .prepare_commands(&registered(vec![Arc::new(Here)]))
+        .expect("prepares");
+
+    let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+    assert_eq!(
+        frames
+            .last()
+            .and_then(|frame| frame["error"]["message"].as_str()),
+        Some("the session is reloading; try again shortly"),
+        "{frames:?}"
+    );
+
+    dispatcher.abort_commands(pending);
+    let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+    assert_eq!(exit_of(&frames), 0);
+}

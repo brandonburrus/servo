@@ -406,3 +406,32 @@ fn a_project_layer_that_weakens_the_sandbox_is_marked_invalid_and_not_merged() {
         "the refused layer changes nothing"
     );
 }
+
+#[test]
+fn a_role_on_another_provider_with_no_usable_endpoint_is_reported_without_a_key() {
+    let (_dir, sources) = checkout(
+        r#"{"providers": {
+                "main": {"base_url": "https://main.test", "api_key_env": "K"},
+                "bare": {"api_key_env": "K"}},
+            "model": {"default": "main/big", "summarizer": "bare/small"}}"#,
+        None,
+    );
+
+    let diagnosis = diagnose(&sources);
+
+    assert!(
+        diagnosis
+            .errors
+            .iter()
+            .any(|error| error.problem() == "provider `bare` has no base_url"
+                && !error.hint().contains("SERVO_BASE_URL")),
+        "{:?}",
+        diagnosis.errors
+    );
+    let summarizer = diagnosis
+        .roles
+        .iter()
+        .find(|role| role.role == "summarizer")
+        .expect("listed");
+    assert_eq!(summarizer.key, None);
+}

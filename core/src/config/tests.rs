@@ -6555,3 +6555,24 @@ fn a_removed_or_planned_key_is_refused_with_a_hint_naming_what_to_use() {
         assert!(error.hint().contains(wanted), "{extra}: {}", error.hint());
     }
 }
+
+#[test]
+fn a_value_a_project_overrode_is_blamed_on_the_project_file_not_the_users() {
+    let dir = tree(&[
+        ("home/config.json", user_config_with_model()),
+        (".git/HEAD", ""),
+        (".servo.json", r#"{"model": {"default": "nowhere/x"}}"#),
+    ]);
+    grant_project(&dir);
+
+    let error = error(&project_sources(&dir), None);
+
+    let said = error.to_string();
+    assert!(said.contains(".servo.json"), "{said}");
+    assert!(!said.contains("home/config.json:"), "{said}");
+    assert_eq!(
+        error.source(),
+        dir.path().join(".servo.json").to_str(),
+        "{said}"
+    );
+}
