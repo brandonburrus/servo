@@ -104,6 +104,32 @@ pub(crate) fn read_at(
     LoadedConfig::read(&sources_at(cwd, policy, overrides)?).map_err(fail_from)
 }
 
+/// The config and plugins startup loaded for one workspace, for the first session
+/// opened there to use rather than load again. Only that one: a later open, a
+/// switch, or a reload reads the files as they then are.
+pub(crate) struct Startup {
+    pub config: LoadedConfig,
+    pub plugins: PluginSet,
+}
+
+/// Prepare a session being opened: from what startup loaded when a read of
+/// `wanted` would be of the same workspace under the same trust, from the files
+/// otherwise.
+pub(crate) fn prepare_opening(
+    startup: Option<Startup>,
+    model: Option<&str>,
+    wanted: &Sources,
+) -> Result<Prepared, Fail> {
+    if let Some(Startup { config, plugins }) = startup {
+        let read = config.sources();
+        if read.cwd == wanted.cwd && read.project_config == wanted.project_config {
+            return prepare_from(&config, model, None, Some(plugins));
+        }
+    }
+    let loaded = LoadedConfig::read(wanted).map_err(fail_from)?;
+    prepare_from(&loaded, model, None, None)
+}
+
 /// Point the project layers at `cwd`, leaving the user layer and environment
 /// alone: those belong to the person running servo, not to the workspace.
 fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {

@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    ConfigOverride, ProjectConfigPolicy, ProjectContent, ProjectRoot, PromptSetup, Sources,
+    ConfigOverride, LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources,
     TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
@@ -82,7 +82,7 @@ pub(crate) struct Inspection {
     /// The workspace config already loaded when no trust question is needed,
     /// so startup can register plugins and read TUI settings without reading
     /// the layers again.
-    pub loaded: Option<(Sources, PromptSetup)>,
+    pub loaded: Option<LoadedConfig>,
 }
 
 pub(crate) fn inspect(
@@ -104,12 +104,13 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
 }
 
 fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
-    match load_prompt_config_report(sources) {
-        Ok((setup, _)) => {
+    match LoadedConfig::read(sources) {
+        Ok(loaded) => {
+            let setup = loaded.prompt_setup();
             if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
                 return Ok(Inspection {
                     question: None,
-                    loaded: Some((sources.clone(), setup)),
+                    loaded: Some(loaded),
                 });
             }
             let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
@@ -118,7 +119,7 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
             if store.status(&content).map_err(trust_fail)? {
                 return Ok(Inspection {
                     question: None,
-                    loaded: Some((sources.clone(), setup)),
+                    loaded: Some(loaded),
                 });
             }
             Ok(Inspection {

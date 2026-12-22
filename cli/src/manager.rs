@@ -75,6 +75,9 @@ pub(crate) struct Manager {
     /// The startup question the surface still has to ask, and where session
     /// settings are read from when its answer changes them.
     startup: Mutex<Option<trust::Question>>,
+    /// What startup loaded, until a session is opened with it or an edit makes it
+    /// old.
+    startup_load: Mutex<Option<app::Startup>>,
     /// Where the surface's session settings come from.
     cwd: Option<PathBuf>,
     /// The frontend id this surface started, for plugin runtime refusals.
@@ -221,12 +224,30 @@ impl Manager {
             logging: LoggingCell::new(),
             policy: Mutex::new(policy),
             startup: Mutex::new(question),
+            startup_load: Mutex::new(None),
             cwd,
             frontend,
             overrides,
             announced: Mutex::new(BTreeSet::new()),
             refreshes: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The same manager, opening its first session with what startup loaded.
+    pub(crate) fn holding(self, startup: app::Startup) -> Self {
+        *self
+            .startup_load
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(startup);
+        self
+    }
+
+    /// What startup loaded, once: whatever asks after reads the files.
+    fn take_startup(&self) -> Option<app::Startup> {
+        self.startup_load
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
     }
 
     /// The same manager, settling `WorktreeChoice::Auto` before it stores a
@@ -487,6 +508,8 @@ impl Manager {
         name: &str,
         enabled: bool,
     ) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail> {
+        // An edit is one that whatever opens next has to see.
+        self.take_startup();
         // What this manager keeps about the session asking, when one is and this
         // manager opened it.
         let live = match session {
@@ -585,6 +608,8 @@ impl Manager {
             &dyn Fn(&str, bool) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail>,
         ) -> std::result::Result<servo_agent_sdk::ConfigChange, Fail>,
     ) -> Result<servo_agent_sdk::ConfigChange> {
+        // An edit is one that whatever opens next has to see.
+        self.take_startup();
         let sources = self.config_sources().map_err(failed)?;
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
@@ -772,6 +797,7 @@ impl Manager {
         let prepare_model = model.clone();
         let overrides = self.overrides.clone();
         let again = self.overrides.clone();
+        let startup = self.take_startup();
         // The store's opening, the config load, the key resolution, and the
         // session's directory are all filesystem work; a current-thread runtime
         // has no other thread to drive the frontend while they run.
@@ -780,7 +806,8 @@ impl Manager {
                 Some(opening) => opening,
                 None => assemble::opening(None, here.as_deref()).map_err(Unopened::Store)?,
             };
-            let prepared = assemble::prepare_with_policy(
+            let prepared = assemble::prepare_opening(
+                startup,
                 prepare_model.as_deref(),
                 here.as_deref(),
                 policy,
@@ -812,13 +839,15 @@ impl Manager {
     ) -> std::result::Result<Assembled, Unopened> {
         let policy = self.policy();
         let overrides = self.overrides.clone();
+        let startup = self.take_startup();
         self.resume_opened(opening, open, said, move |stored| {
             // The stored provider is what the session resumes on, and a provider
             // that has since been removed or lost its key would fail here: the
             // override is read into the spec so the replacement is chosen before
             // setup.
             let spec = assemble::spec(model.as_deref(), Some(stored));
-            assemble::prepare_with_policy(
+            assemble::prepare_opening(
+                startup,
                 spec.as_deref(),
                 Some(&stored.meta().cwd),
                 policy,
@@ -998,21 +1027,28 @@ impl SessionControl for Manager {
             trust::Decision::Quit => return Ok(StartupAnswer::stop()),
             trust::Decision::Continue { policy, warning } => (policy, warning),
         };
-        let (_, setup, plugins) =
-            app::load_at(self.cwd.as_deref(), policy, Load::Full, &self.overrides)
-                .map_err(failed)?;
+        let config = app::read_at(self.cwd.as_deref(), policy, &self.overrides).map_err(failed)?;
+        let setup = config.prompt_setup();
+        let plugins =
+            plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
+                .map_err(|error| failed(app::fail_plugin(error)))?;
         *self
             .policy
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = policy;
-        Ok(StartupAnswer {
+        let answer = StartupAnswer {
             proceed: true,
             warnings: warning.into_iter().collect(),
             commands: Some(plugins::commands(&plugins)),
             prompt_adornments: Some(plugins::adornments(&plugins)),
             statuses: Some(plugins::statuses(&plugins)),
             presentation: Some(presentation_of(&setup.tui)),
-        })
+        };
+        *self
+            .startup_load
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(app::Startup { config, plugins });
+        Ok(answer)
     }
 
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {

@@ -515,6 +515,19 @@ pub(crate) fn spec(model: Option<&str>, stored: Option<&OpenSession>) -> Option<
 /// The top of the tree: nothing spawned above it to inherit a model from. `cwd`
 /// is the session's workspace, so the project layers are the session's and not
 /// wherever the command was typed.
+/// [`prepare_with_policy`] for a session being opened, which may be the one
+/// startup already loaded for.
+pub(crate) fn prepare_opening(
+    startup: Option<app::Startup>,
+    spec: Option<&str>,
+    cwd: Option<&str>,
+    policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
+) -> Result<app::Prepared, Fail> {
+    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?;
+    app::prepare_opening(startup, spec, &wanted)
+}
+
 pub(crate) fn prepare_with_policy(
     spec: Option<&str>,
     cwd: Option<&str>,

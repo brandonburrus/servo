@@ -252,6 +252,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         logging: crate::logging::LoggingCell::new(),
         policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
         startup: Mutex::new(None),
+        startup_load: Mutex::new(None),
         cwd: None,
         frontend: None,
         overrides: Vec::new(),
@@ -292,6 +293,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         logging: crate::logging::LoggingCell::new(),
         policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
         startup: Mutex::new(None),
+        startup_load: Mutex::new(None),
         cwd: None,
         frontend: None,
         overrides: Vec::new(),
@@ -742,6 +744,7 @@ fn manager() -> Manager {
         logging: crate::logging::LoggingCell::new(),
         policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
         startup: Mutex::new(None),
+        startup_load: Mutex::new(None),
         cwd: None,
         frontend: None,
         overrides: Vec::new(),
@@ -1754,4 +1757,53 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
         "{:?}",
         opened.warnings
     );
+}
+
+/// A manager holding what startup loaded for `dir`.
+fn holding_a_load(dir: &std::path::Path) -> Manager {
+    let sources = servo_agent_core::Sources::new(dir);
+    let config = servo_agent_core::LoadedConfig::read(&sources).expect("a config");
+    let setup = config.prompt_setup();
+    let plugins = crate::plugins::register(
+        &setup.plugins,
+        &setup.pricing,
+        &sources,
+        crate::verbs::Load::Full,
+    )
+    .expect("the plugins register");
+    manager().holding(app::Startup { config, plugins })
+}
+
+#[test]
+fn the_startup_load_is_handed_out_once() {
+    let dir = tempfile::tempdir().expect("temp");
+    let sessions = holding_a_load(dir.path());
+
+    assert!(sessions.take_startup().is_some());
+    assert!(
+        sessions.take_startup().is_none(),
+        "what follows reads the files"
+    );
+}
+
+#[test]
+fn a_config_edit_drops_the_startup_load() {
+    let dir = tempfile::tempdir().expect("temp");
+    let sessions = holding_a_load(dir.path());
+
+    let refused = sessions.write_config(None, |_, _| Err(Fail::new("no", "no")));
+
+    assert!(refused.is_err());
+    assert!(sessions.take_startup().is_none());
+}
+
+#[test]
+fn a_plugin_toggle_drops_the_startup_load() {
+    let dir = tempfile::tempdir().expect("temp");
+    let sessions = holding_a_load(dir.path());
+
+    let refused = sessions.toggle(None, "no-such-plugin", false);
+
+    assert!(refused.is_err());
+    assert!(sessions.take_startup().is_none());
 }

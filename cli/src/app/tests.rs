@@ -1572,3 +1572,64 @@ fn a_second_model_selection_comes_from_the_read_of_the_first() {
     assert_eq!(second.config.model.id, "mini");
     assert_eq!(second.config.providers, first.config.providers);
 }
+
+/// A workspace whose user config names `model`, and the sources that read it.
+fn workspace_asking(dir: &std::path::Path, model: &str) -> Sources {
+    let config = dir.join("config.json");
+    fs::write(&config, USER_CONFIG.replace("gpt-5", model)).expect("write the config");
+    Sources::new(dir)
+        .with_user_config(config)
+        .with_env("K", "sk-test")
+}
+
+/// What startup holds on to for `sources`.
+fn started_on(sources: &Sources) -> Startup {
+    let config = LoadedConfig::read(sources).expect("a config");
+    let setup = config.prompt_setup();
+    let plugins = plugins::register(&setup.plugins, &setup.pricing, sources, Load::Full)
+        .expect("the plugins register");
+    Startup { config, plugins }
+}
+
+#[test]
+fn the_first_session_uses_what_startup_loaded() {
+    let dir = tempfile::tempdir().expect("temp");
+    let startup = started_on(&workspace_asking(dir.path(), "gpt-at-startup"));
+    let sources = workspace_asking(dir.path(), "gpt-since");
+
+    let prepared = prepare_opening(Some(startup), None, &sources).expect("prepared");
+
+    assert_eq!(prepared.config.model.id, "gpt-at-startup");
+}
+
+#[test]
+fn another_workspace_or_trust_is_read_from_its_own_files() {
+    let started = tempfile::tempdir().expect("temp");
+    let elsewhere = tempfile::tempdir().expect("temp");
+    let other = workspace_asking(elsewhere.path(), "gpt-elsewhere");
+    let distrusted = workspace_asking(started.path(), "gpt-since")
+        .with_project_config(ProjectConfigPolicy::IgnoreUntrusted);
+    for (sources, expected) in [(other, "gpt-elsewhere"), (distrusted, "gpt-since")] {
+        let startup = started_on(&workspace_asking(started.path(), "gpt-at-startup"));
+        fs::write(
+            started.path().join("config.json"),
+            USER_CONFIG.replace("gpt-5", "gpt-since"),
+        )
+        .expect("write the config");
+
+        let prepared = prepare_opening(Some(startup), None, &sources).expect("prepared");
+
+        assert_eq!(prepared.config.model.id, expected);
+    }
+}
+
+#[test]
+fn a_config_that_broke_since_startup_fails_a_later_open() {
+    let dir = tempfile::tempdir().expect("temp");
+    let sources = workspace_asking(dir.path(), "gpt-at-startup");
+    fs::write(dir.path().join("config.json"), "{ not json").expect("break the config");
+
+    let error = prepare_opening(None, None, &sources).expect_err("read again");
+
+    assert!(error.message().contains("config"), "{}", error.message());
+}

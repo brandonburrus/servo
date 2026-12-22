@@ -342,9 +342,9 @@ fn surface(
     // config that will not load is the config's problem, said as one.
     let loaded = match inspection.loaded {
         Some(loaded) => Ok(loaded),
-        None => app::load_prompt_at_policy(cwd, policy, &overrides),
+        None => app::read_at(cwd, policy, &overrides),
     };
-    let (sources, setup) = match loaded {
+    let config = match loaded {
         Ok(loaded) => loaded,
         Err(fail) => {
             // A resume settles what a killed servo left running before anything
@@ -356,8 +356,10 @@ fn surface(
             return usage(fail);
         }
     };
+    let setup = config.prompt_setup();
     let registered = needs.plugin_set().and_then(|load| {
-        plugins::register(&setup.plugins, &setup.pricing, &sources, load).map_err(app::fail_plugin)
+        plugins::register(&setup.plugins, &setup.pricing, config.sources(), load)
+            .map_err(app::fail_plugin)
     });
     let plugins_on = match registered {
         Ok(plugins) => plugins,
@@ -401,13 +403,21 @@ fn surface(
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
     chosen.frontend.install_statuses(chosen.statuses);
-    let assembled = Arc::new(manager::Manager::with_startup(
+    let manager = manager::Manager::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,
         question,
         Some(chosen.id.clone()),
         overrides,
-    ));
+    );
+    // The first session opened takes this rather than loading it all again.
+    let assembled = Arc::new(match needs.plugin_set() {
+        Ok(verbs::Load::Full) => manager.holding(app::Startup {
+            config,
+            plugins: plugins_on,
+        }),
+        _ => manager,
+    });
     let sessions: Arc<dyn Sessions> = assembled.clone();
     let control: Arc<dyn SessionControl> = assembled.clone();
     let surfaces: Arc<dyn SessionSurfaces> = assembled.clone();
