@@ -64,6 +64,7 @@ Servers live under the top-level `mcp` plugin entry, keyed by server name:
 | `headers` | object of string → value | http, sse | Headers sent with every request. `Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, and `Last-Event-Id` are refused. |
 | `oauth` | object | http, sse | Optional pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only), `scopes` (array of strings), `callback_port` (integer 1024-65535). |
 | `description` | string | all | The command's index summary, sixty words at most. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
+| `start` | `"lazy"` \| `"eager"` | all | When the session starts the connection. Optional; `lazy` when absent, so a server starts the first time a command, listing, or status check needs it. `eager` starts the connection in the background when the session begins. |
 
 A **value** in `env` or `headers` is either a plain string or a secret reference
 `{ "secret": "<name>" }`, resolved from the secret store when the server
@@ -104,7 +105,8 @@ A server is defined in **user** config or in **project** config:
   started, and registering the plugin leaves it out entirely. `servo mcp
   approve <name>` records an approval for the exact SHA-256 of the anchored
   definition (all effective fields, including transport, command, args, env,
-  cwd, url, insecure, headers, OAuth settings, and description) in the trust
+  cwd, url, insecure, headers, OAuth settings, description, and `start` when
+  eager) in the trust
   store. Any change to the definition changes that digest and invalidates the
   approval; a trust grant is required for the current content before approving.
   User-scope servers are always approved.
@@ -223,10 +225,12 @@ The plugin keeps one connection per effective server for a session. A child sess
 registers its own plugin set, so it starts its own servers rather than sharing the
 parent's ([ADR-0005](../adr/0005-process-per-session.md)).
 
-- **Start.** The `SessionStart` hook starts every effective server in the
-  background and returns at once. A command whose server is not yet connected
-  waits for it. A connection that does not finish its handshake within 30
-  seconds fails. Commands registered after a `/reload` connect on first use.
+- **Start.** A server is lazy by default: it connects the first time a command,
+  listing, or status check needs it. A server with `start: "eager"` connects in
+  the background from the `SessionStart` hook, which returns at once. A command
+  whose server is connecting waits for it. A connection that does not finish
+  its handshake within 30 seconds fails. Commands registered after a `/reload`
+  connect on first use.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), as rmcp's `ClientLifecycleMode::Auto` does.

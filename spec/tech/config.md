@@ -513,7 +513,15 @@ owning roadmap item; they are not accepted early.
       // `reasoning.efforts` (F87) and `parts` (F14) are shipped: explicit
       // declarations, never sniffed. The rest is PLANNED F112/S421/S424/S425 —
       // explicit declarations win; omitted endpoint capabilities are sniffed
-      // once per endpoint and cached.
+      // once per endpoint and cached. Planned declarations cover the response's
+      // reasoning shape (`reasoning`/`reasoning_details` beside
+      // `reasoning_content`, echoed in the shape produced), `developer` in
+      // place of `system`, per-message `name`, and audio parts, plus the
+      // request knobs `tool_choice`, `parallel_tool_calls`,
+      // `response_format`/`json_schema`, `strict` tool schemas,
+      // `max_completion_tokens`, and `seed`. An unsupported knob or one whose
+      // response Servo discards (`logprobs`, `modalities`, `audio`,
+      // `web_search_options`) is refused rather than sent and ignored.
       "capabilities": {
         // Shipped (F14): the kinds of input the model takes, any of "text",
         // "image", "pdf". User-only. Undeclared means every kind is sent; an
@@ -650,8 +658,9 @@ owning roadmap item; they are not accepted early.
 Future domains, owned by existing roadmap slices, are:
 
 - **Permissions** (`F38`): ordered command-centric `permissions.rules`
-  (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
-  sandbox containment.
+  (`{ command, decision: allow|ask|deny }`, no `tool` field). First match wins,
+  provenance is shown, and `/permissions` says which first-match entry decided
+  and from which config source; rules never widen sandbox containment.
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): remaining explicit
   `capabilities` and credential references. Explicit provider and model
   `pricing` already ships (`F12`/`S31`): user-only, USD per million tokens, both

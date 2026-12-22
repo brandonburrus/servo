@@ -128,13 +128,15 @@ intact record from an edited one.
   none is asked for. Version `5` refuses a request with `n` above 1, and version
   `6` writes a tool result's text parts as one flattened string, ignoring its
   error flag.
-- `model.response` carries `reply_blob`, a content-addressed parsed reply in
-  `blobs/<sha256>` holding the ordered assistant blocks (with any provider
-  metadata), finish reason, and usage including `reasoning_tokens` when the
-  provider reports the split. Schema v1 and v2 wrote this key as `raw_blob`,
-  which still reads. `inspect response` reads that blob, verifies it against its
-  address, and reports `fidelity: "parsed_reply"` with
-  `raw_wire_bytes: false` unless raw wire bytes were recorded.
+- `model.response` carries `reply_sha256`, the SHA-256 of the canonical parsed
+  reply: the ordered assistant blocks (with any provider metadata), finish
+  reason, and usage including `reasoning_tokens` when the provider reports the
+  split. Schema v1 through v3 stored that parsed reply in a content-addressed
+  blob in `blobs/<sha256>` and carried `reply_blob` (originally `raw_blob`),
+  which still reads. `inspect response` rebuilds the parsed reply and checks the
+  hash, or reads and verifies an older blob against its address, and reports
+  `fidelity: "parsed_reply"` with `raw_wire_bytes: false` unless raw wire bytes
+  were recorded.
 
 Blob references are validated as sixty-four lowercase hex digits before being
 joined to `blobs/`, so a hand-edited record cannot name a file outside the

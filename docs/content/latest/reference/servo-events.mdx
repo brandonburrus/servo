@@ -21,7 +21,7 @@ Servo when the schema is newer.
 | Type | Persisted | Fields |
 |---|---|---|
 | `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
-| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 3; the remaining fields are present only when this run differs) |
+| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 4; the remaining fields are present only when this run differs) |
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
@@ -29,10 +29,10 @@ Servo when the schema is newer.
 | `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, or `{"type":"document","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
 | `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`. A harness-authored message the model reads in the developer role, never as user input. It starts a turn but skips user hooks, attachments, mention and skill parsing, steering markers, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake`, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
 | `turn.started` | Yes | `turn_id` |
-| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`), plus `opaque?` when the provider streamed metadata for the chunk |
 | `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
-| `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_blob`, `interrupted` |
+| `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_sha256?`, `reply_blob?`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
@@ -63,10 +63,11 @@ and is never interpreted by the fold. A pre-v3 `model.response` carrying `text`,
 `reasoning`, and `tool_calls` is upgraded on read to reasoning, text, and
 tool-call blocks in that order.
 
-`reply_blob` on `model.response` names Servo's parsed-reply blob: the same
-blocks, effective finish reason, and usage. Schema v1 and v2 wrote this key as
-`raw_blob`, which this build still reads. The blob does not hold provider wire
-bytes, and this build does not store raw wire bytes or server-sent event frames.
+`reply_sha256` on `model.response` hashes Servo's canonical parsed reply: the
+same blocks, effective finish reason, and usage. Schema v4 records that hash;
+schema v1 through v3 wrote a parsed-reply blob cited by `reply_blob` (originally
+`raw_blob`), which this build still reads. Neither holds provider wire bytes,
+and this build does not store raw wire bytes or server-sent event frames.
 `interrupted` records whether the reply was cut short. The
 `servo session inspect response --json` report includes `raw_wire_bytes: false`
 to make the missing wire bytes explicit; it is a report field, not an event

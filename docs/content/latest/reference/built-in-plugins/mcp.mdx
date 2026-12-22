@@ -16,8 +16,9 @@ setting `mcp.disabled: true` in user config removes its commands, hooks, and
 
 - One hosted command per effective server, named `mcp-<server>`. Its line in the
   command index is the server's `description`.
-- A `session_start` hook that starts every effective server in the background and
-  returns at once, and a `session_end` hook that stops them.
+- A `session_start` hook that starts connections for servers configured with
+  `start: "eager"` in the background and returns at once, and a `session_end`
+  hook that stops them. Lazy servers connect on their first use.
 - The [`/mcp`](/reference/slash-commands/mcp/) slash command.
 
 The plugin reads each configuration file's own `mcp` block through
@@ -65,6 +66,7 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
 | `headers` | object | `http`, `sse` | Headers sent with every request. `Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, and `Last-Event-Id` are refused, because the transport sets them. |
 | `oauth` | object | `http`, `sse` | A pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only, and only beside a `client_id`), `scopes` (array of strings), and `callback_port` (integer from 1024 to 65535). |
 | `description` | string | all | The command's line in the command index, at most sixty words. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
+| `start` | `"lazy"` \| `"eager"` | all | When the connection starts. Optional; `lazy` when absent, so the server connects on first use. `eager` starts it in the background when the session begins. |
 
 A server name is lower-case words joined by single hyphens, starting with a
 letter: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 28 characters, so `mcp-<name>`
@@ -238,10 +240,11 @@ fails with its own `servo mcp approve <name>` hint instead. See
 
 The plugin keeps one connection per effective server for a session.
 
-- **Start.** The `session_start` hook starts every effective server in the
-  background. A command whose server is not yet connected waits for it. A
-  handshake that does not finish within 30 seconds fails. After a `/reload`, the
-  new connections start when a command first needs them.
+- **Start.** Servers are lazy by default and connect on first use. A server with
+  `start: "eager"` starts connecting in the background when the session begins;
+  a command whose server is connecting waits for it. A handshake that does not
+  finish within 30 seconds fails. After a `/reload`, new connections start when
+  a command first needs them.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.

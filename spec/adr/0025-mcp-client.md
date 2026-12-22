@@ -51,6 +51,17 @@ rmcp removed its legacy SSE client, so the plugin carries its own: a stream and
 sink pair over `reqwest` 0.12 and `sse-stream`, refusing a POST endpoint on
 another origin than the stream.
 
+### Server start is lazy unless config says eager
+
+A server connects the first time a command, listing, or status check needs it.
+`mcp.<name>.start` may be `"eager"` to connect in the background when the
+session begins, which the `SessionStart` hook starts without blocking the
+session. Starting every configured server eagerly spent process and network
+startup on sessions that never used most servers; lazy is the default, and an
+eager server is the exception a person opts into per definition. `start` is
+part of the effective definition digest, so changing it invalidates a project
+approval.
+
 ### Servers run on the host
 
 A stdio server is started by the plugin with `tokio::process`, in its own
@@ -178,7 +189,8 @@ still targets user config only, and an untrusted project is never written.
 ## Consequences
 
 - **Easier:** MCP servers of any current protocol revision and transport work
-  with one command each; the build stays free of C TLS stacks.
+  with one command each, and a session starts only the servers it uses unless
+  config opts into eager starts; the build stays free of C TLS stacks.
 - **Harder:** A trusted project's servers run with the user's full rights; a
   compromised server is not contained. The plugin maintains two HTTP client trait
   implementations and a legacy transport against rmcp's API.

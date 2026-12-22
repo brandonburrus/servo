@@ -116,8 +116,8 @@ sequence with `developer.message` in place of `user.message`:
 1. A frontend or headless run appends `user.message`, then `turn.started` with
    the turn ID.
 2. `model.request` records the exact request recipe. It contains the provider
-   and API names, encoder version, wire model ID, `message_ids` the transcript
-   held, tool list reference, params, post-hook `reasoning_effort` when one is
+   and API names, encoder version, wire model ID, message count and message-id
+   hash the transcript held, context policy and edit count, tool list reference, params, post-hook `reasoning_effort` when one is
    asked for, whether the request was marked for the provider's prompt cache,
    prompt hash, and the encoded body's SHA-256 and length.
 3. The model streams `model.delta` events (while redaction is active, text and
@@ -127,7 +127,9 @@ sequence with `developer.message` in place of `user.message`:
    Retries append `model.retry` between attempts. A final failure appends
    `model.error`.
 4. `model.response` records the parsed reply blocks, finish reason, usage,
-   latency, and the content-addressed `reply_blob` that holds the parsed reply.
+   latency, and `reply_sha256`, the SHA-256 of the canonical parsed reply. Schema
+   v1 through v3 stored the parsed reply as a `reply_blob` instead; those logs
+   still read.
 5. Each requested tool call records `tool.started`, transient `tool.output`,
    and a committed ending: `tool.finished` with exit details and bounded output,
    `tool.vetoed` when a hook denies the call, or `tool.finished` with the
