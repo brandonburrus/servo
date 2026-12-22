@@ -769,11 +769,11 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S490** — Tag MCP connections by generation, coordinate OAuth refresh, bound failure backoff and timeouts, and cover the 2026-07-28 MCP response shapes.
     - [x] **S491** — Make protocol types `#[non_exhaustive]`, preserve unknown events, move `API_VERSION` with compatibility checks, add schema derivation and snapshots, and clean up wire shapes.
     - [x] **S492** — Introduce per-point typed hooks, host-only APIs, explicit priority phases, split error taxonomy, and remove plugin-specific seams.
-    - [ ] **S493** — Split `SessionHandle` and `SessionManager` by role, add the SDK `testing` feature, feature-gate the SDK contract crate, and move the canonical message model to ordered content blocks.
+    - [x] **S493** — Split `SessionHandle` and `SessionManager` by role, add the SDK `testing` feature, feature-gate the SDK contract crate, and move the canonical message model to ordered content blocks.
     - [x] **S494** — Add torn-tail property tests, encoding determinism, criterion benchmarks, fuzz targets, and eval harness CI with a committed baseline template and compare command.
     - [ ] **S495** — Move blocking I/O off the runtime, share HTTP clients, cut serialization copies, make transcript growth linear, cache the snapshot, bound listings and startup work, start MCP lazily, and bound MCP listings.
     - [ ] **S496** — Preserve the bench evidence while optimizing TUI parsing, caching, virtualization, mouse coalescing, idle frame skipping, and tool-call folding.
-    - [ ] **S497** — Extract a pure transcript reducer for live and resumed sessions, separate committed and transient payloads, decompose `Session`, and split store concerns.
+    - [x] **S497** — Extract a pure transcript reducer for live and resumed sessions, separate committed and transient payloads, decompose `Session`, and split store concerns.
     - [ ] **S498** — Give the store layout an SDK reader, unify session assembly and one driver, route `servo run` through the manager, and delete the dead headless path.
     - [ ] **S499** — Consolidate the verb table with access and needs descriptors, add the plugin verb seam and structured stop kinds, unify plugin loading, palette rendering, slash commands, overlays, typed input, config schema/loading, telemetry, provider assumptions, and sandbox policy types.
     - [ ] **S500** — Share plugin facilities through the SDK: store log reader, durable plugin state, public budgeting tally, frontmatter/filesystem/argv helpers, structural plugin cleanups, and the MCP HTTP adapter decision.

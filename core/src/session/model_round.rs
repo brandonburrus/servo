@@ -1,0 +1,503 @@
+//! One model round: build the request, attempt and stream it, record the reply.
+
+use super::*;
+
+/// One model round of a turn, bound to the session and turn it runs in.
+pub(super) struct ModelRound<'a> {
+    session: &'a Session,
+    turn_id: &'a TurnId,
+}
+
+impl<'a> ModelRound<'a> {
+    pub(super) fn new(session: &'a Session, turn_id: &'a TurnId) -> Self {
+        Self { session, turn_id }
+    }
+
+    /// Ask the model one round: build the request, then attempt and stream it.
+    pub(super) async fn run(&self, cancel: &CancellationToken) -> Round {
+        match self.build(cancel).await {
+            Ok((request, message_ids, messages_blob, tools_blob)) => {
+                self.attempt(request, message_ids, messages_blob, tools_blob, cancel)
+                    .await
+            }
+            Err(round) => round,
+        }
+    }
+
+    /// Build the request for this round, running request hooks and redaction.
+    async fn build(
+        &self,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<(ModelRequest, Vec<MsgId>, Option<BlobRef>, Option<BlobRef>), Round>
+    {
+        let snapshot = self.session.context_snapshot();
+        let mut request = ModelRequest::new(
+            self.session.prompt.text().to_owned(),
+            self.session.context_policy.view(&snapshot),
+            if self.session.tools_disabled {
+                Vec::new()
+            } else {
+                ToolDefinition::bash()
+            },
+            self.session.settings.params.clone(),
+            self.session.effective_effort().cloned(),
+            self.session.settings.reasoning.caching == CacheMode::Markers,
+            servo_agent_sdk::Media::default(),
+        );
+        // The ids the request cites are the session's, not the request's: they name
+        // the transcript the round was built from, so a hook that changes what is
+        // sent changes what the model reads rather than what the log says it read.
+        let message_ids: Vec<MsgId> = self.session.transcript.logged_ids().cloned().collect();
+        // Asked once per round rather than per attempt: a hook that describes the
+        // request is describing the round, and a retry is the same round sent again.
+        if self.session.hooks.has(HookPoint::ModelRequest) {
+            let (edited, verdict) = self
+                .session
+                .hooks
+                .run_model_request(ModelRequestInput::new(request), Some(cancel))
+                .await;
+            request = edited.request;
+            if verdict.is_stop() {
+                return Err(Round::Stopped(verdict));
+            }
+        }
+        if let Some(pass) = self.session.redaction.pass() {
+            pass.request(&mut request);
+        }
+        if let Some(effort) = &request.reasoning_effort
+            && let Err(error) = self.session.accept_effort(effort)
+        {
+            return Err(Round::Failed {
+                error,
+                // Nothing was asked of the model, so nothing was said.
+                said: Reply::default(),
+            });
+        }
+        // After the hooks and the redaction, so a hook that rewrote the messages is
+        // answered for too, and before the request is recorded, so what
+        // `messages_blob` holds is what goes out.
+        let left_out = self
+            .session
+            .leave_out_refused_attachments(&mut request.messages);
+        if !left_out.is_empty()
+            && !self
+                .session
+                .turn
+                .degrade_noted
+                .swap(true, Ordering::Relaxed)
+        {
+            self.session.emitter.commit(CommittedPayload::Warning {
+                code: ATTACHMENTS_WARNING.to_owned(),
+                message: format!(
+                    "{} attachments already in this conversation were left out of the request: \
+                     provider `{}` model `{}` is declared not to accept them. They stay in the \
+                     log and are sent again to a model that takes them",
+                    left_out
+                        .iter()
+                        .map(|part| part.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" and "),
+                    self.session.settings.provider,
+                    self.session.settings.model,
+                ),
+            });
+        }
+        match self.session.load_media(&request.messages) {
+            Ok(media) => request.media = media,
+            Err(error) => {
+                return Err(Round::Failed {
+                    error,
+                    // Nothing was asked of the model, so nothing was said.
+                    said: Reply::default(),
+                });
+            }
+        }
+        // The record names the hash of the text about to be sent, so a hook that
+        // replaced the prompt leaves a hash whose bytes were never written: the
+        // session stored the prompt it started with, not this one. A store that
+        // cannot take it fails the round rather than cite what cannot be read.
+        if request.system_prompt != self.session.prompt.text()
+            && let Some(store) = &self.session.settings.blobs
+            && let Err(error) = store.write(request.system_prompt.as_bytes())
+        {
+            return Err(Round::Failed {
+                error: Error::Other(format!(
+                    "the system prompt a hook wrote could not be stored: {error}"
+                )),
+                // Nothing was asked of the model, so nothing was said.
+                said: Reply::default(),
+            });
+        }
+        // A hook may rewrite the messages or the tool list as well, and neither is
+        // recoverable from the rest of the record: `message_ids` names the
+        // transcript the round was built from, not what a hook left in its place,
+        // and an emptied or added tool list is not the built-in schema. What was
+        // sent is stored and cited, or the request could never be re-encoded.
+        let (messages_blob, tools_blob) = match self.session.rewritten(&request) {
+            Ok(blobs) => blobs,
+            Err(error) => {
+                return Err(Round::Failed {
+                    error,
+                    // Nothing was asked of the model, so nothing was said.
+                    said: Reply::default(),
+                });
+            }
+        };
+        Ok((request, message_ids, messages_blob, tools_blob))
+    }
+
+    /// Send the built request with retries and fold the streamed reply.
+    async fn attempt(
+        &self,
+        request: ModelRequest,
+        message_ids: Vec<MsgId>,
+        messages_blob: Option<BlobRef>,
+        tools_blob: Option<BlobRef>,
+        cancel: &CancellationToken,
+    ) -> Round {
+        let turn_id = self.turn_id;
+        let provider = Arc::clone(&self.session.provider);
+        let stream_redaction = self.session.redaction.pass();
+        let partial: Mutex<Reply> = Mutex::new(Reply::default());
+        let last: Mutex<Option<ReqId>> = Mutex::new(None);
+        let attempts = AtomicU32::new(0);
+        let (emitter, settings) = (&self.session.emitter, &self.session.settings);
+
+        let attempt = || {
+            let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
+            let req_id = ReqId::from(self.session.mint("req"));
+            *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
+            let request = request.clone();
+            let message_ids = message_ids.clone();
+            let messages_blob = messages_blob.clone();
+            let tools_blob = tools_blob.clone();
+            let provider = Arc::clone(&provider);
+            let cancel = cancel.clone();
+            let stream_redaction = stream_redaction.clone();
+            let partial = &partial;
+            async move {
+                let wire = provider.encode(&request)?;
+                // Hashed from what is about to be sent, not from the session's
+                // prompt: a `model.request` hook may have rewritten it, and the
+                // record has to name the text the model will actually read.
+                let system_prompt_sha256 = sha256_hex(request.system_prompt.as_bytes());
+                let body_sha256 = sha256_hex(&wire.body);
+                emitter.commit(CommittedPayload::ModelRequest {
+                    turn_id: turn_id.clone(),
+                    req_id: req_id.clone(),
+                    attempt: n,
+                    provider: settings.provider.clone(),
+                    api: settings.api.clone(),
+                    encoder_version: provider.encoder_version(),
+                    model: settings.model.clone(),
+                    reasoning_effort: request.reasoning_effort.clone(),
+                    cache_markers: request.cache_markers,
+                    message_ids,
+                    messages_blob,
+                    tools_blob,
+                    params: request.params,
+                    system_prompt_sha256,
+                    body_sha256,
+                    body_len: wire.body.len() as u64,
+                });
+                // A request the log could not take must not reach the network:
+                // this runs on every attempt, so a retry cannot slip past it.
+                if let Some(error) = emitter.failure() {
+                    return Err(store_error(error));
+                }
+
+                *partial.lock().expect("the reply slot is only locked here") = Reply::default();
+                let started = Instant::now();
+                let mut thinking: Option<Instant> = None;
+                let mut thought_ms = None;
+                let mut stream = provider.send(wire, cancel).await?;
+                let mut stream_error = None;
+                let mut redacted_stream = StreamedReply::default();
+                let mut tool_slots = ToolCallSlots::default();
+                while let Some(delta) = futures::StreamExt::next(&mut stream).await {
+                    let delta = match delta {
+                        Ok(delta) => tool_slots.admit(delta),
+                        Err(error) => {
+                            stream_error = Some(error);
+                            break;
+                        }
+                    };
+                    // With a redactor active, each field streams through its own
+                    // holdback buffer: safe prefixes go out as they arrive, while a
+                    // tail that may still complete a secret stays buffered. A later
+                    // field waits while an earlier one is still holding bytes so the
+                    // live transcript never shows answer text or a tool call ahead
+                    // of the reasoning or prose it follows.
+                    match &stream_redaction {
+                        Some(pass) => {
+                            for event in redacted_stream.push(&req_id, &delta, pass) {
+                                emitter.transient(event);
+                            }
+                        }
+                        None => {
+                            if let Some(event) = delta_event(&req_id, &delta) {
+                                emitter.transient(event);
+                            }
+                        }
+                    }
+                    // Measured as the window the model spent reasoning, not as the
+                    // wait before it started: a surface counting a thought it is
+                    // watching and a log reporting one that already passed are the
+                    // same clock, and the window is the number a reader wants.
+                    match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
+                        (None, true) => thinking = Some(Instant::now()),
+                        (Some(since), false) if thought_ms.is_none() => {
+                            thought_ms = Some(since.elapsed().as_millis() as u64);
+                        }
+                        _ => {}
+                    }
+                    let mut shared = partial.lock().expect("the reply slot is only locked here");
+                    shared.apply(delta);
+                    // The window is closed on the shared reply as soon as it ends,
+                    // not copied out of these locals on success alone: a stream that
+                    // is interrupted or fails still has a thought that was measured,
+                    // and the surface has already drawn it counting.
+                    shared.thought_ms = thought_ms;
+                }
+                if let Some(pass) = &stream_redaction {
+                    for event in redacted_stream.finish(&req_id, pass) {
+                        emitter.transient(event);
+                    }
+                    let snapshot = partial
+                        .lock()
+                        .expect("the reply slot is only locked here")
+                        .clone();
+                    for event in redacted_tool_call_events(&req_id, &snapshot, pass) {
+                        emitter.transient(event);
+                    }
+                }
+                if let Some(error) = stream_error {
+                    return Err(error);
+                }
+                // A reply that streamed nothing but thoughts never left the window,
+                // so the window is closed here instead, and on the shared reply as
+                // well: a stream that ends without a reason is a failure the caller
+                // reports, and it still took the time it took to think.
+                let thought_ms =
+                    thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
+                partial
+                    .lock()
+                    .expect("the reply slot is only locked here")
+                    .thought_ms = thought_ms;
+                let reply = Reply {
+                    req_id: req_id.clone(),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    thought_ms,
+                    ..partial
+                        .lock()
+                        .expect("the reply slot is only locked here")
+                        .clone()
+                };
+                if reply.finish.is_none() {
+                    return Err(Error::Stream(
+                        "the reply ended before saying why it stopped".to_owned(),
+                    ));
+                }
+                Ok(reply)
+            }
+        };
+
+        let outcome = attempt_with_retry(&self.session.settings.retry, cancel, attempt, |notice| {
+            emitter.commit(CommittedPayload::ModelRetry {
+                req_id: last_req(&last),
+                attempt: notice.attempt,
+                error_kind: notice.kind(),
+                status: notice.status(),
+                retry_in_ms: notice.retry_in_ms(),
+            });
+        })
+        .await;
+
+        match outcome {
+            Ok(Some(reply)) => Round::Reply(reply),
+            Ok(None) => {
+                let partial = partial
+                    .lock()
+                    .expect("the reply slot is only locked here")
+                    .clone();
+                Round::Interrupted(Reply {
+                    req_id: last_req(&last),
+                    ..partial
+                })
+            }
+            Err(error) => {
+                // Provider errors can echo the key or a URL credential, so they
+                // cross the same boundary as model text before being recorded.
+                let redacted = self.session.redaction.redact_error(error);
+                emitter.commit(CommittedPayload::ModelError {
+                    req_id: last_req(&last),
+                    error_kind: error_kind(&redacted),
+                    status: redacted.status(),
+                    message: redacted.to_string(),
+                });
+                // An endpoint that refuses a request carrying a file, for a model
+                // nobody said refuses files, is most likely telling us the model
+                // cannot read it. Said once, where the person can act on it.
+                if self.session.settings.reasoning.parts.is_none()
+                    && matches!(redacted.status(), Some(400 | 415 | 422))
+                    && request.messages.iter().any(carries_attachment)
+                {
+                    emitter.commit(CommittedPayload::Warning {
+                        code: ATTACHMENTS_WARNING.to_owned(),
+                        message: format!(
+                            "the endpoint refused a request that carried an attachment; if \
+                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
+                             servo refuses them before sending",
+                            self.session.settings.model
+                        ),
+                    });
+                }
+                let said = Reply {
+                    req_id: last_req(&last),
+                    ..partial
+                        .lock()
+                        .expect("the reply slot is only locked here")
+                        .clone()
+                };
+                Round::Failed {
+                    error: redacted,
+                    said,
+                }
+            }
+        }
+    }
+}
+
+impl Session {
+    /// The blobs a rewritten request's message list and tool list are stored in,
+    /// when a `ModelRequest` hook changed either.
+    pub(super) fn rewritten(
+        &self,
+        request: &ModelRequest,
+    ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
+        let Some(store) = &self.settings.blobs else {
+            return Ok((None, None));
+        };
+        // Comparing unconditionally also covers a request the host redacted at
+        // its own boundary without a hook: what was sent is stored and cited, or
+        // the request could never be re-encoded on replay.
+        let mut messages = None;
+        if request.messages != self.messages() {
+            let bytes = listed(&request.messages, "messages")?;
+            messages = Some(store.write(&bytes).map_err(|error| {
+                Error::Other(format!(
+                    "the messages a hook wrote could not be stored: {error}"
+                ))
+            })?);
+        }
+        let mut tools = None;
+        if request.tools != ToolDefinition::bash() {
+            let bytes = listed(&request.tools, "tools")?;
+            tools = Some(store.write(&bytes).map_err(|error| {
+                Error::Other(format!(
+                    "the tools a hook wrote could not be stored: {error}"
+                ))
+            })?);
+        }
+        Ok((messages, tools))
+    }
+
+    /// Resolve the parsed reply into the reference the log stores: written
+    /// through the configured store when there is one, hashed in place otherwise.
+    pub(super) fn parsed_reply_blob_for(
+        &self,
+        reply: &Reply,
+        finish: &FinishReason,
+    ) -> Result<BlobRef> {
+        let parsed =
+            crate::response::ParsedReply::from_reply(reply.blocks(), finish.clone(), reply.usage);
+        let bytes = parsed.to_bytes();
+        match &self.settings.blobs {
+            Some(store) => store.write(&bytes).map_err(|error| {
+                Error::Other(format!("the model reply could not be stored: {error}"))
+            }),
+            None => Ok(blob_ref(&sha256_hex(&bytes))),
+        }
+    }
+
+    /// Record what the model said, writing the parsed reply first.
+    ///
+    /// An event that cites a blob is only worth committing once the blob exists:
+    /// a reference the log cannot resolve is worse than no response at all, so a
+    /// store failure ends the turn instead of leaving it dangling.
+    pub(super) async fn record(
+        &mut self,
+        reply: Reply,
+        interrupted: bool,
+        turn_id: &TurnId,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolCall>> {
+        // Redact before anything about the reply is written or shown: the parsed
+        // reply blob, the event, the transcript, and the hooks all see the same
+        // scrubbed reply, while the calls handed back to run keep their original
+        // arguments so a command that needs a credential can still use it.
+        let mut reply = reply;
+        let original_calls = reply.calls();
+        if let Some(pass) = self.redaction.pass() {
+            for block in &mut reply.blocks {
+                match block {
+                    ReplyBlock::Reasoning { text, .. } | ReplyBlock::Text { text } => {
+                        pass.text(text);
+                    }
+                    ReplyBlock::ToolCall { .. } => {}
+                }
+            }
+            for call in reply.calls.values_mut() {
+                pass.optional(&mut call.name);
+                pass.arguments(&mut call.arguments);
+            }
+        }
+        let finish = finish_of(&reply);
+        let blob = match self.parsed_reply_blob_for(&reply, &finish) {
+            Ok(blob) => blob,
+            Err(error) => {
+                self.turn_finished(turn_id, TurnReason::Error, None);
+                return Err(error);
+            }
+        };
+        let calls = reply.calls();
+        if self.hooks.has(HookPoint::ModelResponse) {
+            // Read-only: the reply is what the model said, so a hook may watch it
+            // and may not edit the transcript's account of it.
+            let seen = ModelReply::from_blocks(reply.blocks(), finish.clone(), reply.usage);
+            self.hooks
+                .run_model_response(ModelResponseInput::new(seen), Some(cancel))
+                .await;
+        }
+        let msg_id = MsgId::from(self.mint("msg"));
+        // Set before the commit and cleared once the transcript holds the reply:
+        // the sink the commit hands the event to can panic, and a log that names
+        // these calls with no transcript behind them is what `abandon_turn` has to
+        // answer for.
+        let blocks = reply.blocks();
+        self.turn.announcing = Some(calls.clone());
+        self.turn.just_announcing = true;
+        let payload = CommittedPayload::ModelResponse {
+            req_id: reply.req_id,
+            msg_id,
+            blocks,
+            finish_reason: finish,
+            usage: reply.usage,
+            latency_ms: reply.latency_ms,
+            thought_ms: reply.thought_ms,
+            reply_blob: blob,
+            interrupted,
+        };
+        self.emitter.commit(payload.clone());
+        // A reply that reports no usage (zero, or an interrupted one) says nothing
+        // about the context's size, so the last reading stands.
+        if reply.usage.input_tokens > 0 {
+            self.last_input_tokens = Some(reply.usage.input_tokens);
+            self.last_usage = Some(reply.usage);
+        }
+        self.transcript.apply(&EventPayload::from(payload.clone()));
+        self.turn.announcing = None;
+        self.turn.just_announcing = false;
+        Ok(original_calls)
+    }
+}

@@ -7887,7 +7887,7 @@ async fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
     // The only `reasoning.changed` is the one `set_reasoning` wrote: the
     // withdrawal is part of the reload's own record.
     assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned())]);
-    assert!(session.reasoning_by_model.is_empty());
+    assert!(session.reasoning.is_empty());
     let events = committed(&keeps);
     assert!(super::reasoning_memory(&events).is_empty());
     let folded = crate::fold::fold(events).session.expect("session info");

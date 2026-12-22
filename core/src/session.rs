@@ -31,11 +31,19 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 mod escalation;
+mod model_round;
 mod owner;
 mod person_shell;
+mod phase;
+mod reasoning;
+mod turn_state;
 
 pub(crate) use escalation::Approvals;
+use model_round::ModelRound;
 pub(crate) use owner::OwnerRequests;
+use phase::SessionPhase;
+use reasoning::ReasoningMemory;
+use turn_state::TurnState;
 
 use crate::aside::{AsideSeed, Seed};
 use crate::attachment::Attachment;
@@ -131,7 +139,7 @@ pub struct ModelChoice {
 }
 
 /// The provider and model a remembered reasoning effort belongs to.
-type ModelKey = (String, String);
+pub(super) type ModelKey = (String, String);
 
 /// Told when the running turn has recorded its start.
 type TurnStartedHook = Box<dyn FnOnce(Result<()>) + Send>;
@@ -597,9 +605,6 @@ pub struct Session {
     /// all, up to `MAX_BYTES` each. A resumed session fills it a round at a time
     /// and only for what the request cites.
     media: Mutex<Media>,
-    /// Whether this turn already said it left attachments out of a request, so a
-    /// turn of many rounds says it once.
-    degrade_noted: AtomicBool,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
     /// The host boundary that scrubs secrets before anything is stored, shown,
@@ -611,48 +616,17 @@ pub struct Session {
     /// can be started before this session's first turn: whichever of the two
     /// speaks first writes it, and the other finds it written.
     identity: Identity,
-    /// Whether `session.start` has been asked. A session that is opened and never
-    /// used never announces itself, so its hooks set nothing up.
-    announced: bool,
-    /// Whether `session.end` has been asked.
-    ended: bool,
+    /// Where the session is in its `session.start`/`session.end` lifecycle.
+    phase: SessionPhase,
     /// The selector a child session inherits, when a surface installed one.
     selector: Option<ModelSelector>,
-    /// The reasoning selector a surface installed, so a change is visible through
-    /// the handle that surface drives.
-    reasoning_selector: Option<ReasoningSelector>,
-    /// The explicit reasoning effort remembered for each provider/model, set
-    /// through `/effort` and restored when the session switches back to it.
-    reasoning_by_model: BTreeMap<ModelKey, ReasoningEffort>,
-    /// The `api` of each model a level was chosen on before the first message,
-    /// which the `model.changed` recording that choice has to name.
-    api_by_model: BTreeMap<ModelKey, String>,
+    /// Per-model reasoning effort memory and the selector a surface reads it through.
+    reasoning: ReasoningMemory,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
-    /// The turn that started and has not finished, when one is open.
-    ///
-    /// Kept here because the task that drives the turns can unwind inside one: a
-    /// provider that panics leaves the log with a `turn.started` and no ending
-    /// unless something outside the turn knows which turn it was.
-    open: Option<TurnId>,
-    /// The calls the reply whose record is being committed announced, from just
-    /// before that commit until the transcript holds the reply.
-    ///
-    /// A sink that panics on the `model.response` it is handed unwinds between
-    /// the two, and the log then names calls the transcript does not hold. The
-    /// abandonment reads them from here, so the results it synthesizes are the
-    /// ones a later resume would otherwise have to invent.
-    announcing: Option<Vec<ToolCall>>,
-    /// Whether those calls are the announced reply itself, rather than a reply
-    /// the transcript already holds.
-    ///
-    /// The results already in the transcript are then none of their business:
-    /// `results_after_current_reply` is scoped by the last assistant message, and
-    /// while the record is being handed over that is still the previous reply. A
-    /// reused call id would find the old result and count it, leaving a call the
-    /// log announces with no result at all.
-    just_announcing: bool,
+    /// Turn-scoped state and the steering inbox.
+    turn: TurnState,
     /// The host-selected context policy shaping the messages each round sends.
     context_policy: Arc<dyn ContextPolicy>,
     /// Where this session publishes its context for the handle a command runs
@@ -667,9 +641,6 @@ pub struct Session {
     tools_disabled: bool,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
     tools_refused: bool,
-    /// Whether the last reply ended at the output token limit, which a caller
-    /// waiting for the whole answer needs to know.
-    last_reply_truncated: bool,
     /// Told once the running turn's start is in the log, or with why it could
     /// not be. A driver installs it before a turn so the send that opens it is
     /// answered only after `turn.started` is recorded.
@@ -682,9 +653,6 @@ pub struct Session {
     /// The best-effort title request started for the first message, kept so a
     /// session that ends or drops first cancels it before the emitter is released.
     title_task: Option<tokio::task::JoinHandle<()>>,
-    /// Input steered into the turn that is running, left by the task that drives
-    /// this session and read by the turn at its next round boundary.
-    steering: Steering,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
@@ -742,12 +710,10 @@ impl Session {
     ) -> Self {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], false);
-        let mut reasoning_by_model = BTreeMap::new();
-        let mut api_by_model = BTreeMap::new();
+        let mut reasoning = ReasoningMemory::new();
         if let Some(effort) = &settings.reasoning_effort {
             let key = (settings.provider.clone(), settings.model.clone());
-            api_by_model.insert(key.clone(), settings.api.clone());
-            reasoning_by_model.insert(key, effort.clone());
+            reasoning.insert(key, settings.api.clone(), effort.clone());
         }
         let session = Self {
             hooks: chain_for(&settings, emitter.clone()),
@@ -763,32 +729,23 @@ impl Session {
             emitter,
             transcript: Transcript::new(),
             media: Mutex::new(Media::default()),
-            degrade_noted: AtomicBool::new(false),
-
             identity,
-            announced: false,
-            ended: false,
+            phase: SessionPhase::Unannounced,
             selector: None,
-            reasoning_selector: None,
-            reasoning_by_model,
-            api_by_model,
+            reasoning,
             ids: Ids::new(),
-            open: None,
-            announcing: None,
-            just_announcing: false,
+            turn: TurnState::new(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
             last_usage: None,
             tools_disabled: false,
             tools_refused: false,
-            last_reply_truncated: false,
 
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
             title_task: None,
-            steering: Steering::default(),
             aside: AsideSeed::default(),
         };
         session.publish_aside();
@@ -854,7 +811,7 @@ impl Session {
             .as_ref()
             .and_then(|info| info.reasoning_effort.clone());
         let current_key = (settings.provider.clone(), settings.model.clone());
-        let mut reasoning_by_model = reasoning_memory(&log.events);
+        let mut reasoning = ReasoningMemory::from_events(&log.events);
         let flag_effort = settings
             .reasoning_effort
             .clone()
@@ -863,8 +820,8 @@ impl Session {
         // that died between `model.changed` and `reasoning.changed` leaves the
         // previous model's level as the recorded one.
         let retained = flag_effort.clone().or_else(|| {
-            reasoning_by_model
-                .get(&current_key)
+            reasoning
+                .remembered(&current_key)
                 .cloned()
                 .filter(|effort| settings.reasoning.supports(effort))
         });
@@ -872,19 +829,12 @@ impl Session {
         // matches the level the log last recorded for another one.
         let resumed_effort = flag_effort.clone().filter(|flag| {
             recorded_effort.as_ref() != Some(flag)
-                || reasoning_by_model.get(&current_key) != Some(flag)
+                || reasoning.remembered(&current_key) != Some(flag)
         });
-        let withdrawn = retained.is_none() && reasoning_by_model.contains_key(&current_key);
+        let withdrawn = retained.is_none() && reasoning.contains(&current_key);
         let after_resume = resumed_effort.clone().or_else(|| recorded_effort.clone());
         settings.reasoning_effort = retained.clone();
-        match &retained {
-            Some(effort) => {
-                reasoning_by_model.insert(current_key, effort.clone());
-            }
-            None => {
-                reasoning_by_model.remove(&current_key);
-            }
-        }
+        reasoning.remember(current_key, settings.api.clone(), &retained);
         let cache_note = (settings.reasoning.caching != CacheMode::None)
             .then(|| {
                 resume_cache_causes(
@@ -966,32 +916,23 @@ impl Session {
             emitter,
             transcript: Transcript::new(),
             media: Mutex::new(Media::default()),
-            degrade_noted: AtomicBool::new(false),
-
             identity,
-            announced: false,
-            ended: false,
+            phase: SessionPhase::Unannounced,
             selector: None,
-            reasoning_selector: None,
-            reasoning_by_model,
-            api_by_model: BTreeMap::new(),
+            reasoning,
             ids: Ids::starting(recovery.last_counter + 1),
-            open: None,
-            announcing: None,
-            just_announcing: false,
+            turn: TurnState::new(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
             last_usage: None,
             tools_disabled: false,
             tools_refused: false,
-            last_reply_truncated: false,
 
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
             title_task: None,
-            steering: Steering::default(),
             aside: AsideSeed::default(),
         };
         session.transcript = transcript;
@@ -1093,7 +1034,7 @@ impl Session {
         }
         self.redaction.add_seeds(redaction);
         let target = (choice.provider.clone(), choice.model.clone());
-        let remembered = self.reasoning_by_model.get(&target).cloned();
+        let remembered = self.reasoning.remembered(&target).cloned();
         let retained = remembered
             .clone()
             .filter(|effort| reasoning.supports(effort));
@@ -1126,7 +1067,7 @@ impl Session {
             }
         }
         if withdrawn {
-            self.reasoning_by_model.remove(&target);
+            self.reasoning.remove(&target);
         }
         self.settings.model = choice.model.clone();
         self.settings.provider = choice.provider.clone();
@@ -1176,7 +1117,7 @@ impl Session {
     }
 
     fn sync_reasoning(&self) {
-        if let Some(selector) = &self.reasoning_selector {
+        if let Some(selector) = self.reasoning.selector() {
             selector.set(self.reasoning_info());
         }
         // The window is the same per-model profile as the levels, so every change
@@ -1239,7 +1180,7 @@ impl Session {
     /// Whether the last turn's final reply stopped at the output token limit.
     #[must_use]
     pub fn last_reply_truncated(&self) -> bool {
-        self.last_reply_truncated
+        self.turn.last_reply_truncated
     }
 
     /// Hand the hooks the handle a command running in this session is given, so a
@@ -1323,15 +1264,13 @@ impl Session {
     /// Hand the session the selector a surface reads the reasoning effort from.
     pub fn share_reasoning(&mut self, selector: &ReasoningSelector) {
         selector.set(self.reasoning_info());
-        self.reasoning_selector = Some(selector.clone());
+        self.reasoning.set_selector(Some(selector.clone()));
     }
 
     /// The selector this session uses now, for another handle on the same effort.
     #[must_use]
     pub fn shared_reasoning(&self) -> ReasoningSelector {
-        self.reasoning_selector
-            .clone()
-            .unwrap_or_else(|| ReasoningSelector::new(self.reasoning_info()))
+        self.reasoning.shared_selector(self.reasoning_info())
     }
 
     /// Ask the next turns to use `effort`, or clear the override with `None` and
@@ -1378,16 +1317,8 @@ impl Session {
     /// Remember or clear the explicit effort for the model this session asks.
     fn remember_reasoning(&mut self, effort: &Option<ReasoningEffort>) {
         let key = (self.settings.provider.clone(), self.settings.model.clone());
-        match effort {
-            Some(effort) => {
-                self.api_by_model
-                    .insert(key.clone(), self.settings.api.clone());
-                self.reasoning_by_model.insert(key, effort.clone());
-            }
-            None => {
-                self.reasoning_by_model.remove(&key);
-            }
-        }
+        let api = self.settings.api.clone();
+        self.reasoning.remember(key, api, effort);
     }
 
     /// What the first commit writes: `session.created` for the model in use,
@@ -1395,31 +1326,9 @@ impl Session {
     /// the switches that replay them and the return to this one. `session.created`
     /// holds one level, so a resume would otherwise forget the rest.
     fn identity_records(&self) -> Vec<CommittedPayload> {
-        let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         let current = (self.settings.provider.clone(), self.settings.model.clone());
-        for (key, effort) in &self.reasoning_by_model {
-            let Some(api) = self.api_by_model.get(key).filter(|_| *key != current) else {
-                continue;
-            };
-            records.push(CommittedPayload::ModelChanged {
-                provider: key.0.clone(),
-                model: key.1.clone(),
-                api: api.clone(),
-            });
-            records.push(CommittedPayload::ReasoningChanged {
-                reasoning_effort: Some(effort.clone()),
-            });
-        }
-        if records.len() > 1 {
-            records.push(CommittedPayload::ModelChanged {
-                provider: current.0,
-                model: current.1,
-                api: self.settings.api.clone(),
-            });
-            records.push(CommittedPayload::ReasoningChanged {
-                reasoning_effort: self.settings.reasoning_effort.clone(),
-            });
-        }
+        let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
+        records.extend(self.reasoning.records(&self.settings, &current));
         records
     }
 
@@ -1530,7 +1439,7 @@ impl Session {
 
     /// Where the task that drives this session leaves input for the running turn.
     pub(crate) fn steering(&self) -> Steering {
-        self.steering.clone()
+        self.turn.steering.clone()
     }
 
     /// Install the host's redaction boundary.
@@ -1786,7 +1695,7 @@ impl Session {
         drop(settling);
         // Last, with the new wiring all in place. A session that has not started
         // owes nobody an end, and announces whatever it holds when it does.
-        if self.announced && !self.ended {
+        if self.phase.live() {
             removed
                 .run_session_end(SessionEndInput::new(before, EndReason::Completed), None)
                 .await;
@@ -1928,7 +1837,7 @@ impl Session {
         // Open from the first moment the turn is running, start hooks included,
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
-        self.steering.open(turn_id.clone());
+        self.turn.steering.open(turn_id.clone());
         self.announce_start().await;
         let outcome = self
             .run_turn(turn_id, input, attachments, origin, cancel)
@@ -1994,7 +1903,7 @@ impl Session {
     /// opened and never used never announces itself, and so has nothing to tear
     /// down: the pair stays honest at both ends.
     async fn announce_start(&mut self) {
-        if std::mem::replace(&mut self.announced, true) {
+        if !self.phase.announce() {
             return;
         }
         let info = self.info();
@@ -2020,7 +1929,7 @@ impl Session {
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
-        if !self.announced {
+        if !self.phase.announced() {
             // Nothing announced the session, so no hook pair is spent. Background
             // jobs are not commands a turn started: a plugin may have started one
             // before the first turn, and this close still sweeps them.
@@ -2042,7 +1951,7 @@ impl Session {
                 None => Ok(()),
             };
         }
-        if std::mem::replace(&mut self.ended, true) {
+        if !self.phase.end() {
             return Ok(());
         }
         if let Some(title) = self.title_task.take() {
@@ -2137,7 +2046,7 @@ impl Session {
     /// turn be finished where the unwind is caught rather than read back by the
     /// next resume as an interruption.
     fn turn_started(&mut self, turn_id: &TurnId) {
-        self.open = Some(turn_id.clone());
+        self.turn.open = Some(turn_id.clone());
         self.emitter.commit(CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
@@ -2165,7 +2074,7 @@ impl Session {
         reason: TurnReason,
         stopped_by: Option<StoppedBy>,
     ) {
-        self.open = None;
+        self.turn.open = None;
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
@@ -2189,14 +2098,14 @@ impl Session {
         // nothing: until its group is stopped that is a claim the workspace can
         // contradict.
         self.stop_stray_commands();
-        let Some(turn_id) = self.open.take() else {
+        let Some(turn_id) = self.turn.open.take() else {
             return;
         };
         // A reply whose record reached the sink and whose transcript entry did not:
         // the log announces its calls, so they are the ones that need results even
         // though nothing in memory holds them yet.
-        let announcing = self.announcing.take();
-        let just_announcing = std::mem::take(&mut self.just_announcing);
+        let announcing = self.turn.announcing.take();
+        let just_announcing = std::mem::take(&mut self.turn.just_announcing);
         let calls = announcing.unwrap_or_else(|| self.transcript.last_reply_calls());
         // Both a call that never ran and one that was running when the provider
         // panicked produce nothing the log can vouch for, which is what the
@@ -2426,7 +2335,7 @@ impl Session {
     /// cancelled is requeued the same way.
     async fn deliver_steering(&mut self, cancel: &CancellationToken) -> Option<Verdict> {
         while !cancel.is_cancelled() {
-            let mut text = self.steering.pop()?;
+            let mut text = self.turn.steering.pop()?;
             if self.hooks.has(HookPoint::UserMessage) {
                 let typed = text.clone();
                 let (edited, verdict) = self
@@ -2440,7 +2349,7 @@ impl Session {
                 // for the task that drives the session to run as a turn of its own,
                 // hooks and all.
                 if cancel.is_cancelled() {
-                    self.steering.restore(typed);
+                    self.turn.steering.restore(typed);
                     return None;
                 }
                 if verdict.is_stop() {
@@ -2460,8 +2369,7 @@ impl Session {
         origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.last_reply_truncated = false;
-        self.degrade_noted.store(false, Ordering::Relaxed);
+        self.turn.begin();
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -2535,14 +2443,14 @@ impl Session {
                 return Ok(self.finish_stopped(&turn_id, &verdict));
             }
 
-            let reply = match self.round(&turn_id, cancel).await {
+            let reply = match ModelRound::new(self, &turn_id).run(cancel).await {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
                     // A cancelled round that produced nothing is not a reply: the
                     // log records that the model was asked and nothing came back,
                     // not an empty message the transcript would have to carry.
                     let calls = if !reply.text().is_empty() || !reply.calls().is_empty() {
-                        self.record_response(reply, true, &turn_id, cancel).await?
+                        self.record(reply, true, &turn_id, cancel).await?
                     } else {
                         Vec::new()
                     };
@@ -2580,8 +2488,7 @@ impl Session {
                             finish: Some(FinishReason::new(FinishReason::ERROR)),
                             ..said
                         };
-                        self.record_response(text_only, true, &turn_id, cancel)
-                            .await?;
+                        self.record(text_only, true, &turn_id, cancel).await?;
                     }
                     self.turn_finished(&turn_id, TurnReason::Error, None);
                     return Err(redacted);
@@ -2600,8 +2507,9 @@ impl Session {
             // queues instead, and until then one already accepted is read before
             // the turn may end. A reply with calls is never the last.
             let unenumerated = finish.is_unenumerated();
-            let last = (reply.calls().is_empty() || unenumerated) && self.steering.close_if_empty();
-            let calls = self.record_response(reply, false, &turn_id, cancel).await?;
+            let last =
+                (reply.calls().is_empty() || unenumerated) && self.turn.steering.close_if_empty();
+            let calls = self.record(reply, false, &turn_id, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
             // `model.response` hook is where one does — ends the turn here. A reply
@@ -2636,7 +2544,7 @@ impl Session {
                 // Set from every reply with no calls, not only a cut one: a reply
                 // that hit the limit can be followed by another in the same turn when
                 // steered input arrived, and the answer is the last one.
-                self.last_reply_truncated = finish.is_length();
+                self.turn.last_reply_truncated = finish.is_length();
                 if finish.is_length() {
                     self.emitter.commit(CommittedPayload::Warning {
                         code: "truncated".to_owned(),
@@ -2670,457 +2578,6 @@ impl Session {
                     stopped_by: None,
                 });
             }
-        }
-    }
-
-    /// One model round: encode, send with retries, and fold the stream back into
-    /// a reply. The events it commits are the whole record of the attempt.
-    async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
-        let snapshot = self.context_snapshot();
-        let mut request = ModelRequest::new(
-            self.prompt.text().to_owned(),
-            self.context_policy.view(&snapshot),
-            if self.tools_disabled {
-                Vec::new()
-            } else {
-                ToolDefinition::bash()
-            },
-            self.settings.params.clone(),
-            self.effective_effort().cloned(),
-            self.settings.reasoning.caching == CacheMode::Markers,
-            servo_agent_sdk::Media::default(),
-        );
-        // The ids the request cites are the session's, not the request's: they name
-        // the transcript the round was built from, so a hook that changes what is
-        // sent changes what the model reads rather than what the log says it read.
-        let message_ids: Vec<MsgId> = self.transcript.logged_ids().cloned().collect();
-        // Asked once per round rather than per attempt: a hook that describes the
-        // request is describing the round, and a retry is the same round sent again.
-        if self.hooks.has(HookPoint::ModelRequest) {
-            let (edited, verdict) = self
-                .hooks
-                .run_model_request(ModelRequestInput::new(request), Some(cancel))
-                .await;
-            request = edited.request;
-            if verdict.is_stop() {
-                return Round::Stopped(verdict);
-            }
-        }
-        if let Some(pass) = self.redaction.pass() {
-            pass.request(&mut request);
-        }
-        if let Some(effort) = &request.reasoning_effort
-            && let Err(error) = self.accept_effort(effort)
-        {
-            return Round::Failed {
-                error,
-                // Nothing was asked of the model, so nothing was said.
-                said: Reply::default(),
-            };
-        }
-        // After the hooks and the redaction, so a hook that rewrote the messages is
-        // answered for too, and before the request is recorded, so what
-        // `messages_blob` holds is what goes out.
-        let left_out = self.leave_out_refused_attachments(&mut request.messages);
-        if !left_out.is_empty() && !self.degrade_noted.swap(true, Ordering::Relaxed) {
-            self.emitter.commit(CommittedPayload::Warning {
-                code: ATTACHMENTS_WARNING.to_owned(),
-                message: format!(
-                    "{} attachments already in this conversation were left out of the request: \
-                     provider `{}` model `{}` is declared not to accept them. They stay in the \
-                     log and are sent again to a model that takes them",
-                    left_out
-                        .iter()
-                        .map(|part| part.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" and "),
-                    self.settings.provider,
-                    self.settings.model,
-                ),
-            });
-        }
-        match self.load_media(&request.messages) {
-            Ok(media) => request.media = media,
-            Err(error) => {
-                return Round::Failed {
-                    error,
-                    // Nothing was asked of the model, so nothing was said.
-                    said: Reply::default(),
-                };
-            }
-        }
-        // The record names the hash of the text about to be sent, so a hook that
-        // replaced the prompt leaves a hash whose bytes were never written: the
-        // session stored the prompt it started with, not this one. A store that
-        // cannot take it fails the round rather than cite what cannot be read.
-        if request.system_prompt != self.prompt.text()
-            && let Some(store) = &self.settings.blobs
-            && let Err(error) = store.write(request.system_prompt.as_bytes())
-        {
-            return Round::Failed {
-                error: Error::Other(format!(
-                    "the system prompt a hook wrote could not be stored: {error}"
-                )),
-                // Nothing was asked of the model, so nothing was said.
-                said: Reply::default(),
-            };
-        }
-        // A hook may rewrite the messages or the tool list as well, and neither is
-        // recoverable from the rest of the record: `message_ids` names the
-        // transcript the round was built from, not what a hook left in its place,
-        // and an emptied or added tool list is not the built-in schema. What was
-        // sent is stored and cited, or the request could never be re-encoded.
-        let (messages_blob, tools_blob) = match self.rewritten(&request) {
-            Ok(blobs) => blobs,
-            Err(error) => {
-                return Round::Failed {
-                    error,
-                    // Nothing was asked of the model, so nothing was said.
-                    said: Reply::default(),
-                };
-            }
-        };
-        let provider = Arc::clone(&self.provider);
-        let stream_redaction = self.redaction.pass();
-        let partial: Mutex<Reply> = Mutex::new(Reply::default());
-        let last: Mutex<Option<ReqId>> = Mutex::new(None);
-        let attempts = AtomicU32::new(0);
-        let (emitter, settings) = (&self.emitter, &self.settings);
-
-        let attempt = || {
-            let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
-            let req_id = ReqId::from(self.mint("req"));
-            *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
-            let request = request.clone();
-            let message_ids = message_ids.clone();
-            let messages_blob = messages_blob.clone();
-            let tools_blob = tools_blob.clone();
-            let provider = Arc::clone(&provider);
-            let cancel = cancel.clone();
-            let stream_redaction = stream_redaction.clone();
-            let partial = &partial;
-            async move {
-                let wire = provider.encode(&request)?;
-                // Hashed from what is about to be sent, not from the session's
-                // prompt: a `model.request` hook may have rewritten it, and the
-                // record has to name the text the model will actually read.
-                let system_prompt_sha256 = sha256_hex(request.system_prompt.as_bytes());
-                let body_sha256 = sha256_hex(&wire.body);
-                emitter.commit(CommittedPayload::ModelRequest {
-                    turn_id: turn_id.clone(),
-                    req_id: req_id.clone(),
-                    attempt: n,
-                    provider: settings.provider.clone(),
-                    api: settings.api.clone(),
-                    encoder_version: provider.encoder_version(),
-                    model: settings.model.clone(),
-                    reasoning_effort: request.reasoning_effort.clone(),
-                    cache_markers: request.cache_markers,
-                    message_ids,
-                    messages_blob,
-                    tools_blob,
-                    params: request.params,
-                    system_prompt_sha256,
-                    body_sha256,
-                    body_len: wire.body.len() as u64,
-                });
-                // A request the log could not take must not reach the network:
-                // this runs on every attempt, so a retry cannot slip past it.
-                if let Some(error) = emitter.failure() {
-                    return Err(store_error(error));
-                }
-
-                *partial.lock().expect("the reply slot is only locked here") = Reply::default();
-                let started = Instant::now();
-                let mut thinking: Option<Instant> = None;
-                let mut thought_ms = None;
-                let mut stream = provider.send(wire, cancel).await?;
-                let mut stream_error = None;
-                let mut redacted_stream = StreamedReply::default();
-                let mut tool_slots = ToolCallSlots::default();
-                while let Some(delta) = futures::StreamExt::next(&mut stream).await {
-                    let delta = match delta {
-                        Ok(delta) => tool_slots.admit(delta),
-                        Err(error) => {
-                            stream_error = Some(error);
-                            break;
-                        }
-                    };
-                    // With a redactor active, each field streams through its own
-                    // holdback buffer: safe prefixes go out as they arrive, while a
-                    // tail that may still complete a secret stays buffered. A later
-                    // field waits while an earlier one is still holding bytes so the
-                    // live transcript never shows answer text or a tool call ahead
-                    // of the reasoning or prose it follows.
-                    match &stream_redaction {
-                        Some(pass) => {
-                            for event in redacted_stream.push(&req_id, &delta, pass) {
-                                emitter.transient(event);
-                            }
-                        }
-                        None => {
-                            if let Some(event) = delta_event(&req_id, &delta) {
-                                emitter.transient(event);
-                            }
-                        }
-                    }
-                    // Measured as the window the model spent reasoning, not as the
-                    // wait before it started: a surface counting a thought it is
-                    // watching and a log reporting one that already passed are the
-                    // same clock, and the window is the number a reader wants.
-                    match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
-                        (None, true) => thinking = Some(Instant::now()),
-                        (Some(since), false) if thought_ms.is_none() => {
-                            thought_ms = Some(since.elapsed().as_millis() as u64);
-                        }
-                        _ => {}
-                    }
-                    let mut shared = partial.lock().expect("the reply slot is only locked here");
-                    shared.apply(delta);
-                    // The window is closed on the shared reply as soon as it ends,
-                    // not copied out of these locals on success alone: a stream that
-                    // is interrupted or fails still has a thought that was measured,
-                    // and the surface has already drawn it counting.
-                    shared.thought_ms = thought_ms;
-                }
-                if let Some(pass) = &stream_redaction {
-                    for event in redacted_stream.finish(&req_id, pass) {
-                        emitter.transient(event);
-                    }
-                    let snapshot = partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .clone();
-                    for event in redacted_tool_call_events(&req_id, &snapshot, pass) {
-                        emitter.transient(event);
-                    }
-                }
-                if let Some(error) = stream_error {
-                    return Err(error);
-                }
-                // A reply that streamed nothing but thoughts never left the window,
-                // so the window is closed here instead, and on the shared reply as
-                // well: a stream that ends without a reason is a failure the caller
-                // reports, and it still took the time it took to think.
-                let thought_ms =
-                    thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
-                partial
-                    .lock()
-                    .expect("the reply slot is only locked here")
-                    .thought_ms = thought_ms;
-                let reply = Reply {
-                    req_id: req_id.clone(),
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    thought_ms,
-                    ..partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .clone()
-                };
-                if reply.finish.is_none() {
-                    return Err(Error::Stream(
-                        "the reply ended before saying why it stopped".to_owned(),
-                    ));
-                }
-                Ok(reply)
-            }
-        };
-
-        let outcome = attempt_with_retry(&self.settings.retry, cancel, attempt, |notice| {
-            emitter.commit(CommittedPayload::ModelRetry {
-                req_id: last_req(&last),
-                attempt: notice.attempt,
-                error_kind: notice.kind(),
-                status: notice.status(),
-                retry_in_ms: notice.retry_in_ms(),
-            });
-        })
-        .await;
-
-        match outcome {
-            Ok(Some(reply)) => Round::Reply(reply),
-            Ok(None) => {
-                let partial = partial
-                    .lock()
-                    .expect("the reply slot is only locked here")
-                    .clone();
-                Round::Interrupted(Reply {
-                    req_id: last_req(&last),
-                    ..partial
-                })
-            }
-            Err(error) => {
-                // Provider errors can echo the key or a URL credential, so they
-                // cross the same boundary as model text before being recorded.
-                let redacted = self.redaction.redact_error(error);
-                emitter.commit(CommittedPayload::ModelError {
-                    req_id: last_req(&last),
-                    error_kind: error_kind(&redacted),
-                    status: redacted.status(),
-                    message: redacted.to_string(),
-                });
-                // An endpoint that refuses a request carrying a file, for a model
-                // nobody said refuses files, is most likely telling us the model
-                // cannot read it. Said once, where the person can act on it.
-                if self.settings.reasoning.parts.is_none()
-                    && matches!(redacted.status(), Some(400 | 415 | 422))
-                    && request.messages.iter().any(carries_attachment)
-                {
-                    emitter.commit(CommittedPayload::Warning {
-                        code: ATTACHMENTS_WARNING.to_owned(),
-                        message: format!(
-                            "the endpoint refused a request that carried an attachment; if \
-                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
-                             servo refuses them before sending",
-                            self.settings.model
-                        ),
-                    });
-                }
-                let said = Reply {
-                    req_id: last_req(&last),
-                    ..partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .clone()
-                };
-                Round::Failed {
-                    error: redacted,
-                    said,
-                }
-            }
-        }
-    }
-
-    /// Record what the model said, writing the parsed reply first.
-    ///
-    /// An event that cites a blob is only worth committing once the blob exists:
-    /// a reference the log cannot resolve is worse than no response at all, so a
-    /// store failure ends the turn instead of leaving it dangling.
-    async fn record_response(
-        &mut self,
-        reply: Reply,
-        interrupted: bool,
-        turn_id: &TurnId,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<ToolCall>> {
-        // Redact before anything about the reply is written or shown: the parsed
-        // reply blob, the event, the transcript, and the hooks all see the same
-        // scrubbed reply, while the calls handed back to run keep their original
-        // arguments so a command that needs a credential can still use it.
-        let mut reply = reply;
-        let original_calls = reply.calls();
-        if let Some(pass) = self.redaction.pass() {
-            for block in &mut reply.blocks {
-                match block {
-                    ReplyBlock::Reasoning { text, .. } | ReplyBlock::Text { text } => {
-                        pass.text(text);
-                    }
-                    ReplyBlock::ToolCall { .. } => {}
-                }
-            }
-            for call in reply.calls.values_mut() {
-                pass.optional(&mut call.name);
-                pass.arguments(&mut call.arguments);
-            }
-        }
-        let finish = finish_of(&reply);
-        let blob = match self.parsed_reply_blob_for(&reply, &finish) {
-            Ok(blob) => blob,
-            Err(error) => {
-                self.turn_finished(turn_id, TurnReason::Error, None);
-                return Err(error);
-            }
-        };
-        let calls = reply.calls();
-        if self.hooks.has(HookPoint::ModelResponse) {
-            // Read-only: the reply is what the model said, so a hook may watch it
-            // and may not edit the transcript's account of it.
-            let seen = ModelReply::from_blocks(reply.blocks(), finish.clone(), reply.usage);
-            self.hooks
-                .run_model_response(ModelResponseInput::new(seen), Some(cancel))
-                .await;
-        }
-        let msg_id = MsgId::from(self.mint("msg"));
-        // Set before the commit and cleared once the transcript holds the reply:
-        // the sink the commit hands the event to can panic, and a log that names
-        // these calls with no transcript behind them is what `abandon_turn` has to
-        // answer for.
-        let blocks = reply.blocks();
-        self.announcing = Some(calls.clone());
-        self.just_announcing = true;
-        let payload = CommittedPayload::ModelResponse {
-            req_id: reply.req_id,
-            msg_id,
-            blocks,
-            finish_reason: finish,
-            usage: reply.usage,
-            latency_ms: reply.latency_ms,
-            thought_ms: reply.thought_ms,
-            reply_blob: blob,
-            interrupted,
-        };
-        self.emitter.commit(payload.clone());
-        // A reply that reports no usage (zero, or an interrupted one) says nothing
-        // about the context's size, so the last reading stands.
-        if reply.usage.input_tokens > 0 {
-            self.last_input_tokens = Some(reply.usage.input_tokens);
-            self.last_usage = Some(reply.usage);
-        }
-        self.transcript.apply(&EventPayload::from(payload.clone()));
-        self.announcing = None;
-        self.just_announcing = false;
-        Ok(original_calls)
-    }
-
-    /// The blobs a rewritten request's message list and tool list are stored in,
-    /// when a `ModelRequest` hook changed either.
-    ///
-    /// Absent from the pair means the request carries what the log already has:
-    /// the transcript `message_ids` names, and the built-in `bash` schema. A
-    /// store that cannot take a rewritten list fails the round, for the same
-    /// reason a rewritten prompt does: a record must never cite bytes that were
-    /// never written. A session with no blob store keeps no copy and cites none,
-    /// which is the shape every in-process test session has, and a replay of such
-    /// a record reports the bytes it cannot reproduce rather than inventing them.
-    fn rewritten(&self, request: &ModelRequest) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
-        let Some(store) = &self.settings.blobs else {
-            return Ok((None, None));
-        };
-        // Comparing unconditionally also covers a request the host redacted at
-        // its own boundary without a hook: what was sent is stored and cited, or
-        // the request could never be re-encoded on replay.
-        let mut messages = None;
-        if request.messages != self.messages() {
-            let bytes = listed(&request.messages, "messages")?;
-            messages = Some(store.write(&bytes).map_err(|error| {
-                Error::Other(format!(
-                    "the messages a hook wrote could not be stored: {error}"
-                ))
-            })?);
-        }
-        let mut tools = None;
-        if request.tools != ToolDefinition::bash() {
-            let bytes = listed(&request.tools, "tools")?;
-            tools = Some(store.write(&bytes).map_err(|error| {
-                Error::Other(format!(
-                    "the tools a hook wrote could not be stored: {error}"
-                ))
-            })?);
-        }
-        Ok((messages, tools))
-    }
-
-    /// Resolve the parsed reply into the reference the log stores: written
-    /// through the configured store when there is one, hashed in place otherwise.
-    fn parsed_reply_blob_for(&self, reply: &Reply, finish: &FinishReason) -> Result<BlobRef> {
-        let parsed =
-            crate::response::ParsedReply::from_reply(reply.blocks(), finish.clone(), reply.usage);
-        let bytes = parsed.to_bytes();
-        match &self.settings.blobs {
-            Some(store) => store.write(&bytes).map_err(|error| {
-                Error::Other(format!("the model reply could not be stored: {error}"))
-            }),
-            None => Ok(blob_ref(&sha256_hex(&bytes))),
         }
     }
 
@@ -3535,71 +2992,9 @@ fn resume_cache_causes(
 /// Built from the settings rather than from the session, so the handle a command
 /// spawns through can write it before the session's first turn.
 /// The explicit efforts a session log remembers for each provider/model.
+#[cfg(test)]
 fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, ReasoningEffort> {
-    let mut memory = BTreeMap::new();
-    let mut current: Option<ModelKey> = None;
-    for event in events {
-        match &event.payload {
-            EventPayload::SessionCreated {
-                provider,
-                model,
-                reasoning_effort,
-                ..
-            } => {
-                let key = (provider.clone(), model.clone());
-                if let Some(effort) = reasoning_effort {
-                    memory.insert(key.clone(), effort.clone());
-                }
-                current = Some(key);
-            }
-            EventPayload::SessionResumed {
-                provider,
-                model,
-                reasoning_effort,
-                ..
-            } => {
-                let (mut current_provider, mut current_model) = current.clone().unwrap_or_default();
-                if let Some(provider) = provider {
-                    current_provider.clone_from(provider);
-                }
-                if let Some(model) = model {
-                    current_model.clone_from(model);
-                }
-                let key = (current_provider, current_model);
-                if let Some(effort) = reasoning_effort {
-                    memory.insert(key.clone(), effort.clone());
-                }
-                current = Some(key);
-            }
-            EventPayload::ModelChanged {
-                provider, model, ..
-            } => {
-                current = Some((provider.clone(), model.clone()));
-            }
-            EventPayload::SessionReloaded {
-                reasoning_effort_cleared: true,
-                ..
-            } => {
-                if let Some(key) = &current {
-                    memory.remove(key);
-                }
-            }
-            EventPayload::ReasoningChanged { reasoning_effort } => {
-                if let Some(key) = current.clone() {
-                    match reasoning_effort {
-                        Some(effort) => {
-                            memory.insert(key, effort.clone());
-                        }
-                        None => {
-                            memory.remove(&key);
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    memory
+    ReasoningMemory::from_events(events).into_map()
 }
 
 pub(crate) fn identity_of(
