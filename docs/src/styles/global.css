@@ -1351,7 +1351,6 @@ body.has-no-chrome {
 .sidebar-group-label {
   display: flex;
   align-items: center;
-  gap: 7px;
   margin: 0 10px 7px;
   font-size: 0.68rem;
   font-weight: 650;
@@ -1359,15 +1358,6 @@ body.has-no-chrome {
   line-height: 1.2;
   text-transform: uppercase;
   color: var(--dim);
-}
-
-.sidebar-group-label::before {
-  content: '';
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--tone-fg, var(--faint));
 }
 
 .sidebar-body > .sidebar-group:first-child .sidebar-group-label {
@@ -1401,7 +1391,7 @@ body.has-no-chrome {
 
 .sidebar-group a {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 9px;
   padding: 6px 10px;
   border-radius: 9px;
@@ -1445,6 +1435,7 @@ body.has-no-chrome {
 
 .sidebar-page-icon {
   flex: none;
+  margin-top: calc((1lh - 14px) / 2);
   color: color-mix(in srgb, var(--dim) 82%, transparent);
   transition: color var(--dur-fast) ease;
 }
@@ -1543,6 +1534,7 @@ body.has-no-chrome {
 .sidebar-children .sidebar-page-icon {
   width: 12px;
   height: 12px;
+  margin-top: calc((1lh - 12px) / 2);
   opacity: 0.62;
 }
 
