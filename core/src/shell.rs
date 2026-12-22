@@ -1555,7 +1555,7 @@ impl Spill {
         raw.flush().await?;
         let Some(mut red) = self.redacted.take() else {
             raw.sync_all().await?;
-            crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
+            crate::durable::sync_dir(dir)?;
             return Ok((self.path.clone(), self.raw_capped));
         };
         // Asked even past the cap: whether anything was redacted has to cover
@@ -1584,7 +1584,7 @@ impl Spill {
         };
         red.file.flush().await?;
         red.file.sync_all().await?;
-        crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
+        crate::durable::sync_dir(dir)?;
         Ok((self.path.clone(), capped))
     }
 }

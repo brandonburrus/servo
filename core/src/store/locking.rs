@@ -29,7 +29,6 @@ pub struct LockedDir {
     pub(super) dir: PathBuf,
     /// Dropped last: the lock is released after everything else is gone.
     pub(super) _lock: SessionLock,
-    pub(super) sync: SyncMode,
 }
 
 impl LockedDir {
@@ -58,7 +57,7 @@ impl LockedDir {
 
     /// [`OpenSession::remember_reaped`], on a session that has not been read.
     pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
-        write_reaped(&self.dir, reaped, self.sync)
+        write_reaped(&self.dir, reaped)
     }
 
     /// [`OpenSession::forget_reaped`], on a session that has not been read.
@@ -80,9 +79,8 @@ impl LockedDir {
                 writer: Mutex::new(None),
                 _discard: Discard::kept(),
                 _lock: self._lock,
-                sync: self.sync,
             }),
-            _ => scan(&self.id, self.dir, self._lock, self.sync),
+            _ => scan(&self.id, self.dir, self._lock),
         }
     }
 }
@@ -112,8 +110,6 @@ pub struct OpenSession {
     pub(super) _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
     pub(super) _lock: SessionLock,
-    /// Sync strength used for log and index writes.
-    pub(super) sync: SyncMode,
 }
 
 /// Removes a session's directory when its handle goes and nothing was ever

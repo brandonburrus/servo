@@ -574,11 +574,7 @@ impl TrustStore {
         })?;
         text.push('\n');
 
-        if let Err(error) = crate::durable::atomic_write(
-            &self.path,
-            text.as_bytes(),
-            crate::durable::SyncMode::Data,
-        ) {
+        if let Err(error) = crate::durable::atomic_write(&self.path, text.as_bytes()) {
             return Err(TrustError::new(
                 format!(
                     "could not write the trust store `{}`: {error}",

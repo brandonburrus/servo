@@ -22,7 +22,6 @@ mod config;
 mod dispatch;
 mod durable;
 mod env;
-pub use durable::SyncMode;
 mod events;
 mod exec;
 mod external_command;

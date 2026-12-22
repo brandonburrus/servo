@@ -16,7 +16,7 @@ impl OpenSession {
             return Ok(self);
         }
         let id = self.meta().id;
-        scan(&id, self.dir, self._lock, self.sync)
+        scan(&id, self.dir, self._lock)
     }
 
     /// The index entry as it stands now.
@@ -83,7 +83,7 @@ impl OpenSession {
     /// written back still names the record it settled and the next resume can
     /// match a fresh verdict against it rather than adding a second opinion.
     pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
-        write_reaped(&self.dir, reaped, self.sync)
+        write_reaped(&self.dir, reaped)
     }
 
     /// Forget the pending outcomes, once the log records them.
@@ -137,10 +137,9 @@ impl OpenSession {
             let existed = fs::symlink_metadata(&dir).is_ok();
             ensure_private_dir(&dir).map_err(|error| StoreError::io(&dir, error))?;
             if !existed {
-                sync_dir(&self.dir, self.sync)?;
+                sync_dir(&self.dir)?;
             }
-            durable::atomic_write(&path, bytes, self.sync)
-                .map_err(|error| StoreError::io(&path, error))?;
+            durable::atomic_write(&path, bytes).map_err(|error| StoreError::io(&path, error))?;
         }
         Ok(BlobRef::new(format!("sha256:{}", hash.as_str())))
     }
@@ -175,12 +174,6 @@ impl OpenSession {
         self.dir.join(SESSION_TMP_DIR)
     }
 
-    /// The sync strength this session's store uses.
-    #[must_use]
-    pub fn sync_mode(&self) -> SyncMode {
-        self.sync
-    }
-
     /// The running writer's command channel, started on first use.
     fn writer(&self) -> io::Result<SyncSender<LogCommand>> {
         let mut slot = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -190,7 +183,6 @@ impl OpenSession {
                 dir: self.dir.clone(),
                 meta: Arc::clone(&self.meta),
                 named: Arc::clone(&self.named),
-                sync: self.sync,
                 file: None,
             };
             let join = thread::Builder::new()
@@ -236,7 +228,7 @@ impl OpenSession {
         {
             Some(writer) => writer.tx.clone(),
             None => {
-                return write_meta(&self.dir, &self.meta(), self.sync)
+                return write_meta(&self.dir, &self.meta())
                     .map_err(|error| io::Error::other(error.to_string()));
             }
         };
@@ -253,7 +245,7 @@ impl OpenSession {
         let mut guard = self.meta.lock().unwrap_or_else(PoisonError::into_inner);
         let mut meta = guard.clone();
         change(&mut meta);
-        write_meta(&self.dir, &meta, self.sync)?;
+        write_meta(&self.dir, &meta)?;
         *guard = meta;
         Ok(())
     }
@@ -330,7 +322,6 @@ struct LogWriterState {
     dir: PathBuf,
     meta: Arc<Mutex<SessionMeta>>,
     named: Arc<AtomicBool>,
-    sync: SyncMode,
     file: Option<File>,
 }
 
@@ -348,12 +339,11 @@ impl LogWriterState {
 
     fn sync(&mut self) -> io::Result<()> {
         if let Some(file) = self.file.as_ref() {
-            durable::sync_all(file, self.sync)?;
+            file.sync_all()?;
         }
         write_meta(
             &self.dir,
             &self.meta.lock().unwrap_or_else(PoisonError::into_inner),
-            self.sync,
         )
         .map_err(|error| io::Error::other(error.to_string()))
     }

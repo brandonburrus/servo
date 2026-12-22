@@ -38,7 +38,7 @@ use servo_agent_sdk::{
 };
 
 use crate::clock::utc_now;
-use crate::durable::{self, SyncMode};
+use crate::durable;
 use crate::events::EventSink;
 use crate::fold::safe_string;
 use crate::fork::{ForkRefusal, cited_blobs, cited_prompt, cut};
@@ -265,7 +265,6 @@ pub struct NewSession {
 #[derive(Clone, Debug)]
 pub struct SessionStore {
     root: PathBuf,
-    sync: SyncMode,
 }
 
 /// A session directory a listing had to leave out, and what stopped it.

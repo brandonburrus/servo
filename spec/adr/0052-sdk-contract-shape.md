@@ -153,7 +153,9 @@ after it is resumed.
 
 ### `COR-10`: the full-sync mode is deleted
 
-No `session.full_sync` key is added. The store syncs as it does by default.
+No `session.full_sync` key is added, and the store syncs as it did by default.
+On macOS the standard library's `File::sync_all` already flushes the drive
+cache, so the mode added nothing there.
 
 ## Consequences
 

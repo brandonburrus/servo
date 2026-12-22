@@ -19,7 +19,6 @@ pub(super) fn scan(
     id: &SessionId,
     dir: PathBuf,
     lock: SessionLock,
-    sync: SyncMode,
 ) -> Result<OpenSession, StoreError> {
     let read = read_log(&dir)?;
     if !is_initialized(&read.events) {
@@ -46,7 +45,6 @@ pub(super) fn scan(
                 tail_len: read.dropped,
                 total: dropped_bytes,
             },
-            sync,
         )?;
     }
     let (events, _) = truncate(&dir, read)?;
@@ -66,7 +64,6 @@ pub(super) fn scan(
                 tail_len: 0,
                 total: dropped_bytes,
             },
-            sync,
         )?;
     }
 
@@ -75,7 +72,7 @@ pub(super) fn scan(
     if cached.as_ref() != Some(&meta) {
         // A failed write costs nothing here: the rebuilt entry is already the
         // truth, and the next open rebuilds it again.
-        let _ = write_meta(&dir, &meta, sync);
+        let _ = write_meta(&dir, &meta);
     }
 
     Ok(OpenSession {
@@ -89,7 +86,6 @@ pub(super) fn scan(
         writer: Mutex::new(None),
         _discard: Discard::kept(),
         _lock: lock,
-        sync,
     })
 }
 
@@ -114,14 +110,14 @@ pub(super) fn write_meta_cache(dir: &Path, meta: &SessionMeta) -> Result<(), Sto
     durable::atomic_write_unsynced(&path, &bytes).map_err(|error| StoreError::io(&path, error))
 }
 
-pub(super) fn write_meta(dir: &Path, meta: &SessionMeta, sync: SyncMode) -> Result<(), StoreError> {
+pub(super) fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<(), StoreError> {
     let path = dir.join(META_FILE);
     let mut bytes = serde_json::to_vec_pretty(meta).map_err(|error| StoreError::Corrupt {
         path: path.clone(),
         reason: error.to_string(),
     })?;
     bytes.push(b'\n');
-    durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write(&path, &bytes).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Apply one committed event to the index entry a log projects.

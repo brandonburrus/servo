@@ -86,13 +86,9 @@ pub(super) fn read_dropped(dir: &Path) -> DroppedRecord {
 
 /// Write the record in one step, so a crash leaves either the previous one or
 /// the new one and never half of either.
-pub(super) fn write_dropped(
-    dir: &Path,
-    record: DroppedRecord,
-    sync: SyncMode,
-) -> Result<(), StoreError> {
+pub(super) fn write_dropped(dir: &Path, record: DroppedRecord) -> Result<(), StoreError> {
     let path = dir.join(DROPPED_FILE);
-    durable::atomic_write(&path, format!("{record}\n").as_bytes(), sync)
+    durable::atomic_write(&path, format!("{record}\n").as_bytes())
         .map_err(|error| StoreError::io(&path, error))
 }
 
@@ -198,7 +194,6 @@ pub(super) fn read_reaped(dir: &Path) -> Result<Vec<(Reaped, Option<String>)>, S
 pub(super) fn write_reaped(
     dir: &Path,
     reaped: &[(Reaped, Option<String>)],
-    sync: SyncMode,
 ) -> Result<(), StoreError> {
     let path = dir.join(REAPED_FILE);
     let stored: Vec<StoredOutcome> = reaped
@@ -212,7 +207,7 @@ pub(super) fn write_reaped(
         path: path.clone(),
         reason: error.to_string(),
     })?;
-    durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write(&path, &bytes).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Forget the outcomes once the log records them.

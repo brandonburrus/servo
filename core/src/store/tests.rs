@@ -836,7 +836,6 @@ fn a_scan_retried_after_its_record_does_not_count_the_same_tail_twice() {
             tail_len: torn.len() as u64,
             total: torn.len() as u64,
         },
-        SyncMode::Data,
     )
     .expect("record the tail");
 
@@ -911,7 +910,6 @@ fn a_stale_tail_identity_does_not_hide_the_tear_it_would_name() {
             tail_len: 26,
             total: 26,
         },
-        SyncMode::Data,
     )
     .expect("stale record");
 
@@ -1372,7 +1370,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     // A valid cached index does not make the newer log listable.
     let (cached_id, cached_dir) = golden_session(&store);
     let cached_meta = store.open(&cached_id).expect("golden open").meta().clone();
-    write_meta(&cached_dir, &cached_meta, SyncMode::Data).expect("seed cached meta");
+    write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
             b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":5,\"servo_version\":\"9.9.9\"}\n",
@@ -1937,7 +1935,7 @@ fn open_replaces_a_stale_index_with_what_the_log_says() {
     stale.provider = "wrong-provider".to_owned();
     stale.title = Some("wrong title".to_owned());
     stale.status = SessionStatus::Active;
-    write_meta(&dir, &stale, SyncMode::Data).expect("write stale index");
+    write_meta(&dir, &stale).expect("write stale index");
 
     let reopened = store.open(&id).expect("open");
     let meta = reopened.meta();
@@ -3684,12 +3682,7 @@ fn a_fork_whose_index_cannot_be_written_has_no_log() {
     let events = vec![created(&id, "/work")];
 
     let records = events.iter().map(LogRecord::Event).collect::<Vec<_>>();
-    let failed = publish_fork(
-        dir.path(),
-        &rebuild_meta(&id, &events).0,
-        &records,
-        SyncMode::Data,
-    );
+    let failed = publish_fork(dir.path(), &rebuild_meta(&id, &events).0, &records);
 
     assert!(failed.is_err());
     assert!(
@@ -3705,13 +3698,7 @@ fn a_published_fork_has_its_index_and_its_log() {
     let events = vec![created(&id, "/work"), user(2, "hello")];
 
     let records = events.iter().map(LogRecord::Event).collect::<Vec<_>>();
-    publish_fork(
-        dir.path(),
-        &rebuild_meta(&id, &events).0,
-        &records,
-        SyncMode::Data,
-    )
-    .expect("published");
+    publish_fork(dir.path(), &rebuild_meta(&id, &events).0, &records).expect("published");
 
     assert!(dir.path().join(META_FILE).is_file());
     assert_eq!(

@@ -2,9 +2,8 @@
 //! trust store.
 //!
 //! A rename makes a complete file visible under its final name, and syncing
-//! the parent directory makes that name survive a crash. On macOS,
-//! `F_FULLFSYNC` additionally asks the drive to flush its own cache; ordinary
-//! `fsync` may return before the data is on stable media.
+//! the parent directory makes that name survive a crash. On macOS the standard
+//! library's sync also asks the drive to flush its own cache.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -12,23 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// How strongly a durability boundary is synced.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SyncMode {
-    /// Sync file contents and metadata with the platform's ordinary call.
-    #[default]
-    Data,
-    /// Ask the device to flush its cache too (`F_FULLFSYNC` on macOS).
-    Full,
-}
-
-impl SyncMode {
-    #[must_use]
-    pub fn is_full(self) -> bool {
-        self == Self::Full
-    }
-}
 
 /// Open a new owner-only file without following a symlink in its place.
 pub(crate) fn open_new(path: &Path) -> io::Result<File> {
@@ -59,41 +41,14 @@ pub(crate) fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result
     options.open(path)
 }
 
-/// Sync a file's contents and metadata as durably as the platform allows.
-pub(crate) fn sync_all(file: &File, mode: SyncMode) -> io::Result<()> {
-    match mode {
-        SyncMode::Data => file.sync_all(),
-        SyncMode::Full => full_sync(file),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn full_sync(file: &File) -> io::Result<()> {
-    use nix::fcntl::{FcntlArg, fcntl};
-
-    match fcntl(file, FcntlArg::F_FULLFSYNC) {
-        Ok(_) => Ok(()),
-        // Filesystems that do not implement the drive flush (some virtual and
-        // network filesystems) still answer to an ordinary full sync.
-        Err(nix::errno::Errno::EINVAL | nix::errno::Errno::ENOTSUP) => file.sync_all(),
-        Err(error) => Err(io::Error::from_raw_os_error(error as i32)),
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn full_sync(file: &File) -> io::Result<()> {
-    file.sync_all()
-}
-
 /// Make a directory's entries durable.
-pub(crate) fn sync_dir(path: &Path, mode: SyncMode) -> io::Result<()> {
-    let dir = File::open(path)?;
-    sync_all(&dir, mode)
+pub(crate) fn sync_dir(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
 }
 
 /// Create a unique sibling temporary file beside `path`, retrying on a name
 /// collision so an old temp file can never be adopted or overwritten.
-fn create_temp_beside(path: &Path, bytes: &[u8], mode: Option<SyncMode>) -> io::Result<PathBuf> {
+fn create_temp_beside(path: &Path, bytes: &[u8], sync: bool) -> io::Result<PathBuf> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -107,8 +62,8 @@ fn create_temp_beside(path: &Path, bytes: &[u8], mode: Option<SyncMode>) -> io::
             Err(error) => return Err(error),
         };
         let result = file.write_all(bytes).and_then(|()| {
-            if let Some(mode) = mode {
-                sync_all(&file, mode)?;
+            if sync {
+                file.sync_all()?;
             }
             drop(file);
             fs::rename(&temp, path)
@@ -126,17 +81,17 @@ fn create_temp_beside(path: &Path, bytes: &[u8], mode: Option<SyncMode>) -> io::
 
 /// Atomically replace `path` with `bytes`: write a unique sibling, sync it,
 /// rename it into place, then sync the parent directory.
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8], mode: SyncMode) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    create_temp_beside(path, bytes, Some(mode))?;
-    sync_dir(parent, mode)
+    create_temp_beside(path, bytes, true)?;
+    sync_dir(parent)
 }
 
 /// Atomically replace a rebuildable cache without a sync: the rename keeps a
 /// crash from seeing a half-written file, and the next turn boundary or close
 /// makes the contents durable.
 pub(crate) fn atomic_write_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_temp_beside(path, bytes, None)?;
+    create_temp_beside(path, bytes, false)?;
     Ok(())
 }
 

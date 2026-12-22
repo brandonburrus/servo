@@ -12,23 +12,7 @@ impl SessionStore {
     /// A store whose root is the sessions directory itself.
     #[must_use]
     pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self {
-            root: root.into(),
-            sync: SyncMode::default(),
-        }
-    }
-
-    /// Use full drive-cache sync for this store's writes.
-    #[must_use]
-    pub fn with_sync_mode(mut self, mode: SyncMode) -> Self {
-        self.sync = mode;
-        self
-    }
-
-    /// The sync strength this store applies.
-    #[must_use]
-    pub fn sync_mode(&self) -> SyncMode {
-        self.sync
+        Self { root: root.into() }
     }
 
     /// The directory holding every session.
@@ -150,7 +134,6 @@ impl SessionStore {
             writer: Mutex::new(None),
             _discard: discard,
             _lock: lock,
-            sync: self.sync,
         })
     }
 
@@ -327,7 +310,6 @@ impl SessionStore {
             id: id.clone(),
             dir,
             _lock: lock,
-            sync: self.sync,
         })
     }
 
@@ -553,8 +535,8 @@ impl SessionStore {
         }
         // The session directory and the folders inside it are entries whose
         // survival a later blob or log depends on.
-        sync_dir(dir, self.sync)?;
-        sync_dir(&self.root, self.sync)
+        sync_dir(dir)?;
+        sync_dir(&self.root)
     }
 
     /// Take the exclusive lock, or say who has it.

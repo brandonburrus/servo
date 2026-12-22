@@ -102,7 +102,7 @@ impl SessionStore {
         let lock = self.lock(&id, &dir)?;
         let discard = Discard::made(dir.clone());
         for file in &files {
-            copy_private(&from_dir.join(file), &dir.join(file), self.sync)?;
+            copy_private(&from_dir.join(file), &dir.join(file))?;
         }
         // The copies are on disk, and so are the names they are under, before the
         // log that cites them is: a crash after the log is published must not
@@ -110,7 +110,7 @@ impl SessionStore {
         for folder in [BLOBS_DIR, OUTPUTS_DIR] {
             let folder = dir.join(folder);
             if folder.is_dir() {
-                sync_dir(&folder, self.sync)?;
+                sync_dir(&folder)?;
             }
         }
 
@@ -239,14 +239,14 @@ impl SessionStore {
                 }
             })
             .collect::<Vec<_>>();
-        publish_fork(&dir, &rebuild_meta(&id, &copied).0, &records, self.sync).map_err(
+        publish_fork(&dir, &rebuild_meta(&id, &copied).0, &records).map_err(
             |error| match error {
                 StoreError::Corrupt { reason, .. } => StoreError::Corrupt { path, reason },
                 other => other,
             },
         )?;
         // The session is only listed once its directory entry is durable too.
-        sync_dir(&self.root, self.sync)?;
+        sync_dir(&self.root)?;
 
         // The log is there, so the discard keeps the directory; the lock goes
         // after it, as it does for every handle.
@@ -270,9 +270,8 @@ pub(super) fn publish_fork(
     dir: &Path,
     meta: &SessionMeta,
     records: &[LogRecord<'_>],
-    sync: SyncMode,
 ) -> Result<(), StoreError> {
-    write_meta(dir, meta, sync)?;
-    write_log(dir, records, sync)?;
-    sync_dir(dir, sync)
+    write_meta(dir, meta)?;
+    write_log(dir, records)?;
+    sync_dir(dir)
 }

@@ -195,7 +195,7 @@ pub(super) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
 }
 /// Copy a session-owned file into another session, owner-only and never over an
 /// existing file, without following a symlink at either end.
-pub(super) fn copy_private(from: &Path, to: &Path, sync: SyncMode) -> Result<(), StoreError> {
+pub(super) fn copy_private(from: &Path, to: &Path) -> Result<(), StoreError> {
     let mut read = OpenOptions::new();
     read.read(true);
     let mut source = open_private(from, &mut read).map_err(|error| StoreError::io(from, error))?;
@@ -203,11 +203,11 @@ pub(super) fn copy_private(from: &Path, to: &Path, sync: SyncMode) -> Result<(),
     write.write(true).create_new(true);
     let mut target = open_private(to, &mut write).map_err(|error| StoreError::io(to, error))?;
     io::copy(&mut source, &mut target).map_err(|error| StoreError::io(to, error))?;
-    durable::sync_all(&target, sync).map_err(|error| StoreError::io(to, error))
+    target.sync_all().map_err(|error| StoreError::io(to, error))
 }
 
 /// Make a directory's entries durable: a file that was synced is only reachable
 /// after a crash once the name it is under is on disk as well.
-pub(super) fn sync_dir(path: &Path, sync: SyncMode) -> Result<(), StoreError> {
-    durable::sync_dir(path, sync).map_err(|error| StoreError::io(path, error))
+pub(super) fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    durable::sync_dir(path).map_err(|error| StoreError::io(path, error))
 }

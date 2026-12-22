@@ -360,11 +360,7 @@ pub(super) enum LogRecord<'a> {
 /// Write a whole log at once: synced to a file beside it, then renamed into
 /// place, so a crash leaves either no log or all of it. A log cut short would be
 /// read as a torn tail and silently repaired into a shorter fork.
-pub(super) fn write_log(
-    dir: &Path,
-    records: &[LogRecord<'_>],
-    sync: SyncMode,
-) -> Result<(), StoreError> {
+pub(super) fn write_log(dir: &Path, records: &[LogRecord<'_>]) -> Result<(), StoreError> {
     let path = dir.join(EVENTS_FILE);
     let mut bytes = Vec::new();
     for record in records {
@@ -379,5 +375,5 @@ pub(super) fn write_log(
         }
         bytes.push(b'\n');
     }
-    durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write(&path, &bytes).map_err(|error| StoreError::io(&path, error))
 }
