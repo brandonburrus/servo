@@ -17,6 +17,7 @@ use tokio::io::AsyncWrite;
 use crate::app::{fail_from, fail_plugin, host_context, sources_at};
 use crate::args::{Access, Fail, SkillArgs};
 use crate::plugins;
+use crate::verbs::Verb;
 
 /// Who `servo skill` is answering: the model when a bash tool call ran it, and a
 /// person otherwise, so the model cannot get from here what its own `skill` command
@@ -32,6 +33,7 @@ fn audience(access: Access) -> Audience {
 pub(crate) fn run(
     args: SkillArgs,
     access: Access,
+    verb: &Verb,
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
     let sources = sources_at(None, ProjectConfigPolicy::RequireTrust, overrides)?;
@@ -55,7 +57,7 @@ pub(crate) fn run(
     };
     let invocation = Invocation::new(argv, host.cwd().map(Into::into).unwrap_or_default());
     let io = CommandIo::new(Immediate(std::io::stdout()), Immediate(std::io::stderr()));
-    let code = crate::runtime()?
+    let code = crate::runtime(verb.needs)?
         .block_on(command.invoke(invocation, io))
         .map_err(|error| Fail::new(error.to_string(), "this is a bug in servo"))?;
     // A command's code reaches the shell the way any process's does: its low byte.

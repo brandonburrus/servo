@@ -30,7 +30,7 @@ fn an_agent_bash_call_is_refused_the_interactive_surfaces() {
         &["session", "resume"][..],
         &["session", "resume", "01ABC"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         let fail = access
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));
@@ -55,14 +55,14 @@ fn an_agent_bash_call_is_refused_the_interactive_surfaces() {
         &["--version"][..],
         &["--help"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         assert!(
             access.denied(&command).is_none(),
             "{argv:?} is still available"
         );
     }
     assert!(
-        Access::Human.denied(&parse_args(&[]).unwrap()).is_none(),
+        Access::Human.denied(&invoke(&[]).unwrap()).is_none(),
         "a person still opens the terminal"
     );
 }
@@ -253,7 +253,7 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
         &["help", "config"][..],
         &["help", "config", "set"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         let fail = Access::AgentBash
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));
@@ -335,7 +335,7 @@ fn an_agent_bash_call_can_list_plugins() {
         &["plugin", "--help"][..],
         &["help", "plugin", "ls"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         assert!(
             Access::AgentBash.denied(&command).is_none(),
             "{argv:?} is still available"
@@ -354,7 +354,7 @@ fn an_agent_bash_call_cannot_toggle_or_read_about_toggling_plugins() {
         &["help", "plugin", "enable"][..],
         &["help", "plugin", "disable"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         let fail = Access::AgentBash
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));
@@ -572,7 +572,7 @@ fn an_agent_bash_call_cannot_manage_or_read_about_secrets() {
         &["help", "secret"][..],
         &["help", "secret", "set"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         let fail = access
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));
@@ -877,8 +877,8 @@ fn approve_takes_a_policy_and_nothing_else() {
 
 #[test]
 fn an_agent_bash_call_cannot_approve_its_own_escalations() {
-    let always = parse_args(&["run", "--approve", "always", "x"]).unwrap();
-    let never = parse_args(&["run", "--approve", "never", "x"]).unwrap();
+    let always = invoke(&["run", "--approve", "always", "x"]).unwrap();
+    let never = invoke(&["run", "--approve", "never", "x"]).unwrap();
 
     assert!(Access::AgentBash.denied(&always).is_some());
     assert!(Access::AgentBash.denied(&never).is_none());
@@ -899,7 +899,7 @@ fn an_agent_bash_call_cannot_manage_or_read_about_trust() {
         &["help", "trust"][..],
         &["help", "trust", "grant"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         let fail = access
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));
@@ -1285,7 +1285,7 @@ fn an_agent_bash_call_cannot_ask_for_a_worktree() {
         &["run", "--worktree", "x"][..],
         &["run", "--worktree=fix", "x"][..],
     ] {
-        let command = parse_args(argv).unwrap();
+        let command = invoke(argv).unwrap();
         let fail = Access::AgentBash.denied(&command).expect("refused");
         assert!(
             fail.to_string()
@@ -1294,7 +1294,7 @@ fn an_agent_bash_call_cannot_ask_for_a_worktree() {
         );
         assert!(Access::Human.denied(&command).is_none());
     }
-    let staying = parse_args(&["run", "--no-worktree", "x"]).unwrap();
+    let staying = invoke(&["run", "--no-worktree", "x"]).unwrap();
     assert!(Access::AgentBash.denied(&staying).is_none());
 
     let agent = help(HelpTopic::Run, Access::AgentBash);
@@ -1705,14 +1705,14 @@ fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
 
 #[test]
 fn an_agent_may_rename_a_session() {
-    let rename = parse_args(&["session", "rename", "01ABC", "a name"]).unwrap();
+    let rename = invoke(&["session", "rename", "01ABC", "a name"]).unwrap();
     assert!(Access::AgentBash.denied(&rename).is_none());
     assert!(help(HelpTopic::Session, Access::AgentBash).contains("rename <id>"));
 }
 
 #[test]
 fn an_agent_may_fork_a_session() {
-    let fork = parse_args(&["session", "fork", "01ABC"]).unwrap();
+    let fork = invoke(&["session", "fork", "01ABC"]).unwrap();
     assert!(Access::AgentBash.denied(&fork).is_none());
     assert!(help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
 }
@@ -2231,7 +2231,7 @@ fn an_agent_bash_call_can_list_servers_and_their_tools() {
         &["help", "mcp"][..],
         &["help", "mcp", "tools"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         assert!(
             Access::AgentBash.denied(&command).is_none(),
             "{argv:?} is still available"
@@ -2257,7 +2257,7 @@ fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_
         &["help", "mcp", "login"][..],
         &["help", "mcp", "approve"][..],
     ] {
-        let command = parse_args(argv).expect("a parsed command");
+        let command = invoke(argv).expect("a parsed command");
         let fail = Access::AgentBash
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));

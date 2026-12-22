@@ -166,17 +166,22 @@ thing; `config unset`, `trust revoke`, and `plugin disable` are other operations
 one spelling. `ls` leads on every page and `list` is its alias.
 
 Two checks hold this in place rather than review. On the command line every verb
-is declared once, in a table with its aliases, the help page it opens, and whether an
-agent bash call may reach it (`cli/src/verbs.rs`), and the parser, the pre-parse
-verb-path access gate, and `servo help <path>` all resolve a word through it, so a
-spelling the parser takes is a spelling the table names and its agent access is decided
-once per topic. A help page for a denied topic is withheld under `SERVO_BASH`, and the
+is declared once, in one table (`cli/src/verbs.rs`), with its aliases, the help page
+it opens and that page's text, the function that parses the rest of the line, whether
+an agent bash call may reach it, what it loads before it answers (trust policy, plugin
+set, async runtime, whether it writes the user config), and the plugin it fronts. The
+parser, the "the sub-commands are" hints, the pre-parse verb-path access gate, the
+agent refusals that name verbs, the `-c` refusal, and `servo help <path>` all read
+that table, so a spelling the parser takes is a spelling the table names and its
+agent access is decided once per topic. A help page for a denied topic is withheld under `SERVO_BASH`, and the
 pages that remain hide denied rows from their tables. Help pages
 stay written out, and mark an alias on the parent's row (`(alias: list)` or
 `(aliases: remove, delete)`) and on the verb's own page (`Aliases: ...`). One
 inventory test walks that table and the slash commands of the linked build: every verb
 has the whole of its family, opens its page under every spelling, and is listed with a
-help line, and every slash command has a summary and, for `quit`, `exit`. A command
+help line, and every slash command has a summary and, for `quit`, `exit`. Further
+tests hold each verb's columns to one another (a page, needs that agree with its
+access, a plugin the build links) and want one command line per verb. A command
 added without its aliases or its help line fails CI instead of shipping an undocumented
 spelling. The slash side stops at the command: a command's sub-verbs (`/plugin list`)
 are matched inside its own `run`, so the inventory cannot enumerate them, and each

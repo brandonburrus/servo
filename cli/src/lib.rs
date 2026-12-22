@@ -45,7 +45,8 @@ use servo_agent_sdk::{
     SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
-use args::{Command, Fail, InspectArgs, McpArgs, PluginArgs, SandboxArgs, SessionArgs};
+use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
+use verbs::Needs;
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -73,38 +74,35 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
         return usage(fail);
     }
-    let args::Invocation { overrides, command } = match args::parse_invocation(raw_args) {
+    let invocation = match args::parse_invocation(raw_args) {
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
     };
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
     if let Some(fail) = access
-        .denied(&command)
-        .or_else(|| access.denies_overrides(&overrides))
-        .or_else(|| access.denies_env_overrides(&command))
+        .denied(&invocation)
+        .or_else(|| access.denies_overrides(&invocation.overrides))
+        .or_else(|| access.denies_env_overrides(&invocation.command))
     {
         return usage(fail);
     }
     // These write the user file, and what they check a write against would
     // include the override: `-c sandbox.mode=none plugin disable sandbox` would
     // pass a check the next plain `servo` fails.
-    let writes_config = matches!(
-        command,
-        Command::Config(_)
-            | Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. })
-            | Command::Mcp(McpArgs::Add(_) | McpArgs::Rm { .. })
-    );
-    if writes_config && !overrides.is_empty() {
-        return usage(Fail::new(
-            "`-c` does not apply to `servo config`, `servo mcp add|rm`, or `servo plugin enable|disable`",
-            "`-c` changes one run; these read and write the user config file",
-        ));
+    let needs = invocation.needs();
+    if needs.writes_config && !invocation.overrides.is_empty() {
+        return usage(verbs::overrides_refused());
     }
+    let args::Invocation {
+        overrides,
+        command,
+        verb,
+    } = invocation;
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
-        Command::Run(run_args) => match runtime() {
+        Command::Run(run_args) => match runtime(needs) {
             Ok(runtime) => match runtime.block_on(run::run(run_args, access, overrides)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
@@ -112,7 +110,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
-            inspect_prompt(json, &overrides)
+            inspect_prompt(json, needs, &overrides)
         }
         Command::Session(SessionArgs::Inspect(InspectArgs::Request { session, seq })) => {
             match inspect::request(&session, seq) {
@@ -131,6 +129,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             started(None),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
+            needs,
             overrides,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
@@ -146,6 +145,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
+            needs,
             overrides,
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args, &overrides) {
@@ -164,7 +164,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Skill(skill_args) => match skills::run(skill_args, access, &overrides) {
+        Command::Skill(skill_args) => match skills::run(skill_args, access, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -172,7 +172,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Mcp(mcp_args) => match mcp::run(mcp_args, &overrides) {
+        Command::Mcp(mcp_args) => match mcp::run(mcp_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -236,8 +236,8 @@ fn as_command(name: &str, argv: &[String]) -> ExitCode {
     }
 }
 
-fn inspect_prompt(json: bool, overrides: &[ConfigOverride]) -> ExitCode {
-    let runtime = match runtime() {
+fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> ExitCode {
+    let runtime = match runtime(needs) {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
@@ -275,7 +275,14 @@ fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
     }
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
+/// The async runtime, for a command whose verb says it drives async work.
+fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
+    if !needs.runtime {
+        return Err(Fail::new(
+            "this command declares no async runtime",
+            "this is a bug in servo",
+        ));
+    }
     // The terminal surface draws and polls while commands run. A blocking
     // keychain read on the session must not hold the thread that drives it.
     tokio::runtime::Builder::new_multi_thread()
@@ -299,6 +306,7 @@ fn surface(
     mut start: FrontendStart,
     problem: &str,
     hint: &str,
+    needs: Needs,
     overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
     // A resume settles what a killed servo left running before anything that can
@@ -376,7 +384,7 @@ fn surface(
     // and that is the wrong project whenever one is resumed from another.
     start.presentation = manager::presentation_of(&setup.tui);
     start.theme = setup.tui.theme;
-    let runtime = match runtime() {
+    let runtime = match runtime(needs) {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };

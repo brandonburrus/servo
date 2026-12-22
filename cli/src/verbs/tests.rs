@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-use servo_agent_core::{PluginSet, PluginSettings};
+use servo_agent_core::{PluginSet, PluginSettings, ProjectConfigPolicy};
 
 use super::*;
 use crate::args::{self, Access, Command};
@@ -271,6 +271,10 @@ fn a_verb_without_its_family_is_reported_with_what_it_lacks() {
         aliases: &[],
         topic: HelpTopic::SecretRm,
         access: AgentAccess::Denied(Denial::Secret),
+        parse: args::session_resume,
+        help: "",
+        needs: NOTHING,
+        plugin: None,
     }];
     let found = problems(&lone);
     for lacking in ["`rm`", "`delete`"] {
@@ -294,6 +298,10 @@ fn a_verb_help_does_not_list_is_reported() {
         aliases: &[],
         topic: HelpTopic::SecretRm,
         access: AgentAccess::Denied(Denial::Secret),
+        parse: args::session_resume,
+        help: "",
+        needs: NOTHING,
+        plugin: None,
     }];
     let found = problems(&unlisted);
     assert!(
@@ -464,6 +472,15 @@ fn every_help_topic_has_one_verb_access_decision() {
     }
 }
 
+/// The command line that asked for `topic`'s page.
+fn asked_for(topic: HelpTopic) -> args::Invocation {
+    args::Invocation {
+        overrides: Vec::new(),
+        command: Command::Help(topic),
+        verb: &BARE,
+    }
+}
+
 #[test]
 fn help_pages_and_help_commands_follow_each_topics_access_decision() {
     for topic in all_help_topics() {
@@ -473,14 +490,14 @@ fn help_pages_and_help_commands_follow_each_topics_access_decision() {
         match decision {
             AgentAccess::Allowed => {
                 assert!(
-                    Access::AgentBash.denied(&Command::Help(topic)).is_none(),
+                    Access::AgentBash.denied(&asked_for(topic)).is_none(),
                     "{topic:?} is available"
                 );
                 assert!(!args::help(topic, Access::AgentBash).is_empty());
             }
             AgentAccess::Denied(denial) => {
                 assert_eq!(
-                    Access::AgentBash.denied(&Command::Help(topic)),
+                    Access::AgentBash.denied(&asked_for(topic)),
                     Some(denial.fail()),
                     "{topic:?} must be refused"
                 );
@@ -553,4 +570,367 @@ fn the_before_parse_gate_leaves_allowed_and_possible_commands_to_the_parser() {
             "{argv:?} should be left to the parser"
         );
     }
+}
+
+/// The problem and hint a command line is refused with, at parse.
+fn refused(words: &[&str]) -> String {
+    args::parse(words.iter().map(OsString::from))
+        .expect_err("the line is refused")
+        .message()
+}
+
+#[test]
+fn an_unknown_sub_command_names_the_ones_the_command_has() {
+    for (words, message) in [
+        (
+            &["session", "bogus"][..],
+            "`session bogus` is not a sub-command (the sub-commands are `ls`, `resume`, \
+             `fork`, `rename`, and `inspect`)",
+        ),
+        (
+            &["secret", "bogus"][..],
+            "`secret bogus` is not a sub-command (the sub-commands are `ls`, `set`, `get`, \
+             and `rm`)",
+        ),
+        (
+            &["mcp", "bogus"][..],
+            "`mcp bogus` is not a sub-command (the sub-commands are `ls`, `tools`, `add`, \
+             `rm`, `login`, and `approve`)",
+        ),
+        (
+            &["sandbox", "bogus"][..],
+            "`sandbox bogus` is not a command (the command is `status`)",
+        ),
+        (
+            &["skill", "bogus"][..],
+            "`skill bogus` is not a sub-command (the sub-commands are `ls` and `load`)",
+        ),
+        (
+            &["trust", "bogus"][..],
+            "`trust bogus` is not a sub-command (the sub-commands are `status`, `grant`, \
+             and `revoke`)",
+        ),
+        (
+            &["plugin", "bogus"][..],
+            "`plugin bogus` is not a sub-command (the sub-commands are `ls`, `enable`, and \
+             `disable`)",
+        ),
+        (
+            &["config", "bogus"][..],
+            "`config bogus` is not a sub-command (the sub-commands are `get`, `set`, `ls`, \
+             `unset`, and `edit`)",
+        ),
+        (
+            &["session", "inspect", "bogus"][..],
+            "`session inspect bogus` is not a subject (the subjects are `--system-prompt`, \
+             `request`, and `response`)",
+        ),
+        (
+            &["session", "inspect"][..],
+            "`session inspect` needs a subject (the subjects are `--system-prompt`, \
+             `request`, and `response`; see `servo session inspect --help`)",
+        ),
+        (
+            &["secret", "--bogus"][..],
+            "invalid option '--bogus' (options belong to a sub-command; see `servo secret \
+             --help`)",
+        ),
+        (
+            &["sandbox", "--bogus"][..],
+            "invalid option '--bogus' (run `servo --help`, then `servo <command> --help` for \
+             its options)",
+        ),
+        (
+            &["bogus"][..],
+            "`bogus` is not a command (run `servo --help` to see the commands)",
+        ),
+    ] {
+        assert_eq!(refused(words), message, "{words:?}");
+    }
+}
+
+#[test]
+fn an_agent_refusal_names_the_verbs_it_covers() {
+    assert_eq!(
+        Denial::PluginToggle.fail().message(),
+        "`servo plugin enable|disable` is not available from a bash tool call (ask a person \
+         to change plugins; `servo plugin ls` shows what is on)"
+    );
+    assert_eq!(
+        Denial::McpAdmin.fail().message(),
+        "`servo mcp add`, `rm`, `login`, and `approve` are not available from a bash tool \
+         call (ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show \
+         what is configured)"
+    );
+}
+
+/// Every way a verb's columns contradict one another or the build.
+fn column_problems(verbs: &[Verb]) -> Vec<String> {
+    let builtins: Vec<&str> = plugins::builtins()
+        .iter()
+        .map(|plugin| plugin.manifest().id)
+        .collect();
+    let mut problems = Vec::new();
+    for verb in verbs {
+        let label = format!("{:?} `{}`", verb.parent, verb.name);
+        if !verb.help.contains("Usage: servo") {
+            problems.push(format!("{label} has no help page"));
+        }
+        if let Some(owner) = verb.plugin {
+            if !builtins.contains(&owner.id) {
+                problems.push(format!("{label} names no built-in plugin"));
+            }
+            if owner.off.is_some() && verb.needs.plugins.is_none() {
+                problems.push(format!("{label} refuses a plugin it never loads"));
+            }
+        }
+        if verb.needs.plugins.is_some() && verb.needs.trust == Trust::Unread {
+            problems.push(format!("{label} loads plugins from config it never reads"));
+        }
+        if verb.needs.writes_config {
+            if matches!(verb.access, AgentAccess::Allowed) {
+                problems.push(format!("{label} lets an agent write the user config"));
+            }
+            if verbs
+                .iter()
+                .any(|child| child.parent == verb.topic && !child.needs.writes_config)
+                && verb.topic != HelpTopic::Root
+            {
+                problems.push(format!("{label} writes config but not all of it does"));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn every_verb_carries_a_page_and_needs_that_agree() {
+    let problems = column_problems(VERBS);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    for verb in VERBS {
+        assert_eq!(
+            args::help(verb.topic, Access::Human),
+            verb.help,
+            "{:?}",
+            verb.topic
+        );
+    }
+}
+
+#[test]
+fn a_verb_without_a_page_or_with_contradicting_needs_is_reported() {
+    let broken = [Verb {
+        parent: HelpTopic::Secret,
+        name: "wipe",
+        aliases: &[],
+        topic: HelpTopic::SecretRm,
+        access: AgentAccess::Allowed,
+        parse: args::session_resume,
+        help: "",
+        needs: Needs {
+            plugins: Some(Load::Full),
+            writes_config: true,
+            ..NOTHING
+        },
+        plugin: Some(Owner {
+            id: "nope",
+            off: None,
+        }),
+    }];
+    let found = column_problems(&broken).join("\n");
+    for expected in [
+        "has no help page",
+        "names no built-in plugin",
+        "from config it never reads",
+        "lets an agent write the user config",
+    ] {
+        assert!(found.contains(expected), "{expected}: {found}");
+    }
+}
+
+/// One command line per verb, so a verb added without one fails here.
+const LINES: &[&str] = &[
+    "run task",
+    "session ls",
+    "session resume",
+    "session fork a",
+    "session rename a b",
+    "session inspect --system-prompt",
+    "session inspect request a 1",
+    "session inspect response a 1",
+    "secret ls",
+    "secret set a",
+    "secret get a",
+    "secret rm a",
+    "trust status",
+    "trust grant",
+    "trust revoke",
+    "plugin ls",
+    "plugin enable a",
+    "plugin disable a",
+    "sandbox status",
+    "mcp ls",
+    "mcp tools a",
+    "mcp add a -- b",
+    "mcp rm a",
+    "mcp login a",
+    "mcp approve a",
+    "skill ls",
+    "skill load a",
+    "usage",
+    "config get a",
+    "config set a b",
+    "config ls",
+    "config unset a",
+    "config edit",
+    "doctor",
+];
+
+/// The commands that only hand off to a sub-command when none is named.
+const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
+    ("session", "session ls"),
+    ("session --all", "session ls"),
+    ("session --json", "session ls"),
+    ("secret", "secret ls"),
+    ("secret --json", "secret ls"),
+    ("trust", "trust status"),
+    ("plugin", "plugin ls"),
+    ("sandbox --json", "sandbox status"),
+    ("mcp", "mcp ls"),
+    ("skill", "skill ls"),
+    ("config", "config ls"),
+    ("config --json", "config ls"),
+];
+
+fn invoked(line: &str) -> args::Invocation {
+    args::parse_invocation(line.split_whitespace().map(OsString::from))
+        .unwrap_or_else(|fail| panic!("{line}: {fail}"))
+}
+
+/// The words that name `verb`: `session inspect request`.
+fn spelled(verb: &Verb) -> String {
+    let mut path = path_to(verb.parent);
+    path.push(verb.name);
+    path.join(" ")
+}
+
+#[test]
+fn every_command_line_reports_the_verb_it_ran() {
+    for line in LINES {
+        let named = spelled(invoked(line).verb);
+        assert!(line.starts_with(&named), "{line} ran `{named}`");
+    }
+    for (line, ran) in LISTS_BY_DEFAULT {
+        assert_eq!(spelled(invoked(line).verb), *ran, "{line}");
+    }
+    // Every verb that does work has a line: a group only hands off, `session
+    // inspect` excepted, and `help` answers from the table.
+    let covered: BTreeSet<String> = LINES
+        .iter()
+        .map(|line| spelled(invoked(line).verb))
+        .collect();
+    for verb in VERBS {
+        let hands_off = verb.topic != HelpTopic::SessionInspect
+            && VERBS.iter().any(|child| child.parent == verb.topic);
+        if hands_off || verb.name == "help" {
+            continue;
+        }
+        assert!(
+            covered.contains(&spelled(verb)),
+            "no line for {}",
+            verb.name
+        );
+    }
+}
+
+#[test]
+fn a_command_line_needs_what_its_verb_reads() {
+    use ProjectConfigPolicy::{IgnoreUntrusted, RequireTrust, SkipUntrusted};
+    let needs = |trust, plugins, runtime, writes_config| Needs {
+        trust,
+        plugins,
+        runtime,
+        writes_config,
+    };
+    let under = Trust::Under;
+    let (full, listing) = (Some(Load::Full), Some(Load::Listing));
+    for (line, expected) in [
+        ("", needs(Trust::Ask, full, true, false)),
+        ("session resume", needs(Trust::Ask, full, true, false)),
+        ("run task", needs(under(RequireTrust), full, true, false)),
+        (
+            "session inspect --system-prompt",
+            needs(under(RequireTrust), full, true, false),
+        ),
+        ("session inspect request a 1", NOTHING),
+        ("session ls", NOTHING),
+        ("trust grant", NOTHING),
+        ("secret ls", needs(under(RequireTrust), full, false, false)),
+        (
+            "sandbox status",
+            needs(under(RequireTrust), full, false, false),
+        ),
+        (
+            "plugin ls",
+            needs(under(RequireTrust), listing, false, false),
+        ),
+        (
+            "plugin enable a",
+            needs(under(RequireTrust), listing, false, true),
+        ),
+        ("skill ls", needs(under(RequireTrust), listing, true, false)),
+        (
+            "usage",
+            needs(under(IgnoreUntrusted), listing, false, false),
+        ),
+        ("mcp ls", needs(under(SkipUntrusted), listing, true, false)),
+        (
+            "mcp tools a",
+            needs(under(SkipUntrusted), listing, true, false),
+        ),
+        (
+            "mcp login a",
+            needs(under(SkipUntrusted), listing, true, false),
+        ),
+        (
+            "mcp add a -- b",
+            needs(under(SkipUntrusted), listing, false, true),
+        ),
+        (
+            "mcp rm a",
+            needs(under(SkipUntrusted), listing, false, true),
+        ),
+        (
+            "mcp approve a",
+            needs(under(SkipUntrusted), listing, false, false),
+        ),
+        ("config get a", needs(Trust::Unread, None, false, true)),
+        ("config edit", needs(Trust::Unread, None, false, true)),
+        ("doctor", needs(under(SkipUntrusted), None, false, false)),
+        // A page or the version answers from the command line alone.
+        ("config --help", NOTHING),
+        ("run --help", NOTHING),
+        ("--version", NOTHING),
+    ] {
+        assert_eq!(invoked(line).needs(), expected, "{line:?}");
+    }
+}
+
+#[test]
+fn only_a_verb_that_declares_one_gets_an_async_runtime() {
+    assert!(crate::runtime(BARE.needs).is_ok());
+    let fail = crate::runtime(NOTHING).expect_err("nothing declares a runtime");
+    assert!(
+        fail.message().contains("declares no async runtime"),
+        "{fail}"
+    );
+}
+
+#[test]
+fn the_override_refusal_names_every_command_that_writes_the_user_config() {
+    assert_eq!(
+        overrides_refused().message(),
+        "`-c` does not apply to `servo config`, `servo mcp add|rm`, or `servo plugin \
+         enable|disable` (`-c` changes one run; these read and write the user config file)"
+    );
 }

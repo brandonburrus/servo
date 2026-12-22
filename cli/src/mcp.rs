@@ -24,14 +24,15 @@ use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use crate::app;
 use crate::args::{Fail, McpArgs};
 use crate::out::{self, Out};
+use crate::verbs::{Needs, Verb};
 use crate::{plugins, style, table};
 
 /// Run one `servo mcp` form.
-pub(crate) fn run(args: McpArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+pub(crate) fn run(args: McpArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
     let sources = Sources::from_process()
         .map_err(app::fail_from)?
         .with_overrides(overrides);
-    let loaded = load(&sources)?;
+    let loaded = load(verb, &sources)?;
     let mut stdout = Out::stdout();
     let mut stderr = io::stderr();
     let announced = std::sync::Mutex::new(None);
@@ -51,6 +52,7 @@ pub(crate) fn run(args: McpArgs, overrides: &[ConfigOverride]) -> Result<u8, Fai
 
 /// The config an invocation works from.
 struct Loaded {
+    needs: Needs,
     sources: Sources,
     resolved: Resolved,
     secrets: SecretsHandle,
@@ -63,7 +65,7 @@ struct Loaded {
 /// An untrusted project's servers are skipped and reported rather than refused, so a
 /// listing still answers there and says what it left out; a write to that project is
 /// refused by core when it is asked for.
-fn load(sources: &Sources) -> Result<Loaded, Fail> {
+fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
     let sources = sources
         .clone()
         .with_project_config(ProjectConfigPolicy::SkipUntrusted);
@@ -76,6 +78,7 @@ fn load(sources: &Sources) -> Result<Loaded, Fail> {
     slot.provide(set.secret_store());
     let secrets = slot.handle();
     Ok(Loaded {
+        needs: verb.needs,
         sources,
         resolved,
         secrets,
@@ -101,7 +104,7 @@ fn run_loaded(
 }
 
 fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Fail> {
-    let rows = crate::runtime()?.block_on(mcp_plugin::overview(
+    let rows = crate::runtime(loaded.needs)?.block_on(mcp_plugin::overview(
         &loaded.resolved,
         &loaded.secrets,
         &loaded.sources.cwd,
@@ -145,7 +148,7 @@ fn tools(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, Fail> {
-    let listed = crate::runtime()?.block_on(mcp_plugin::tools(
+    let listed = crate::runtime(loaded.needs)?.block_on(mcp_plugin::tools(
         &loaded.resolved,
         name,
         &loaded.secrets,
@@ -215,7 +218,7 @@ fn login(
     err: &mut dyn Write,
     announce: &(dyn Fn(&str) + Sync),
 ) -> Result<u8, Fail> {
-    let granted = crate::runtime()?.block_on(mcp_plugin::login(
+    let granted = crate::runtime(loaded.needs)?.block_on(mcp_plugin::login(
         &loaded.resolved,
         name,
         &loaded.secrets,

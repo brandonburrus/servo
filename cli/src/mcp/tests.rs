@@ -7,6 +7,7 @@ use servo_agent_plugin_mcp::{AddRequest, RowStatus};
 use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue, host::SecretsSlot};
 
 use super::*;
+use crate::verbs::Verb;
 
 fn row(
     name: &str,
@@ -290,6 +291,11 @@ struct Ran {
     announced: Vec<String>,
 }
 
+/// `servo mcp ls`, whose needs cover every form these tests run.
+fn listing_verb() -> &'static Verb {
+    crate::verbs::resolve(crate::args::HelpTopic::Mcp, "ls").expect("`mcp ls` is a verb")
+}
+
 fn invoke(workspace: &Workspace, args: McpArgs) -> Ran {
     invoke_with(workspace, args, |_| {})
 }
@@ -297,7 +303,7 @@ fn invoke(workspace: &Workspace, args: McpArgs) -> Ran {
 /// Run one form against `workspace`, with `adjust` able to change what was loaded,
 /// as a test that needs a secret store of its own does.
 fn invoke_with(workspace: &Workspace, args: McpArgs, adjust: impl FnOnce(&mut Loaded)) -> Ran {
-    let mut loaded = load(&workspace.sources()).expect("the config loads");
+    let mut loaded = load(listing_verb(), &workspace.sources()).expect("the config loads");
     adjust(&mut loaded);
     let announced = Mutex::new(Vec::new());
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -555,7 +561,7 @@ fn a_config_the_plugin_cannot_read_is_a_usage_error_naming_the_file() {
     let workspace =
         Workspace::new(r#"{ "mcp": { "servers": { "Bad_Name": { "command": "x" } } } }"#);
 
-    let Err(fail) = load(&workspace.sources()) else {
+    let Err(fail) = load(listing_verb(), &workspace.sources()) else {
         panic!("a server name the plugin refuses stops the config from loading");
     };
 

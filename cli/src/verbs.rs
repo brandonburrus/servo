@@ -1,14 +1,20 @@
-//! Every command-line verb, the spellings it answers to, and the page it opens.
+//! Every command-line verb: the spellings it answers to, how it is parsed, the
+//! page it opens, who may run it, and what it loads before it answers.
 //!
-//! The parser and `servo help <path>` both resolve a word through this table, so a
-//! spelling the parser accepts is a spelling the table declares and the inventory
-//! test below can check: there is no way to ship an alias that help does not list.
-//! The help pages themselves stay written out in [`crate::args`], because their
-//! wording is product surface; the test holds the two to each other.
+//! The parser, `servo help <path>`, the agent-bash gate, the `-c` refusal, and
+//! the plugin loader all read this table, so a new verb is one entry here, its
+//! parser and page in [`crate::args`], and the handler for the command it makes.
+//! The page wording is product surface; the inventory tests hold the table and
+//! the pages to each other.
 
 use std::ffi::OsString;
 
-use crate::args::{Access, Fail, HelpTopic};
+use servo_agent_core::ProjectConfigPolicy;
+
+use crate::args::{
+    self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, SandboxArgs,
+    SecretArgs, SecretSub, SkillArgs, TrustArgs,
+};
 
 /// Whether a verb is available to a bash tool call.
 ///
@@ -34,6 +40,14 @@ pub(crate) enum Denial {
 }
 
 impl Denial {
+    /// The names of the verbs refused for this reason, in table order.
+    fn verbs(self) -> impl Iterator<Item = &'static str> {
+        VERBS
+            .iter()
+            .filter(move |verb| verb.access == AgentAccess::Denied(self))
+            .map(|verb| verb.name)
+    }
+
     pub(crate) fn fail(self) -> Fail {
         match self {
             Self::Interactive => Fail::new(
@@ -58,13 +72,29 @@ impl Denial {
                 "ask a person to read or change the config",
             ),
             Self::PluginToggle => Fail::new(
-                "`servo plugin enable|disable` is not available from a bash tool call",
+                format!(
+                    "`servo plugin {}` is not available from a bash tool call",
+                    self.verbs().collect::<Vec<_>>().join("|")
+                ),
                 "ask a person to change plugins; `servo plugin ls` shows what is on",
             ),
-            Self::McpAdmin => Fail::new(
-                "`servo mcp add`, `rm`, `login`, and `approve` are not available from a bash tool call",
-                "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
-            ),
+            Self::McpAdmin => {
+                let named: Vec<String> = self
+                    .verbs()
+                    .enumerate()
+                    .map(|(at, name)| match at {
+                        0 => format!("`servo mcp {name}`"),
+                        _ => format!("`{name}`"),
+                    })
+                    .collect();
+                Fail::new(
+                    format!(
+                        "{} are not available from a bash tool call",
+                        series(&named, "and")
+                    ),
+                    "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
+                )
+            }
             Self::Undocumented => Fail::new(
                 "`servo help` is not available from a bash tool call",
                 "ask a person to check the command's documentation",
@@ -83,7 +113,140 @@ impl AgentAccess {
     }
 }
 
+/// How a verb treats project config.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trust {
+    /// Reads no project config.
+    Unread,
+    /// Reads it under this policy.
+    Under(ProjectConfigPolicy),
+    /// Asks a person about an untrusted project first, then reads under the
+    /// answer.
+    Ask,
+}
+
+/// How a verb's plugin set is registered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Load {
+    /// Every program a plugin names has to be able to run.
+    Full,
+    /// For listing, toggling, and reading: a missing program is not fatal.
+    Listing,
+}
+
+/// What a command line loads before it answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Needs {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) trust: Trust,
+    /// `None` for a verb that registers no plugin set of its own.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) plugins: Option<Load>,
+    /// Whether the command drives async work.
+    pub(crate) runtime: bool,
+    /// The verb reads or writes the user config file itself, so `-c`, which
+    /// changes one run, does not apply to it.
+    pub(crate) writes_config: bool,
+}
+
+/// A command that answers from its arguments, or from stores it opens itself.
+pub(crate) const NOTHING: Needs = Needs {
+    trust: Trust::Unread,
+    plugins: None,
+    runtime: false,
+    writes_config: false,
+};
+
+const fn under(policy: ProjectConfigPolicy, plugins: Load) -> Needs {
+    Needs {
+        trust: Trust::Under(policy),
+        plugins: Some(plugins),
+        ..NOTHING
+    }
+}
+
+/// The terminal surface, which asks about an untrusted project before it loads.
+const SURFACE: Needs = Needs {
+    trust: Trust::Ask,
+    plugins: Some(Load::Full),
+    runtime: true,
+    ..NOTHING
+};
+/// A run, and the prompt one would send.
+const RUN: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::RequireTrust, Load::Full)
+};
+/// One plugin's command, which needs that plugin able to work.
+const PLUGIN_COMMAND: Needs = under(ProjectConfigPolicy::RequireTrust, Load::Full);
+/// Listing and toggling plugins, which has to work on a config that needs repair.
+pub(crate) const PLUGIN_ADMIN: Needs = under(ProjectConfigPolicy::RequireTrust, Load::Listing);
+const PLUGIN_TOGGLE: Needs = Needs {
+    writes_config: true,
+    ..PLUGIN_ADMIN
+};
+const SKILL_COMMAND: Needs = Needs {
+    runtime: true,
+    ..PLUGIN_ADMIN
+};
+/// A report reads stored records and the user's prices, so a project that is not
+/// trusted is left out rather than refused: there is nothing in it to ask about.
+const USAGE_REPORT: Needs = under(ProjectConfigPolicy::IgnoreUntrusted, Load::Listing);
+/// `servo mcp` skips and reports an untrusted project's servers.
+const MCP_APPROVE: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
+const MCP_CONNECT: Needs = Needs {
+    runtime: true,
+    ..MCP_APPROVE
+};
+const MCP_EDIT: Needs = Needs {
+    writes_config: true,
+    ..MCP_APPROVE
+};
+const USER_CONFIG: Needs = Needs {
+    writes_config: true,
+    ..NOTHING
+};
+/// `servo doctor` collects every plugin problem itself instead of loading a set.
+const DIAGNOSIS: Needs = Needs {
+    trust: Trust::Under(ProjectConfigPolicy::SkipUntrusted),
+    ..NOTHING
+};
+
+/// The plugin a verb is the command line of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Owner {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) id: &'static str,
+    /// What the verb says when the settings turned the plugin off, or `None`
+    /// for a verb that answers without it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) off: Option<&'static str>,
+}
+
+const SECRETS: Option<Owner> = Some(Owner {
+    id: "secrets",
+    off: Some("the `secrets` plugin is disabled, so no secret store is available"),
+});
+const SKILLS: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_skills::PLUGIN_ID,
+    off: Some("the `skills` plugin is off, so there are no skills to list or load"),
+});
+const BUDGETING: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_budgeting::PLUGIN_ID,
+    off: Some("the `budgeting` plugin is off, so there is no usage report"),
+});
+/// `servo mcp` keeps working with the plugin off.
+const MCP: Option<Owner> = Some(Owner {
+    id: "mcp",
+    off: None,
+});
+const SANDBOX: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_sandbox::PLUGIN_ID,
+    off: None,
+});
+
 /// One verb: a command (`servo plugin`) or a sub-command (`servo plugin ls`).
+#[derive(Debug)]
 pub(crate) struct Verb {
     /// The page that lists this verb: [`HelpTopic::Root`] for `servo <verb>`.
     pub(crate) parent: HelpTopic,
@@ -95,332 +258,525 @@ pub(crate) struct Verb {
     pub(crate) topic: HelpTopic,
     /// Whether a bash tool call may invoke this verb or read its page.
     pub(crate) access: AgentAccess,
+    /// Reads the rest of the command line after the verb.
+    pub(crate) parse: args::Parse,
+    /// The text of the verb's page.
+    pub(crate) help: &'static str,
+    /// What the command loads before it answers.
+    pub(crate) needs: Needs,
+    /// The plugin the verb fronts, when it fronts one.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) plugin: Option<Owner>,
 }
 
-const fn verb(
-    parent: HelpTopic,
-    name: &'static str,
-    aliases: &'static [&'static str],
-    topic: HelpTopic,
-    access: AgentAccess,
-) -> Verb {
-    Verb {
-        parent,
-        name,
-        aliases,
-        topic,
-        access,
+/// A verb is its place in the command line.
+impl PartialEq for Verb {
+    fn eq(&self, other: &Self) -> bool {
+        self.parent == other.parent && self.name == other.name
     }
 }
+
+impl Eq for Verb {}
 
 /// The `ls` family: listing is spelled both ways wherever a command lists.
 const LIST: &[&str] = &["list"];
 /// The `rm` family: removing a stored thing by name.
 const REMOVE: &[&str] = &["remove", "delete"];
 
+const ALLOWED: AgentAccess = AgentAccess::Allowed;
+
+const fn denied(denial: Denial) -> AgentAccess {
+    AgentAccess::Denied(denial)
+}
+
+/// Bare `servo`, which has no word to resolve: the terminal frontend.
+pub(crate) static BARE: Verb = Verb {
+    parent: HelpTopic::Root,
+    name: "",
+    aliases: &[],
+    topic: HelpTopic::Root,
+    access: denied(Denial::Interactive),
+    parse: |_| Ok(Command::Tui),
+    help: args::ROOT_HELP,
+    needs: SURFACE,
+    plugin: None,
+};
+
 /// Every verb the command line has. A new one is added here first.
 pub(crate) const VERBS: &[Verb] = &[
-    verb(
-        HelpTopic::Root,
-        "run",
-        &[],
-        HelpTopic::Run,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "session",
-        &[],
-        HelpTopic::Session,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "secret",
-        &[],
-        HelpTopic::Secret,
-        AgentAccess::Denied(Denial::Secret),
-    ),
-    verb(
-        HelpTopic::Root,
-        "trust",
-        &[],
-        HelpTopic::Trust,
-        AgentAccess::Denied(Denial::Trust),
-    ),
-    verb(
-        HelpTopic::Root,
-        "plugin",
-        &[],
-        HelpTopic::Plugin,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "sandbox",
-        &[],
-        HelpTopic::Sandbox,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "mcp",
-        &[],
-        HelpTopic::Mcp,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "skill",
-        &[],
-        HelpTopic::Skill,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "usage",
-        &[],
-        HelpTopic::Usage,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "config",
-        &[],
-        HelpTopic::Config,
-        AgentAccess::Denied(Denial::Config),
-    ),
-    verb(
-        HelpTopic::Root,
-        "doctor",
-        &[],
-        HelpTopic::Doctor,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Root,
-        "help",
-        &[],
-        HelpTopic::Root,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Session,
-        "ls",
-        LIST,
-        HelpTopic::SessionLs,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Session,
-        "resume",
-        &[],
-        HelpTopic::SessionResume,
-        AgentAccess::Denied(Denial::SessionResume),
-    ),
-    verb(
-        HelpTopic::Session,
-        "fork",
-        &[],
-        HelpTopic::SessionFork,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Session,
-        "rename",
-        &[],
-        HelpTopic::SessionRename,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Session,
-        "inspect",
-        &[],
-        HelpTopic::SessionInspect,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::SessionInspect,
-        "request",
-        &[],
-        HelpTopic::SessionInspectRequest,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::SessionInspect,
-        "response",
-        &[],
-        HelpTopic::SessionInspectResponse,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Secret,
-        "ls",
-        LIST,
-        HelpTopic::SecretLs,
-        AgentAccess::Denied(Denial::Secret),
-    ),
-    verb(
-        HelpTopic::Secret,
-        "set",
-        &[],
-        HelpTopic::SecretSet,
-        AgentAccess::Denied(Denial::Secret),
-    ),
-    verb(
-        HelpTopic::Secret,
-        "get",
-        &[],
-        HelpTopic::SecretGet,
-        AgentAccess::Denied(Denial::Secret),
-    ),
-    verb(
-        HelpTopic::Secret,
-        "rm",
-        REMOVE,
-        HelpTopic::SecretRm,
-        AgentAccess::Denied(Denial::Secret),
-    ),
-    verb(
-        HelpTopic::Trust,
-        "status",
-        &[],
-        HelpTopic::TrustStatus,
-        AgentAccess::Denied(Denial::Trust),
-    ),
-    verb(
-        HelpTopic::Trust,
-        "grant",
-        &[],
-        HelpTopic::TrustGrant,
-        AgentAccess::Denied(Denial::Trust),
-    ),
-    verb(
-        HelpTopic::Trust,
-        "revoke",
-        &[],
-        HelpTopic::TrustRevoke,
-        AgentAccess::Denied(Denial::Trust),
-    ),
-    verb(
-        HelpTopic::Plugin,
-        "ls",
-        LIST,
-        HelpTopic::PluginLs,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Plugin,
-        "enable",
-        &[],
-        HelpTopic::PluginEnable,
-        AgentAccess::Denied(Denial::PluginToggle),
-    ),
-    verb(
-        HelpTopic::Plugin,
-        "disable",
-        &[],
-        HelpTopic::PluginDisable,
-        AgentAccess::Denied(Denial::PluginToggle),
-    ),
-    verb(
-        HelpTopic::Sandbox,
-        "status",
-        &[],
-        HelpTopic::SandboxStatus,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Mcp,
-        "ls",
-        LIST,
-        HelpTopic::McpLs,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Mcp,
-        "tools",
-        &[],
-        HelpTopic::McpTools,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Mcp,
-        "add",
-        &[],
-        HelpTopic::McpAdd,
-        AgentAccess::Denied(Denial::McpAdmin),
-    ),
-    verb(
-        HelpTopic::Mcp,
-        "rm",
-        REMOVE,
-        HelpTopic::McpRm,
-        AgentAccess::Denied(Denial::McpAdmin),
-    ),
-    verb(
-        HelpTopic::Mcp,
-        "login",
-        &[],
-        HelpTopic::McpLogin,
-        AgentAccess::Denied(Denial::McpAdmin),
-    ),
-    verb(
-        HelpTopic::Mcp,
-        "approve",
-        &[],
-        HelpTopic::McpApprove,
-        AgentAccess::Denied(Denial::McpAdmin),
-    ),
-    verb(
-        HelpTopic::Skill,
-        "ls",
-        LIST,
-        HelpTopic::SkillLs,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Skill,
-        "load",
-        &[],
-        HelpTopic::SkillLoad,
-        AgentAccess::Allowed,
-    ),
-    verb(
-        HelpTopic::Config,
-        "get",
-        &[],
-        HelpTopic::ConfigGet,
-        AgentAccess::Denied(Denial::Config),
-    ),
-    verb(
-        HelpTopic::Config,
-        "set",
-        &[],
-        HelpTopic::ConfigSet,
-        AgentAccess::Denied(Denial::Config),
-    ),
-    verb(
-        HelpTopic::Config,
-        "ls",
-        LIST,
-        HelpTopic::ConfigList,
-        AgentAccess::Denied(Denial::Config),
-    ),
-    verb(
-        HelpTopic::Config,
-        "unset",
-        &[],
-        HelpTopic::ConfigUnset,
-        AgentAccess::Denied(Denial::Config),
-    ),
-    verb(
-        HelpTopic::Config,
-        "edit",
-        &[],
-        HelpTopic::ConfigEdit,
-        AgentAccess::Denied(Denial::Config),
-    ),
+    Verb {
+        parent: HelpTopic::Root,
+        name: "run",
+        aliases: &[],
+        topic: HelpTopic::Run,
+        access: ALLOWED,
+        parse: args::run_args,
+        help: args::RUN_HELP,
+        needs: RUN,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "session",
+        aliases: &[],
+        topic: HelpTopic::Session,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["all", "json"]),
+        help: args::SESSION_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "secret",
+        aliases: &[],
+        topic: HelpTopic::Secret,
+        access: denied(Denial::Secret),
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::SECRET_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SECRETS,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "trust",
+        aliases: &[],
+        topic: HelpTopic::Trust,
+        access: denied(Denial::Trust),
+        parse: |line| args::group(line, "status", &["json"]),
+        help: args::TRUST_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "plugin",
+        aliases: &[],
+        topic: HelpTopic::Plugin,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::PLUGIN_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "sandbox",
+        aliases: &[],
+        topic: HelpTopic::Sandbox,
+        access: ALLOWED,
+        parse: |line| args::group(line, "status", &["json"]),
+        help: args::SANDBOX_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SANDBOX,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "mcp",
+        aliases: &[],
+        topic: HelpTopic::Mcp,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::MCP_HELP,
+        needs: MCP_CONNECT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "skill",
+        aliases: &[],
+        topic: HelpTopic::Skill,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::SKILL_HELP,
+        needs: SKILL_COMMAND,
+        plugin: SKILLS,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "usage",
+        aliases: &[],
+        topic: HelpTopic::Usage,
+        access: ALLOWED,
+        parse: args::usage_args,
+        help: args::USAGE_HELP,
+        needs: USAGE_REPORT,
+        plugin: BUDGETING,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "config",
+        aliases: &[],
+        topic: HelpTopic::Config,
+        access: denied(Denial::Config),
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::CONFIG_HELP,
+        needs: USER_CONFIG,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "doctor",
+        aliases: &[],
+        topic: HelpTopic::Doctor,
+        access: ALLOWED,
+        parse: args::doctor_args,
+        help: args::DOCTOR_HELP,
+        needs: DIAGNOSIS,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "help",
+        aliases: &[],
+        topic: HelpTopic::Root,
+        access: ALLOWED,
+        parse: args::help_args,
+        help: args::ROOT_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::SessionLs,
+        access: ALLOWED,
+        parse: args::session_ls,
+        help: args::SESSION_LS_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "resume",
+        aliases: &[],
+        topic: HelpTopic::SessionResume,
+        access: denied(Denial::SessionResume),
+        parse: args::session_resume,
+        help: args::SESSION_RESUME_HELP,
+        needs: SURFACE,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "fork",
+        aliases: &[],
+        topic: HelpTopic::SessionFork,
+        access: ALLOWED,
+        parse: args::session_fork,
+        help: args::SESSION_FORK_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "rename",
+        aliases: &[],
+        topic: HelpTopic::SessionRename,
+        access: ALLOWED,
+        parse: args::session_rename,
+        help: args::SESSION_RENAME_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "inspect",
+        aliases: &[],
+        topic: HelpTopic::SessionInspect,
+        access: ALLOWED,
+        parse: args::session_inspect,
+        help: args::SESSION_INSPECT_HELP,
+        needs: RUN,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::SessionInspect,
+        name: "request",
+        aliases: &[],
+        topic: HelpTopic::SessionInspectRequest,
+        access: ALLOWED,
+        parse: args::inspect_event,
+        help: args::SESSION_INSPECT_REQUEST_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::SessionInspect,
+        name: "response",
+        aliases: &[],
+        topic: HelpTopic::SessionInspectResponse,
+        access: ALLOWED,
+        parse: args::inspect_event,
+        help: args::SESSION_INSPECT_RESPONSE_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Secret,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::SecretLs,
+        access: denied(Denial::Secret),
+        parse: |line| args::json_only(line, |json| Command::Secret(SecretArgs::Ls { json })),
+        help: args::SECRET_LS_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SECRETS,
+    },
+    Verb {
+        parent: HelpTopic::Secret,
+        name: "set",
+        aliases: &[],
+        topic: HelpTopic::SecretSet,
+        access: denied(Denial::Secret),
+        parse: |line| args::secret_named(line, SecretSub::Set),
+        help: args::SECRET_SET_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SECRETS,
+    },
+    Verb {
+        parent: HelpTopic::Secret,
+        name: "get",
+        aliases: &[],
+        topic: HelpTopic::SecretGet,
+        access: denied(Denial::Secret),
+        parse: |line| args::secret_named(line, SecretSub::Get),
+        help: args::SECRET_GET_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SECRETS,
+    },
+    Verb {
+        parent: HelpTopic::Secret,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::SecretRm,
+        access: denied(Denial::Secret),
+        parse: |line| args::secret_named(line, SecretSub::Rm),
+        help: args::SECRET_RM_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SECRETS,
+    },
+    Verb {
+        parent: HelpTopic::Trust,
+        name: "status",
+        aliases: &[],
+        topic: HelpTopic::TrustStatus,
+        access: denied(Denial::Trust),
+        parse: |line| args::json_only(line, |json| Command::Trust(TrustArgs::Status { json })),
+        help: args::TRUST_STATUS_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Trust,
+        name: "grant",
+        aliases: &[],
+        topic: HelpTopic::TrustGrant,
+        access: denied(Denial::Trust),
+        parse: |line| args::no_arguments(line, Command::Trust(TrustArgs::Grant)),
+        help: args::TRUST_GRANT_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Trust,
+        name: "revoke",
+        aliases: &[],
+        topic: HelpTopic::TrustRevoke,
+        access: denied(Denial::Trust),
+        parse: |line| args::no_arguments(line, Command::Trust(TrustArgs::Revoke)),
+        help: args::TRUST_REVOKE_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::PluginLs,
+        access: ALLOWED,
+        parse: |line| args::json_only(line, |json| Command::Plugin(PluginArgs::Ls { json })),
+        help: args::PLUGIN_LS_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
+        name: "enable",
+        aliases: &[],
+        topic: HelpTopic::PluginEnable,
+        access: denied(Denial::PluginToggle),
+        parse: |line| args::plugin_named(line, |name, json| PluginArgs::Enable { name, json }),
+        help: args::PLUGIN_ENABLE_HELP,
+        needs: PLUGIN_TOGGLE,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
+        name: "disable",
+        aliases: &[],
+        topic: HelpTopic::PluginDisable,
+        access: denied(Denial::PluginToggle),
+        parse: |line| args::plugin_named(line, |name, json| PluginArgs::Disable { name, json }),
+        help: args::PLUGIN_DISABLE_HELP,
+        needs: PLUGIN_TOGGLE,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Sandbox,
+        name: "status",
+        aliases: &[],
+        topic: HelpTopic::SandboxStatus,
+        access: ALLOWED,
+        parse: |line| args::json_only(line, |json| Command::Sandbox(SandboxArgs::Status { json })),
+        help: args::SANDBOX_STATUS_HELP,
+        needs: PLUGIN_COMMAND,
+        plugin: SANDBOX,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::McpLs,
+        access: ALLOWED,
+        parse: |line| args::json_only(line, |json| Command::Mcp(McpArgs::Ls { json })),
+        help: args::MCP_LS_HELP,
+        needs: MCP_CONNECT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "tools",
+        aliases: &[],
+        topic: HelpTopic::McpTools,
+        access: ALLOWED,
+        parse: args::mcp_tools,
+        help: args::MCP_TOOLS_HELP,
+        needs: MCP_CONNECT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "add",
+        aliases: &[],
+        topic: HelpTopic::McpAdd,
+        access: denied(Denial::McpAdmin),
+        parse: args::mcp_add,
+        help: args::MCP_ADD_HELP,
+        needs: MCP_EDIT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::McpRm,
+        access: denied(Denial::McpAdmin),
+        parse: args::mcp_rm,
+        help: args::MCP_RM_HELP,
+        needs: MCP_EDIT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "login",
+        aliases: &[],
+        topic: HelpTopic::McpLogin,
+        access: denied(Denial::McpAdmin),
+        parse: |line| args::mcp_named(line, |name| McpArgs::Login { name }),
+        help: args::MCP_LOGIN_HELP,
+        needs: MCP_CONNECT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "approve",
+        aliases: &[],
+        topic: HelpTopic::McpApprove,
+        access: denied(Denial::McpAdmin),
+        parse: |line| args::mcp_named(line, |name| McpArgs::Approve { name }),
+        help: args::MCP_APPROVE_HELP,
+        needs: MCP_APPROVE,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Skill,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::SkillLs,
+        access: ALLOWED,
+        parse: |line| args::json_only(line, |json| Command::Skill(SkillArgs::Ls { json })),
+        help: args::SKILL_LS_HELP,
+        needs: SKILL_COMMAND,
+        plugin: SKILLS,
+    },
+    Verb {
+        parent: HelpTopic::Skill,
+        name: "load",
+        aliases: &[],
+        topic: HelpTopic::SkillLoad,
+        access: ALLOWED,
+        parse: args::skill_load,
+        help: args::SKILL_LOAD_HELP,
+        needs: SKILL_COMMAND,
+        plugin: SKILLS,
+    },
+    Verb {
+        parent: HelpTopic::Config,
+        name: "get",
+        aliases: &[],
+        topic: HelpTopic::ConfigGet,
+        access: denied(Denial::Config),
+        parse: |line| args::config_key(line, |key| ConfigArgs::Get { key }),
+        help: args::CONFIG_GET_HELP,
+        needs: USER_CONFIG,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Config,
+        name: "set",
+        aliases: &[],
+        topic: HelpTopic::ConfigSet,
+        access: denied(Denial::Config),
+        parse: args::config_set,
+        help: args::CONFIG_SET_HELP,
+        needs: USER_CONFIG,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Config,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::ConfigList,
+        access: denied(Denial::Config),
+        parse: |line| args::json_only(line, |json| Command::Config(ConfigArgs::List { json })),
+        help: args::CONFIG_LIST_HELP,
+        needs: USER_CONFIG,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Config,
+        name: "unset",
+        aliases: &[],
+        topic: HelpTopic::ConfigUnset,
+        access: denied(Denial::Config),
+        parse: |line| args::config_key(line, |key| ConfigArgs::Unset { key }),
+        help: args::CONFIG_UNSET_HELP,
+        needs: USER_CONFIG,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Config,
+        name: "edit",
+        aliases: &[],
+        topic: HelpTopic::ConfigEdit,
+        access: denied(Denial::Config),
+        parse: |line| args::no_arguments(line, Command::Config(ConfigArgs::Edit)),
+        help: args::CONFIG_EDIT_HELP,
+        needs: USER_CONFIG,
+        plugin: None,
+    },
 ];
 
 /// The verb `word` names under `parent`, by its own spelling or by an alias.
@@ -430,12 +786,55 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
 }
 
+/// The verb whose page is `topic`.
+pub(crate) fn page(topic: HelpTopic) -> Option<&'static Verb> {
+    VERBS.iter().find(|verb| verb.topic == topic)
+}
+
 /// The access decision a help page inherits from its verb.
 pub(crate) fn topic_access(topic: HelpTopic) -> Option<AgentAccess> {
+    page(topic).map(|verb| verb.access)
+}
+
+/// The sub-commands listed on `parent`'s page, in table order.
+pub(crate) fn children(parent: HelpTopic) -> impl Iterator<Item = &'static Verb> {
     VERBS
         .iter()
-        .find(|verb| verb.topic == topic)
-        .map(|verb| verb.access)
+        .filter(move |verb| verb.parent == parent && verb.topic != HelpTopic::Root)
+}
+
+/// `a`, `a and b`, or `a, b, and c`, with `last` as the word before the last item.
+pub(crate) fn series(items: &[String], last: &str) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} {last} {second}"),
+        [first @ .., end] => format!("{}, {last} {end}", first.join(", ")),
+    }
+}
+
+/// The refusal for `-c` on a command that reads or writes the user config file,
+/// naming every command that does.
+pub(crate) fn overrides_refused() -> Fail {
+    let mut commands: Vec<&Verb> = children(HelpTopic::Root).collect();
+    commands.sort_by_key(|verb| verb.name);
+    let named: Vec<String> = commands
+        .into_iter()
+        .filter_map(|command| {
+            if command.needs.writes_config {
+                return Some(format!("`servo {}`", command.name));
+            }
+            let writers: Vec<&str> = children(command.topic)
+                .filter(|verb| verb.needs.writes_config)
+                .map(|verb| verb.name)
+                .collect();
+            (!writers.is_empty()).then(|| format!("`servo {} {}`", command.name, writers.join("|")))
+        })
+        .collect();
+    Fail::new(
+        format!("`-c` does not apply to {}", series(&named, "or")),
+        "`-c` changes one run; these read and write the user config file",
+    )
 }
 
 /// Refuse a denied verb path from the raw command line, before argument

@@ -160,12 +160,17 @@ gitignored.
   host creates nothing there, a fork does not copy it, and the `macos` executor
   write-denies `plugins/` so a plugin can trust what it finds
   ([ADR-0034](spec/adr/0034-checkpoints-plugin.md)).
-- **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`
-  (name, aliases, help page); the parser and `servo help` resolve through that table.
+- **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`,
+  as one `Verb` with every column: name, aliases, page topic and text, parser,
+  agent access, needs (trust policy, plugin set, async runtime, writes user
+  config), and the plugin it fronts. Parsing, `servo help`, the "the sub-commands
+  are" hints, the agent gate, and the `-c` refusal all read that table, so keep no
+  second list of verbs. Its parser and page stay in `cli/src/args.rs`.
   A verb that lists carries `ls` and `list`, one that removes a stored item carries
   `rm`, `remove`, and `delete`, and its help row and page name each alias. The
-  inventory test in that file fails otherwise. A slash command's sub-verbs are not
-  in the table, so add the spellings to its `details()` and its own tests.
+  inventory tests in `cli/src/verbs/tests.rs` fail otherwise, and want a sample
+  command line for the new verb. A slash command's sub-verbs are not in the table,
+  so add the spellings to its `details()` and its own tests.
 - **`-c` is passed, not ambient.** `Sources::from_process()` carries no
   command-line overrides. A new config read takes `Invocation.overrides` and adds
   them with `Sources::with_overrides` (in the CLI, through `app::sources_at`), or
