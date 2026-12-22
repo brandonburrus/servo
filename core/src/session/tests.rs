@@ -10170,6 +10170,54 @@ async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
     );
 }
 
+struct Reloaded;
+
+#[async_trait]
+impl servo_agent_sdk::SlashCommand for Reloaded {
+    fn name(&self) -> &str {
+        "reloaded"
+    }
+    fn summary(&self) -> &str {
+        "rebuilt by a reload"
+    }
+    async fn run(
+        &self,
+        _: &str,
+        _: &dyn servo_agent_sdk::FrontendServices,
+        _: Arc<dyn servo_agent_sdk::SessionHandle>,
+    ) -> super::Result<()> {
+        Ok(())
+    }
+}
+
+/// A report is data, so it names the rebuilt commands rather than carrying them.
+#[tokio::test]
+async fn a_reload_reports_the_names_of_the_rebuilt_slash_commands() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let cwd_path = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+        fresh.slash_commands = vec![Arc::new(servo_agent_sdk::SlashCommandEntry::ordinary(
+            Arc::new(Reloaded),
+        ))];
+        Ok(fresh)
+    })));
+
+    let report = session.reload().await.expect("reloads");
+
+    assert_eq!(report.slash_commands, ["reloaded"]);
+}
+
 #[tokio::test]
 async fn a_reload_reports_a_command_its_shims_shadow() {
     let cwd = tempfile::tempdir().expect("temp dir");

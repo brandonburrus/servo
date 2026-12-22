@@ -667,7 +667,13 @@ pub trait SessionHandle: SessionDriver {}
 
 impl<T: SessionDriver + ?Sized> SessionHandle for T {}
 
-/// What an explicit session reload refreshed.
+/// What an explicit session reload refreshed, as data.
+///
+/// The live slash commands, prompt adornments, and statuses a reload rebuilt are
+/// objects, so they are read from the session's
+/// [`SessionSurfaces`](crate::SessionSurfaces) instead.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub struct ReloadReport {
     /// The new rendered prompt hash.
     pub system_prompt_sha256: crate::Sha256Hex,
@@ -675,29 +681,46 @@ pub struct ReloadReport {
     pub system_prompt_blob: crate::BlobRef,
     /// The enabled plugins after reload.
     pub plugins: Vec<crate::PluginRef>,
-    /// The rebuilt slash-command list for the active surface.
-    pub slash_commands: Vec<std::sync::Arc<crate::SlashCommandEntry>>,
-    /// The rebuilt prompt adornments for the active surface.
-    pub prompt_adornments: Vec<std::sync::Arc<dyn crate::PromptAdornment>>,
-    /// The rebuilt live status list for the active surface.
-    pub statuses: Vec<std::sync::Arc<dyn crate::StatusContribution>>,
+    /// The names of the rebuilt slash commands.
+    pub slash_commands: Vec<String>,
     /// What a person should be told about the reloaded session, one line each:
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
     pub warnings: Vec<String>,
 }
 
-impl std::fmt::Debug for ReloadReport {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReloadReport")
-            .field("system_prompt_sha256", &self.system_prompt_sha256)
-            .field("system_prompt_blob", &self.system_prompt_blob)
-            .field("plugins", &self.plugins)
-            .field("slash_commands", &self.slash_commands.len())
-            .field("prompt_adornments", &self.prompt_adornments.len())
-            .field("statuses", &self.statuses.len())
-            .field("warnings", &self.warnings)
-            .finish()
+impl ReloadReport {
+    /// A reload that rendered this prompt and has nothing else to report yet.
+    #[must_use]
+    pub fn new(system_prompt_sha256: crate::Sha256Hex, system_prompt_blob: crate::BlobRef) -> Self {
+        Self {
+            system_prompt_sha256,
+            system_prompt_blob,
+            plugins: Vec::new(),
+            slash_commands: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Set the plugins enabled after the reload.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Vec<crate::PluginRef>) -> Self {
+        self.plugins = plugins;
+        self
+    }
+
+    /// Set the names of the rebuilt slash commands.
+    #[must_use]
+    pub fn with_slash_commands(mut self, slash_commands: Vec<String>) -> Self {
+        self.slash_commands = slash_commands;
+        self
+    }
+
+    /// Set what a person should be told about the reloaded session.
+    #[must_use]
+    pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+        self.warnings = warnings;
+        self
     }
 }
 

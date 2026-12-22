@@ -1957,9 +1957,9 @@ impl SlashCommand for Reload {
         }
         match session.reload().await {
             Ok(report) => {
-                services.replace_slash_commands(report.slash_commands.clone());
-                services.replace_prompt_adornments(report.prompt_adornments.clone());
-                services.replace_statuses(report.statuses.clone());
+                if let Some(surfaces) = services.surfaces() {
+                    crate::frontend::install_surfaces(services, surfaces.as_ref(), &session);
+                }
                 services.print(&reloaded_markdown(&report));
                 Ok(())
             }
@@ -1995,7 +1995,7 @@ fn reloaded_markdown(report: &ReloadReport) -> String {
     let commands = report
         .slash_commands
         .iter()
-        .map(|command| format!("`/{}`", command.name()))
+        .map(|name| format!("`/{name}`"))
         .collect::<Vec<String>>()
         .join(", ");
     let _ = write!(text, "\nSlash commands: {commands}.");

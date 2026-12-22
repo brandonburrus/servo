@@ -350,3 +350,50 @@ fn a_lagged_stream_item_is_tagged_and_an_unknown_tag_is_refused() {
 
     assert!(error.to_string().contains("paused"), "{error}");
 }
+
+fn reload_report() -> ReloadReport {
+    let hash = "a".repeat(64);
+    ReloadReport::new(
+        crate::Sha256Hex::new(hash.clone()),
+        crate::BlobRef::new(format!("sha256:{hash}")),
+    )
+}
+
+#[test]
+fn a_reload_report_is_data_that_round_trips() {
+    let report = reload_report()
+        .with_plugins(vec![crate::PluginRef::new("core".into(), "1.0.0".into())])
+        .with_slash_commands(vec!["reload".to_owned()])
+        .with_warnings(vec!["a warning".to_owned()]);
+
+    let wire = serde_json::to_value(&report).unwrap();
+
+    assert_eq!(wire["system_prompt_sha256"], "a".repeat(64));
+    assert_eq!(wire["plugins"][0]["id"], "core");
+    assert_eq!(wire["slash_commands"], serde_json::json!(["reload"]));
+    assert_eq!(wire["warnings"], serde_json::json!(["a warning"]));
+    let back: ReloadReport = serde_json::from_value(wire).unwrap();
+    assert_eq!(format!("{back:?}"), format!("{report:?}"));
+}
+
+#[test]
+fn a_new_reload_report_reports_nothing_beyond_its_prompt() {
+    let report = reload_report();
+
+    assert!(report.plugins.is_empty());
+    assert!(report.slash_commands.is_empty());
+    assert!(report.warnings.is_empty());
+}
+
+#[test]
+fn a_reload_report_without_a_prompt_hash_is_refused() {
+    let mut wire = serde_json::to_value(reload_report()).unwrap();
+    wire.as_object_mut().unwrap().remove("system_prompt_sha256");
+
+    let error = serde_json::from_value::<ReloadReport>(wire).unwrap_err();
+
+    assert!(
+        error.to_string().contains("system_prompt_sha256"),
+        "{error}"
+    );
+}

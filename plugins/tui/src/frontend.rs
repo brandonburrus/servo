@@ -1569,15 +1569,7 @@ async fn switch(
     // Installed before the app goes up, which takes its completion list from
     // whatever is installed.
     if let Some(surfaces) = caps.surfaces.as_deref() {
-        if let Some(commands) = surfaces.slash_commands(&next) {
-            shared.replace_slash_commands(commands);
-        }
-        if let Some(adornments) = surfaces.prompt_adornments(&next) {
-            shared.replace_prompt_adornments(adornments);
-        }
-        if let Some(statuses) = surfaces.statuses(&next) {
-            shared.replace_statuses(statuses);
-        }
+        install_surfaces(shared, surfaces, &next);
     }
     let old = std::mem::replace(session, next);
     let logged = shared
@@ -1615,6 +1607,24 @@ fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
         .sandbox()
         .map(|posture| posture.protected_paths)
         .unwrap_or_default()
+}
+
+/// Put what `session`'s plugins contribute on the surface, leaving in place
+/// whatever the host cannot say.
+pub(crate) fn install_surfaces(
+    services: &dyn FrontendServices,
+    surfaces: &dyn SessionSurfaces,
+    session: &Arc<dyn SessionHandle>,
+) {
+    if let Some(commands) = surfaces.slash_commands(session) {
+        services.replace_slash_commands(commands);
+    }
+    if let Some(adornments) = surfaces.prompt_adornments(session) {
+        services.replace_prompt_adornments(adornments);
+    }
+    if let Some(statuses) = surfaces.statuses(session) {
+        services.replace_statuses(statuses);
+    }
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.

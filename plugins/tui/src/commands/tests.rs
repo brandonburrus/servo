@@ -3,8 +3,9 @@ use std::sync::Mutex;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, SessionSurfaces,
-    Sessions, SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, TurnOutcome,
+    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, PromptAdornment,
+    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin,
+    TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
@@ -365,18 +366,18 @@ impl SessionDriver for Fake {
             return Err(Error::Other("the config could not be read".into()));
         }
         let hash = "a".repeat(64);
-        Ok(ReloadReport {
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new(hash.clone()),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
-            plugins: vec![servo_agent_sdk::PluginRef::new(
-                "core".into(),
-                "1.0.0".into(),
-            )],
-            slash_commands: builtins(),
-            prompt_adornments: Vec::new(),
-            statuses: vec![Arc::new(LiveStatus)],
-            warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
-        })
+        Ok(ReloadReport::new(
+            servo_agent_sdk::Sha256Hex::new(hash.clone()),
+            servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+        )
+        .with_plugins(vec![servo_agent_sdk::PluginRef::new(
+            "core".into(),
+            "1.0.0".into(),
+        )])
+        .with_slash_commands(vec!["reload".into()])
+        .with_warnings(vec![
+            "the sandbox executor changed from `macos` to `none`".into(),
+        ]))
     }
 }
 
@@ -611,6 +612,9 @@ struct Said {
     quit: Mutex<bool>,
     replaced: Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
     replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
+    replaced_adornments: Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
+    /// What the host says an open session loaded, when the surface has one.
+    surfaces: Option<Arc<dyn SessionSurfaces>>,
     /// What the commands asked to be shown as a page.
     pages: Mutex<Vec<Page>>,
     /// Whether the surface can show a page.
@@ -635,6 +639,8 @@ impl Said {
             quit: Mutex::new(false),
             replaced: Mutex::new(None),
             replaced_statuses: Mutex::new(None),
+            replaced_adornments: Mutex::new(None),
+            surfaces: None,
             pages: Mutex::new(Vec::new()),
             paging: true,
         }
@@ -650,6 +656,19 @@ impl Said {
         let mut said = Self::over(manager.clone());
         said.plugins = Some(manager);
         said
+    }
+
+    /// The same surface, on a host that says what a session loaded.
+    fn with_surfaces(mut self, surfaces: Arc<dyn SessionSurfaces>) -> Self {
+        self.surfaces = Some(surfaces);
+        self
+    }
+
+    fn replaced_adornments(&self) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        self.replaced_adornments
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
     }
 
     /// The same surface, with nowhere to show a page.
@@ -791,6 +810,17 @@ impl FrontendServices for Said {
             .replaced_statuses
             .lock()
             .expect("the record is not poisoned") = Some(statuses);
+    }
+
+    fn replace_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
+        *self
+            .replaced_adornments
+            .lock()
+            .expect("the record is not poisoned") = Some(adornments);
+    }
+
+    fn surfaces(&self) -> Option<Arc<dyn SessionSurfaces>> {
+        self.surfaces.clone()
     }
 
     fn quit(&self) {
@@ -3208,9 +3238,69 @@ impl StatusContribution for LiveStatus {
     }
 }
 
+struct Rebuilt;
+
+#[async_trait]
+impl SlashCommand for Rebuilt {
+    fn name(&self) -> &str {
+        "rebuilt"
+    }
+
+    fn summary(&self) -> &str {
+        "built by the reload"
+    }
+
+    async fn run(
+        &self,
+        _: &str,
+        _: &dyn FrontendServices,
+        _: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl PromptAdornment for Rebuilt {
+    fn id(&self) -> &str {
+        "rebuilt-adornment"
+    }
+
+    fn slot(&self) -> servo_agent_sdk::PromptAdornmentSlot {
+        servo_agent_sdk::PromptAdornmentSlot::AboveLeft
+    }
+
+    fn render(
+        &self,
+        _: &servo_agent_sdk::PromptAdornmentEnv<'_>,
+    ) -> Option<Vec<servo_agent_sdk::PromptAdornmentSpan>> {
+        None
+    }
+}
+
+/// A host whose session has the plugins a reload just rebuilt.
+impl SessionSurfaces for Rebuilt {
+    fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
+        Some(vec![Arc::new(SlashCommandEntry::ordinary(Arc::new(
+            Rebuilt,
+        )))])
+    }
+
+    fn prompt_adornments(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        Some(vec![Arc::new(Rebuilt)])
+    }
+
+    fn statuses(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        Some(vec![Arc::new(LiveStatus)])
+    }
+}
+
+/// The report is data, so what the reload built is read from the host.
 #[tokio::test]
 async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
-    let surface = Said::new();
+    let surface = Said::new().with_surfaces(Arc::new(Rebuilt));
     let commands = builtins();
     let reload = named(&commands, "reload").expect("`/reload` is a command");
     reload
@@ -3231,7 +3321,7 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
     assert!(
         surface
             .replaced()
-            .is_some_and(|commands| commands.iter().any(|command| command.name() == "reload")),
+            .is_some_and(|commands| commands.iter().any(|command| command.name() == "rebuilt")),
         "the refreshed command list is installed"
     );
     assert!(
@@ -3240,6 +3330,29 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
             .is_some_and(|statuses| statuses.len() == 1 && statuses[0].id() == "waiting"),
         "the refreshed status list is installed"
     );
+    assert!(
+        surface.replaced_adornments().is_some_and(
+            |adornments| adornments.len() == 1 && adornments[0].id() == "rebuilt-adornment"
+        ),
+        "the refreshed adornments are installed"
+    );
+}
+
+#[tokio::test]
+async fn reload_keeps_what_is_installed_when_the_host_cannot_say() {
+    let commands = builtins();
+    let reload = named(&commands, "reload").expect("`/reload` is a command");
+    // A host with no surface data at all, and one that has none for this session.
+    for surface in [Said::new(), Said::new().with_surfaces(Arc::new(NoManager))] {
+        reload
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the reload succeeds");
+        assert!(surface.said()[0].contains("**Reloaded**"));
+        assert!(surface.replaced().is_none());
+        assert!(surface.replaced_statuses().is_none());
+        assert!(surface.replaced_adornments().is_none());
+    }
 }
 
 #[tokio::test]

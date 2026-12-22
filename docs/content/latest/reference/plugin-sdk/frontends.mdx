@@ -151,10 +151,9 @@ more than one remains; the last left piece clips to the available cells rather
 than vanishing.
 
 `Frontend::install_prompt_adornments` installs the initial set before `run`.
-After `/reload`, the terminal replaces its set with
-`ReloadReport::prompt_adornments` through `replace_prompt_adornments`; when it
-switches sessions it asks `SessionSurfaces::prompt_adornments` for the
-destination and replaces the set the same way.
+After `/reload`, and when it switches sessions, the terminal asks
+`SessionSurfaces::prompt_adornments` for the session's set and replaces its own
+through `replace_prompt_adornments`.
 
 ## Session lifecycle and handles
 
@@ -211,9 +210,10 @@ resumes it by that id. The source is read without its lock, so the session a
 frontend is showing can be forked.
 
 `slash_commands` returns the commands of the plugins an open session loaded, which
-the terminal installs when it switches sessions. It defaults to `None`, which
-leaves the frontend's commands as they are. `prompt_adornments` and `statuses`
-do the same for that session's prompt adornments and live statuses.
+the terminal installs after `/reload` and when it switches sessions. It defaults
+to `None`, which leaves the frontend's commands as they are. `prompt_adornments`
+and `statuses` do the same for that session's prompt adornments and live
+statuses.
 
 ### Open options
 
@@ -449,8 +449,11 @@ returns `Error::Reentrant`.
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,
 hooks, commands, and context policy as one transaction, commits
 `session.reloaded` on success, and returns `ReloadReport` with the new prompt
-hash/blob, enabled plugins, rebuilt slash commands, prompt adornments, and live
-statuses, and `warnings` for the person at the surface.
+hash/blob, enabled plugins, the names of the rebuilt slash commands, and
+`warnings` for the person at the surface. The report is serializable data; read
+the rebuilt slash commands, prompt adornments, and live statuses from
+`SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
+`with_plugins`, `with_slash_commands`, and `with_warnings`.
 
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.

@@ -1846,15 +1846,15 @@ impl Session {
             }
         }
 
-        let mut report = ReloadReport {
-            system_prompt_sha256: prompt_sha256.clone(),
-            system_prompt_blob: prompt_blob.clone(),
-            plugins: refresh.plugins.clone(),
-            slash_commands: refresh.slash_commands.clone(),
-            prompt_adornments: refresh.prompt_adornments.clone(),
-            statuses: refresh.statuses.clone(),
-            warnings: std::mem::take(&mut refresh.warnings),
-        };
+        let slash_commands = refresh
+            .slash_commands
+            .iter()
+            .map(|command| command.name().to_owned())
+            .collect();
+        let mut report = ReloadReport::new(prompt_sha256.clone(), prompt_blob.clone())
+            .with_plugins(refresh.plugins.clone())
+            .with_slash_commands(slash_commands)
+            .with_warnings(std::mem::take(&mut refresh.warnings));
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
         // A prepared first dispatcher is bound and shimmed, but not yet
         // accepting; a failed commit above drops it and removes its socket.
