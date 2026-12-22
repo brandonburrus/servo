@@ -1991,6 +1991,20 @@ body.has-no-chrome {
   white-space: nowrap;
 }
 
+[data-theme='dark'] .kbd-key {
+  border-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-strong) 90%, var(--band)),
+    var(--band)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) 70%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--glass-shadow) 30%, transparent),
+    0 1px 0 color-mix(in srgb, var(--rule-strong) 82%, var(--prose)),
+    0 2px 4px color-mix(in srgb, var(--glass-shadow) 55%, transparent);
+}
+
 .kbd-plus {
   color: var(--prose);
   font-family: var(--mono);
