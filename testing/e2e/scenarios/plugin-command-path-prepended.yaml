@@ -1,0 +1,26 @@
+# A virtualenv activation or a login shell puts its own directory ahead of the
+# session's `bin/` on `PATH`. The bare command still has to reach its shim.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mkdir -p venv && export PATH=\"$PWD/venv:$PATH\" && hello world"
+          description: "Greet with another directory ahead on PATH"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)hello, world\\n"
+    text: "the plugin command answered"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "run the hello command"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"command.invoked"'
+        - '"name":"hello"'
+        - '"type":"command.finished"'

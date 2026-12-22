@@ -216,6 +216,11 @@ fn a_plugin_command_runs_through_its_shim_and_reports_both_ends() {
 }
 
 #[test]
+fn a_shim_is_reached_with_another_directory_ahead_on_path() {
+    servo_agent_e2e::common::run("plugin-command-path-prepended");
+}
+
+#[test]
 fn a_build_lists_its_plugins_and_what_they_contribute() {
     servo_agent_e2e::common::run("plugin-listing");
 }

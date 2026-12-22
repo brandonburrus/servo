@@ -11,8 +11,10 @@ A session hosts the plugin commands it exposes. The shim a command runs through 
 A session hosts the plugin commands it exposes. Each is a symlink in
 `<session>/bin/` pointing at the `servo` binary, and the directory is prepended
 to `PATH` in session shells. The binary acts as a shim only when `SERVO_SOCKET`
-is set and `argv[0]` is an executable in that first `PATH` directory;
-`argv[0]`'s basename names the command. A renamed or symlinked `servo` install
+is set and `argv[0]` is an executable in the session's own `bin/`, the `PATH`
+entry spelled `<SERVO_SESSION_ID>/bin`. It is found wherever it sits, so a venv
+activation or a login shell that puts directories ahead of it does not hide the
+commands. `argv[0]`'s basename names the command. A renamed or symlinked `servo` install
 elsewhere runs the normal CLI. The shim connects to the host session over a Unix
 domain socket at `SERVO_SOCKET`. A session without an owner, such as headless and
 child sessions, omits owner-only commands (`Command::requires_owner`) from its

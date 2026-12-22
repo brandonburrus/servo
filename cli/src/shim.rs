@@ -34,10 +34,11 @@ pub(crate) const UNREACHABLE: u8 = 69;
 /// is the harness itself.
 ///
 /// A shim runs only inside a session with `SERVO_SOCKET` set, under a name that
-/// is an executable in the first directory on `PATH`: the session's `bin/`,
-/// which a session prepends to its `PATH`. A renamed or symlinked install
-/// elsewhere is the harness and must not be mistaken for a shim just because
-/// its file name differs from the program's own.
+/// is an executable in the session's own `bin/`: the `PATH` entry spelled
+/// `<SERVO_SESSION_ID>/bin`. A renamed or symlinked install elsewhere is the
+/// harness and must not be mistaken for a shim just because its file name
+/// differs from the program's own. The entry is looked for anywhere on `PATH`,
+/// because a venv activation or a login shell puts directories ahead of it.
 ///
 /// Directory identity is compared by file identity rather than canonical paths:
 /// resolving a path component by component would read the metadata of the
@@ -45,21 +46,30 @@ pub(crate) const UNREACHABLE: u8 = 69;
 #[must_use]
 pub(crate) fn invoked_as(argv0: &OsStr, program: &str) -> Option<String> {
     let socket = std::env::var_os("SERVO_SOCKET");
+    let session = std::env::var_os("SERVO_SESSION_ID");
     let path = std::env::var_os("PATH");
-    invoked_as_in(argv0, program, socket.as_deref(), path.as_deref())
+    invoked_as_in(
+        argv0,
+        program,
+        socket.as_deref(),
+        session.as_deref(),
+        path.as_deref(),
+    )
 }
 
 fn invoked_as_in(
     argv0: &OsStr,
     program: &str,
     socket: Option<&OsStr>,
+    session: Option<&OsStr>,
     path: Option<&OsStr>,
 ) -> Option<String> {
     socket.filter(|value| !value.is_empty())?;
-    let bin = std::env::split_paths(path?).next()?;
-    if bin.as_os_str().is_empty() {
-        return None;
-    }
+    let session = session?;
+    let bin = std::env::split_paths(path?).find(|entry| {
+        entry.file_name() == Some(OsStr::new("bin"))
+            && entry.parent().and_then(Path::file_name) == Some(session)
+    })?;
     let requested = Path::new(argv0);
     let name = requested.file_name()?.to_str()?;
     if name == program {

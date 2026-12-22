@@ -15,11 +15,17 @@ fn the_binary_knows_its_own_name() {
     );
 }
 
+const SESSION: &str = "01J0SESSION";
+
+fn session_id() -> Option<&'static OsStr> {
+    Some(OsStr::new(SESSION))
+}
+
 /// A test build named something else is still the harness under its own name.
 #[test]
 fn the_expected_program_name_is_not_read_as_a_command() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = dir.path().join("bin");
+    let bin = dir.path().join(SESSION).join("bin");
     std::fs::create_dir_all(&bin).expect("bin dir");
     let fixture = bin.join("servo-fixture");
     std::fs::write(&fixture, b"").expect("fixture");
@@ -32,11 +38,24 @@ fn the_expected_program_name_is_not_read_as_a_command() {
     let path = std::env::join_paths([&bin]).expect("joined PATH");
     let socket = Some(OsStr::new("/run/servo-501/session.sock"));
     assert_eq!(
-        invoked_as_in(fixture.as_os_str(), "servo-fixture", socket, Some(&path)),
+        invoked_as_in(
+            fixture.as_os_str(),
+            "servo-fixture",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
         None
     );
     assert_eq!(
-        invoked_as_in(hello.as_os_str(), "servo-fixture", socket, Some(&path)).as_deref(),
+        invoked_as_in(
+            hello.as_os_str(),
+            "servo-fixture",
+            socket,
+            session_id(),
+            Some(&path)
+        )
+        .as_deref(),
         Some("hello")
     );
 }
@@ -398,7 +417,7 @@ fn a_shim_is_a_command_in_the_sessions_bin_directory() {
     use std::os::unix::ffi::OsStringExt as _;
 
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = dir.path().join("bin");
+    let bin = dir.path().join(SESSION).join("bin");
     let other = dir.path().join("other");
     std::fs::create_dir_all(&bin).expect("bin dir");
     std::fs::create_dir_all(&other).expect("other dir");
@@ -414,18 +433,31 @@ fn a_shim_is_a_command_in_the_sessions_bin_directory() {
     std::os::unix::fs::symlink(&sv, &servo_nightly).expect("symlinked install");
     let not_executable = bin.join("not-executable");
     std::fs::write(&not_executable, b"").expect("file");
-    let alias = dir.path().join("bin-alias");
+    let alias = dir.path().join("alias").join(SESSION).join("bin");
+    std::fs::create_dir_all(alias.parent().expect("alias parent")).expect("alias parent");
     std::os::unix::fs::symlink(&bin, &alias).expect("bin alias");
     let path = std::env::join_paths([&alias, Path::new("/usr/bin")]).expect("joined PATH");
     let socket = Some(OsStr::new("/run/servo-501/session.sock"));
 
     assert_eq!(
-        invoked_as_in(OsStr::new("hello"), "servo", socket, Some(&path)),
+        invoked_as_in(
+            OsStr::new("hello"),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
         Some("hello".to_owned()),
         "a bare command name resolves in the session bin directory"
     );
     assert_eq!(
-        invoked_as_in(hello.as_os_str(), "servo", socket, Some(&path)),
+        invoked_as_in(
+            hello.as_os_str(),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
         Some("hello".to_owned()),
         "an absolute path to the session command is the shim too"
     );
@@ -434,38 +466,63 @@ fn a_shim_is_a_command_in_the_sessions_bin_directory() {
             alias.join("hello").as_os_str(),
             "servo",
             socket,
+            session_id(),
             Some(&path)
         ),
         Some("hello".to_owned()),
         "the session bin directory may be reached through an alias"
     );
     assert_eq!(
-        invoked_as_in(sv.as_os_str(), "servo", socket, Some(&path)),
+        invoked_as_in(sv.as_os_str(), "servo", socket, session_id(), Some(&path)),
         None,
         "a renamed install outside the session bin directory is the harness"
     );
     assert_eq!(
-        invoked_as_in(servo_nightly.as_os_str(), "servo", socket, Some(&path)),
+        invoked_as_in(
+            servo_nightly.as_os_str(),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
         None,
         "a symlinked install outside the session bin directory is the harness"
     );
     assert_eq!(
-        invoked_as_in(OsStr::new("sv"), "servo", socket, Some(&path)),
+        invoked_as_in(OsStr::new("sv"), "servo", socket, session_id(), Some(&path)),
         None,
         "a bare name is a shim only if it is in the session bin directory"
     );
     assert_eq!(
-        invoked_as_in(OsStr::new("not-executable"), "servo", socket, Some(&path)),
+        invoked_as_in(
+            OsStr::new("not-executable"),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
         None,
         "a file that is not executable cannot be a command"
     );
     assert_eq!(
-        invoked_as_in(OsStr::new("servo"), "servo", socket, Some(&path)),
+        invoked_as_in(
+            OsStr::new("servo"),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
         None,
         "the harness's own name is never a shim"
     );
     assert_eq!(
-        invoked_as_in(OsStr::new("hello"), "servo", None, Some(&path)),
+        invoked_as_in(
+            OsStr::new("hello"),
+            "servo",
+            None,
+            session_id(),
+            Some(&path)
+        ),
         None,
         "without SERVO_SOCKET the process is the harness"
     );
@@ -474,13 +531,14 @@ fn a_shim_is_a_command_in_the_sessions_bin_directory() {
             OsStr::new("hello"),
             "servo",
             Some(OsStr::new("")),
+            session_id(),
             Some(&path)
         ),
         None,
         "an empty SERVO_SOCKET names no session"
     );
     assert_eq!(
-        invoked_as_in(OsStr::new("/"), "servo", socket, Some(&path)),
+        invoked_as_in(OsStr::new("/"), "servo", socket, session_id(), Some(&path)),
         None,
         "no file name to read"
     );
@@ -489,10 +547,60 @@ fn a_shim_is_a_command_in_the_sessions_bin_directory() {
             &OsString::from_vec(b"/bin/h\xffello".to_vec()),
             "servo",
             socket,
+            session_id(),
             Some(&path)
         ),
         None,
         "a name that is not text names no command"
+    );
+}
+
+/// A venv activation or a login shell puts directories ahead of the session's
+/// `bin/`, and the shim is still the shim.
+#[test]
+fn the_sessions_bin_is_found_wherever_it_sits_on_path() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let venv = dir.path().join("venv").join("bin");
+    let bin = dir.path().join(SESSION).join("bin");
+    let other = dir.path().join("01J0OTHER").join("bin");
+    for directory in [&venv, &bin, &other] {
+        std::fs::create_dir_all(directory).expect("directory");
+    }
+    for command in [bin.join("hello"), other.join("elsewhere")] {
+        std::fs::write(&command, b"").expect("command");
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755))
+            .expect("executable command");
+    }
+    let path = std::env::join_paths([&venv, &other, &bin]).expect("joined PATH");
+    let socket = Some(OsStr::new("/run/servo-501/session.sock"));
+
+    assert_eq!(
+        invoked_as_in(
+            OsStr::new("hello"),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        )
+        .as_deref(),
+        Some("hello"),
+        "directories ahead on PATH do not hide the session's commands"
+    );
+    assert_eq!(
+        invoked_as_in(
+            OsStr::new("elsewhere"),
+            "servo",
+            socket,
+            session_id(),
+            Some(&path)
+        ),
+        None,
+        "another session's bin holds none of this session's shims"
+    );
+    assert_eq!(
+        invoked_as_in(OsStr::new("hello"), "servo", socket, None, Some(&path)),
+        None,
+        "without SERVO_SESSION_ID no directory is the session's"
     );
 }
 
