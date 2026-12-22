@@ -119,7 +119,8 @@ fn model_response(
         finish_reason: servo_agent_sdk::FinishReason::new(finish_reason),
         usage: Usage::new(1, 1, None, None),
         latency_ms: 5,
-        reply_blob: BlobRef::new("blob_test"),
+        reply_blob: Some(BlobRef::new("blob_test")),
+        reply_sha256: None,
         interrupted,
     }
 }
@@ -599,7 +600,8 @@ fn model_response_and_user_message_respect_content_opt_in() {
         finish_reason: servo_agent_sdk::FinishReason::new("stop"),
         usage: Usage::new(10, 5, Some(2), None),
         latency_ms: 20,
-        reply_blob: BlobRef::new("blob_1"),
+        reply_blob: Some(BlobRef::new("blob_1")),
+        reply_sha256: None,
         interrupted: false,
     };
     let user = EventPayload::UserMessage {
@@ -749,6 +751,10 @@ fn reasoning_events_record_the_effort_they_use() {
             model: "gpt-5".to_owned(),
             reasoning_effort: Some(low.clone()),
             message_ids: vec![MsgId::from("msg_1")],
+            message_count: 0,
+            message_ids_hash: 0,
+            context_policy: None,
+            context_edits: 0,
             messages_blob: None,
             tools_blob: None,
             params: serde_json::Map::new(),

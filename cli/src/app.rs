@@ -14,15 +14,13 @@ use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
     KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectContent, Prompt,
-    Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
-    render, render_with, resolve_key, today,
+    PromptSetup, Shell, ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config,
+    load_tui_config, load_with, render, render_with, resolve_key, today,
 };
-use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, Error as SdkError, HostContext, NetworkDenial,
     ProjectApproval, PromptEnv, SecretStore, SecretValue, SessionId, TextRedactor,
 };
-use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
 /// Everything a surface needs before it makes a session.
 pub(crate) struct Prepared {
@@ -90,7 +88,30 @@ pub(crate) fn prepare_with_policy(
 ) -> Result<Prepared, Fail> {
     let sources =
         with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
-    let mut prepared = prepare_from(sources, model, inherited)?;
+    let mut prepared = prepare_from(sources, model, inherited, None)?;
+    prepared.policy = policy;
+    Ok(prepared)
+}
+
+/// [`prepare_with_policy`] reusing the plugin set already registered for the
+/// same workspace and policy, for a second model selection such as a child's
+/// role model.
+pub(crate) fn prepare_with_policy_reusing_plugins(
+    model: Option<&str>,
+    inherited: Option<&str>,
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    drop_overrides: bool,
+    plugins: PluginSet,
+) -> Result<Prepared, Fail> {
+    let sources =
+        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
+    let sources = if drop_overrides {
+        without_default_overrides(sources)
+    } else {
+        sources
+    };
+    let mut prepared = prepare_from(sources, model, inherited, Some(plugins))?;
     prepared.policy = policy;
     Ok(prepared)
 }
@@ -105,21 +126,6 @@ pub(crate) fn without_default_overrides(mut sources: Sources) -> Sources {
     sources.env.remove("SERVO_BASE_URL");
     sources.env.remove("SERVO_API_KEY_ENV");
     sources
-}
-
-/// [`prepare_with_policy`] for the model of a role on another provider than the
-/// session's default: that provider's endpoint and key are its own.
-pub(crate) fn prepare_role_with_policy(
-    model: &str,
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-) -> Result<Prepared, Fail> {
-    let sources = without_default_overrides(
-        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy),
-    );
-    let mut prepared = prepare_from(sources, Some(model), None)?;
-    prepared.policy = policy;
-    Ok(prepared)
 }
 
 /// Point the project layers at `cwd`, leaving the user layer and environment
@@ -219,6 +225,7 @@ fn prepare_from(
     sources: Sources,
     model: Option<&str>,
     inherited: Option<&str>,
+    reused_plugins: Option<PluginSet>,
 ) -> Result<Prepared, Fail> {
     // The spec's own model first, then the one the parent asked: a child that names
     // none runs on the model the session that started it resolved to.
@@ -226,14 +233,17 @@ fn prepare_from(
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
     let config = load_with(&sources, selected).map_err(fail_from)?;
-    let plugins = PluginSet::load_in(
-        &plugins::builtins(),
-        &config.plugins,
-        plugins::REQUIRED,
-        plugins::program(),
-        &host_context(&sources).with_extension(config.price_table()),
-    )
-    .map_err(fail_plugin)?;
+    let plugins = match reused_plugins {
+        Some(plugins) => plugins,
+        None => PluginSet::load_in(
+            &plugins::builtins(),
+            &config.plugins,
+            plugins::REQUIRED,
+            plugins::program(),
+            &host_context(&sources).with_extension(config.price_table()),
+        )
+        .map_err(fail_plugin)?,
+    };
     plugins.validate_config(&config).map_err(fail_plugin)?;
     let store = plugins.secret_store();
     let key = resolve_key(&config.endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
@@ -356,20 +366,47 @@ pub(crate) fn sources_at(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> Res
     Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy))
 }
 
-pub(crate) fn load_plugins_at_policy(
+/// The validated non-model config for a workspace and trust policy.
+pub(crate) fn load_prompt_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
-) -> Result<PluginSet, Fail> {
+) -> Result<(Sources, PromptSetup), Fail> {
     let sources = sources_at(cwd, policy)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
+    Ok((sources, setup))
+}
+
+/// The plugin set registered from an already loaded workspace config.
+pub(crate) fn plugins_from_setup(
+    sources: &Sources,
+    setup: &PromptSetup,
+) -> Result<PluginSet, Fail> {
     PluginSet::load_in(
         &plugins::builtins(),
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources).with_extension(setup.pricing.clone()),
+        &host_context(sources).with_extension(setup.pricing.clone()),
     )
     .map_err(fail_plugin)
+}
+
+pub(crate) fn load_plugins_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> Result<PluginSet, Fail> {
+    let (sources, setup) = load_prompt_at_policy(cwd, policy)?;
+    plugins_from_setup(&sources, &setup)
+}
+
+/// The plugin set and terminal settings from one workspace read.
+pub(crate) fn load_plugins_and_tui_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> Result<(PluginSet, TuiConfig), Fail> {
+    let (sources, setup) = load_prompt_at_policy(cwd, policy)?;
+    let plugins = plugins_from_setup(&sources, &setup)?;
+    Ok((plugins, setup.tui))
 }
 
 /// [`load_plugins_at_policy`] for a listing, which has to name a plugin whose
@@ -383,93 +420,23 @@ pub(crate) fn load_plugins_to_list(
     plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)
 }
 
-/// The command level a surface starts on, read from a session's own workspace.
+/// The terminal settings a surface starts on, read once from a session's own
+/// workspace.
 ///
-/// `cwd` is the same override [`load_plugins_at`] takes and for the same reason:
-/// a resumed session runs where it was stored, so resuming project A from
-/// project B shows A's `tui.bash_verbosity` rather than B's. A config this cannot read
-/// is a display setting's failure, not a reason to refuse to open, so it falls
-/// back to the level a run with no setting shows.
-/// The level the surface starts on, extending [`commands_at`] with the policy
-/// for an untrusted project's gated config.
-pub(crate) fn commands_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> CommandLevel {
+/// `cwd` is the same override [`load_plugins_at_policy`] takes and for the same
+/// reason: a resumed session runs where it was stored, so resuming project A from
+/// project B shows A's settings rather than B's. A config this cannot read is a
+/// display setting's failure, not a reason to refuse to open, so each setting
+/// falls back to the default.
+pub(crate) fn tui_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> TuiConfig {
     Sources::from_process().map_or_else(
-        |_| CommandLevel::default(),
-        |sources| command_level(&with_cwd(sources, cwd).with_project_config(policy)),
+        |_| TuiConfig::default(),
+        |sources| tui_of(&with_cwd(sources, cwd).with_project_config(policy)),
     )
 }
 
-/// The level one set of layers names, or the level a config that will not load
-/// leaves the surface on.
-fn command_level(sources: &Sources) -> CommandLevel {
-    load_tui_config(sources).map_or_else(|_| CommandLevel::default(), |tui| tui.bash_verbosity)
-}
-
-/// The transcript verbosity a surface starts on, read from a session's own
-/// workspace and deciding what to do with an untrusted project's gated config.
-///
-/// `cwd` and the fallback are [`commands_at`]'s for the same reason: a resumed
-/// session reads the project it was stored in, and a display setting that cannot
-/// be read is not a reason to refuse to open a surface.
-pub(crate) fn transcript_at_policy(
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-) -> TranscriptVerbosity {
-    Sources::from_process().map_or_else(
-        |_| TranscriptVerbosity::default(),
-        |sources| transcript_verbosity(&with_cwd(sources, cwd).with_project_config(policy)),
-    )
-}
-
-/// The transcript verbosity one set of layers names, or the one a config that
-/// will not load leaves the surface on.
-fn transcript_verbosity(sources: &Sources) -> TranscriptVerbosity {
-    load_tui_config(sources).map_or_else(
-        |_| TranscriptVerbosity::default(),
-        |tui| tui.transcript_verbosity,
-    )
-}
-
-/// What a line sent while a turn runs does, read from a session's own workspace.
-///
-/// The setting is user-only, so the workspace decides nothing but which user
-/// config layers apply to it; `cwd` and the fallback are [`transcript_at_policy`]'s
-/// for the same reasons.
-pub(crate) fn submit_at_policy(
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-) -> SubmitWhileRunning {
-    Sources::from_process().map_or_else(
-        |_| SubmitWhileRunning::default(),
-        |sources| submit_while_running(&with_cwd(sources, cwd).with_project_config(policy)),
-    )
-}
-
-/// The submit mode one set of layers names, or the one a config that will not
-/// load leaves the surface on.
-fn submit_while_running(sources: &Sources) -> SubmitWhileRunning {
-    load_tui_config(sources).map_or_else(
-        |_| SubmitWhileRunning::default(),
-        |tui| tui.submit_while_running,
-    )
-}
-
-/// The theme a surface draws in, which the user config alone decides.
-///
-/// The workspace only picks which user config layers apply, as for
-/// [`submit_at_policy`], and a config that will not load leaves the surface on the
-/// default theme: the config's failure is reported where the config is loaded, not
-/// by a surface that cannot draw.
-pub(crate) fn theme_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> Theme {
-    Sources::from_process().map_or_else(
-        |_| Theme::default(),
-        |sources| theme_of(&with_cwd(sources, cwd).with_project_config(policy)),
-    )
-}
-
-/// The theme one set of layers names, or the default one when they will not load.
-fn theme_of(sources: &Sources) -> Theme {
-    load_tui_config(sources).map_or_else(|_| Theme::default(), |tui| tui.theme)
+fn tui_of(sources: &Sources) -> TuiConfig {
+    load_tui_config(sources).unwrap_or_default()
 }
 
 /// Render the prompt for a workspace from what the plugins contributed.
@@ -538,14 +505,34 @@ impl Prepared {
 
     /// The models a session may switch to, resolved against this config.
     pub(crate) fn providers(&self) -> ConfiguredProviders {
-        ConfiguredProviders::new(self.config.clone(), self.env.clone(), self.store.clone())
-            .with_factories(
-                self.plugins
-                    .contributions()
-                    .providers()
-                    .iter()
-                    .map(|registered| registered.item_arc()),
-            )
+        let mut providers =
+            ConfiguredProviders::new(self.config.clone(), self.env.clone(), self.store.clone())
+                .with_factories(
+                    self.plugins
+                        .contributions()
+                        .providers()
+                        .iter()
+                        .map(|registered| registered.item_arc()),
+                )
+                .with_resolved_key(self.config.endpoint.key.clone(), self.key.clone());
+        let mut seen = vec![self.config.model.provider.clone()];
+        let mut secondary = self.secondary_keys.iter();
+        for role in [
+            &self.config.model_roles.summarizer,
+            &self.config.model_roles.decision,
+        ] {
+            if seen.contains(&role.provider) {
+                continue;
+            }
+            seen.push(role.provider.clone());
+            let Some(key) = secondary.next() else {
+                break;
+            };
+            if let Ok(endpoint) = self.config.endpoint_for_role(role, &self.env) {
+                providers = providers.with_resolved_key(endpoint.key, key.clone());
+            }
+        }
+        providers
     }
 
     /// The provider the resolved endpoint names, using the key resolved at

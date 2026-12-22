@@ -7,7 +7,7 @@ use std::sync::Arc;
 use servo_agent_core::{
     BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, ResumeFindings, RetryPolicy,
     SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
-    StoredLog, fold, render, sha256_hex,
+    StoredLog, fold, render, response,
 };
 use servo_agent_sdk::{Error, Provider};
 use servo_agent_sdk::{
@@ -819,10 +819,10 @@ async fn a_provider_only_override_is_recorded_on_resume() {
     assert_eq!(recorded, (None, Some("other".to_owned())));
 }
 
-/// A `model.response` may cite a blob only after the bytes are written: the ref
-/// in the log has to resolve, or the reply cannot be read back.
+/// Schema v4 records the reply's hash, not a second copy of bytes the event
+/// already carries; reading it back verifies the inline blocks against it.
 #[tokio::test]
-async fn a_model_response_blob_is_written_before_it_is_cited() {
+async fn a_model_response_records_a_hash_not_a_blob() {
     let dir = tempdir();
     let store = SessionStore::at(dir.join("home"));
     let open = Arc::new(
@@ -854,34 +854,50 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
         .expect("a turn");
     drop(session);
 
-    let (reply_blob, text) = sink
+    let (reply_blob, reply_sha256, text) = sink
         .payloads()
         .into_iter()
         .find_map(|payload| match payload {
             EventPayload::ModelResponse {
                 reply_blob,
+                reply_sha256,
                 blocks,
                 interrupted: false,
                 ..
-            } => Some((reply_blob, Message::assistant_blocks(blocks).text())),
+            } => Some((
+                reply_blob,
+                reply_sha256,
+                Message::assistant_blocks(blocks).text(),
+            )),
             _ => None,
         })
         .expect("a recorded response");
     assert_eq!(text, "stored");
-
-    let bytes = open.read_blob(&reply_blob).expect("the blob the log cites");
-    assert_eq!(
-        format!("sha256:{}", sha256_hex(&bytes)),
-        reply_blob.as_str(),
-        "the cited ref is the stored bytes"
+    assert!(
+        reply_blob.is_none(),
+        "schema v4 does not store a reply blob"
     );
-    assert!(String::from_utf8(bytes).expect("utf-8").contains("stored"));
+    assert!(reply_sha256.is_some(), "schema v4 records the reply hash");
+
+    let id = open.meta().id.clone();
+    let seq = store
+        .committed(&id)
+        .expect("events")
+        .into_iter()
+        .find_map(|event| {
+            matches!(event.payload, EventPayload::ModelResponse { .. })
+                .then_some(event.seq)
+                .flatten()
+        })
+        .expect("a recorded response event");
+    let read = response(&store, &id, seq).expect("the hash verifies the inline reply");
+    assert_eq!(read.text, "stored");
 }
 
-/// The blob is Servo's parsed reply, not a partial wire capture: it keeps the
-/// reasoning the model gave along with the text and finish reason.
+/// The hash covers Servo's parsed reply, not the wire: the inline blocks keep
+/// the reasoning alongside the text and finish reason.
 #[tokio::test]
-async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
+async fn a_model_response_hash_covers_reasoning_and_the_effective_finish() {
     let dir = tempdir();
     let store = SessionStore::at(dir.join("home"));
     let open = Arc::new(
@@ -930,21 +946,33 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
         .payloads()
         .into_iter()
         .find_map(|payload| match payload {
-            EventPayload::ModelResponse { reply_blob, .. } => Some(reply_blob),
+            EventPayload::ModelResponse {
+                reply_blob,
+                reply_sha256,
+                ..
+            } => Some((reply_blob, reply_sha256)),
             _ => None,
         })
         .expect("a recorded response");
-    let bytes = open.read_blob(&reply_blob).expect("the blob the log cites");
-    let reply: serde_json::Value = serde_json::from_slice(&bytes).expect("parsed reply json");
-    assert_eq!(
-        reply["blocks"],
-        serde_json::json!([
-            {"type": "reasoning", "text": "think first"},
-            {"type": "text", "text": "answer"},
-        ])
-    );
-    assert_eq!(reply["finish_reason"], "stop");
-    assert_eq!(reply["usage"]["input_tokens"], 3);
+    assert!(reply_blob.0.is_none());
+    assert!(reply_blob.1.is_some());
+
+    let id = open.meta().id.clone();
+    let seq = store
+        .committed(&id)
+        .expect("events")
+        .into_iter()
+        .find_map(|event| {
+            matches!(event.payload, EventPayload::ModelResponse { .. })
+                .then_some(event.seq)
+                .flatten()
+        })
+        .expect("a recorded response event");
+    let read = response(&store, &id, seq).expect("the hash verifies the inline reply");
+    assert_eq!(read.reasoning.as_deref(), Some("think first"));
+    assert_eq!(read.text, "answer");
+    assert_eq!(read.finish_reason, FinishReason::new(FinishReason::STOP));
+    assert_eq!(read.usage.input_tokens, 3);
 }
 
 /// A resume where the log says the command started and nothing outlived the

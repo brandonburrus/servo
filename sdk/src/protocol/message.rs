@@ -732,12 +732,27 @@ impl ModelReply {
 #[non_exhaustive]
 pub struct WireRequest {
     pub body: Vec<u8>,
+    stream: Option<bool>,
 }
 
 impl WireRequest {
     #[must_use]
     pub fn new(body: Vec<u8>) -> Self {
-        Self { body }
+        Self { body, stream: None }
+    }
+
+    /// Record whether the encoder asked the endpoint to stream, so a provider
+    /// does not have to parse the body it just produced to find out.
+    #[must_use]
+    pub fn with_stream(mut self, stream: bool) -> Self {
+        self.stream = Some(stream);
+        self
+    }
+
+    /// Whether the encoder declared this request as streaming, when it knows.
+    #[must_use]
+    pub fn declared_stream(&self) -> Option<bool> {
+        self.stream
     }
 }
 

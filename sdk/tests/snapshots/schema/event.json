@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 3,
+          "default": 4,
           "minimum": 0
         },
         "servo_version": {
@@ -407,19 +407,46 @@
           "description": "Whether the encoder marked the request for the provider's prompt\ncache. Only the fact is recorded: the markers themselves are part of\nthe wire bytes and never of the transcript. Absent means no markers.",
           "type": "boolean"
         },
+        "context_edits": {
+          "description": "How many context edits were in force when the view was built.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "context_policy": {
+          "description": "The context policy that shaped the request's message view.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "encoder_version": {
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
+        "message_count": {
+          "description": "How many identified messages the transcript held when the request was\nbuilt.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
         "message_ids": {
+          "description": "The transcript message ids this request cites, as schema v1-v3\nrecorded them. Schema v4 records [`message_count`] and\n[`message_ids_hash`] instead; old logs remain readable.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/MsgId"
           }
         },
+        "message_ids_hash": {
+          "description": "A rolling hash of the identified message ids in transcript order.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 14695981039346656037,
+          "minimum": 0
+        },
         "messages_blob": {
-          "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\n`message_ids` names the transcript the request was built from; a hook\nthat replaced that transcript leaves text only this blob holds, so the\nrecord cites it the way it cites a rewritten prompt. Absent means the\ntranscript the ids cite is what was sent.",
+          "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list.",
           "anyOf": [
             {
               "$ref": "#/$defs/BlobRef"
@@ -484,7 +511,6 @@
         "api",
         "encoder_version",
         "model",
-        "message_ids",
         "params",
         "system_prompt_sha256",
         "body_sha256",
@@ -557,8 +583,26 @@
           "$ref": "#/$defs/MsgId"
         },
         "reply_blob": {
-          "description": "The blob holding Servo's decoded reply shape. Schema v1 wrote this\nkey as `raw_blob`; the alias keeps those logs readable.",
-          "$ref": "#/$defs/BlobRef"
+          "description": "The blob holding Servo's decoded reply shape, written by schema\nv1-v3. Schema v4 records only [`reply_sha256`]: the inline blocks,\nfinish reason, and usage already hold the reply, so storing it twice\nspent a file and an fsync per round. The alias keeps old `raw_blob`\nlogs readable.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlobRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reply_sha256": {
+          "description": "The sha256 of the canonical parsed reply (`ParsedReply` JSON bytes),\nrecorded without storing those bytes a second time.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "req_id": {
           "$ref": "#/$defs/ReqId"
@@ -588,7 +632,6 @@
         "finish_reason",
         "usage",
         "latency_ms",
-        "reply_blob",
         "interrupted"
       ]
     },

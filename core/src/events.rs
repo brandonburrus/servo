@@ -37,6 +37,14 @@ pub trait EventSink: Send + Sync {
     /// first such error, which is what stops the turn.
     fn write(&self, event: Event) -> io::Result<()>;
 
+    /// Whether this sink needs transient (uncommitted) events.
+    ///
+    /// A sink that only persists committed events can say so, and a fanout will
+    /// not clone a streamed delta for it on the way to the frontend.
+    fn wants_transient(&self) -> bool {
+        true
+    }
+
     /// Flush anything the sink still holds. Called when a session ends, before
     /// the sink is released.
     fn sync(&self) -> io::Result<()> {
@@ -204,7 +212,7 @@ impl Emitter {
     pub(crate) fn adopt_history(&self, events: &[Event]) {
         let mut earlier = SessionSnapshot::default();
         for event in events {
-            record(&mut earlier, event.payload.clone());
+            crate::fold::record_ref(&mut earlier, &event.payload);
         }
         let mut history = self.history_guard();
         earlier.turns.append(&mut history.turns);
@@ -245,7 +253,6 @@ impl Emitter {
     }
 
     fn commit_durable(&self, payload: CommittedPayload) -> bool {
-        let event_payload = EventPayload::from(payload.clone());
         // The check, the number, the write and the latch are one critical
         // section: two threads sharing an emitter cannot number in one order and
         // append in another, nor append past a failure the other just latched.
@@ -279,8 +286,12 @@ impl Emitter {
             .clone();
         let attachment = self.trace_attachment();
         let logging = self.log_attachment();
-        let observed = (attachment.is_some() || logging.is_some()).then(|| event_payload.clone());
-        let history = is_history(&event_payload).then(|| event_payload.clone());
+        // One conversion serves both the observers and the history, and only
+        // events that need either pay for it; the history takes its own clone
+        // only when it keeps the payload.
+        let observed =
+            (attachment.is_some() || logging.is_some() || is_history_committed(&payload))
+                .then(|| EventPayload::from(payload.clone()));
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -289,10 +300,10 @@ impl Emitter {
             self.latch(SinkError::from(error));
             return false;
         }
-        if let Some(payload) = history {
-            record(&mut self.history_guard(), payload);
-        }
         if let Some(payload) = observed {
+            if is_history(&payload) {
+                record(&mut self.history_guard(), payload.clone());
+            }
             if let Some(attachment) = attachment {
                 attachment
                     .trace
@@ -602,6 +613,24 @@ fn is_logging_warning(payload: &EventPayload) -> bool {
     )
 }
 
+/// Whether a committed payload is history, without converting it first.
+fn is_history_committed(payload: &CommittedPayload) -> bool {
+    matches!(
+        payload,
+        CommittedPayload::TurnStarted { .. }
+            | CommittedPayload::TurnFinished { .. }
+            | CommittedPayload::CommandReaped { .. }
+            | CommittedPayload::Warning { .. }
+            | CommittedPayload::ModelError { .. }
+            | CommittedPayload::ModelRetry { .. }
+            | CommittedPayload::ContextEdit { .. }
+            | CommittedPayload::ApprovalRequested { .. }
+            | CommittedPayload::ApprovalResolved { .. }
+            | CommittedPayload::QuestionRequested { .. }
+            | CommittedPayload::QuestionResolved { .. }
+    )
+}
+
 /// How many events a subscriber may fall behind before it is told it lagged.
 ///
 /// Big enough for a burst of streamed deltas between two redraws of a surface,
@@ -650,20 +679,23 @@ pub struct Fanout {
 struct Live {
     at: u64,
     queued: Instant,
-    event: Event,
+    event: Arc<Event>,
 }
 
 /// A committed event and the slot it was broadcast in, or `0` for one a resumed
 /// log already held before this fanout existed.
 struct Recorded {
     at: u64,
-    event: Event,
+    event: Arc<Event>,
 }
 
 struct Record {
     /// How many events have been broadcast through `live`.
     sent: u64,
     committed: Vec<Recorded>,
+    /// The transcript the committed events fold to, kept up to date as they
+    /// land so a snapshot does not refold the log on every call.
+    transcript: servo_agent_sdk::Transcript,
 }
 
 impl Record {
@@ -682,7 +714,7 @@ impl Record {
             .partition_point(|recorded| recorded.at <= last);
         self.committed[from..to]
             .iter()
-            .map(|recorded| recorded.event.clone())
+            .map(|recorded| (*recorded.event).clone())
             .collect()
     }
 }
@@ -714,17 +746,32 @@ impl Fanout {
     ) -> Arc<Self> {
         let (live, _) = broadcast::channel(capacity.max(1));
         let (ended, _) = watch::channel(false);
+        let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
         let committed = history
             .into_iter()
-            .map(|event| Recorded { at: 0, event })
+            .map(|event| Recorded {
+                at: 0,
+                event: Arc::new(event),
+            })
             .collect();
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
             forward: Mutex::new(Some(forward)),
             live,
             ended,
-            record: Mutex::new(Record { sent: 0, committed }),
+            record: Mutex::new(Record {
+                sent: 0,
+                committed,
+                transcript,
+            }),
         })
+    }
+
+    /// The snapshot the committed events fold to, without refolding them.
+    #[must_use]
+    pub fn snapshot(&self) -> SessionSnapshot {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.transcript.snapshot()
     }
 
     /// The committed events, in the order the log has them.
@@ -734,7 +781,7 @@ impl Fanout {
         record
             .committed
             .iter()
-            .map(|recorded| recorded.event.clone())
+            .map(|recorded| (*recorded.event).clone())
             .collect()
     }
 
@@ -743,12 +790,15 @@ impl Fanout {
     pub fn committed_since(&self, after: Option<u64>) -> Vec<Event> {
         let after = after.unwrap_or(0);
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        record
+        // Committed sequences only grow, so the first event after `after` is found
+        // by search rather than by walking a long session's history.
+        let from = record
             .committed
+            .partition_point(|recorded| recorded.event.seq.is_some_and(|seq| seq <= after));
+        record.committed[from..]
             .iter()
-            .map(|recorded| &recorded.event)
-            .filter(|event| event.seq.is_some_and(|seq| seq > after))
-            .cloned()
+            .filter(|recorded| recorded.event.seq.is_some_and(|seq| seq > after))
+            .map(|recorded| (*recorded.event).clone())
             .collect()
     }
 
@@ -799,13 +849,16 @@ impl Fanout {
             let seen = record.sent;
             let live = self.live.subscribe();
             let backlog: Vec<Event> = match since {
-                Some(after) => record
-                    .committed
-                    .iter()
-                    .map(|recorded| &recorded.event)
-                    .filter(|event| event.seq.is_some_and(|seq| seq > after))
-                    .cloned()
-                    .collect(),
+                Some(after) => {
+                    let from = record.committed.partition_point(|recorded| {
+                        recorded.event.seq.is_some_and(|seq| seq <= after)
+                    });
+                    record.committed[from..]
+                        .iter()
+                        .filter(|recorded| recorded.event.seq.is_some_and(|seq| seq > after))
+                        .map(|recorded| (*recorded.event).clone())
+                        .collect()
+                }
                 None => Vec::new(),
             };
             let watermark = match since {
@@ -858,24 +911,28 @@ impl EventSink for Fanout {
             .ok_or_else(|| io::Error::other("the session has ended"))?;
         // Written before it is recorded: a watcher that sees this event before
         // the log has it could be told about an event whose write then failed.
-        inner.write(event.clone())?;
+        if event.seq.is_some() || inner.wants_transient() {
+            inner.write(event.clone())?;
+        }
         // The slot is assigned, the event recorded, and the broadcast made under
         // one hold, so a subscriber that starts in between is on one side of it
         // rather than holding a watermark for a slot it will never be given.
+        let shared = Arc::new(event);
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.sent += 1;
         let at = record.sent;
-        if event.seq.is_some() {
+        if shared.seq.is_some() {
+            record.transcript.apply(&shared.payload);
             record.committed.push(Recorded {
                 at,
-                event: event.clone(),
+                event: Arc::clone(&shared),
             });
         }
         let queued = Instant::now();
         let _ = self.live.send(Live {
             at,
             queued,
-            event: event.clone(),
+            event: Arc::clone(&shared),
         });
         // The record is complete before the frontend is called: a sink that
         // reads the committed events from inside its own write must not wait on
@@ -898,10 +955,10 @@ impl EventSink for Fanout {
         let unwound = {
             let slot = self.forward.lock().unwrap_or_else(PoisonError::into_inner);
             match slot.as_ref() {
-                Some(forward) => {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| forward.write(event)))
-                        .err()
-                }
+                Some(forward) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    forward.write(Arc::try_unwrap(shared).unwrap_or_else(|event| (*event).clone()))
+                }))
+                .err(),
                 None => None,
             }
         };
@@ -1003,7 +1060,7 @@ impl Watching {
                         self.watermark = Some(seq);
                     }
                     self.pending.push_back(StreamItem::Event {
-                        event: Box::new(event),
+                        event: Box::new((*event).clone()),
                         queued_at: Some(queued),
                     });
                 }
@@ -1052,7 +1109,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
                     watching.watermark = Some(seq);
                 }
                 let item = StreamItem::Event {
-                    event: Box::new(event),
+                    event: Box::new((*event).clone()),
                     queued_at: Some(queued),
                 };
                 return Some((item, watching));

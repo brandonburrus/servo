@@ -366,7 +366,8 @@ fn said(calls: &[&str]) -> CommittedPayload {
         finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
         usage: Usage::default(),
         latency_ms: 0,
-        reply_blob: blob("reply"),
+        reply_blob: Some(blob("reply")),
+        reply_sha256: None,
         interrupted: false,
     }
 }

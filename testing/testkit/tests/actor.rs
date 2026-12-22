@@ -79,6 +79,14 @@ impl Driven {
     }
 
     async fn stored(script: Vec<Script>, blobs: Option<Arc<dyn BlobStore>>) -> Self {
+        Self::stored_with(script, blobs, None).await
+    }
+
+    async fn stored_with(
+        script: Vec<Script>,
+        blobs: Option<Arc<dyn BlobStore>>,
+        policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+    ) -> Self {
         let dir = tempdir();
         let cwd = dir.clone();
         let sink = RecordingSink::new();
@@ -103,6 +111,10 @@ impl Driven {
                 "1970-01-01T00:00:00.000Z".to_owned()
             }),
         );
+        let session = match policy {
+            Some(policy) => session.with_context_policy(policy),
+            None => session,
+        };
         let hosted = Arc::new(FakeSession::new(servo_agent_core::fold));
         let started = servo_agent_core::start(session, hosted.clone(), Children::new(), fanout);
         assert_eq!(
@@ -340,14 +352,28 @@ impl BlobStore for NoRoom {
     }
 }
 
-/// A turn can fail without a model failure to name it: here the reply came back
-/// and its raw bytes could not be stored. The reason goes into the log, so the
-/// frontend says what went wrong instead of only exiting with a code.
+struct OpaquePolicy;
+
+impl servo_agent_sdk::ContextPolicy for OpaquePolicy {
+    fn id(&self) -> &str {
+        "opaque"
+    }
+
+    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
+        snapshot.messages.clone()
+    }
+}
+
+/// A turn can fail without a model failure to name it: here the policy is not
+/// replayable, so the messages the model would see are stored in a blob first,
+/// and the store cannot take it. The reason goes into the log, so the frontend
+/// says what went wrong instead of only exiting with a code.
 #[tokio::test]
 async fn a_turn_that_failed_without_a_model_error_says_why() {
-    let driven = Driven::stored(
+    let driven = Driven::stored_with(
         vec![Script::Deltas(text_reply("an answer"))],
         Some(Arc::new(NoRoom)),
+        Some(Arc::new(OpaquePolicy)),
     )
     .await;
     if driven.session.send("a question").await.is_ok() {

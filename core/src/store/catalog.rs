@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 impl SessionStore {
@@ -144,10 +146,10 @@ impl SessionStore {
             dir,
             meta: Arc::new(Mutex::new(meta)),
             log: Some(StoredLog::default()),
-            named: AtomicBool::new(false),
+            named: Arc::new(AtomicBool::new(false)),
+            writer: Mutex::new(None),
             _discard: discard,
             _lock: lock,
-            log_file: Mutex::new(None),
             sync: self.sync,
         })
     }
@@ -475,12 +477,13 @@ impl SessionStore {
         // Resolved once: every entry is compared against the same question, and
         // the answer does not change inside one walk.
         let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
+        let mut resolved_stored = BTreeMap::new();
 
         let mut listed = Listed::default();
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
             let dir = entry.path();
-            if !dir.is_dir() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
             let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
@@ -521,10 +524,9 @@ impl SessionStore {
                     rebuild_meta(&id, &events).0
                 }
             };
-            if asked
-                .as_ref()
-                .is_none_or(|(cwd, resolved)| same_workspace(&meta.cwd, cwd, resolved.as_deref()))
-            {
+            if asked.as_ref().is_none_or(|(cwd, resolved)| {
+                same_workspace(&meta.cwd, cwd, resolved.as_deref(), &mut resolved_stored)
+            }) {
                 listed.entries.push(meta);
             }
         }

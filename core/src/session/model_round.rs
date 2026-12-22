@@ -2,6 +2,23 @@
 
 use super::*;
 
+struct BuiltRequest {
+    request: Arc<ModelRequest>,
+    message_count: u64,
+    message_ids_hash: u64,
+    context_policy: Option<String>,
+    context_edits: u64,
+    messages_blob: Option<BlobRef>,
+    tools_blob: Option<BlobRef>,
+}
+
+fn context_policy_is_replayable(policy: &dyn ContextPolicy) -> bool {
+    let id = policy.id();
+    id == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
+        || id == servo_agent_sdk::EDIT_CONTEXT_POLICY_ID
+        || policy.wraps() == Some(servo_agent_sdk::EDIT_CONTEXT_POLICY_ID)
+}
+
 /// One model round of a turn, bound to the session and turn it runs in.
 pub(super) struct ModelRound<'a> {
     session: &'a Session,
@@ -16,21 +33,18 @@ impl<'a> ModelRound<'a> {
     /// Ask the model one round: build the request, then attempt and stream it.
     pub(super) async fn run(&self, cancel: &CancellationToken) -> Round {
         match self.build(cancel).await {
-            Ok((request, message_ids, messages_blob, tools_blob)) => {
-                self.attempt(request, message_ids, messages_blob, tools_blob, cancel)
-                    .await
-            }
+            Ok(built) => self.attempt(built, cancel).await,
             Err(round) => round,
         }
     }
 
     /// Build the request for this round, running request hooks and redaction.
-    async fn build(
-        &self,
-        cancel: &CancellationToken,
-    ) -> std::result::Result<(ModelRequest, Vec<MsgId>, Option<BlobRef>, Option<BlobRef>), Round>
-    {
+    async fn build(&self, cancel: &CancellationToken) -> std::result::Result<BuiltRequest, Round> {
         let snapshot = self.session.context_snapshot();
+        let policy_id = self.session.context_policy.id().to_owned();
+        let context_edits = snapshot.edits.len() as u64;
+        let message_count = self.session.transcript.message_count() as u64;
+        let message_ids_hash = self.session.transcript.message_ids_hash();
         let mut request = ModelRequest::new(
             self.session.prompt.text().to_owned(),
             self.session.context_policy.view(&snapshot),
@@ -44,10 +58,7 @@ impl<'a> ModelRound<'a> {
             self.session.settings.reasoning.caching == CacheMode::Markers,
             servo_agent_sdk::Media::default(),
         );
-        // The ids the request cites are the session's, not the request's: they name
-        // the transcript the round was built from, so a hook that changes what is
-        // sent changes what the model reads rather than what the log says it read.
-        let message_ids: Vec<MsgId> = self.session.transcript.logged_ids().cloned().collect();
+        let mut messages_changed = false;
         // Asked once per round rather than per attempt: a hook that describes the
         // request is describing the round, and a retry is the same round sent again.
         if self.session.hooks.has(HookPoint::ModelRequest) {
@@ -57,12 +68,14 @@ impl<'a> ModelRound<'a> {
                 .run_model_request(ModelRequestInput::new(request), Some(cancel))
                 .await;
             request = edited.request;
+            messages_changed = true;
             if verdict.is_stop() {
                 return Err(Round::Stopped(verdict));
             }
         }
         if let Some(pass) = self.session.redaction.pass() {
             pass.request(&mut request);
+            messages_changed = true;
         }
         if let Some(effort) = &request.reasoning_effort
             && let Err(error) = self.session.accept_effort(effort)
@@ -79,6 +92,9 @@ impl<'a> ModelRound<'a> {
         let left_out = self
             .session
             .leave_out_refused_attachments(&mut request.messages);
+        if !left_out.is_empty() {
+            messages_changed = true;
+        }
         if !left_out.is_empty()
             && !self
                 .session
@@ -128,33 +144,52 @@ impl<'a> ModelRound<'a> {
                 said: Reply::default(),
             });
         }
-        // A hook may rewrite the messages or the tool list as well, and neither is
-        // recoverable from the rest of the record: `message_ids` names the
-        // transcript the round was built from, not what a hook left in its place,
-        // and an emptied or added tool list is not the built-in schema. What was
-        // sent is stored and cited, or the request could never be re-encoded.
-        let (messages_blob, tools_blob) = match self.session.rewritten(&request) {
-            Ok(blobs) => blobs,
-            Err(error) => {
-                return Err(Round::Failed {
-                    error,
-                    // Nothing was asked of the model, so nothing was said.
-                    said: Reply::default(),
-                });
-            }
+        // The transcript plus the recorded policy id and edit count reproduce a
+        // built-in policy's view on replay. A hook, host redaction, refused
+        // attachments, or a custom policy can change what goes out independently
+        // of the log, so those store what was sent in a blob and cite it.
+        let replayable = context_policy_is_replayable(self.session.context_policy.as_ref());
+        let needs_messages_blob = if !replayable {
+            true
+        } else if messages_changed {
+            let expected = self.session.context_policy.view(&snapshot);
+            request.messages != expected
+        } else {
+            false
         };
-        Ok((request, message_ids, messages_blob, tools_blob))
+        let (messages_blob, tools_blob) =
+            match self.session.rewritten(&request, needs_messages_blob) {
+                Ok(blobs) => blobs,
+                Err(error) => {
+                    return Err(Round::Failed {
+                        error,
+                        // Nothing was asked of the model, so nothing was said.
+                        said: Reply::default(),
+                    });
+                }
+            };
+        Ok(BuiltRequest {
+            request: Arc::new(request),
+            message_count,
+            message_ids_hash,
+            context_policy: Some(policy_id),
+            context_edits,
+            messages_blob,
+            tools_blob,
+        })
     }
 
     /// Send the built request with retries and fold the streamed reply.
-    async fn attempt(
-        &self,
-        request: ModelRequest,
-        message_ids: Vec<MsgId>,
-        messages_blob: Option<BlobRef>,
-        tools_blob: Option<BlobRef>,
-        cancel: &CancellationToken,
-    ) -> Round {
+    async fn attempt(&self, built: BuiltRequest, cancel: &CancellationToken) -> Round {
+        let BuiltRequest {
+            request,
+            message_count,
+            message_ids_hash,
+            context_policy,
+            context_edits,
+            messages_blob,
+            tools_blob,
+        } = built;
         let turn_id = self.turn_id;
         let provider = Arc::clone(&self.session.provider);
         let stream_redaction = self.session.redaction.pass();
@@ -167,10 +202,10 @@ impl<'a> ModelRound<'a> {
             let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
             let req_id = ReqId::from(self.session.mint("req"));
             *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
-            let request = request.clone();
-            let message_ids = message_ids.clone();
+            let request = Arc::clone(&request);
             let messages_blob = messages_blob.clone();
             let tools_blob = tools_blob.clone();
+            let context_policy = context_policy.clone();
             let provider = Arc::clone(&provider);
             let cancel = cancel.clone();
             let stream_redaction = stream_redaction.clone();
@@ -192,10 +227,14 @@ impl<'a> ModelRound<'a> {
                     model: settings.model.clone(),
                     reasoning_effort: request.reasoning_effort.clone(),
                     cache_markers: request.cache_markers,
-                    message_ids,
+                    message_ids: Vec::new(),
+                    message_count,
+                    message_ids_hash,
+                    context_policy,
+                    context_edits,
                     messages_blob,
                     tools_blob,
-                    params: request.params,
+                    params: request.params.clone(),
                     system_prompt_sha256,
                     body_sha256,
                     body_len: wire.body.len() as u64,
@@ -369,20 +408,21 @@ impl<'a> ModelRound<'a> {
 }
 
 impl Session {
-    /// The blobs a rewritten request's message list and tool list are stored in,
-    /// when a `ModelRequest` hook changed either.
+    /// The blobs a rewritten request's message list and tool list are stored in.
+    ///
+    /// The message list is stored only when replay cannot recompute it from the
+    /// transcript and the recorded context policy; the tool list whenever it is
+    /// not the built-in schema.
     pub(super) fn rewritten(
         &self,
         request: &ModelRequest,
+        store_messages: bool,
     ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
         let Some(store) = &self.settings.blobs else {
             return Ok((None, None));
         };
-        // Comparing unconditionally also covers a request the host redacted at
-        // its own boundary without a hook: what was sent is stored and cited, or
-        // the request could never be re-encoded on replay.
         let mut messages = None;
-        if request.messages != self.messages() {
+        if store_messages {
             let bytes = listed(&request.messages, "messages")?;
             messages = Some(store.write(&bytes).map_err(|error| {
                 Error::Other(format!(
@@ -402,34 +442,20 @@ impl Session {
         Ok((messages, tools))
     }
 
-    /// Resolve the parsed reply into the reference the log stores: written
-    /// through the configured store when there is one, hashed in place otherwise.
-    pub(super) fn parsed_reply_blob_for(
-        &self,
-        reply: &Reply,
-        finish: &FinishReason,
-    ) -> Result<BlobRef> {
+    /// Hash the canonical parsed reply the log verifies against, without storing
+    /// a second copy of data the event already carries.
+    pub(super) fn parsed_reply_hash_for(&self, reply: &Reply, finish: &FinishReason) -> Sha256Hex {
         let parsed =
             crate::response::ParsedReply::from_reply(reply.blocks(), finish.clone(), reply.usage);
-        let bytes = parsed.to_bytes();
-        match &self.settings.blobs {
-            Some(store) => store.write(&bytes).map_err(|error| {
-                Error::Other(format!("the model reply could not be stored: {error}"))
-            }),
-            None => Ok(blob_ref(&sha256_hex(&bytes))),
-        }
+        sha256_hex(&parsed.to_bytes())
     }
 
-    /// Record what the model said, writing the parsed reply first.
-    ///
-    /// An event that cites a blob is only worth committing once the blob exists:
-    /// a reference the log cannot resolve is worse than no response at all, so a
-    /// store failure ends the turn instead of leaving it dangling.
+    /// Record what the model said, hashing the canonical parsed reply so the
+    /// inline blocks, finish reason, and usage are verified without a second copy.
     pub(super) async fn record(
         &mut self,
         reply: Reply,
         interrupted: bool,
-        turn_id: &TurnId,
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolCall>> {
         // Redact before anything about the reply is written or shown: the parsed
@@ -453,13 +479,7 @@ impl Session {
             }
         }
         let finish = finish_of(&reply);
-        let blob = match self.parsed_reply_blob_for(&reply, &finish) {
-            Ok(blob) => blob,
-            Err(error) => {
-                self.turn_finished(turn_id, TurnReason::Error, None);
-                return Err(error);
-            }
-        };
+        let reply_sha256 = self.parsed_reply_hash_for(&reply, &finish);
         let calls = reply.calls();
         if self.hooks.has(HookPoint::ModelResponse) {
             // Read-only: the reply is what the model said, so a hook may watch it
@@ -485,17 +505,19 @@ impl Session {
             usage: reply.usage,
             latency_ms: reply.latency_ms,
             thought_ms: reply.thought_ms,
-            reply_blob: blob,
+            reply_blob: None,
+            reply_sha256: Some(reply_sha256),
             interrupted,
         };
-        self.emitter.commit(payload.clone());
+        let applied = EventPayload::from(payload.clone());
+        self.emitter.commit(payload);
         // A reply that reports no usage (zero, or an interrupted one) says nothing
         // about the context's size, so the last reading stands.
         if reply.usage.input_tokens > 0 {
             self.last_input_tokens = Some(reply.usage.input_tokens);
             self.last_usage = Some(reply.usage);
         }
-        self.transcript.apply(&EventPayload::from(payload.clone()));
+        self.transcript.apply(&applied);
         self.turn.announcing = None;
         self.turn.just_announcing = false;
         Ok(original_calls)

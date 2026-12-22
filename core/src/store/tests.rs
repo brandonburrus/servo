@@ -1162,7 +1162,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":4,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":5,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1170,7 +1170,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 4,
+                    schema_version: 5,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1199,7 +1199,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta, SyncMode::Data).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":4,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":5,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -1225,7 +1225,7 @@ fn a_torn_newer_header_is_not_a_schema_error() {
     let (id, dir) = leftover(&store);
     append(
         &dir,
-        b"{\"type\":\"session.created\",\"schema_version\":4,\"servo_version\":\"9.9.9\"",
+        b"{\"type\":\"session.created\",\"schema_version\":5,\"servo_version\":\"9.9.9\"",
     );
     assert!(store.committed(&id).expect("torn tail ignored").is_empty());
 }
@@ -4056,7 +4056,8 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                 usage: Usage::default(),
                 latency_ms: 5,
                 thought_ms: None,
-                reply_blob: TestBlob::new("sha256:raw"),
+                reply_blob: Some(TestBlob::new("sha256:raw")),
+                reply_sha256: None,
                 interrupted: false,
             },
         ));

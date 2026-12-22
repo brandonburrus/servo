@@ -155,7 +155,8 @@ fn response(
         usage: Usage::default(),
         latency_ms: 5,
         thought_ms: None,
-        reply_blob: BlobRef::new("sha256:raw"),
+        reply_blob: Some(BlobRef::new("sha256:raw")),
+        reply_sha256: None,
         interrupted,
     }
 }

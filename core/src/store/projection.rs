@@ -85,10 +85,10 @@ pub(super) fn scan(
             events,
             dropped_bytes,
         }),
-        named: AtomicBool::new(named),
+        named: Arc::new(AtomicBool::new(named)),
+        writer: Mutex::new(None),
         _discard: Discard::kept(),
         _lock: lock,
-        log_file: Mutex::new(None),
         sync,
     })
 }

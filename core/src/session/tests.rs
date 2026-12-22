@@ -2209,28 +2209,6 @@ impl super::BlobStore for FailingBlobs {
     }
 }
 
-/// The ref is only worth committing if the bytes landed; a store that fails
-/// has to say so rather than leave a reference nothing can resolve.
-#[test]
-fn a_reply_blob_that_cannot_be_written_is_an_error() {
-    let cwd = std::env::temp_dir();
-    let mut session = session(&cwd);
-    session.settings.blobs = Some(Arc::new(FailingBlobs));
-
-    let error = session
-        .parsed_reply_blob_for(
-            &super::Reply::default(),
-            &FinishReason::new(FinishReason::STOP),
-        )
-        .expect_err("the store failed");
-    assert!(
-        error
-            .to_string()
-            .contains("the model reply could not be stored"),
-        "{error}"
-    );
-}
-
 /// A `model.request` hook may replace the prompt, and the record then names the
 /// hash of the text that was sent. Only that text can answer for the hash, so a
 /// store that cannot take it fails the round rather than cite bytes nothing
@@ -5399,7 +5377,8 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
             usage: Usage::default(),
             latency_ms: 5,
             thought_ms: None,
-            reply_blob: BlobRef::new("sha256:raw"),
+            reply_blob: Some(BlobRef::new("sha256:raw")),
+            reply_sha256: None,
             interrupted: false,
         },
         CommittedPayload::ToolStarted {
@@ -5767,6 +5746,10 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
                 reasoning_effort: None,
                 cache_markers: false,
                 message_ids: Vec::new(),
+                message_count: 0,
+                message_ids_hash: 0,
+                context_policy: None,
+                context_edits: 0,
                 messages_blob: None,
                 tools_blob: None,
                 params: serde_json::Map::new(),
@@ -6156,11 +6139,16 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
     );
     let replies = committed_of(&keeps, on_reply);
     let servo_agent_sdk::EventPayload::ModelResponse {
-        blocks, reply_blob, ..
+        blocks,
+        reply_blob,
+        reply_sha256,
+        ..
     } = &replies[0]
     else {
         panic!("one reply: {replies:?}");
     };
+    assert!(reply_blob.is_none(), "schema v4 stores no second copy");
+    assert!(reply_sha256.is_some(), "the redacted reply is hashed");
     let message = servo_agent_sdk::Message::assistant_blocks(blocks.clone());
     assert_eq!(message.text(), "[redacted] answer");
     assert_eq!(message.reasoning().as_deref(), Some("[redacted] thought"));
@@ -6169,10 +6157,6 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
         tool_calls[0].arguments_raw,
         r#"{"command":"printf 'ok'","description":"[redacted] description"}"#
     );
-    let stored = String::from_utf8(captures.bytes(reply_blob)).expect("the reply blob is UTF-8");
-    assert!(!stored.contains("session-secret"), "{stored}");
-    assert!(stored.contains("[redacted] answer"), "{stored}");
-    assert!(stored.contains("[redacted] thought"), "{stored}");
     let asked = provider.asked();
     let second = serde_json::to_string(&asked[1]).expect("the request serializes");
     assert!(!second.contains("session-secret"), "{second}");

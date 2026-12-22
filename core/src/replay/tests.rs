@@ -178,7 +178,8 @@ impl Seeded {
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),
             latency_ms: 1,
-            reply_blob: BlobRef::new("sha256:raw"),
+            reply_blob: Some(BlobRef::new("sha256:raw")),
+            reply_sha256: None,
             interrupted: false,
         });
     }
@@ -281,6 +282,10 @@ impl Seeded {
             encoder_version: recipe.encoder_version,
             model: MODEL.to_owned(),
             message_ids: recipe.cited.into_iter().map(MsgId::from).collect(),
+            message_count: 0,
+            message_ids_hash: 0,
+            context_policy: None,
+            context_edits: 0,
             messages_blob,
             tools_blob,
             params: recipe.params,

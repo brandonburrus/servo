@@ -67,6 +67,14 @@ pub enum ResponseError {
         blob: BlobRef,
         field: &'static str,
     },
+    HashMismatch {
+        seq: u64,
+        recorded: String,
+        computed: String,
+    },
+    MissingHash {
+        seq: u64,
+    },
 }
 
 impl fmt::Display for ResponseError {
@@ -102,6 +110,18 @@ impl fmt::Display for ResponseError {
             Self::Mismatch { seq, blob, field } => write!(
                 f,
                 "the parsed reply in blob {blob} does not match the `{field}` recorded at seq {seq}"
+            ),
+            Self::HashMismatch {
+                seq,
+                recorded,
+                computed,
+            } => write!(
+                f,
+                "the response at seq {seq} records reply hash `{recorded}`, but its parsed reply hashes to `{computed}`"
+            ),
+            Self::MissingHash { seq } => write!(
+                f,
+                "the response at seq {seq} cites neither a reply blob nor a payload hash"
             ),
         }
     }
@@ -140,6 +160,12 @@ impl ResponseError {
             }
             Self::Mismatch { .. } => {
                 "the event and its parsed reply disagree: the log or the blob was changed after the response was recorded"
+            }
+            Self::HashMismatch { .. } => {
+                "the event's inline reply does not match its recorded hash: the log was changed after the response was recorded"
+            }
+            Self::MissingHash { .. } => {
+                "the record is incomplete: a reply must carry a blob or a payload hash"
             }
         }
     }
@@ -274,6 +300,7 @@ pub fn response(
         usage,
         latency_ms,
         reply_blob,
+        reply_sha256,
         interrupted,
     } = &event.payload
     else {
@@ -282,35 +309,70 @@ pub fn response(
             kind: kind_of(&event.payload),
         });
     };
-    let blob = reply_blob.clone();
-    if !valid_blob_ref(&blob) {
-        return Err(ResponseError::InvalidBlobRef { seq, blob });
-    }
-    let bytes = match store::read_blob_in(&dir, &blob) {
-        Ok(bytes) => bytes,
-        Err(StoreError::Io { path, source }) if source.kind() == io::ErrorKind::NotFound => {
-            return Err(ResponseError::MissingBlob { seq, blob, path });
+    let (blob, blob_len) = match reply_blob {
+        Some(blob) => {
+            if !valid_blob_ref(blob) {
+                return Err(ResponseError::InvalidBlobRef {
+                    seq,
+                    blob: blob.clone(),
+                });
+            }
+            let bytes = match store::read_blob_in(&dir, blob) {
+                Ok(bytes) => bytes,
+                Err(StoreError::Io { path, source })
+                    if source.kind() == io::ErrorKind::NotFound =>
+                {
+                    return Err(ResponseError::MissingBlob {
+                        seq,
+                        blob: blob.clone(),
+                        path,
+                    });
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let name = blob.as_str().strip_prefix("sha256:").unwrap_or("");
+            if sha256_hex(&bytes).as_str() != name {
+                return Err(ResponseError::WrongBlob {
+                    seq,
+                    blob: blob.clone(),
+                });
+            }
+            let parsed: ParsedReply =
+                serde_json::from_slice(&bytes).map_err(|_| ResponseError::MalformedBlob {
+                    seq,
+                    blob: blob.clone(),
+                })?;
+            reconcile(
+                &parsed,
+                blocks,
+                finish_reason,
+                usage,
+                *interrupted,
+                seq,
+                blob,
+            )?;
+            (blob.clone(), bytes.len() as u64)
         }
-        Err(error) => return Err(error.into()),
+        None => {
+            let recorded = reply_sha256
+                .clone()
+                .ok_or(ResponseError::MissingHash { seq })?;
+            let parsed = ParsedReply::from_reply(blocks.clone(), finish_reason.clone(), *usage);
+            let bytes = parsed.to_bytes();
+            let computed = sha256_hex(&bytes);
+            if computed != recorded {
+                return Err(ResponseError::HashMismatch {
+                    seq,
+                    recorded: recorded.to_string(),
+                    computed: computed.to_string(),
+                });
+            }
+            (
+                BlobRef::new(format!("sha256:{computed}")),
+                bytes.len() as u64,
+            )
+        }
     };
-    let name = blob.as_str().strip_prefix("sha256:").unwrap_or("");
-    if sha256_hex(&bytes).as_str() != name {
-        return Err(ResponseError::WrongBlob { seq, blob });
-    }
-    let parsed: ParsedReply =
-        serde_json::from_slice(&bytes).map_err(|_| ResponseError::MalformedBlob {
-            seq,
-            blob: blob.clone(),
-        })?;
-    reconcile(
-        &parsed,
-        blocks,
-        finish_reason,
-        usage,
-        *interrupted,
-        seq,
-        &blob,
-    )?;
     let message = Message::assistant_blocks(blocks.clone());
     Ok(StoredReply {
         seq,
@@ -326,7 +388,7 @@ pub fn response(
         latency_ms: *latency_ms,
         interrupted: *interrupted,
         blob,
-        blob_len: bytes.len() as u64,
+        blob_len,
     })
 }
 

@@ -75,9 +75,14 @@ pub(crate) fn is_history(payload: &EventPayload) -> bool {
 /// a reader of the log would.
 pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPayload>) {
     let payload = payload.into();
+    record_ref(snapshot, &payload);
+}
+
+/// Add what `payload` says about the session's history, borrowing it.
+pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload) {
     match payload {
         EventPayload::TurnStarted { turn_id } => {
-            snapshot.turns.push(TurnRecord::new(turn_id, None))
+            snapshot.turns.push(TurnRecord::new(turn_id.clone(), None));
         }
         EventPayload::TurnFinished {
             turn_id, reason, ..
@@ -86,9 +91,9 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
                 .turns
                 .iter_mut()
                 .rev()
-                .find(|turn| turn.turn_id == turn_id)
+                .find(|turn| turn.turn_id == *turn_id)
             {
-                turn.reason = Some(reason);
+                turn.reason = Some(reason.clone());
             }
         }
         EventPayload::CommandReaped {
@@ -97,17 +102,21 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
             reason,
             session_id,
         } => snapshot.reaped.push(ReapedRecord::new(
-            pid,
-            outcome,
-            reason.map(safe_string),
-            session_id.map(|id| display_safe(id.as_str()).into_owned().into()),
+            *pid,
+            outcome.clone(),
+            reason.as_ref().map(|reason| safe_string(reason.clone())),
+            session_id
+                .as_ref()
+                .map(|id| display_safe(id.as_str()).into_owned().into()),
         )),
-        EventPayload::Warning { message, .. } => snapshot.warnings.push(safe_string(message)),
+        EventPayload::Warning { message, .. } => {
+            snapshot.warnings.push(safe_string(message.clone()));
+        }
         EventPayload::ContextEdit { edit } => {
             snapshot.edits.push(ContextEdit::new(
                 edit.op,
-                edit.msg_ids,
-                edit.text.map(safe_string),
+                edit.msg_ids.clone(),
+                edit.text.as_ref().map(|text| safe_string(text.clone())),
             ));
         }
         EventPayload::ApprovalRequested {
@@ -116,9 +125,9 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
             detail,
             ..
         } => snapshot.approvals.push(ApprovalRecord::new(
-            approval_id,
-            call_id,
-            safe_escalation(detail),
+            approval_id.clone(),
+            call_id.clone(),
+            safe_escalation(detail.clone()),
             None,
         )),
         EventPayload::ApprovalResolved {
@@ -130,9 +139,9 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
                 .approvals
                 .iter_mut()
                 .rev()
-                .find(|record| record.approval_id == approval_id)
+                .find(|record| record.approval_id == *approval_id)
             {
-                record.resolution = Some((decision, by));
+                record.resolution = Some((*decision, *by));
             }
         }
         EventPayload::QuestionRequested {
@@ -143,12 +152,12 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
             choices,
             multiple,
         } => snapshot.questions.push(QuestionRecord::new(
-            question_id,
-            call_id,
-            question,
-            title,
-            choices,
-            multiple,
+            question_id.clone(),
+            call_id.clone(),
+            question.clone(),
+            title.clone(),
+            choices.clone(),
+            *multiple,
             None,
         )),
         EventPayload::QuestionResolved {
@@ -159,9 +168,9 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
                 .questions
                 .iter_mut()
                 .rev()
-                .find(|record| record.question_id == question_id)
+                .find(|record| record.question_id == *question_id)
             {
-                record.outcome = Some(outcome);
+                record.outcome = Some(outcome.clone());
             }
         }
         EventPayload::ModelError {
@@ -171,7 +180,7 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPay
         } => {
             snapshot
                 .model_errors
-                .push(format!("{}: {}", kind.as_str(), display_safe(&message)));
+                .push(format!("{}: {}", kind.as_str(), display_safe(message)));
         }
         EventPayload::ModelRetry {
             error_kind: kind,

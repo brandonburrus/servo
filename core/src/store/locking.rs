@@ -76,10 +76,10 @@ impl LockedDir {
                 dir: self.dir,
                 meta: Arc::new(Mutex::new(meta)),
                 log: None,
-                named: AtomicBool::new(false),
+                named: Arc::new(AtomicBool::new(false)),
+                writer: Mutex::new(None),
                 _discard: Discard::kept(),
                 _lock: self._lock,
-                log_file: Mutex::new(None),
                 sync: self.sync,
             }),
             _ => scan(&self.id, self.dir, self._lock, self.sync),
@@ -103,13 +103,15 @@ pub struct OpenSession {
     pub(super) log: Option<StoredLog>,
     /// Whether a person has named the session, which a generated name must not
     /// replace. Read from the log at the scan and kept current by the sink.
-    pub(super) named: AtomicBool,
+    pub(super) named: Arc<AtomicBool>,
+    /// The writer thread and its open log descriptor, started on the first
+    /// append. Declared before the discard and the lock so the thread stops
+    /// before the directory can be removed and before the lock is released.
+    pub(super) writer: Mutex<Option<open::LogWriter>>,
     /// Takes the directory with the handle when the session never started.
     pub(super) _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
     pub(super) _lock: SessionLock,
-    /// The open append descriptor, shared by every log append this session makes.
-    pub(super) log_file: Mutex<Option<File>>,
     /// Sync strength used for log and index writes.
     pub(super) sync: SyncMode,
 }

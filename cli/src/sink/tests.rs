@@ -682,7 +682,8 @@ fn responded() -> Event {
             usage: Usage::default(),
             latency_ms: 1,
             thought_ms: None,
-            reply_blob: BlobRef::new("blob_1"),
+            reply_blob: Some(BlobRef::new("blob_1")),
+            reply_sha256: None,
             interrupted: false,
         },
     )

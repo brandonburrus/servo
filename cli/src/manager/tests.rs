@@ -246,7 +246,6 @@ fn a_file_is_not_a_directory_this_process_can_use() {
 fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
     let sessions = Manager {
         open: Mutex::new(BTreeMap::new()),
-        catalogue: Mutex::new(None),
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
@@ -284,7 +283,6 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
     let id = open.meta().id.clone();
     let sessions = Manager {
         open: Mutex::new(BTreeMap::new()),
-        catalogue: Mutex::new(None),
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
@@ -706,7 +704,6 @@ fn the_models_default_is_not_carried_as_an_override() {
 fn manager() -> Manager {
     Manager {
         open: Mutex::new(BTreeMap::new()),
-        catalogue: Mutex::new(None),
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: Mutex::new(ProjectConfigPolicy::RequireTrust),

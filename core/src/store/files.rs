@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// Refuse an id that is not one plain directory name.
@@ -27,14 +29,27 @@ pub(super) fn validate_id(id: &SessionId) -> Result<(), StoreError> {
 /// through a symlink. The strings are compared first because that always works,
 /// including for a directory that has since been removed; resolving needs both
 /// sides to exist and only says what the strings could not.
-pub(super) fn same_workspace(stored: &str, asked: &str, resolved: Option<&Path>) -> bool {
+pub(super) fn same_workspace(
+    stored: &str,
+    asked: &str,
+    resolved: Option<&Path>,
+    resolved_stored: &mut BTreeMap<String, Option<PathBuf>>,
+) -> bool {
     if stored == asked {
         return true;
     }
-    match resolved.map(|asked| fs::canonicalize(stored).map(|stored| stored == asked)) {
-        Some(Ok(same)) => same,
-        _ => false,
-    }
+    let Some(asked) = resolved else {
+        return false;
+    };
+    // A listing asks about one workspace across every session, and many
+    // sessions share a stored cwd: resolving each distinct string once keeps
+    // the walk from hashing the same directory per session.
+    let candidate = resolved_stored
+        .entry(stored.to_owned())
+        .or_insert_with(|| fs::canonicalize(stored).ok());
+    candidate
+        .as_deref()
+        .is_some_and(|candidate| candidate == asked)
 }
 
 pub(super) fn is_initialized(events: &[Event]) -> bool {

@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 use servo_agent_sdk::{
-    BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId, SessionId, ToolCall, Usage,
+    AssistantBlock, BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId, SessionId,
+    Sha256Hex, ToolCall, Usage,
 };
 
 use super::*;
@@ -87,7 +88,8 @@ impl Seeded {
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::new(11, 13, Some(5), None),
             latency_ms: 42,
-            reply_blob: self.put_blob(&blob),
+            reply_blob: Some(self.put_blob(&blob)),
+            reply_sha256: None,
             interrupted: false,
         });
         seq
@@ -125,6 +127,98 @@ fn a_stored_response_reads_back_only_after_its_blob_verifies() {
         BlobRef::new(format!("sha256:{}", sha256_hex(&blob)))
     );
     assert_eq!(read.blob_len, blob.len() as u64);
+}
+
+fn inline_blocks(text: &str) -> Vec<AssistantBlock> {
+    vec![AssistantBlock::Text {
+        text: text.to_owned(),
+    }]
+}
+
+fn commit_inline_response(
+    seeded: &Seeded,
+    blocks: Vec<AssistantBlock>,
+    finish_reason: FinishReason,
+    usage: Usage,
+    reply_sha256: Option<Sha256Hex>,
+) -> u64 {
+    let seq = seeded.emitter.next_seq();
+    seeded.emitter.commit(CommittedPayload::ModelResponse {
+        req_id: ReqId::from("req_1"),
+        msg_id: MsgId::from("msg_1"),
+        blocks,
+        thought_ms: None,
+        finish_reason,
+        usage,
+        latency_ms: 5,
+        reply_blob: None,
+        reply_sha256,
+        interrupted: false,
+    });
+    seq
+}
+
+fn reply_hash(blocks: &[AssistantBlock], finish_reason: FinishReason, usage: Usage) -> Sha256Hex {
+    let parsed = ParsedReply::from_reply(blocks.to_vec(), finish_reason, usage);
+    Sha256Hex::new(sha256_hex(&parsed.to_bytes()).as_str())
+}
+
+#[test]
+fn a_v4_response_reads_back_from_its_inline_hash() {
+    let seeded = Seeded::new();
+    let blocks = inline_blocks("the answer");
+    let finish = FinishReason::new(FinishReason::STOP);
+    let usage = Usage::new(11, 13, Some(5), None);
+    let hash = reply_hash(&blocks, finish.clone(), usage);
+    let seq = commit_inline_response(&seeded, blocks, finish.clone(), usage, Some(hash.clone()));
+
+    let read = super::response(&seeded.store, &seeded.id, seq).expect("a hashed reply");
+    assert_eq!(read.text, "the answer");
+    assert_eq!(read.finish_reason, finish);
+    assert_eq!(read.usage, usage);
+    assert_eq!(read.blob, BlobRef::new(format!("sha256:{hash}")));
+    assert!(read.blob_len > 0);
+}
+
+#[test]
+fn a_response_lookup_refuses_a_v4_reply_with_no_hash() {
+    let seeded = Seeded::new();
+    let seq = commit_inline_response(
+        &seeded,
+        inline_blocks("the answer"),
+        FinishReason::new(FinishReason::STOP),
+        Usage::default(),
+        None,
+    );
+
+    let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
+    assert!(
+        matches!(error, ResponseError::MissingHash { seq: 1 }),
+        "{error:?}"
+    );
+    assert!(
+        error.hint().contains("blob or a payload hash"),
+        "{}",
+        error.hint()
+    );
+}
+
+#[test]
+fn a_response_lookup_refuses_a_v4_reply_whose_hash_disagrees() {
+    let seeded = Seeded::new();
+    let seq = commit_inline_response(
+        &seeded,
+        inline_blocks("the answer"),
+        FinishReason::new(FinishReason::STOP),
+        Usage::default(),
+        Some(Sha256Hex::new("0".repeat(64))),
+    );
+
+    let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
+    assert!(
+        matches!(error, ResponseError::HashMismatch { .. }),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -175,7 +269,8 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 1,
-        reply_blob: BlobRef::new("../outside"),
+        reply_blob: Some(BlobRef::new("../outside")),
+        reply_sha256: None,
         interrupted: false,
     });
 
@@ -466,7 +561,8 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
         finish_reason: FinishReason::new(FinishReason::STOP),
         usage: Usage::default(),
         latency_ms: 9,
-        reply_blob: seeded.put_blob(&blob),
+        reply_blob: Some(seeded.put_blob(&blob)),
+        reply_sha256: None,
         interrupted: true,
     });
 
@@ -579,6 +675,12 @@ fn every_response_refusal_has_a_hint() {
             blob: blob.clone(),
             field: "text",
         },
+        ResponseError::HashMismatch {
+            seq: 9,
+            recorded: "a".to_owned(),
+            computed: "b".to_owned(),
+        },
+        ResponseError::MissingHash { seq: 9 },
     ];
     for error in errors {
         assert!(!error.hint().is_empty(), "no hint for {error:?}");

@@ -24,11 +24,10 @@ use std::path::PathBuf;
 
 use serde_json::Map;
 use servo_agent_sdk::{
-    BlobRef, ContentPart, Event, EventPayload, Message, ModelRequest, MsgId, ReqId, SessionId,
-    Sha256Hex, ToolDefinition, TurnId,
+    BlobRef, ContentPart, ContextPolicy, Event, EventPayload, Message, ModelRequest, MsgId, ReqId,
+    SessionId, Sha256Hex, ToolDefinition, TurnId,
 };
 
-use crate::fold::fold;
 use crate::hash::sha256_hex;
 use crate::provider::{
     ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
@@ -330,6 +329,10 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         encoder_version,
         model,
         message_ids,
+        message_count,
+        message_ids_hash,
+        context_policy,
+        context_edits,
         messages_blob,
         tools_blob,
         params,
@@ -381,7 +384,15 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     // built-in schema. Absent, the record carries no rewrite to replay.
     let messages = match messages_blob {
         Some(blob) => blob_json(&dir, blob, seq, "messages")?,
-        None => transcript(&events[..position], message_ids, seq)?,
+        None => transcript(
+            &events[..position],
+            message_ids,
+            *message_count,
+            *message_ids_hash,
+            context_policy.as_deref(),
+            *context_edits,
+            seq,
+        )?,
     };
     let tools = match tools_blob {
         Some(blob) => blob_json(&dir, blob, seq, "tools")?,
@@ -537,30 +548,73 @@ fn blob_json<T: serde::de::DeserializeOwned>(
 
 /// The transcript a request was built from, rebuilt from the log before it.
 ///
-/// `cited` is the `message_ids` the request recorded, which names every message
-/// the session had logged at the time and none it had not. The fold of the events
-/// ahead of the request therefore has to name exactly those ids, in that order:
-/// anything else means the log is no longer the log that request was built from,
-/// and a body built from it would be a guess.
-fn transcript(events: &[Event], cited: &[MsgId], seq: u64) -> Result<Vec<Message>, ReplayError> {
-    let snapshot = fold(events.iter().cloned());
-    let logged: Vec<&MsgId> = snapshot.ids.iter().flatten().collect();
-    let reconciled = logged.len() == cited.len()
-        && logged
-            .iter()
-            .zip(cited)
-            .all(|(logged, cited)| **logged == *cited);
+/// New records carry the identified message count and a rolling hash of their
+/// ids; older records carry the full `message_ids` list. Either way the fold of
+/// the events ahead of the request has to name exactly those messages, in that
+/// order: anything else means the log is no longer the log that request was
+/// built from, and a body built from it would be a guess.
+///
+/// Once reconciled, a built-in context policy's view is recomputed from the
+/// folded snapshot rather than read from a blob: the record names the policy
+/// and how many context edits the log held, so replay reproduces the view.
+fn transcript(
+    events: &[Event],
+    cited: &[MsgId],
+    count: u64,
+    hash: u64,
+    context_policy: Option<&str>,
+    context_edits: u64,
+    seq: u64,
+) -> Result<Vec<Message>, ReplayError> {
+    let transcript = servo_agent_sdk::Transcript::from_events_ref(events);
+    let logged: Vec<&MsgId> = transcript.logged_ids().collect();
+    let reconciled = if cited.is_empty() {
+        logged.len() as u64 == count
+            && servo_agent_sdk::message_ids_hash(logged.iter().copied()) == hash
+    } else {
+        logged.len() == cited.len()
+            && logged
+                .iter()
+                .zip(cited)
+                .all(|(logged, cited)| **logged == *cited)
+    };
     if !reconciled {
         return Err(ReplayError::Transcript {
             seq,
-            reason: format!(
-                "the request cites {} message(s), and the log holds {} with ids before it",
-                cited.len(),
-                logged.len()
-            ),
+            reason: if cited.is_empty() {
+                format!(
+                    "the request cites {count} message(s) with hash {hash:#x}, and the log holds {} with ids before it",
+                    logged.len()
+                )
+            } else {
+                format!(
+                    "the request cites {} message(s), and the log holds {} with ids before it",
+                    cited.len(),
+                    logged.len()
+                )
+            },
         });
     }
-    Ok(snapshot.messages)
+    let snapshot = transcript.into_snapshot();
+    match context_policy {
+        None => Ok(snapshot.messages),
+        Some(policy) => {
+            if snapshot.edits.len() as u64 != context_edits {
+                return Err(ReplayError::Transcript {
+                    seq,
+                    reason: format!(
+                        "the request records {context_edits} context edit(s), and the log holds {} before it",
+                        snapshot.edits.len()
+                    ),
+                });
+            }
+            if policy == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
+                Ok(snapshot.messages)
+            } else {
+                Ok(servo_agent_sdk::EditContextPolicy.view(&snapshot))
+            }
+        }
+    }
 }
 
 /// The `type` a payload carries on the log line, so a refusal can name what it

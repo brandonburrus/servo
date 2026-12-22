@@ -71,7 +71,7 @@ pub(super) fn encode_body(
     }
     let body = serde_json::to_vec(&Value::Object(body))
         .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
-    Ok(WireRequest::new(body))
+    Ok(WireRequest::new(body).with_stream(stream))
 }
 
 fn cache_breakpoints(req: &ModelRequest) -> BTreeSet<usize> {

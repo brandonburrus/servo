@@ -16,6 +16,28 @@ use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderW
 
 pub use chat_completions::ChatCompletions;
 
+/// How long the TCP/TLS connection may take to establish.
+pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
+
+static SHARED_HTTP_CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
+    std::sync::OnceLock::new();
+
+/// The process's one HTTP client, sharing connection pools and TLS sessions across
+/// provider rebuilds, model switches, and background requests.
+///
+/// Only construction is shared; the connect timeout is fixed here and each
+/// request keeps its own response deadlines.
+pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
+    SHARED_HTTP_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_S))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .clone()
+}
+
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChatCompletionsFactory;
@@ -80,6 +102,10 @@ pub struct ConfiguredProviders {
     env: BTreeMap<String, String>,
     store: Option<Arc<dyn SecretStore>>,
     factories: BTreeMap<String, Arc<dyn ProviderFactory>>,
+    /// Keys already read from their source for this config, such as the one
+    /// startup resolved, so building another view of the same provider does not
+    /// read the keychain a second time.
+    known_keys: BTreeMap<String, SecretValue>,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -93,6 +119,7 @@ impl std::fmt::Debug for ConfiguredProviders {
             .field("env", &format_args!("<{} variables>", self.env.len()))
             .field("secret_store", &self.store.as_ref().map(|store| store.id()))
             .field("providers", &self.factories.keys().collect::<Vec<_>>())
+            .field("known_keys", &self.known_keys.len())
             .finish()
     }
 }
@@ -112,7 +139,23 @@ impl ConfiguredProviders {
             env,
             store,
             factories: BTreeMap::new(),
+            known_keys: BTreeMap::new(),
         }
+    }
+
+    /// Seed a key already resolved from `source`, so creating a provider that
+    /// names it does not read the environment or keychain again.
+    #[must_use]
+    pub fn with_resolved_key(mut self, source: KeySource, key: SecretValue) -> Self {
+        self.known_keys.insert(key_source_id(&source), key);
+        self
+    }
+
+    fn resolved_key(&self, endpoint: &Endpoint) -> Result<SecretValue> {
+        if let Some(key) = self.known_keys.get(&key_source_id(&endpoint.key)) {
+            return Ok(key.clone());
+        }
+        resolve_key(endpoint, &self.env, self.store.as_deref())
     }
 
     /// Replace the provider factories with the enabled plugins' registrations.
@@ -196,7 +239,7 @@ impl ConfiguredProviders {
         model: crate::config::ResolvedModel,
         endpoint: Endpoint,
     ) -> Result<ResolvedProviderWithRedaction> {
-        let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+        let key = self.resolved_key(&endpoint)?;
         let values = redaction_values_for(&endpoint, &self.env, Some(key.expose_secret()));
         let Some(factory) = self.factories.get(&endpoint.api) else {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
@@ -229,6 +272,13 @@ impl ConfiguredProviders {
             reasoning,
             values,
         ))
+    }
+}
+
+fn key_source_id(source: &KeySource) -> String {
+    match source {
+        KeySource::Env(name) => format!("env:{name}"),
+        KeySource::Secret(name) => format!("secret:{name}"),
     }
 }
 
@@ -265,7 +315,8 @@ impl Providers for ConfiguredProviders {
         let Ok((_, endpoint)) = self.config.resolve_again(spec, &self.env, "redaction") else {
             return Vec::new();
         };
-        let key = resolve_key(&endpoint, &self.env, self.store.as_deref())
+        let key = self
+            .resolved_key(&endpoint)
             .ok()
             .map(|key| key.expose_secret().to_owned());
         redaction_values_for(&endpoint, &self.env, key.as_deref())

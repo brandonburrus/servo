@@ -280,17 +280,22 @@ async fn a_persons_command_runs_through_the_handle_and_the_model_reads_it_next()
     );
     // The request cites the command's message by the id its record carries, which
     // is what lets a replay of the request find the transcript it was built from.
-    let cited = rig
+    let (count, hash) = rig
         .sink
         .payloads()
         .into_iter()
         .find_map(|payload| match payload {
-            EventPayload::ModelRequest { message_ids, .. } => Some(message_ids),
+            EventPayload::ModelRequest {
+                message_count,
+                message_ids_hash,
+                ..
+            } => Some((message_count, message_ids_hash)),
             _ => None,
         })
         .expect("a request was made");
     let ids: Vec<_> = snapshot.ids.iter().flatten().cloned().collect();
-    assert_eq!(cited, ids[..2]);
+    assert_eq!(count, 2);
+    assert_eq!(hash, servo_agent_sdk::message_ids_hash(ids[..2].iter()));
     rig.close().await;
 }
 

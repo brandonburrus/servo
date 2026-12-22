@@ -158,11 +158,15 @@ impl ChildSessions {
                 // overrides are not its own, and neither is the parent's key.
                 let same_provider = role.split_once('/').map(|(provider, _)| provider)
                     == Some(prepared.config.model.provider.as_str());
-                prepared = if same_provider {
-                    app::prepare_with_policy(Some(&role), None, Some(&dir), self.policy)?
-                } else {
-                    app::prepare_role_with_policy(&role, Some(&dir), self.policy)?
-                };
+                let plugins = prepared.plugins;
+                prepared = app::prepare_with_policy_reusing_plugins(
+                    Some(&role),
+                    None,
+                    Some(&dir),
+                    self.policy,
+                    !same_provider,
+                    plugins,
+                )?;
             }
         }
         let mut warnings: Vec<(&str, String)> = prepared

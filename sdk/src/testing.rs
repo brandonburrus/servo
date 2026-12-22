@@ -518,7 +518,8 @@ impl FakeSession {
                     usage: Usage::default(),
                     latency_ms: 0,
                     thought_ms: None,
-                    reply_blob: BlobRef::new(""),
+                    reply_blob: None,
+                    reply_sha256: None,
                     interrupted: false,
                 });
             }

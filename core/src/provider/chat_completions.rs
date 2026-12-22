@@ -40,8 +40,6 @@ pub(crate) use encoder::{
 /// Nothing in the spec pins this yet. It has to be generous: a long answer from a
 /// slow model is not a failure, and the user can always cancel.
 const REQUEST_TIMEOUT_S: u64 = 600;
-/// How long the TCP/TLS connection may take to establish.
-const CONNECT_TIMEOUT_S: u64 = 15;
 /// How long the endpoint has to send response headers. Streaming headers are
 /// mandatory even when the first token takes a while.
 const FIRST_BYTE_TIMEOUT_S: u64 = 120;
@@ -57,7 +55,6 @@ const STREAM_IDLE_TIMEOUT_S: u64 = 120;
 #[derive(Clone, Copy)]
 struct Timeouts {
     request: Duration,
-    connect: Duration,
     first_byte: Duration,
     stream_idle: Duration,
 }
@@ -66,7 +63,6 @@ impl Default for Timeouts {
     fn default() -> Self {
         Self {
             request: Duration::from_secs(REQUEST_TIMEOUT_S),
-            connect: Duration::from_secs(CONNECT_TIMEOUT_S),
             first_byte: Duration::from_secs(FIRST_BYTE_TIMEOUT_S),
             stream_idle: Duration::from_secs(STREAM_IDLE_TIMEOUT_S),
         }
@@ -152,9 +148,7 @@ impl ChatCompletions {
     ) -> Result<Self> {
         let headers = build_headers(&endpoint.headers)?;
         let timeouts = Timeouts::default();
-        let client = reqwest::Client::builder()
-            .connect_timeout(timeouts.connect)
-            .build()
+        let client = crate::provider::shared_http_client()
             .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
         let api_key = api_key.into();
         let secrets = servo_agent_sdk::EndpointSecrets::derive(
@@ -209,7 +203,9 @@ impl Provider for ChatCompletions {
         cancel: CancellationToken,
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         let url = self.url();
-        let stream = streams(&wire.body);
+        let stream = wire
+            .declared_stream()
+            .unwrap_or_else(|| streams(&wire.body));
         let deadline = (!stream).then(|| tokio::time::Instant::now() + self.timeouts.request);
         let request = self
             .client

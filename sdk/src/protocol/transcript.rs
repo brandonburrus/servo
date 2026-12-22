@@ -50,7 +50,7 @@ impl Change {
 }
 
 /// A conversation folded from committed events.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transcript {
     session: Option<SessionInfo>,
     entries: Vec<TranscriptEntry>,
@@ -73,6 +73,36 @@ pub struct Transcript {
     /// `(entry index, original blocks)`.
     #[serde(skip)]
     cut_short: Vec<(usize, Vec<AssistantBlock>)>,
+    /// Number of entries that carry an id, kept incrementally so a request can
+    /// record it without scanning the transcript.
+    #[serde(skip)]
+    identified: usize,
+    /// Rolling hash of the identified ids in transcript order.
+    #[serde(skip)]
+    ids_hash: u64,
+}
+
+impl Default for Transcript {
+    fn default() -> Self {
+        Self {
+            session: None,
+            entries: Vec::new(),
+            last_message_id: None,
+            turns: Vec::new(),
+            warnings: Vec::new(),
+            model_errors: Vec::new(),
+            retries: Vec::new(),
+            reaped: Vec::new(),
+            edits: Vec::new(),
+            approvals: Vec::new(),
+            questions: Vec::new(),
+            answered: HashSet::new(),
+            steered: BTreeSet::new(),
+            cut_short: Vec::new(),
+            identified: 0,
+            ids_hash: MESSAGE_IDS_HASH_SEED,
+        }
+    }
 }
 
 impl Transcript {
@@ -93,10 +123,21 @@ impl Transcript {
         transcript
     }
 
+    /// Fold borrowed events, cloning only what the transcript keeps.
+    #[must_use]
+    pub fn from_events_ref<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
+        let mut transcript = Self::new();
+        for event in events {
+            transcript.apply(&event.payload);
+        }
+        transcript.finish();
+        transcript
+    }
+
     /// Rebuild from a materialized snapshot, keeping its ids and history.
     #[must_use]
     pub fn from_snapshot(snapshot: SessionSnapshot) -> Self {
-        Self {
+        let mut transcript = Self {
             session: snapshot.session,
             entries: snapshot
                 .ids
@@ -114,7 +155,14 @@ impl Transcript {
             approvals: snapshot.approvals,
             questions: snapshot.questions,
             ..Self::default()
+        };
+        for entry in &transcript.entries {
+            if let Some(id) = &entry.id {
+                transcript.identified += 1;
+                transcript.ids_hash = hash_message_id(transcript.ids_hash, id);
+            }
         }
+        transcript
     }
 
     /// Append one entry directly. Only for constructing a partial transcript in
@@ -123,6 +171,8 @@ impl Transcript {
     pub fn push_entry(&mut self, id: Option<MsgId>, message: Message) {
         if let Some(id) = &id {
             self.last_message_id = Some(id.clone());
+            self.identified += 1;
+            self.ids_hash = hash_message_id(self.ids_hash, id);
         }
         self.entries.push(TranscriptEntry::new(id, message));
     }
@@ -137,6 +187,19 @@ impl Transcript {
     /// The ids a log or request can cite, in transcript order.
     pub fn logged_ids(&self) -> impl Iterator<Item = &MsgId> {
         self.entries.iter().filter_map(|entry| entry.id.as_ref())
+    }
+
+    /// How many entries carry an id, maintained in O(1).
+    #[must_use]
+    pub fn message_count(&self) -> usize {
+        self.identified
+    }
+
+    /// Rolling hash of the identified ids in transcript order, maintained in
+    /// O(1) per appended message.
+    #[must_use]
+    pub fn message_ids_hash(&self) -> u64 {
+        self.ids_hash
     }
 
     /// The calls the latest assistant reply announced, or an empty list when
@@ -269,27 +332,25 @@ impl Transcript {
                 if *steered {
                     self.steered.insert(msg_id.clone());
                 }
-                self.last_message_id = Some(msg_id.clone());
                 change.first_changed = Some(self.entries.len());
-                self.entries.push(TranscriptEntry {
-                    id: Some(msg_id.clone()),
-                    message: Message::User {
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::User {
                         content: safe_content(content.clone()),
                     },
-                });
+                );
                 change.appended += 1;
             }
             EventPayload::DeveloperMessage {
                 msg_id, content, ..
             } => {
-                self.last_message_id = Some(msg_id.clone());
                 change.first_changed = Some(self.entries.len());
-                self.entries.push(TranscriptEntry {
-                    id: Some(msg_id.clone()),
-                    message: Message::Developer {
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::Developer {
                         content: content.clone(),
                     },
-                });
+                );
                 change.appended += 1;
             }
             EventPayload::ModelResponse {
@@ -313,12 +374,8 @@ impl Transcript {
                 } else {
                     original
                 };
-                self.last_message_id = Some(msg_id.clone());
                 change.first_changed = Some(self.entries.len());
-                self.entries.push(TranscriptEntry {
-                    id: Some(msg_id.clone()),
-                    message: Message::assistant_blocks(visible),
-                });
+                self.push_entry(Some(msg_id.clone()), Message::assistant_blocks(visible));
                 change.appended += 1;
             }
             EventPayload::ShellFinished {
@@ -327,11 +384,10 @@ impl Transcript {
                 outcome,
                 ..
             } => {
-                self.last_message_id = Some(msg_id.clone());
                 change.first_changed = Some(self.entries.len());
-                self.entries.push(TranscriptEntry {
-                    id: Some(msg_id.clone()),
-                    message: Message::user(shell_message_text(
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::user(shell_message_text(
                         command,
                         outcome.exit_code,
                         outcome.signal,
@@ -340,7 +396,7 @@ impl Transcript {
                         outcome.duration_ms,
                         &outcome.output_inline,
                     )),
-                });
+                );
                 change.appended += 1;
             }
             EventPayload::ToolFinished {
@@ -616,9 +672,37 @@ impl Transcript {
     /// Build a snapshot, dropping calls an interrupted reply never answered.
     #[must_use]
     pub fn snapshot(&self) -> SessionSnapshot {
-        let mut transcript = self.clone();
-        transcript.finish();
-        transcript.into_snapshot()
+        let mut messages: Vec<Message> = self
+            .entries
+            .iter()
+            .map(|entry| entry.message.clone())
+            .collect();
+        let ids: Vec<Option<MsgId>> = self.entries.iter().map(|entry| entry.id.clone()).collect();
+        for (index, original) in &self.cut_short {
+            let visible: Vec<_> = original
+                .iter()
+                .filter(|block| match block {
+                    AssistantBlock::ToolCall(call) => self.answered.contains(&call.call_id),
+                    _ => true,
+                })
+                .cloned()
+                .collect();
+            messages[*index] = Message::assistant_blocks(visible);
+        }
+        SessionSnapshot::new(
+            self.session.clone(),
+            messages,
+            ids,
+            self.turns.clone(),
+            self.last_message_id.clone(),
+            self.warnings.clone(),
+            self.model_errors.clone(),
+            self.retries.clone(),
+            self.reaped.clone(),
+            self.edits.clone(),
+            self.approvals.clone(),
+            self.questions.clone(),
+        )
     }
 
     /// Consume the transcript into the wire-facing snapshot.
@@ -644,6 +728,27 @@ impl Transcript {
             self.questions,
         )
     }
+}
+
+/// The initial state of the rolling message-id hash (FNV-1a 64-bit).
+pub const MESSAGE_IDS_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// Fold one message id into a rolling ids hash.
+#[must_use]
+pub fn hash_message_id(state: u64, id: &MsgId) -> u64 {
+    let mut hash = state;
+    for byte in id.as_str().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= 0xff;
+    hash.wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+/// The rolling hash of a sequence of message ids.
+#[must_use]
+pub fn message_ids_hash<'a>(ids: impl IntoIterator<Item = &'a MsgId>) -> u64 {
+    ids.into_iter().fold(MESSAGE_IDS_HASH_SEED, hash_message_id)
 }
 
 /// The text a tool result carries.

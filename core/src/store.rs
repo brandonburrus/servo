@@ -24,7 +24,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
@@ -57,7 +59,7 @@ mod codec;
 mod files;
 mod forking;
 mod locking;
-mod open;
+pub(super) mod open;
 mod projection;
 mod sidecars;
 
@@ -93,7 +95,7 @@ use sidecars::{
 /// the end over this window: a log grows without bound, and a selection must
 /// not read it whole. An event larger than the window dates its session by the
 /// cache instead, which is what a selection does for a log it cannot read.
-const TAIL_BYTES: u64 = 64 * 1024;
+const TAIL_BYTES: u64 = 4 * 1024;
 
 /// The largest session-owned file a plain read will load into memory.
 ///

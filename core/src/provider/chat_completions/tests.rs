@@ -1343,7 +1343,6 @@ async fn a_byte_order_mark_ahead_of_the_first_event_is_not_part_of_it() {
     let mut provider = served(&format!("http://{address}"));
     provider.timeouts = Timeouts {
         request: Duration::from_millis(30),
-        connect: Duration::from_secs(1),
         first_byte: Duration::from_secs(1),
         stream_idle: Duration::from_millis(200),
     };
@@ -1879,7 +1878,6 @@ fn a_whole_reply_call_id_is_optional() {
 fn short_timeouts() -> Timeouts {
     Timeouts {
         request: Duration::from_millis(120),
-        connect: Duration::from_secs(1),
         first_byte: Duration::from_millis(80),
         stream_idle: Duration::from_millis(80),
     }

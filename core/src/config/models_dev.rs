@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PriceCatalog, Pricing, Rates, Tier};
 
@@ -76,21 +78,22 @@ impl ModelCatalog {
     ///
     /// A message when `text` is not a JSON object of providers.
     pub fn from_catalog(text: &str, fetched_at: u64) -> Result<Self, String> {
-        let catalog: Value =
-            serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
-        let providers = catalog
-            .as_object()
-            .ok_or_else(|| "not an object of providers".to_owned())?;
+        let Providers(providers) = serde_json::from_str(text).map_err(|error| {
+            if error.to_string().contains("an object of providers") {
+                "not an object of providers".to_owned()
+            } else {
+                format!("not JSON: {error}")
+            }
+        })?;
         let mut windows = BTreeMap::new();
         let mut prices = BTreeMap::new();
         for (provider, entry) in providers {
-            let Some(models) = entry.get("models").and_then(Value::as_object) else {
-                continue;
-            };
+            let Some(entry) = entry else { continue };
+            let Some(models) = entry.models else { continue };
             let known: BTreeMap<String, u64> = models
                 .iter()
                 .filter_map(|(id, model)| {
-                    let window = model.get("limit")?.get("context")?.as_u64()?;
+                    let window = model.limit.0.as_ref()?.context.0?;
                     (window > 0).then(|| (id.clone(), window))
                 })
                 .collect();
@@ -100,10 +103,7 @@ impl ModelCatalog {
             let listed: BTreeMap<String, Option<Pricing>> = models
                 .iter()
                 .map(|(id, model)| {
-                    let price = model
-                        .get("cost")
-                        .and_then(Value::as_object)
-                        .and_then(|cost| price_from(cost, catalog_tier_size));
+                    let price = model.cost.0.as_ref().and_then(cost_from_catalog);
                     (id.clone(), price)
                 })
                 .collect();
@@ -125,24 +125,15 @@ impl ModelCatalog {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let Ok(Value::Object(cache)) = serde_json::from_str::<Value>(&text) else {
+        let Ok(cache) = serde_json::from_str::<RawCache>(&text) else {
             return Self::default();
         };
-        let fetched_at = cache.get("fetched_at").and_then(Value::as_u64).unwrap_or(0);
-        let attempted_at = cache
-            .get("attempted_at")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let windows = cache
-            .get("windows")
-            .and_then(|windows| serde_json::from_value(windows.clone()).ok())
-            .unwrap_or_default();
-        let prices = cache.get("prices").map(saved_prices).unwrap_or_default();
+        let windows = serde_json::from_value(cache.windows).unwrap_or_default();
         Self {
-            fetched_at,
-            attempted_at,
+            fetched_at: cache.fetched_at.0.unwrap_or(0),
+            attempted_at: cache.attempted_at.0.unwrap_or(0),
             windows,
-            prices,
+            prices: cache.prices.0,
         }
     }
 
@@ -240,83 +231,938 @@ impl ModelCatalog {
     }
 }
 
-/// A price from an object of `input`, `output`, and optional `cache_read` and
-/// `cache_write` rates in USD per million tokens, and an optional `tiers` list of
-/// such objects. `tier_size` reads where one tier starts, which the catalog and the
-/// cache spell differently.
-///
-/// Nothing at all when any of it cannot be read: see [`ModelCatalog::from_catalog`].
-fn price_from(
-    cost: &Map<String, Value>,
-    tier_size: fn(&Map<String, Value>) -> Option<u64>,
-) -> Option<Pricing> {
-    let mut tiers = Vec::new();
-    if let Some(listed) = cost.get("tiers") {
-        for tier in listed.as_array()? {
-            let tier = tier.as_object()?;
-            tiers.push(Tier {
-                over_input_tokens: tier_size(tier)?,
-                rates: rates_from(tier)?,
-            });
+/// A catalog root: provider id to provider entry. A non-object root is the
+/// only data-shape error; every malformed provider or model field below is
+/// skipped the way a DOM lookup would have skipped it.
+struct Providers(Vec<(String, Option<RawProvider>)>);
+
+impl<'de> Deserialize<'de> for Providers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProvidersVisitor;
+
+        impl<'de> Visitor<'de> for ProvidersVisitor {
+            type Value = Providers;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object of providers")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut providers = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    let value = map.next_value::<OptionalMap<RawProvider>>()?;
+                    providers.push((key, value.0));
+                }
+                Ok(Providers(providers))
+            }
         }
+
+        deserializer.deserialize_map(ProvidersVisitor)
     }
-    Some(Pricing::new(rates_from(cost)?).with_tiers(tiers))
 }
 
-/// One set of rates; `None` when the object lacks an input or output rate, or a
-/// rate it states is not a number servo can price with.
-fn rates_from(object: &Map<String, Value>) -> Option<Rates> {
-    // A rate that is stated must be a number: an absent one is `Some(None)`.
-    let optional = |key: &str| match object.get(key) {
-        None => Some(None),
-        Some(rate) => rate.as_f64().map(Some),
-    };
-    Rates::per_mtok(
-        object.get("input")?.as_f64()?,
-        object.get("output")?.as_f64()?,
-        optional("cache_read")?,
-        optional("cache_write")?,
-    )
-    .ok()
+#[derive(Default)]
+struct RawProvider {
+    models: Option<BTreeMap<String, RawModel>>,
 }
 
-/// Where a catalog tier starts: `tier: {type: "context", size}`. A tier on
-/// anything but the context size, or with no positive size, is not one servo can
-/// apply to a request.
-fn catalog_tier_size(tier: &Map<String, Value>) -> Option<u64> {
-    let tier = tier.get("tier")?.as_object()?;
-    if tier.get("type")?.as_str()? != "context" {
-        return None;
+impl<'de> Deserialize<'de> for RawProvider {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProviderVisitor;
+
+        impl<'de> Visitor<'de> for ProviderVisitor {
+            type Value = RawProvider;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a provider object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut provider = RawProvider::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "models" {
+                        provider.models = map
+                            .next_value::<OptionalMap<BTreeMap<String, LenientModel>>>()?
+                            .0
+                            .map(|models| {
+                                models
+                                    .into_iter()
+                                    .map(|(id, model)| (id, model.0))
+                                    .collect()
+                            });
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(provider)
+            }
+        }
+
+        deserializer.deserialize_map(ProviderVisitor)
     }
-    tier.get("size")?.as_u64().filter(|size| *size > 0)
 }
 
-/// Where a tier of the cache file starts: `over`.
-fn saved_tier_size(tier: &Map<String, Value>) -> Option<u64> {
-    tier.get("over")?.as_u64()
+#[derive(Default)]
+struct RawModel {
+    limit: OptionalMap<RawLimit>,
+    cost: OptionalMap<RawCost>,
 }
 
-/// The listings of the cache file's `prices` key; a model whose entry is `null` or
-/// cannot be read is a listing with no usable price, and the rest are kept.
-fn saved_prices(value: &Value) -> PriceCatalog {
-    let providers = value.as_object().into_iter().flatten();
-    PriceCatalog::new(
-        providers
-            .filter_map(|(provider, models)| {
-                let listed: BTreeMap<String, Option<Pricing>> = models
-                    .as_object()?
-                    .iter()
-                    .map(|(id, price)| {
-                        let price = price
-                            .as_object()
-                            .and_then(|price| price_from(price, saved_tier_size));
-                        (id.clone(), price)
-                    })
-                    .collect();
-                (!listed.is_empty()).then(|| (provider.clone(), listed))
+impl<'de> Deserialize<'de> for RawModel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ModelVisitor;
+
+        impl<'de> Visitor<'de> for ModelVisitor {
+            type Value = RawModel;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a model object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut model = RawModel::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "limit" => {
+                            model.limit = map.next_value::<OptionalMap<RawLimit>>()?;
+                        }
+                        "cost" => {
+                            model.cost = map.next_value::<OptionalMap<RawCost>>()?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(model)
+            }
+        }
+
+        deserializer.deserialize_map(ModelVisitor)
+    }
+}
+
+struct LenientModel(RawModel);
+
+impl<'de> Deserialize<'de> for LenientModel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ModelValueVisitor;
+
+        impl<'de> Visitor<'de> for ModelValueVisitor {
+            type Value = LenientModel;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a model entry")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                Ok(LenientModel(RawModel::deserialize(
+                    MapAccessDeserializer::new(map),
+                )?))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientModel::default())
+            }
+        }
+
+        deserializer.deserialize_any(ModelValueVisitor)
+    }
+}
+
+impl Default for LenientModel {
+    fn default() -> Self {
+        Self(RawModel::default())
+    }
+}
+
+/// A field that only has meaning when the JSON is an object; anything else is
+/// absent instead of an error.
+struct OptionalMap<T>(Option<T>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalMap<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OptionalMapVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for OptionalMapVisitor<T> {
+            type Value = OptionalMap<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                Ok(OptionalMap(Some(T::deserialize(
+                    MapAccessDeserializer::new(map),
+                )?)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptionalMap(None))
+            }
+        }
+
+        deserializer.deserialize_any(OptionalMapVisitor(std::marker::PhantomData))
+    }
+}
+
+impl<T> Default for OptionalMap<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+#[derive(Default)]
+struct RawLimit {
+    context: LenientU64,
+}
+
+impl<'de> Deserialize<'de> for RawLimit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LimitVisitor;
+
+        impl<'de> Visitor<'de> for LimitVisitor {
+            type Value = RawLimit;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a limit object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut limit = RawLimit::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "context" {
+                        limit.context = map.next_value()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(limit)
+            }
+        }
+
+        deserializer.deserialize_map(LimitVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawCost {
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+    tiers: Option<LenientTiers>,
+}
+
+impl<'de> Deserialize<'de> for RawCost {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CostVisitor;
+
+        impl<'de> Visitor<'de> for CostVisitor {
+            type Value = RawCost;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a cost object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut cost = RawCost::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "input" => cost.input = map.next_value()?,
+                        "output" => cost.output = map.next_value()?,
+                        "cache_read" => cost.cache_read = Some(map.next_value()?),
+                        "cache_write" => cost.cache_write = Some(map.next_value()?),
+                        "tiers" => cost.tiers = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(cost)
+            }
+        }
+
+        deserializer.deserialize_map(CostVisitor)
+    }
+}
+
+struct LenientTiers(Option<Vec<RawTier>>);
+
+impl<'de> Deserialize<'de> for LenientTiers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TiersVisitor;
+
+        impl<'de> Visitor<'de> for TiersVisitor {
+            type Value = LenientTiers;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a list of tiers")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut tiers = Vec::new();
+                let mut valid = true;
+                while let Some(tier) = seq.next_element::<OptionalMap<RawTier>>()? {
+                    match tier.0 {
+                        Some(tier) if valid => tiers.push(tier),
+                        _ => valid = false,
+                    }
+                }
+                Ok(LenientTiers(valid.then_some(tiers)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let _ = IgnoredAny::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(LenientTiers(None))
+            }
+        }
+
+        deserializer.deserialize_any(TiersVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawTier {
+    tier: OptionalMap<RawTierSpec>,
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+}
+
+impl<'de> Deserialize<'de> for RawTier {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TierVisitor;
+
+        impl<'de> Visitor<'de> for TierVisitor {
+            type Value = RawTier;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tier object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut tier = RawTier::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "tier" => tier.tier = map.next_value()?,
+                        "input" => tier.input = map.next_value()?,
+                        "output" => tier.output = map.next_value()?,
+                        "cache_read" => tier.cache_read = Some(map.next_value()?),
+                        "cache_write" => tier.cache_write = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(tier)
+            }
+        }
+
+        deserializer.deserialize_map(TierVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawTierSpec {
+    kind: LenientString,
+    size: LenientU64,
+}
+
+impl<'de> Deserialize<'de> for RawTierSpec {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TierSpecVisitor;
+
+        impl<'de> Visitor<'de> for TierSpecVisitor {
+            type Value = RawTierSpec;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tier selector")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut spec = RawTierSpec::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "type" => spec.kind = map.next_value()?,
+                        "size" => spec.size = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(spec)
+            }
+        }
+
+        deserializer.deserialize_map(TierSpecVisitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientF64(Option<f64>);
+
+impl<'de> Deserialize<'de> for LenientF64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NumberVisitor;
+
+        impl<'de> Visitor<'de> for NumberVisitor {
+            type Value = LenientF64;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(value)))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(value as f64)))
+            }
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(value as f64)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientF64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while let Some(key) = map.next_key::<IgnoredAny>()? {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                    let _ = key;
+                }
+                Ok(LenientF64(None))
+            }
+        }
+
+        deserializer.deserialize_any(NumberVisitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for LenientU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct U64Visitor;
+
+        impl<'de> Visitor<'de> for U64Visitor {
+            type Value = LenientU64;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(LenientU64(Some(value)))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(LenientU64(u64::try_from(value).ok()))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientU64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_key::<IgnoredAny>()?.is_some() {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+                Ok(LenientU64(None))
+            }
+        }
+
+        deserializer.deserialize_any(U64Visitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientString(Option<String>);
+
+impl<'de> Deserialize<'de> for LenientString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringVisitor;
+
+        impl<'de> Visitor<'de> for StringVisitor {
+            type Value = LenientString;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(value.to_owned())))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(value)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientString(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_key::<IgnoredAny>()?.is_some() {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+                Ok(LenientString(None))
+            }
+        }
+
+        deserializer.deserialize_any(StringVisitor)
+    }
+}
+
+fn rates_from_parts(
+    input: Option<f64>,
+    output: Option<f64>,
+    cache_read: Option<Option<f64>>,
+    cache_write: Option<Option<f64>>,
+) -> Option<Rates> {
+    let cache_read = cache_read.map_or(Some(None), |rate| rate.map(Some));
+    let cache_write = cache_write.map_or(Some(None), |rate| rate.map(Some));
+    Rates::per_mtok(input?, output?, cache_read?, cache_write?).ok()
+}
+
+/// A price from a catalog cost object. A malformed rate or tier makes the whole
+/// listing unusable, so an unreadable tier cannot silently understate a price.
+fn cost_from_catalog(cost: &RawCost) -> Option<Pricing> {
+    let tiers = match &cost.tiers {
+        None => Vec::new(),
+        Some(LenientTiers(None)) => return None,
+        Some(LenientTiers(Some(tiers))) => tiers
+            .iter()
+            .map(|tier| {
+                let spec = tier.tier.0.as_ref()?;
+                let kind = spec.kind.0.as_deref()?;
+                if kind != "context" {
+                    return None;
+                }
+                let size = spec.size.0.filter(|size| *size > 0)?;
+                Some(Tier {
+                    over_input_tokens: size,
+                    rates: rates_from_parts(
+                        tier.input.0,
+                        tier.output.0,
+                        tier.cache_read.as_ref().map(|rate| rate.0),
+                        tier.cache_write.as_ref().map(|rate| rate.0),
+                    )?,
+                })
             })
-            .collect(),
-    )
+            .collect::<Option<Vec<_>>>()?,
+    };
+    let rates = rates_from_parts(
+        cost.input.0,
+        cost.output.0,
+        cost.cache_read.as_ref().map(|rate| rate.0),
+        cost.cache_write.as_ref().map(|rate| rate.0),
+    )?;
+    Some(Pricing::new(rates).with_tiers(tiers))
+}
+
+/// The cache file's root, read without building a DOM for the whole file.
+#[derive(Default)]
+struct RawCache {
+    fetched_at: LenientU64,
+    attempted_at: LenientU64,
+    windows: Value,
+    prices: SavedPrices,
+}
+
+impl<'de> Deserialize<'de> for RawCache {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CacheVisitor;
+
+        impl<'de> Visitor<'de> for CacheVisitor {
+            type Value = RawCache;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a cache object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut cache = RawCache::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "fetched_at" => cache.fetched_at = map.next_value()?,
+                        "attempted_at" => cache.attempted_at = map.next_value()?,
+                        "windows" => cache.windows = map.next_value()?,
+                        "prices" => cache.prices = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(cache)
+            }
+        }
+
+        deserializer.deserialize_map(CacheVisitor)
+    }
+}
+
+/// Saved prices: provider -> model -> price or null. A provider that is not an
+/// object is skipped; a model that cannot be read is still listed as null so its
+/// veto survives a round trip.
+#[derive(Default)]
+struct SavedPrices(PriceCatalog);
+
+impl<'de> Deserialize<'de> for SavedPrices {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedPricesVisitor;
+
+        impl<'de> Visitor<'de> for SavedPricesVisitor {
+            type Value = SavedPrices;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("saved prices")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut providers = BTreeMap::new();
+                while let Some(provider) = map.next_key::<String>()? {
+                    let models = map.next_value::<OptionalMap<BTreeMap<String, SavedPrice>>>()?;
+                    if let Some(models) = models.0 {
+                        let listed: BTreeMap<String, Option<Pricing>> = models
+                            .into_iter()
+                            .map(|(id, price)| (id, price.0))
+                            .collect();
+                        if !listed.is_empty() {
+                            providers.insert(provider, listed);
+                        }
+                    }
+                }
+                Ok(SavedPrices(PriceCatalog::new(providers)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(SavedPrices::default())
+            }
+        }
+
+        deserializer.deserialize_any(SavedPricesVisitor)
+    }
+}
+
+struct SavedPrice(Option<Pricing>);
+
+impl<'de> Deserialize<'de> for SavedPrice {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedPriceVisitor;
+
+        impl<'de> Visitor<'de> for SavedPriceVisitor {
+            type Value = SavedPrice;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a saved price")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let cost = RawSavedCost::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(SavedPrice(cost_from_saved(&cost)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(SavedPrice(None))
+            }
+        }
+
+        deserializer.deserialize_any(SavedPriceVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawSavedCost {
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+    tiers: Option<SavedTiers>,
+}
+
+impl<'de> Deserialize<'de> for RawSavedCost {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedCostVisitor;
+
+        impl<'de> Visitor<'de> for SavedCostVisitor {
+            type Value = RawSavedCost;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a saved cost object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut cost = RawSavedCost::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "input" => cost.input = map.next_value()?,
+                        "output" => cost.output = map.next_value()?,
+                        "cache_read" => cost.cache_read = Some(map.next_value()?),
+                        "cache_write" => cost.cache_write = Some(map.next_value()?),
+                        "tiers" => cost.tiers = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(cost)
+            }
+        }
+
+        deserializer.deserialize_map(SavedCostVisitor)
+    }
+}
+
+struct SavedTiers(Option<Vec<RawSavedTier>>);
+
+impl<'de> Deserialize<'de> for SavedTiers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedTiersVisitor;
+
+        impl<'de> Visitor<'de> for SavedTiersVisitor {
+            type Value = SavedTiers;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a list of saved tiers")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut tiers = Vec::new();
+                let mut valid = true;
+                while let Some(tier) = seq.next_element::<OptionalMap<RawSavedTier>>()? {
+                    match tier.0 {
+                        Some(tier) if valid => tiers.push(tier),
+                        _ => valid = false,
+                    }
+                }
+                Ok(SavedTiers(valid.then_some(tiers)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let _ = IgnoredAny::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(SavedTiers(None))
+            }
+        }
+
+        deserializer.deserialize_any(SavedTiersVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawSavedTier {
+    over: LenientU64,
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+}
+
+impl<'de> Deserialize<'de> for RawSavedTier {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedTierVisitor;
+
+        impl<'de> Visitor<'de> for SavedTierVisitor {
+            type Value = RawSavedTier;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a saved tier object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut tier = RawSavedTier::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "over" => tier.over = map.next_value()?,
+                        "input" => tier.input = map.next_value()?,
+                        "output" => tier.output = map.next_value()?,
+                        "cache_read" => tier.cache_read = Some(map.next_value()?),
+                        "cache_write" => tier.cache_write = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(tier)
+            }
+        }
+
+        deserializer.deserialize_map(SavedTierVisitor)
+    }
+}
+
+fn cost_from_saved(cost: &RawSavedCost) -> Option<Pricing> {
+    let tiers = match &cost.tiers {
+        None => Vec::new(),
+        Some(SavedTiers(None)) => return None,
+        Some(SavedTiers(Some(tiers))) => tiers
+            .iter()
+            .map(|tier| {
+                Some(Tier {
+                    over_input_tokens: tier.over.0?,
+                    rates: rates_from_parts(
+                        tier.input.0,
+                        tier.output.0,
+                        tier.cache_read.as_ref().map(|rate| rate.0),
+                        tier.cache_write.as_ref().map(|rate| rate.0),
+                    )?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    let rates = rates_from_parts(
+        cost.input.0,
+        cost.output.0,
+        cost.cache_read.as_ref().map(|rate| rate.0),
+        cost.cache_write.as_ref().map(|rate| rate.0),
+    )?;
+    Some(Pricing::new(rates).with_tiers(tiers))
 }
 
 /// The cache file's `prices` key: each model's rates in USD per million tokens,
@@ -387,16 +1233,21 @@ async fn refresh_bounded(
         .map_or(0, |since| since.as_secs());
     // The attempt is recorded before the fetch, so a catalog that is down, slow, or
     // killed mid-fetch is tried once a day and not by every session that starts.
-    let mut held = ModelCatalog::load(path);
-    held.attempted_at = now_secs;
-    let _ = held.save(path);
+    // Reading, parsing, and writing the multi-megabyte cache is blocking work, so
+    // it runs on the blocking pool instead of the runtime thread.
+    let cache_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut held = ModelCatalog::load(&cache_path);
+        held.attempted_at = now_secs;
+        let _ = held.save(&cache_path);
+    })
+    .await
+    .map_err(|error| format!("the catalog cache did not finish: {error}"))?;
 
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = crate::provider::shared_http_client()?;
     let mut response = client
         .get(url)
+        .timeout(FETCH_TIMEOUT)
         .send()
         .await
         .map_err(|error| format!("could not reach the catalog: {error}"))?;
@@ -422,14 +1273,19 @@ async fn refresh_bounded(
         }
         body.extend_from_slice(&chunk);
     }
-    let text = std::str::from_utf8(&body).map_err(|_| "the catalog is not text".to_owned())?;
-    let catalog = ModelCatalog::from_catalog(text, now_secs)?;
-    if catalog.windows.is_empty() && catalog.prices.is_empty() {
-        return Err("the catalog lists no context windows or prices".to_owned());
-    }
-    catalog
-        .save(path)
-        .map_err(|error| format!("the cache could not be written: {error}"))
+    let save_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let text = std::str::from_utf8(&body).map_err(|_| "the catalog is not text".to_owned())?;
+        let catalog = ModelCatalog::from_catalog(text, now_secs)?;
+        if catalog.windows.is_empty() && catalog.prices.is_empty() {
+            return Err("the catalog lists no context windows or prices".to_owned());
+        }
+        catalog
+            .save(&save_path)
+            .map_err(|error| format!("the cache could not be written: {error}"))
+    })
+    .await
+    .map_err(|error| format!("the catalog refresh did not finish: {error}"))?
 }
 
 #[cfg(test)]

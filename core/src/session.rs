@@ -52,7 +52,6 @@ use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
-use crate::fold::fold;
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
@@ -794,7 +793,8 @@ impl Session {
         let dropped_bytes = log.dropped_bytes;
 
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
-        let recorded = fold(log.events.iter().cloned()).session;
+        let mut transcript = Transcript::from_events_ref(log.events.iter());
+        let recorded = transcript.session().cloned();
         // Only a choice the log did not record is worth saying again: the whole
         // point of each field is that this run differs from the one that was
         // stored, which is what `-m` or a different endpoint on a resume does.
@@ -896,7 +896,6 @@ impl Session {
 
         // The repairs are committed payloads that were never logged, so they
         // fold directly after the log without another clock read to stamp them.
-        let mut transcript = Transcript::from_events(log.events.iter().cloned());
         for payload in &recovery.repair {
             transcript.apply(&EventPayload::from(payload.clone()));
         }
@@ -2450,7 +2449,7 @@ impl Session {
                     // log records that the model was asked and nothing came back,
                     // not an empty message the transcript would have to carry.
                     let calls = if !reply.text().is_empty() || !reply.calls().is_empty() {
-                        self.record(reply, true, &turn_id, cancel).await?
+                        self.record(reply, true, cancel).await?
                     } else {
                         Vec::new()
                     };
@@ -2488,7 +2487,7 @@ impl Session {
                             finish: Some(FinishReason::new(FinishReason::ERROR)),
                             ..said
                         };
-                        self.record(text_only, true, &turn_id, cancel).await?;
+                        self.record(text_only, true, cancel).await?;
                     }
                     self.turn_finished(&turn_id, TurnReason::Error, None);
                     return Err(redacted);
@@ -2509,7 +2508,7 @@ impl Session {
             let unenumerated = finish.is_unenumerated();
             let last =
                 (reply.calls().is_empty() || unenumerated) && self.turn.steering.close_if_empty();
-            let calls = self.record(reply, false, &turn_id, cancel).await?;
+            let calls = self.record(reply, false, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
             // `model.response` hook is where one does — ends the turn here. A reply

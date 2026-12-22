@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources, TrustDenyBehavior, TrustError,
-    TrustStore, in_repository, load_prompt_config_report, project_config_files,
+    ProjectConfigPolicy, ProjectContent, ProjectRoot, PromptSetup, Sources, TrustDenyBehavior,
+    TrustError, TrustStore, in_repository, load_prompt_config_report, project_config_files,
 };
 use servo_agent_sdk::StartupQuestion;
 
@@ -76,36 +76,58 @@ impl Question {
 /// A refused untrusted project is asked about in the surface once; declining
 /// follows the user's `trust.deny_behavior`: quit, or continue with every layer
 /// of the untrusted project's config skipped.
-pub(crate) fn inspect_tui(cwd: Option<&Path>) -> Result<Option<Question>, Fail> {
+pub(crate) struct TuiInspection {
+    pub question: Option<Question>,
+    /// The workspace config already loaded when no trust question is needed,
+    /// so startup can register plugins and read TUI settings without reading
+    /// the layers again.
+    pub loaded: Option<(Sources, PromptSetup)>,
+}
+
+pub(crate) fn inspect_tui(cwd: Option<&Path>) -> Result<TuiInspection, Fail> {
     let mut sources = Sources::from_process().map_err(app::fail_from)?;
     if let Some(cwd) = cwd {
         sources.cwd = cwd.to_path_buf();
     }
-    inspect_with(&sources)
+    inspect_with_loaded(&sources)
 }
 
+#[cfg(test)]
 fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
+    Ok(inspect_with_loaded(sources)?.question)
+}
+
+fn inspect_with_loaded(sources: &Sources) -> Result<TuiInspection, Fail> {
     match load_prompt_config_report(sources) {
         Ok((setup, _)) => {
             if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
-                return Ok(None);
+                return Ok(TuiInspection {
+                    question: None,
+                    loaded: Some((sources.clone(), setup)),
+                });
             }
             let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
             let root = content.root().clone();
             let store = TrustStore::for_env(&sources.env).map_err(trust_fail)?;
             if store.status(&content).map_err(trust_fail)? {
-                return Ok(None);
+                return Ok(TuiInspection {
+                    question: None,
+                    loaded: Some((sources.clone(), setup)),
+                });
             }
-            Ok(Some(Question {
-                sources: sources.clone(),
-                content,
-                ask: StartupQuestion::new(
-                    format!("Project `{root}` is not trusted."),
-                    "Trust this project?",
-                    vec!["Trust".to_owned(), "Decline".to_owned()],
-                ),
-                deny: setup.trust.deny_behavior,
-            }))
+            Ok(TuiInspection {
+                question: Some(Question {
+                    sources: sources.clone(),
+                    content,
+                    ask: StartupQuestion::new(
+                        format!("Project `{root}` is not trusted."),
+                        "Trust this project?",
+                        vec!["Trust".to_owned(), "Decline".to_owned()],
+                    ),
+                    deny: setup.trust.deny_behavior,
+                }),
+                loaded: None,
+            })
         }
         Err(error) => {
             let Some(gate) = error.trust_gate() else {
@@ -118,16 +140,19 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
                 .clone()
                 .with_project_config(ProjectConfigPolicy::SkipUntrusted);
             let (setup, _) = load_prompt_config_report(&skipped_sources).map_err(app::fail_from)?;
-            Ok(Some(Question {
-                sources: sources.clone(),
-                content,
-                ask: StartupQuestion::new(
-                    format!("Project `{root}` is not trusted, and its config sets {keys}."),
-                    "Trust this project and load its config?",
-                    vec!["Trust".to_owned(), "Decline".to_owned()],
-                ),
-                deny: setup.trust.deny_behavior,
-            }))
+            Ok(TuiInspection {
+                question: Some(Question {
+                    sources: sources.clone(),
+                    content,
+                    ask: StartupQuestion::new(
+                        format!("Project `{root}` is not trusted, and its config sets {keys}."),
+                        "Trust this project and load its config?",
+                        vec!["Trust".to_owned(), "Decline".to_owned()],
+                    ),
+                    deny: setup.trust.deny_behavior,
+                }),
+                loaded: None,
+            })
         }
     }
 }

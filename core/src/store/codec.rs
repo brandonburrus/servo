@@ -206,34 +206,41 @@ pub(super) fn truncate(dir: &Path, read: Read) -> Result<(Vec<Event>, u64), Stor
 /// `updated_at`, and a listing may be looking at a log someone else is still
 /// appending to, so the file is read and never opened for writing.
 ///
-/// Only the last [`TAIL_BYTES`] are read: the newest event is at the end, and
-/// the log grows without bound. The window can start in the middle of a record,
+/// The read starts at the last 4 KiB, which holds the newest activity in almost
+/// every log, and doubles while the window has no readable activity: the log
+/// grows without bound, so reading all of it up front would make a listing cost
+/// the size of every history. The window can start in the middle of a record,
 /// and the final record can be a torn tail a crash left behind or one a listing
 /// is not allowed to truncate, so the lines are walked backwards and a line that
 /// does not parse is passed over rather than ending the search. `None` when the
-/// window holds no readable event, which is the caller's cue to fall back to the
-/// cache.
+/// whole log holds no readable event, which is the caller's cue to fall back to
+/// the cache.
 pub(super) fn last_activity(dir: &Path) -> Option<String> {
     let path = dir.join(EVENTS_FILE);
     let mut options = OpenOptions::new();
     options.read(true);
     let mut file = open_private(&path, &mut options).ok()?;
     let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
-        .ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-
-    for line in bytes.split(|byte| *byte == b'\n').rev() {
-        let Ok(record) = Logged::parse_line(line) else {
-            continue;
-        };
-        let event = record.into_event();
-        if let Some(ts) = activity_ts(&event) {
-            return Some(ts.to_owned());
+    let mut window = TAIL_BYTES;
+    loop {
+        let start = len.saturating_sub(window);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        for line in bytes.split(|byte| *byte == b'\n').rev() {
+            let Ok(record) = Logged::parse_line(line) else {
+                continue;
+            };
+            let event = record.into_event();
+            if let Some(ts) = activity_ts(&event) {
+                return Some(ts.to_owned());
+            }
         }
+        if start == 0 {
+            return None;
+        }
+        window = window.saturating_mul(2);
     }
-    None
 }
 
 /// The name of the saved output a `tool.finished` points at in `session`'s own

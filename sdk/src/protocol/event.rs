@@ -540,13 +540,21 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 3;
+pub const EVENT_SCHEMA_VERSION: u32 = 4;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
 
 fn schema_version() -> u32 {
     EVENT_SCHEMA_VERSION
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+fn message_ids_hash_seed() -> u64 {
+    crate::protocol::MESSAGE_IDS_HASH_SEED
 }
 
 /// Declares the event vocabulary once and derives the known-payload codec beside
@@ -1039,14 +1047,31 @@ event_payload! {
         /// the wire bytes and never of the transcript. Absent means no markers.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         cache_markers: bool,
+        /// The transcript message ids this request cites, as schema v1-v3
+        /// recorded them. Schema v4 records [`message_count`] and
+        /// [`message_ids_hash`] instead; old logs remain readable.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
         message_ids: Vec<MsgId>,
+        /// How many identified messages the transcript held when the request was
+        /// built.
+        @serde(default, skip_serializing_if = "is_zero_u64")
+        message_count: u64,
+        /// A rolling hash of the identified message ids in transcript order.
+        @serde(default = "message_ids_hash_seed")
+        message_ids_hash: u64,
+        /// The context policy that shaped the request's message view.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        context_policy: Option<String>,
+        /// How many context edits were in force when the view was built.
+        @serde(default, skip_serializing_if = "is_zero_u64")
+        context_edits: u64,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
         /// array of the canonical `Message` list, when the hook changed them.
         ///
-        /// `message_ids` names the transcript the request was built from; a hook
-        /// that replaced that transcript leaves text only this blob holds, so the
-        /// record cites it the way it cites a rewritten prompt. Absent means the
-        /// transcript the ids cite is what was sent.
+        /// The transcript the count and hash cite is what was sent unless a
+        /// hook, redaction, or a context policy that cannot be replayed changed
+        /// it; then this blob holds what went out. Absent means the transcript
+        /// and `context_policy` fully determine the message list.
         @serde(default, skip_serializing_if = "Option::is_none")
         messages_blob: Option<BlobRef>,
         /// The tool list a hook left in the request, as the JSON array of the
@@ -1086,10 +1111,17 @@ event_payload! {
         finish_reason: FinishReason,
         usage: Usage,
         latency_ms: u64,
-        /// The blob holding Servo's decoded reply shape. Schema v1 wrote this
-        /// key as `raw_blob`; the alias keeps those logs readable.
-        @serde(alias = "raw_blob")
-        reply_blob: BlobRef,
+        /// The blob holding Servo's decoded reply shape, written by schema
+        /// v1-v3. Schema v4 records only [`reply_sha256`]: the inline blocks,
+        /// finish reason, and usage already hold the reply, so storing it twice
+        /// spent a file and an fsync per round. The alias keeps old `raw_blob`
+        /// logs readable.
+        @serde(default, alias = "raw_blob", skip_serializing_if = "Option::is_none")
+        reply_blob: Option<BlobRef>,
+        /// The sha256 of the canonical parsed reply (`ParsedReply` JSON bytes),
+        /// recorded without storing those bytes a second time.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reply_sha256: Option<Sha256Hex>,
         interrupted: bool,
     },
     ModelError("model.error") {

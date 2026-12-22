@@ -301,8 +301,8 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
     let cwd = at.as_deref().map(Path::new);
-    let question = match trust::inspect_tui(cwd) {
-        Ok(question) => question,
+    let inspection = match trust::inspect_tui(cwd) {
+        Ok(inspection) => inspection,
         Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
@@ -310,6 +310,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
             return usage(fail);
         }
     };
+    let question = inspection.question;
     // An untrusted project's gated config is ignored until the surface asks and
     // the answer says otherwise; everything the bootstrap can show is safe.
     let policy = if question.is_some() {
@@ -319,12 +320,25 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     };
     // The surface is chosen from the plugins the configuration left on, so a
     // config that will not load is the config's problem, said as one.
-    let plugins_on = match app::load_plugins_at_policy(cwd, policy) {
-        Ok(plugins) => plugins,
+    let loaded = match inspection.loaded {
+        Some(loaded) => Ok(loaded),
+        None => app::load_prompt_at_policy(cwd, policy),
+    };
+    let (sources, setup) = match loaded {
+        Ok(loaded) => loaded,
         Err(fail) => {
             // A resume settles what a killed servo left running before anything
             // reads the config, so a config that will not load still must not
             // leave a command editing the workspace unwatched.
+            if let Some(target) = start.resume.as_ref() {
+                manager::settle_leftovers(target);
+            }
+            return usage(fail);
+        }
+    };
+    let plugins_on = match app::plugins_from_setup(&sources, &setup) {
+        Ok(plugins) => plugins,
+        Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
             }
@@ -350,10 +364,10 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // The level comes from the workspace the session runs in, which is known
     // only here: `started` read it from the directory the command was typed in,
     // and that is the wrong project whenever one is resumed from another.
-    start.commands = app::commands_at_policy(cwd, policy);
-    start.transcript = app::transcript_at_policy(cwd, policy);
-    start.submit_while_running = app::submit_at_policy(cwd, policy);
-    start.theme = app::theme_at_policy(cwd, policy);
+    start.commands = setup.tui.bash_verbosity;
+    start.transcript = setup.tui.transcript_verbosity;
+    start.submit_while_running = setup.tui.submit_while_running;
+    start.theme = setup.tui.theme;
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),

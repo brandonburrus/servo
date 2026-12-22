@@ -181,27 +181,68 @@ impl OpenSession {
         self.sync
     }
 
-    /// Append one complete log line through the session's shared descriptor.
-    fn append_log(&self, line: &[u8]) -> io::Result<()> {
-        let mut slot = self.log_file.lock().unwrap_or_else(PoisonError::into_inner);
+    /// The running writer's command channel, started on first use.
+    fn writer(&self) -> io::Result<SyncSender<LogCommand>> {
+        let mut slot = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.is_none() {
-            let path = self.dir.join(EVENTS_FILE);
-            let file = durable::open_log(&path).map_err(|error| {
-                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
-            })?;
-            *slot = Some(file);
+            let (tx, rx) = mpsc::sync_channel(LOG_QUEUE_CAPACITY);
+            let state = LogWriterState {
+                dir: self.dir.clone(),
+                meta: Arc::clone(&self.meta),
+                named: Arc::clone(&self.named),
+                sync: self.sync,
+                file: None,
+            };
+            let join = thread::Builder::new()
+                .name("servo-log-writer".to_owned())
+                .spawn(move || run_writer(state, rx))
+                .map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("the log writer did not start: {error}"),
+                    )
+                })?;
+            *slot = Some(LogWriter {
+                tx: tx.clone(),
+                join: Some(join),
+            });
         }
-        let file = slot.as_mut().expect("just opened");
-        file.write_all(line)
+        Ok(slot.as_ref().expect("just started").tx.clone())
     }
 
-    /// Flush the log descriptor, if one is open.
+    /// Append one committed event through the writer thread and return it for
+    /// the next sink in the chain. The ack is what keeps the event un-broadcast
+    /// until its line is in the log.
+    pub(super) fn write_log(&self, event: Event) -> io::Result<Event> {
+        let tx = self.writer()?;
+        let (ack, reply) = mpsc::sync_channel(1);
+        tx.send(LogCommand::Write { event, ack })
+            .map_err(|_| io::Error::other("the session's log writer has stopped"))?;
+        reply
+            .recv()
+            .map_err(|_| io::Error::other("the session's log writer has stopped"))?
+    }
+
+    /// Flush the log descriptor and the index, waiting for the writer to do it.
     pub(crate) fn sync_log(&self) -> io::Result<()> {
-        let slot = self.log_file.lock().unwrap_or_else(PoisonError::into_inner);
-        match slot.as_ref() {
-            Some(file) => durable::sync_all(file, self.sync),
-            None => Ok(()),
-        }
+        let tx = match self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            Some(writer) => writer.tx.clone(),
+            None => {
+                return write_meta(&self.dir, &self.meta(), self.sync)
+                    .map_err(|error| io::Error::other(error.to_string()));
+            }
+        };
+        let (ack, reply) = mpsc::sync_channel(1);
+        tx.send(LogCommand::Sync { ack })
+            .map_err(|_| io::Error::other("the session's log writer has stopped"))?;
+        reply
+            .recv()
+            .map_err(|_| io::Error::other("the session's log writer has stopped"))?
     }
 
     /// Rewrite the index, for fields a caller owns rather than the log.
@@ -239,7 +280,81 @@ impl std::fmt::Debug for LogSink {
     }
 }
 
-impl LogSink {
+/// How many appends may wait behind the writer before a caller blocks.
+const LOG_QUEUE_CAPACITY: usize = 128;
+
+/// One request to the session's writer thread.
+pub(crate) enum LogCommand {
+    Write {
+        event: Event,
+        ack: SyncSender<io::Result<Event>>,
+    },
+    Sync {
+        ack: SyncSender<io::Result<()>>,
+    },
+    Shutdown {
+        ack: SyncSender<()>,
+    },
+}
+
+/// The writer thread and its channel. Dropping it stops the thread before the
+/// session's directory or lock is released.
+pub(crate) struct LogWriter {
+    pub(super) tx: SyncSender<LogCommand>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for LogWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogWriter").finish_non_exhaustive()
+    }
+}
+
+impl Drop for LogWriter {
+    fn drop(&mut self) {
+        let (ack, reply) = mpsc::sync_channel(1);
+        if self.tx.send(LogCommand::Shutdown { ack }).is_ok() {
+            let _ = reply.recv();
+        }
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// What the writer thread owns: the open log descriptor and the shared index.
+struct LogWriterState {
+    dir: PathBuf,
+    meta: Arc<Mutex<SessionMeta>>,
+    named: Arc<AtomicBool>,
+    sync: SyncMode,
+    file: Option<File>,
+}
+
+impl LogWriterState {
+    fn append_line(&mut self, line: &[u8]) -> io::Result<()> {
+        if self.file.is_none() {
+            let path = self.dir.join(EVENTS_FILE);
+            let file = durable::open_log(&path).map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
+            self.file = Some(file);
+        }
+        self.file.as_mut().expect("just opened").write_all(line)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        if let Some(file) = self.file.as_ref() {
+            durable::sync_all(file, self.sync)?;
+        }
+        write_meta(
+            &self.dir,
+            &self.meta.lock().unwrap_or_else(PoisonError::into_inner),
+            self.sync,
+        )
+        .map_err(|error| io::Error::other(error.to_string()))
+    }
+
     /// Keep `meta.json` current for the event that was just appended.
     ///
     /// `session.created` is the one that publishes the entry: it is what gives
@@ -247,42 +362,25 @@ impl LogSink {
     /// resume could use. Every later event updates the cache through the same
     /// projection a rebuild uses, so the live entry and the log cannot disagree
     /// about a title, a timestamp, or a status.
-    fn note(&self, event: &Event) {
+    fn note(&mut self, event: &Event) {
         let publish = matches!(event.payload, EventPayload::SessionCreated { .. });
-        self.update(publish, event);
-    }
-
-    /// Rewrite the index for a change in memory.
-    fn update(&self, publish: bool, event: &Event) {
-        let mut guard = self
-            .open
-            .meta
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.meta.lock().unwrap_or_else(PoisonError::into_inner);
         let mut meta = guard.clone();
-        let mut named = self.open.named.load(Ordering::SeqCst);
+        let mut named = self.named.load(Ordering::SeqCst);
         apply(&mut meta, &mut named, event);
         if !publish && meta == *guard {
-            self.open.named.store(named, Ordering::SeqCst);
+            self.named.store(named, Ordering::SeqCst);
             return;
         }
         // A failed index write costs a rebuild, not the session; the change it
         // carried stays in memory either way, so a later write cannot lose it.
         // The cache is atomically replaced now and synced at the turn boundary.
-        let _ = write_meta_cache(self.open.dir(), &meta);
+        let _ = write_meta_cache(&self.dir, &meta);
         *guard = meta;
-        self.open.named.store(named, Ordering::SeqCst);
-    }
-}
-
-impl EventSink for LogSink {
-    fn sync(&self) -> io::Result<()> {
-        self.open.sync_log()?;
-        write_meta(self.open.dir(), &self.open.meta(), self.open.sync)
-            .map_err(|error| io::Error::other(error.to_string()))
+        self.named.store(named, Ordering::SeqCst);
     }
 
-    fn write(&self, event: Event) -> io::Result<()> {
+    fn write(&mut self, event: Event) -> io::Result<Event> {
         if event.is_committed() {
             let mut line =
                 serde_json::to_vec(&event).map_err(|error| io::Error::other(format!("{error}")))?;
@@ -291,21 +389,62 @@ impl EventSink for LogSink {
             // in, and a terminator that arrives after someone else's bytes ends
             // the wrong line.
             line.push(b'\n');
-            self.open.append_log(&line)?;
+            self.append_line(&line)?;
             if matches!(&event.payload, EventPayload::SessionResumed { .. }) {
                 // The record now carries the count, so the sidecar is done. It
                 // is cleared only here, after the append is durable, so the
                 // fact cannot fall between the two writes.
-                clear_dropped(self.open.dir());
+                clear_dropped(&self.dir);
             }
             self.note(&event);
             // A turn boundary is the record's durability point: the whole
             // turn is in the OS before the frontend hears it is over, and a
             // power loss after this cannot take back a turn already reported.
             if matches!(&event.payload, EventPayload::TurnFinished { .. }) {
-                <Self as EventSink>::sync(self)?;
+                self.sync()?;
             }
         }
+        Ok(event)
+    }
+}
+
+fn run_writer(mut state: LogWriterState, rx: Receiver<LogCommand>) {
+    while let Ok(command) = rx.recv() {
+        match command {
+            LogCommand::Write { event, ack } => {
+                let _ = ack.send(state.write(event));
+            }
+            LogCommand::Sync { ack } => {
+                let _ = ack.send(state.sync());
+            }
+            LogCommand::Shutdown { ack } => {
+                if let Some(file) = state.file.as_mut() {
+                    let _ = file.flush();
+                }
+                let _ = ack.send(());
+                break;
+            }
+        }
+    }
+}
+
+impl EventSink for LogSink {
+    fn wants_transient(&self) -> bool {
+        false
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        self.open.sync_log()
+    }
+
+    fn write(&self, event: Event) -> io::Result<()> {
+        if !event.is_committed() {
+            return match &self.forward {
+                Some(forward) => forward.write(event),
+                None => Ok(()),
+            };
+        }
+        let event = self.open.write_log(event)?;
         match &self.forward {
             Some(forward) => forward.write(event),
             None => Ok(()),

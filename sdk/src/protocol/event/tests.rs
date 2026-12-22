@@ -359,7 +359,8 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
         usage: Usage::default(),
         latency_ms: 900,
         thought_ms: Some(6400),
-        reply_blob: BlobRef::new("sha256:raw"),
+        reply_blob: Some(BlobRef::new("sha256:raw")),
+        reply_sha256: None,
         interrupted: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
@@ -379,7 +380,8 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
         usage: Usage::default(),
         latency_ms: 900,
         thought_ms: None,
-        reply_blob: BlobRef::new("sha256:raw"),
+        reply_blob: Some(BlobRef::new("sha256:raw")),
+        reply_sha256: None,
         interrupted: false,
     };
     let json = serde_json::to_value(&quiet).unwrap();
@@ -565,6 +567,10 @@ fn resume_records_an_effort_override_and_model_request_records_effort() {
         model: "gpt-5".to_owned(),
         reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
         message_ids: Vec::new(),
+        message_count: 0,
+        message_ids_hash: 0,
+        context_policy: None,
+        context_edits: 0,
         messages_blob: None,
         tools_blob: None,
         params: Map::new(),

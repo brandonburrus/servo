@@ -124,6 +124,10 @@ fn model_request(req: &str) -> EventPayload {
         encoder_version: 2,
         model: "model-a".into(),
         message_ids: vec![MsgId::from("msg-1")],
+        message_count: 0,
+        message_ids_hash: 0,
+        context_policy: None,
+        context_edits: 0,
         messages_blob: None,
         tools_blob: None,
         params: serde_json::Map::new(),
@@ -168,7 +172,8 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
         finish_reason: FinishReason::new("tool_calls"),
         usage: Usage::new(7, 5, Some(3), None),
         latency_ms: 40,
-        reply_blob: blob(),
+        reply_blob: Some(blob()),
+        reply_sha256: None,
         interrupted: false,
     }
 }
@@ -932,7 +937,8 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
             finish_reason: FinishReason::new("error"),
             usage: Usage::new(7, 5, None, None),
             latency_ms: 40,
-            reply_blob: blob(),
+            reply_blob: Some(blob()),
+            reply_sha256: None,
             interrupted: true,
         });
         trace.observe(&EventPayload::TurnFinished {

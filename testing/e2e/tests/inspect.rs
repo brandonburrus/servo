@@ -205,11 +205,11 @@ fn a_running_sessions_request_is_inspected_without_waiting_for_its_writer() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
-/// What the log recorded for the first `model.response`: its `seq` and blob.
+/// What the log recorded for the first `model.response`: its `seq` and hash.
 #[derive(Debug)]
 struct RecordedResponse {
     seq: u64,
-    reply_blob: String,
+    reply_sha256: String,
 }
 
 fn first_response(path: &Path) -> RecordedResponse {
@@ -223,7 +223,7 @@ fn first_response(path: &Path) -> RecordedResponse {
             }
             Some(RecordedResponse {
                 seq: event["seq"].as_u64()?,
-                reply_blob: event["reply_blob"].as_str()?.to_owned(),
+                reply_sha256: event["reply_sha256"].as_str()?.to_owned(),
             })
         }) {
             return recorded;
@@ -329,7 +329,8 @@ fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
         .to_string_lossy()
         .into_owned();
     let recorded = first_response(&session.join("events.jsonl"));
-    assert!(recorded.reply_blob.starts_with("sha256:"), "{recorded:?}");
+    let reply_ref = format!("sha256:{}", recorded.reply_sha256);
+    assert_eq!(recorded.reply_sha256.len(), 64, "{recorded:?}");
 
     let inspected = harness::command(scratch.path(), &mock.base_url())
         .args([
@@ -350,7 +351,7 @@ fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
         stdout.contains("fidelity:  parsed reply (provider wire bytes are not stored)"),
         "{stdout}"
     );
-    assert!(stdout.contains(&recorded.reply_blob), "{stdout}");
+    assert!(stdout.contains(&reply_ref), "{stdout}");
     assert!(stdout.contains("verified"), "{stdout}");
     assert!(
         stdout.contains("finish:    stop (not interrupted)"),
@@ -376,7 +377,7 @@ fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
     assert_eq!(report["seq"], recorded.seq);
     assert_eq!(report["fidelity"], "parsed_reply");
     assert_eq!(report["raw_wire_bytes"], false);
-    assert_eq!(report["blob"]["ref"], recorded.reply_blob);
+    assert_eq!(report["blob"]["ref"], reply_ref);
     assert_eq!(report["blob"]["verified"], true);
     assert_eq!(report["response"]["text"], "the stored answer");
     assert_eq!(report["response"]["reasoning"], serde_json::Value::Null);

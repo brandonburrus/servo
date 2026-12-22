@@ -56,9 +56,6 @@ pub(crate) struct Manager {
     /// the handle being read-and-send-only — so the closer that came back with
     /// it is kept here, keyed by the id its handle reports.
     open: Mutex<BTreeMap<SessionId, Registered>>,
-    /// What config names as switchable, read on first use because `models`
-    /// cannot await and startup need not pay for a listing nobody asks for.
-    catalogue: Mutex<Option<Vec<String>>>,
     /// The process's one OTLP handle, shared by every session and child.
     telemetry: TelemetryCell,
     /// The process's one local diagnostic log, shared by every session and child.
@@ -187,7 +184,6 @@ impl Manager {
     ) -> Self {
         Self {
             open: Mutex::new(BTreeMap::new()),
-            catalogue: Mutex::new(None),
             telemetry: TelemetryCell::new(),
             logging: LoggingCell::new(),
             policy: Mutex::new(policy),
@@ -534,6 +530,20 @@ impl Sessions for Manager {
             _ => asked,
         };
         let here = named(asked.as_deref())?;
+        let policy = self.policy();
+        let prepare_model = model.clone();
+        // The store's opening, the config load, the key resolution, and the
+        // session's directory are all filesystem work; a current-thread runtime
+        // has no other thread to drive the frontend while they run.
+        let (opening, prepared) = tokio::task::spawn_blocking(move || {
+            let opening = assemble::opening(None, here.as_deref())?;
+            let prepared =
+                assemble::prepare_with_policy(prepare_model.as_deref(), here.as_deref(), policy)
+                    .map_err(failed)?;
+            Ok::<_, Error>((opening, prepared))
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the session could not be opened: {error}")))??;
         let Opening {
             store,
             cwd,
@@ -541,10 +551,7 @@ impl Sessions for Manager {
             rewrite,
             unsettled,
             ..
-        } = assemble::opening(None, here.as_deref())?;
-        let policy = self.policy();
-        let prepared = assemble::prepare_with_policy(model.as_deref(), here.as_deref(), policy)
-            .map_err(failed)?;
+        } = opening;
         // git runs on the blocking pool, off the thread driving the sessions.
         let (prepared, deferred) = tokio::task::spawn_blocking(move || {
             arranged(prepared, worktree, |path| {
@@ -559,15 +566,25 @@ impl Sessions for Manager {
         })?
         .map_err(refusal)?;
         let workspace = assemble::workspace(None, &prepared, &cwd);
-        let open = store
-            .create(NewSession {
-                cwd: workspace.clone(),
-                model: prepared.config.model.id.clone(),
-                provider: prepared.config.model.provider.clone(),
-                api: prepared.config.endpoint.api.clone(),
-                servo_version: SERVO_VERSION.to_owned(),
+        let open = {
+            let workspace = workspace.clone();
+            let model_id = prepared.config.model.id.clone();
+            let provider = prepared.config.model.provider.clone();
+            let api = prepared.config.endpoint.api.clone();
+            let creator = store.clone();
+            tokio::task::spawn_blocking(move || {
+                creator.create(NewSession {
+                    cwd: workspace,
+                    model: model_id,
+                    provider,
+                    api,
+                    servo_version: SERVO_VERSION.to_owned(),
+                })
             })
-            .map_err(|error| failed(sessions::fail(error)))?;
+            .await
+            .map_err(|error| Error::Other(format!("the session could not be created: {error}")))?
+            .map_err(|error| failed(sessions::fail(error)))?
+        };
         let settled = Settled {
             store,
             left_behind,
@@ -607,9 +624,31 @@ impl Sessions for Manager {
         let Some(locked) = locked else {
             return Err(Error::Invalid(NO_SESSION.to_owned()));
         };
-        // The index is read and the log repaired on the same lock, which is where
-        // an unreadable log or an unidentified directory fails the resume.
-        let (stored, torn) = assemble::scan(locked)?;
+        let policy = self.policy();
+        // The index read, the log repair, the config load, and the key resolution
+        // block on files; they run on the blocking pool so the runtime can keep
+        // driving the surface while they do.
+        let (stored, torn, prepared, stored_cwd) =
+            tokio::task::spawn_blocking(move || -> Result<_> {
+                // The index is read and the log repaired on the same lock, which is
+                // where an unreadable log or an unidentified directory fails the
+                // resume.
+                let (stored, torn) = assemble::scan(locked)?;
+                // The stored provider is what the session resumes on, and a
+                // provider that has since been removed or lost its key would fail
+                // here: the override is read into the spec so the replacement is
+                // chosen before setup.
+                let spec = assemble::spec(model.as_deref(), Some(&stored));
+                let stored_cwd = stored.meta().cwd;
+                let prepared =
+                    assemble::prepare_with_policy(spec.as_deref(), Some(&stored_cwd), policy)
+                        .map_err(failed)?;
+                Ok((stored, torn, prepared, stored_cwd))
+            })
+            .await
+            .map_err(|error| {
+                Error::Other(format!("the session could not be resumed: {error}"))
+            })??;
         let mut warnings = skipped;
         // A command the reconciliation could not settle may still be writing to
         // the workspace, so the frontend is told before it draws anything.
@@ -618,14 +657,6 @@ impl Sessions for Manager {
         // told: a conversation that quietly lost its last command is worse. The
         // message is kept bare, because every frontend adds its own `warning:`.
         warnings.extend(torn);
-        // The stored provider is what the session resumes on, and a provider that
-        // has since been removed or lost its key would fail here: the override is
-        // read into the spec so the replacement is chosen before setup.
-        let spec = assemble::spec(model.as_deref(), Some(&stored));
-        let stored_cwd = stored.meta().cwd;
-        let prepared =
-            assemble::prepare_with_policy(spec.as_deref(), Some(&stored_cwd), self.policy())
-                .map_err(failed)?;
         let workspace = assemble::workspace(Some(stored_cwd), &prepared, &started_in);
         let settled = Settled {
             store,
@@ -642,12 +673,20 @@ impl Sessions for Manager {
     }
 
     async fn list(&self, filter: ListFilter) -> Result<Listing> {
-        let (store, _) = sessions::store().map_err(failed)?;
-        let cwd = named(filter.cwd.as_deref())?;
-        let listed = store
-            .list(cwd.as_deref())
-            .map_err(|error| failed(sessions::fail(error)))?;
-        Ok(listing(listed, filter.limit.unwrap_or(LIST_LIMIT)))
+        let limit = filter.limit.unwrap_or(LIST_LIMIT);
+        let filter_cwd = filter.cwd;
+        // A listing stats and reads every session's log, and canonicalizes
+        // workspaces: none of that belongs on the thread driving the surface.
+        tokio::task::spawn_blocking(move || {
+            let (store, _) = sessions::store().map_err(failed)?;
+            let cwd = named(filter_cwd.as_deref())?;
+            let listed = store
+                .list(cwd.as_deref())
+                .map_err(|error| failed(sessions::fail(error)))?;
+            Ok(listing(listed, limit))
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the listing did not finish: {error}")))?
     }
 
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
@@ -664,21 +703,7 @@ impl Sessions for Manager {
     }
 
     fn models(&self) -> Vec<String> {
-        let mut catalogue = self
-            .catalogue
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        catalogue
-            .get_or_insert_with(|| {
-                let policy = *self
-                    .policy
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                app::prepare_with_policy(None, None, self.cwd.as_deref(), policy)
-                    .map(|prepared| vec![prepared.config.model_selector()])
-                    .unwrap_or_default()
-            })
-            .clone()
+        Vec::new()
     }
 
     fn startup_question(&self) -> Option<StartupQuestion> {
@@ -703,12 +728,8 @@ impl Sessions for Manager {
             trust::TuiDecision::Quit => return Ok(StartupAnswer::stop()),
             trust::TuiDecision::Continue { policy, warning } => (policy, warning),
         };
-        let plugins = app::load_plugins_at_policy(self.cwd.as_deref(), policy).map_err(failed)?;
-        // The policy changed what config reads, so the next listing re-reads it.
-        *self
-            .catalogue
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = None;
+        let (plugins, tui) =
+            app::load_plugins_and_tui_at_policy(self.cwd.as_deref(), policy).map_err(failed)?;
         *self
             .policy
             .lock()
@@ -718,9 +739,9 @@ impl Sessions for Manager {
             warnings: warning.into_iter().collect(),
             commands: Some(plugins::commands(&plugins)),
             prompt_adornments: Some(plugins::adornments(&plugins)),
-            command_level: Some(app::commands_at_policy(self.cwd.as_deref(), policy)),
-            transcript: Some(app::transcript_at_policy(self.cwd.as_deref(), policy)),
-            submit_while_running: Some(app::submit_at_policy(self.cwd.as_deref(), policy)),
+            command_level: Some(tui.bash_verbosity),
+            transcript: Some(tui.transcript_verbosity),
+            submit_while_running: Some(tui.submit_while_running),
         })
     }
 
@@ -803,19 +824,25 @@ impl Sessions for Manager {
     }
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
-        let (store, _) = sessions::store().map_err(failed)?;
-        store
-            .holder(id)
-            .map_err(|error| failed(sessions::fail(error)))
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || {
+            let (store, _) = sessions::store().map_err(failed)?;
+            store
+                .holder(&id)
+                .map_err(|error| failed(sessions::fail(error)))
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the holder lookup did not finish: {error}")))?
     }
 }
 
 impl SessionSurfaces for Manager {
     fn presentation(&self, cwd: &Path) -> Presentation {
+        let tui = app::tui_at_policy(Some(cwd), self.policy());
         Presentation {
-            commands: app::commands_at_policy(Some(cwd), self.policy()),
-            transcript: app::transcript_at_policy(Some(cwd), self.policy()),
-            submit_while_running: app::submit_at_policy(Some(cwd), self.policy()),
+            commands: tui.bash_verbosity,
+            transcript: tui.transcript_verbosity,
+            submit_while_running: tui.submit_while_running,
         }
     }
 

@@ -1967,6 +1967,8 @@ pub struct PromptSetup {
     /// The prices the config states and the models.dev cache fills in, the same
     /// table [`Config::price_table`] builds.
     pub pricing: PriceTable,
+    /// The terminal surface settings, read from the same layers.
+    pub tui: TuiConfig,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -2145,6 +2147,7 @@ fn prompt_setup(
         trust: settings.trust,
         runtime,
         pricing,
+        tui: settings.tui,
     })
 }
 

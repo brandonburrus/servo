@@ -30,7 +30,6 @@ use crate::aside::AsideSeed;
 use crate::background::wake_prompt;
 use crate::child::{Children, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
-use crate::fold::fold;
 use crate::session::Approvals;
 use crate::session::{Ids, Session};
 use crate::steer::Steering;
@@ -422,7 +421,7 @@ impl SessionDriver for Driven {
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         // From the events already written rather than from the session itself,
         // which the turn that is running owns for as long as it runs.
-        Ok(fold(self.fanout.committed()))
+        Ok(self.fanout.snapshot())
     }
 
     async fn interrupt(&self) -> Result<()> {

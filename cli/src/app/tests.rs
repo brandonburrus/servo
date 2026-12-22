@@ -3,11 +3,19 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, PriceTable, Pricing,
-    Registry, Result as PluginResult,
+    Command, CommandIo, CommandLevel, CommandSpec, Invocation, Manifest, PluginConfig, PriceTable,
+    Pricing, Registry, Result as PluginResult, SubmitWhileRunning, TranscriptVerbosity,
 };
 
 use super::*;
+
+fn prepare_from(
+    sources: Sources,
+    model: Option<&str>,
+    inherited: Option<&str>,
+) -> Result<Prepared, Fail> {
+    super::prepare_from(sources, model, inherited, None)
+}
 
 const USER_CONFIG: &str = r#"{
         "model": {"default": "openai/gpt-5"},
@@ -34,14 +42,14 @@ const NO_MODEL_CONFIG: &str = r#"{
 fn the_command_level_comes_from_the_workspace_that_asked_for_it() {
     let dir = tree(&[(".servo.json", r#"{"tui": {"bash_verbosity": "output"}}"#)]);
     assert_eq!(
-        command_level(&Sources::new(dir.path())),
+        tui_of(&Sources::new(dir.path())).bash_verbosity,
         CommandLevel::Output
     );
     // A workspace with no setting of its own says nothing, and the level a
     // run with no flag shows is the one left over.
     let quiet = tree(&[]);
     assert_eq!(
-        command_level(&Sources::new(quiet.path())),
+        tui_of(&Sources::new(quiet.path())).bash_verbosity,
         CommandLevel::default()
     );
 }
@@ -53,12 +61,12 @@ fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
         r#"{"tui": {"transcript_verbosity": "full"}}"#,
     )]);
     assert_eq!(
-        transcript_verbosity(&Sources::new(dir.path())),
+        tui_of(&Sources::new(dir.path())).transcript_verbosity,
         TranscriptVerbosity::Full
     );
     let quiet = tree(&[]);
     assert_eq!(
-        transcript_verbosity(&Sources::new(quiet.path())),
+        tui_of(&Sources::new(quiet.path())).transcript_verbosity,
         TranscriptVerbosity::Condensed
     );
     let broken = tree(&[(
@@ -66,7 +74,7 @@ fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
         r#"{"tui": {"transcript_verbosity": "nope"}}"#,
     )]);
     assert_eq!(
-        transcript_verbosity(&Sources::new(broken.path())),
+        tui_of(&Sources::new(broken.path())).transcript_verbosity,
         TranscriptVerbosity::Condensed
     );
 }
@@ -79,11 +87,14 @@ fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default()
     )]);
     let sources =
         Sources::new(queueing.path()).with_user_config(queueing.path().join("home/config.json"));
-    assert_eq!(submit_while_running(&sources), SubmitWhileRunning::Queue);
+    assert_eq!(
+        tui_of(&sources).submit_while_running,
+        SubmitWhileRunning::Queue
+    );
 
     let quiet = tree(&[]);
     assert_eq!(
-        submit_while_running(&Sources::new(quiet.path())),
+        tui_of(&Sources::new(quiet.path())).submit_while_running,
         SubmitWhileRunning::Steer,
         "a workspace with no setting of its own steers"
     );
@@ -94,7 +105,7 @@ fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default()
     let sources =
         Sources::new(broken.path()).with_user_config(broken.path().join("home/config.json"));
     assert_eq!(
-        submit_while_running(&sources),
+        tui_of(&sources).submit_while_running,
         SubmitWhileRunning::Steer,
         "a config that will not load is a display setting's failure, not a refusal to open"
     );
@@ -105,16 +116,16 @@ fn the_theme_comes_from_the_user_config_and_a_bad_one_leaves_the_default() {
     let chosen = tree(&[("home/config.json", r#"{"theme": "light-high-contrast"}"#)]);
     let sources =
         Sources::new(chosen.path()).with_user_config(chosen.path().join("home/config.json"));
-    assert_eq!(theme_of(&sources).name(), "light-high-contrast");
+    assert_eq!(tui_of(&sources).theme.name(), "light-high-contrast");
 
     let quiet = tree(&[]);
-    assert_eq!(theme_of(&Sources::new(quiet.path())).name(), "dark");
+    assert_eq!(tui_of(&Sources::new(quiet.path())).theme.name(), "dark");
 
     let unknown = tree(&[("home/config.json", r#"{"theme": "solarized"}"#)]);
     let sources =
         Sources::new(unknown.path()).with_user_config(unknown.path().join("home/config.json"));
     assert_eq!(
-        theme_of(&sources).name(),
+        tui_of(&sources).theme.name(),
         "dark",
         "a config that will not load is reported where it loads, not by drawing"
     );
@@ -126,7 +137,7 @@ fn the_environment_outranks_the_config_file_for_the_theme() {
     let sources = Sources::new(chosen.path())
         .with_user_config(chosen.path().join("home/config.json"))
         .with_env("SERVO_THEME", "ansi");
-    assert_eq!(theme_of(&sources).name(), "ansi");
+    assert_eq!(tui_of(&sources).theme.name(), "ansi");
 }
 
 /// A temp directory with the given files, each written at its own path.
