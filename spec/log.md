@@ -2,6 +2,12 @@
 
 ## 2026-12-22
 
+- Proposed [ADR-0054](adr/0054-command-permissions.md): permission modes `all`, `auto`,
+  and `manual`, and `allow`/`ask`/`deny` rules matched against each command in a parsed
+  shell tree, where the strictest match wins instead of the first. Proposed
+  [ADR-0055](adr/0055-local-voice-input.md) and the planned [voice](tech/voice.md) spec:
+  local transcription into the prompt field. Nothing is built. Updated the planned part
+  of [config](tech/config.md).
 - Proposed [ADR-0053](adr/0053-discover-models-and-capabilities.md), which amends
   ADR-0041: models, capabilities, and effort levels are read from what an endpoint
   publishes and from more of the models.dev catalog, and a paid probe runs only when the

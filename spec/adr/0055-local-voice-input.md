@@ -1,0 +1,102 @@
+---
+type: Architecture Decision Record
+title: "ADR-0055: Voice input is a plugin that transcribes locally with Nemotron and never sends"
+description: "Speech becomes editable text in the prompt field through a local NVIDIA Nemotron model, English by default and multilingual by config; the inference runtime is chosen by a measured trial."
+tags: [spec, adr, voice, plugins]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# ADR-0055: Voice input is a plugin that transcribes locally with Nemotron and never sends
+
+**Status**: Proposed
+**Date**: 2026-12-22
+**Deciders**: @brandonburrus
+
+## Context
+
+The PRD names voice among the features the owner uses in other tools. `S189` planned it
+for the desktop app only. The owner chose NVIDIA's Nemotron speech models, with English as
+the default and multilingual as a choice.
+
+| | English | Multilingual |
+|---|---|---|
+| Model | `nemotron-speech-streaming-en-0.6b` | `nemotron-3.5-asr-streaming-0.6b` |
+| Languages | English | 40 locales, 19 of them ready to transcribe, or detected |
+| License | NVIDIA Open Model License | OpenMDW-1.1 |
+| Commercial use | Yes, per its card | Yes, per its card |
+| NVIDIA's 8-bit GGUF file | 700 MB | 742 MB |
+| Full-precision ONNX files `parakeet-rs` loads | about 2.5 GB | about 2.6 GB |
+
+Both stream, and both write punctuation and capitals.
+
+## Decision
+
+1. **Transcription is local.** Audio never leaves the machine and is never written to
+   disk, the session log, or the diagnostic log.
+2. **The transcript goes into the prompt field and is never sent by itself.** The owner
+   edits it and presses Enter.
+3. **It is a removable plugin, `voice`**, behind its own Cargo feature. The feature joins
+   the default build only when the static Linux build passes with it.
+4. **Config names a language, not a model.** `en` is the default and uses the English
+   model. A locale such as `de-DE`, or `auto`, uses the multilingual one. A model can then
+   be replaced without breaking a config.
+5. **The model is downloaded on first use, after the owner agrees.** Servo shows the size,
+   the source, and the license, checks the file against a hash fixed in the build, and
+   keeps it under the servo home.
+6. **The terminal comes first.** Capture and transcription are written so the desktop app
+   can use them (`S189`).
+7. **The agent cannot reach it.** Its commands are hidden from the agent and refused under
+   `SERVO_BASH`, because a microphone is sensitive.
+
+### The runtime is not chosen yet
+
+Two candidates, and a trial decides:
+
+| | [`parakeet-rs`](https://crates.io/crates/parakeet-rs) | NVIDIA's `NeMo-Speech.cpp` |
+|---|---|---|
+| Form | Rust crate, on ONNX Runtime or `burn` | C++ program |
+| Model files | Converted by the crate's author | Published by NVIDIA |
+| Download | about 2.5 GB | about 0.7 GB |
+| Fit | Links in; needs a native library with the default backend | Would run as a separate process |
+
+The trial measures, on the owner's Mac: delay from speech to text, memory, download size,
+and accuracy on dictated coding prompts, which are full of names and symbols. It also
+checks the static Linux build, and whether the multilingual model is as good at English. If
+it is, one model serves every language.
+
+## Alternatives Considered
+
+### A hosted transcription API
+- **Pros**: no download; small binary.
+- **Cons**: sends the owner's voice to a third party and needs another key.
+- **Why rejected**: local models are good enough to try first.
+
+### Send the audio to the session's model
+- **Pros**: nothing to install where the model takes audio.
+- **Cons**: most models do not; the owner cannot fix a misheard word before it is acted on.
+- **Why rejected**: it breaks rule 2. `servo run --attach` already sends a recording.
+
+### Leave it to the operating system's dictation
+- **Pros**: nothing to build.
+- **Why rejected**: the owner wants the same feature on every platform and a choice of
+  model. It remains a good answer for anyone who does not want the download.
+
+## Consequences
+
+- **Easier**: long prompts can be spoken in any supported language, offline.
+- **Harder**: a large download, a native audio dependency, and a new kind of contribution,
+  since a plugin cannot put text in the prompt field today.
+- On macOS the microphone permission belongs to the terminal app, not to Servo, so the
+  first use can fail until the owner grants it there.
+
+## Revisit When
+
+- The trial shows neither runtime keeps up with speech on the owner's machine.
+- NVIDIA changes a model's license.
+
+## Related
+
+[Tech spec: Voice input](../tech/voice.md) · [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md) · [Roadmap: S189](../ROADMAP.md)
+
+Sources: [English model](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) · [multilingual model](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) · [`parakeet-rs` model files](https://huggingface.co/altunenes/parakeet-rs)

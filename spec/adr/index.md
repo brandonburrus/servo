@@ -20,14 +20,14 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed, amended by 0027, 0036 | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed, amended by 0027 | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
-| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041 | 2026-12-13 |
+| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0054 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
 | 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0040 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Proposed, amended by 0016, 0024, 0029 | 2026-12-17 |
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Proposed, amended by 0025, 0034 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed, amended by 0020, 0024, 0026, 0029 | 2026-12-17 |
 | 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Proposed, amends 0011, amended by 0028, 0040 | 2026-12-17 |
-| 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Proposed, amends 0007, 0015, amended by 0030 | 2026-12-17 |
+| 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Proposed, amends 0007, 0015, amended by 0030, 0054 | 2026-12-17 |
 | 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Proposed | 2026-12-17 |
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Proposed, amends 0013, amended by 0026, 0028, 0029 | 2026-12-17 |
 | 0021 | [Config keys and plugin ids use underscores](0021-underscore-config-keys-and-plugin-ids.md) | Proposed, amends 0011 | 2026-12-17 |
@@ -52,3 +52,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Proposed, amends 0013, 0017, 0038 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Proposed, amends 0011, amended by 0053 | 2026-12-18 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
+| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Proposed, amends 0011, 0018 | 2026-12-22 |
+| 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |

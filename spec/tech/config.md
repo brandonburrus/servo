@@ -469,9 +469,11 @@ owning roadmap item; they are not accepted early.
   },
 
   // PLANNED F38/S107 — user-only. Bash is the only model-facing tool, so rules
-  // match commands (no `tool` field or per-tool matrix). Ordered first-match
-  // rules never widen sandbox containment. `approval.headless` already ships.
+  // match commands (no `tool` field or per-tool matrix). The strictest
+  // match wins (ADR-0054), and rules never widen sandbox containment.
+  // `approval.headless` already ships. `mode` is "all" (default), "auto", or "manual".
   "permissions": {
+    "mode": "all",
     "rules": [
       { "command": "cargo *", "decision": "allow" },
       { "command": "git push *", "decision": "ask" },
@@ -652,9 +654,12 @@ owning roadmap item; they are not accepted early.
 
 Future domains, owned by existing roadmap slices, are:
 
-- **Permissions** (`F38`): ordered command-centric `permissions.rules`
-  (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
-  sandbox containment.
+- **Permissions** (`F38`, [ADR-0054](../adr/0054-command-permissions.md)): `permissions.mode`
+  (`all`, `auto`, `manual`) and command-centric `permissions.rules`
+  (`{ command, decision: allow|ask|deny }`, no `tool` field), where the strictest match
+  wins. Rules never widen sandbox containment.
+- **Voice** (`S189`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
+  plugin entry, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential
   references. Explicit provider and model
   `pricing` already ships (`F12`/`S31`): user-only, USD per million tokens, both

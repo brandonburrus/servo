@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0007](0007-sandbox-as-pluggable-executor.md), [ADR-0015](0015-macos-containment-policy-and-egress.md)
+**Amended by**: [ADR-0054](0054-command-permissions.md)
 
 ## Context
 

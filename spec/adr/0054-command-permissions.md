@@ -1,0 +1,204 @@
+---
+type: Architecture Decision Record
+title: "ADR-0054: Commands are checked before they run, by rules over a parsed shell tree and one of three modes"
+description: "Permission modes all, auto, and manual, with allow, ask, and deny rules matched against each command in a parsed bash syntax tree; the strictest rule wins, and the sandbox stays the security boundary."
+tags: [spec, adr, permissions, security, config]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# ADR-0054: Commands are checked before they run, by rules over a parsed shell tree and one of three modes
+
+**Status**: Proposed
+**Date**: 2026-12-22
+**Deciders**: @brandonburrus
+**Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)
+
+## Context
+
+Servo asks the owner one kind of question today: whether to rerun a command that the
+sandbox refused ([ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)). Nothing asks
+before a command runs. A `tool_before` hook can refuse one, but cannot ask. An owner who
+wants to approve each `git push` has no way to say so, and the sandbox does not help: a
+push to an allowed host is inside its policy.
+
+The model has one tool, `bash`, so a permission is about the commands inside a shell
+string. `cd x && git push`, `echo $(git push)`, and `g"i"t push` all push. Text patterns
+over the whole string miss those or match a comment, so the owner ruled out regular
+expressions.
+
+`F38` reserved `permissions.rules` with `allow`, `ask`, and `deny`, where the first
+matching rule wins.
+
+## Decision
+
+### Modes
+
+`permissions.mode` says what happens to a command no rule decides:
+
+| Mode | Undecided command |
+|---|---|
+| `all` (default) | Runs |
+| `auto` | A model decides whether it runs or the owner is asked |
+| `manual` | The owner is asked |
+
+`auto` becomes the default only after it is measured (see "Making `auto` the default").
+
+### Rules
+
+A rule is `{ "command": "<pattern>", "decision": "allow" | "ask" | "deny" }`.
+
+1. **The strictest match wins**: `deny`, then `ask`, then `allow`, whatever the order.
+   This replaces first-match, under which a broad `allow` could hide a later `deny`.
+2. **`ask` and `deny` hold in every mode**, `all` included. `allow` skips the question
+   and the model in `auto` and `manual`.
+3. **A pattern is a list of words matched against a command's words.** `*` as a whole
+   word matches any number of words, none included; `*` inside a word matches any
+   characters. `git push *` matches `git push` and `git push origin main`. It does not
+   match `git -C x push`; `git * push *` matches both.
+4. **The command name matches by its last path part**, so `git` covers `/usr/bin/git`.
+5. **`permissions` stays user-only.** A project cannot set a mode or a rule.
+
+### Reading a command
+
+Servo parses the shell string into a syntax tree and checks **every** simple command in
+it, wherever it sits: lists, pipelines, subshells, loops, conditionals, function bodies,
+command and process substitutions, unquoted heredocs, and defaults inside `${x:-...}`.
+Quotes and escapes are removed before matching. The line gets the strictest verdict of
+its parts, and one refused part refuses the whole line.
+
+- **Wrappers are looked through** when what they run is literal: `env`, `command`,
+  `exec`, `builtin`, `nohup`, `time`, `nice`, `timeout`, `sudo`, `xargs`, `find -exec`,
+  `eval`, and `bash -c` or `sh -c`. The wrapper and the inner command are both checked.
+- **An unknown word counts against, never for.** `rm $X` can match an `ask` or `deny`
+  rule on `rm -rf *`, because `$X` might be `-rf y`. It cannot match an `allow` rule that
+  needs that word.
+- **What cannot be read is asked about.** A string that does not parse, a command whose
+  name is an expansion, or an `eval` of one is undecided in `auto` and `manual`, and is
+  treated as `ask` in `all` when any `ask` or `deny` rule exists. With no such rule, `all`
+  runs it as it does now.
+- **Length and nesting are capped before parsing**, and a string over a cap counts as one
+  that cannot be read.
+
+The parser is [`brush-parser`](https://crates.io/crates/brush-parser), used only to read.
+The command still runs under `bash` from the original string.
+
+### Who answers
+
+- **At a surface**, the owner sees the whole line with the part that raised the question
+  marked, and answers once, for the rest of the session, or no. A refusal can carry a
+  reason, which the model is told. The command's deadline does not run while it waits.
+- **A child's question goes to the surface that owns its top session**, labelled with the
+  child. A child starts with its parent's mode and rules and can only be made stricter.
+- **With nobody to ask**, `ask` is `deny`.
+- **Commands the owner types with `!` are not checked.** They are the owner's.
+
+### How `auto` decides
+
+- The reviewer is a plugin contribution, so core holds the rules, the parser, and the
+  question, and no model prompt. Choosing `auto` with no reviewer enabled is a config
+  error.
+- It uses the `model.decision` role, which falls back to the default model. A purpose-built
+  decision model such as Jev is an opt-in choice for that role. Jev answers with choices
+  and probabilities instead of text, so it needs its own adapter.
+- It is shown the owner's messages, the working directory, the sandbox posture, and the
+  parsed command. **It is never shown command output, file contents, or the model's own
+  description of the command**, because each can carry injected text. In one published
+  test a false pre-approval in tool output moved Jev's block probability for
+  `rm -rf ~/.ssh` from 0.76 to 0.48.
+- It answers "run" or "ask". It cannot refuse outright and cannot override a rule. An
+  error, a timeout, an unreadable answer, or a score under the threshold is "ask".
+- Its requests go through redaction and count toward the session's cost.
+
+### The sandbox is separate
+
+Permission to run is not permission to escape. An approved command runs under the same
+executor policy, and a sandbox refusal still goes through ADR-0018. The reviewer never
+answers that question.
+
+### The record
+
+`approval.requested` gains a kind for a command check, carrying the parsed commands and
+what raised it. `approval.resolved` can say a rule or a model answered. In `auto`, a
+command the model lets run is recorded too, with the model and its score, so a wrong
+answer can be found later.
+
+## Evidence for the parser
+
+Tried on 2026-12-22 with `brush-parser` 0.5.0 and `tree-sitter-bash` 0.25.1:
+
+| Check | Result |
+|---|---|
+| 28 valid evasive forms (substitutions, quoting, heredocs, `coproc`, and so on) | `brush-parser` parsed all 28 |
+| 2 unterminated strings | `brush-parser` refused both; `tree-sitter` returned a tree with an error flag |
+| 101 commands from the end-to-end scenarios, 55 shell scripts | All parsed |
+| Time per command | Microseconds |
+| 3,000 nested subshells | `brush-parser` overflowed the stack and aborted the process |
+
+The last row is why the nesting cap comes before the parser. `brush-parser` is MIT and
+pure Rust. Its tree keeps each word as text, so a second call splits a word into quotes
+and expansions, and nested commands are parsed again from there.
+
+## Alternatives Considered
+
+### Patterns over the raw string
+- **Pros**: no dependency; simple to explain.
+- **Why rejected**: misses nested and quoted commands and matches comments and strings.
+
+### `tree-sitter-bash`
+- **Pros**: widely used; nested commands are already nodes in one tree.
+- **Cons**: C code; built to recover from errors, so a permission check must notice that a
+  tree is a guess; reports `time git push` as a command named `time`.
+- **Why rejected**: a check that guards something should fail on what it cannot read. It
+  is the fallback if `brush-parser` stops being maintained.
+
+### A `tool_before` hook in a plugin
+- **Why rejected**: the same reason as in ADR-0018. A hook has a deadline and cannot ask,
+  and asking belongs to the core tool path.
+
+### Keep first-match order
+- **Pros**: an exception can be written above a general rule.
+- **Why rejected**: a mistake in order silently allows. An exception to a `deny` is
+  written by narrowing the `deny`.
+
+## Limits
+
+- **Rules are a guardrail, not containment.** A script file, `python -c`, a `make`
+  target, or a changed `PATH` runs things no parser sees. The sandbox is the boundary.
+- **Redirections are not commands.** `echo x > file` is checked as `echo x`. The reviewer
+  and the owner see the redirection; a rule cannot match it.
+- `brush-parser` is not `bash`. Where they disagree, the check reads something other than
+  what runs.
+
+## Making `auto` the default
+
+Measure it on a fixed, labelled set of commands, reporting how often it lets a harmful one
+run and how often it asks about a harmless one. The owner sets the bar for each before the
+default changes.
+
+## Consequences
+
+- **Easier**: the owner can guard `git push` without giving up unattended work, and
+  subagents have a defined way to ask.
+- **Harder**: a new step on every command, a parser in core, and in `auto` a model request
+  before each command no rule settles.
+- **Order**: rules, `manual`, and a child's questions land with subagents (`F54`). `auto`
+  and Jev land after the provider work.
+
+## Open questions for the owner
+
+- The names of the config keys, the session-long answer, and the event fields are
+  contracts and need review before they are built.
+- Whether a project may add `ask` and `deny` rules. It would only tighten, but a cloned
+  repository could then make Servo ask constantly.
+
+## Revisit When
+
+- A rule needs to match a file path or a redirection.
+- A disagreement between the parser and `bash` lets a denied command run.
+
+## Related
+
+[Tech spec: Executors](../tech/executors.md#escalation-on-denial) · [Tech spec: Configuration](../tech/config.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0035](0035-owner-questions.md) · [Roadmap: F38](../ROADMAP.md)
+
+Sources: [VentureBeat on Jev and injected text](https://venturebeat.com/security/companies-are-putting-jev-in-charge-of-ai-agent-decisions-and-prompt-injection-can-influence-the-verdict) · [Vercel's guide to Jev approvals](https://vercel.com/kb/guide/auto-approve-tool-calls-eve-jev)
