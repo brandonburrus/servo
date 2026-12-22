@@ -110,7 +110,8 @@ the terminal-only `servo mcp approve <name>` command.
 ## `servo mcp add <name> ...`
 
 Writes `mcp.servers.<name>` with a surgical JSONC edit: comments, formatting,
-and unrelated settings are preserved, and the write is atomic. The entry is
+and unrelated settings are preserved, and the write is atomic. An object that
+gains a key is laid out one property per line. The entry is
 validated exactly as it will be read back before anything is written, so a name
 or a flag the plugin would refuse never reaches the file. A name already defined
 at that scope, in any of its files, is refused with a hint to remove it first.

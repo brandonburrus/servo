@@ -301,11 +301,11 @@ fn disabling_adds_a_plugin_and_preserves_comments_and_trailing_commas() {
 fn disabling_adds_to_empty_inline_objects_and_comment_only_files() {
     assert_eq!(
         edited("{}", "jobs", true),
-        "{ \"jobs\": { \"disabled\": true } }"
+        "{\n  \"jobs\": {\n    \"disabled\": true\n  }\n}\n"
     );
     assert_eq!(
         edited("{\"a\":1}", "jobs", true),
-        "{\"a\":1, \"jobs\": { \"disabled\": true } }"
+        "{\n  \"a\":1,\n  \"jobs\": {\n    \"disabled\": true\n  }\n}"
     );
     let comment = "// nothing here yet\n";
     let after = edited(comment, "jobs", true);
@@ -668,12 +668,52 @@ fn setting_into_an_object_that_ends_in_a_comma_adds_no_second_one() {
 }
 
 #[test]
-fn setting_into_a_one_line_object_keeps_it_on_one_line() {
+fn setting_into_a_one_line_object_lays_it_out_one_property_per_line() {
     let after = set("{\"a\":1}", &["hello", "mode"], json!(2));
-    assert!(!after.contains('\n'), "{after:?}");
-    assert_eq!(parse_text(&after), json!({"a": 1, "hello": {"mode": 2}}));
+    assert_eq!(
+        after,
+        "{\n  \"a\":1,\n  \"hello\": {\n    \"mode\": 2\n  }\n}"
+    );
     let trailing = set("{\"a\":1,}", &["hello"], json!(2));
-    assert_eq!(parse_text(&trailing), json!({"a": 1, "hello": 2}));
+    assert_eq!(trailing, "{\n  \"a\":1,\n  \"hello\": 2,\n}");
+}
+
+/// A new entry takes the file's own indent, line ending, and trailing comma, and
+/// a block emptied of its last key stays.
+#[test]
+fn an_edit_follows_the_layout_the_file_already_has() {
+    for (before, after) in [
+        (
+            "{\n    \"a\": 1\n}\n",
+            "{\n    \"a\": 1,\n    \"jobs\": {\n        \"disabled\": true\n    }\n}\n",
+        ),
+        (
+            "{\n\t\"a\": 1\n}\n",
+            "{\n\t\"a\": 1,\n\t\"jobs\": {\n\t\t\"disabled\": true\n\t}\n}\n",
+        ),
+        (
+            "{\r\n  \"a\": 1\r\n}\r\n",
+            "{\r\n  \"a\": 1,\r\n  \"jobs\": {\r\n    \"disabled\": true\r\n  }\r\n}\r\n",
+        ),
+        (
+            "{\n  \"a\": 1,\n}\n",
+            "{\n  \"a\": 1,\n  \"jobs\": {\n    \"disabled\": true\n  },\n}\n",
+        ),
+    ] {
+        assert_eq!(edited(before, "jobs", true), after, "{before:?}");
+    }
+    assert_eq!(
+        edited(
+            "{\n  \"jobs\": {\n    \"disabled\": true\n  }\n}\n",
+            "jobs",
+            false
+        ),
+        "{\n  \"jobs\": {}\n}\n"
+    );
+    assert_eq!(
+        removed("{\"a\": 1, \"a\": 2, \"b\": 3}", &["a"]),
+        "{ \"b\": 3}"
+    );
 }
 
 #[test]
@@ -728,7 +768,7 @@ fn replacing_a_leaf_with_a_multiline_value_continues_at_the_properties_indent() 
     let after = set(before, &["hello", "servers"], json!({"a": 1, "b": [1, 2]}));
     assert_eq!(
         after,
-        "{\n  \"hello\": {\n    \"servers\": {\n      \"a\": 1,\n      \"b\": [\n        1,\n        2\n      ]\n    }\n  }\n}\n"
+        "{\n  \"hello\": {\n    \"servers\": {\n      \"a\": 1,\n      \"b\": [1, 2]\n    }\n  }\n}\n"
     );
     // Tabs are the file's own indent, so they lead every continuation line.
     let tabbed = "{\n\t\"hello\": {\n\t\t\"servers\": 0\n\t}\n}\n";
@@ -820,6 +860,41 @@ fn removing_keeps_the_comments_around_the_property() {
     assert!(after.contains("// keep two"), "{after}");
     assert!(after.contains("// keep three"), "{after}");
     assert_eq!(parse_text(&after), json!({"a": 1, "c": 3}));
+}
+
+/// A comment on the line of a removed key is moved to a line of its own, so the
+/// words a person wrote survive the key they sat beside.
+#[test]
+fn a_comment_trailing_a_removed_key_is_kept_on_its_own_line() {
+    for (before, after) in [
+        (
+            "{\n  \"a\": 1, // one\n  \"b\": 2\n}\n",
+            "{\n  // one\n  \"b\": 2\n}\n",
+        ),
+        (
+            "{\n  \"b\": 2,\n  \"a\": 1 // last\n}\n",
+            "{\n  \"b\": 2\n  // last\n}\n",
+        ),
+        (
+            "{\n\t\"a\": 1, /* block */\n\t\"b\": 2\n}\n",
+            "{\n\t/* block */\n\t\"b\": 2\n}\n",
+        ),
+        (
+            "{\r\n  \"a\": 1, // crlf\r\n  \"b\": 2\r\n}\r\n",
+            "{\r\n  // crlf\r\n  \"b\": 2\r\n}\r\n",
+        ),
+        // Before the comma, and two on one line.
+        (
+            "{\n  \"a\": 1 /* why */,\n  \"b\": 2\n}\n",
+            "{\n  /* why */\n  \"b\": 2\n}\n",
+        ),
+        (
+            "{\n  \"a\": 1, /* x */ // y\n  \"b\": 2\n}\n",
+            "{\n  /* x */ // y\n  \"b\": 2\n}\n",
+        ),
+    ] {
+        assert_eq!(removed(before, &["a"]), after, "{before:?}");
+    }
 }
 
 /// Removing what is not there is the same file back, byte for byte, whether

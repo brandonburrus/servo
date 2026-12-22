@@ -804,6 +804,10 @@ Future domains, owned by existing roadmap slices, are:
   key order, a byte-order mark, and the file mode survive; when an object repeats a key, the last occurrence is the effective value, edits target that occurrence, and removing the key removes every duplicate so no earlier occurrence resurfaces; a key added to a
   one-line object lays that object and the objects around it out one property per
   line, missing blocks are created, and a removal keeps its block even when empty.
+  `plugin enable|disable` and the plugin settings writer edit through the same CST
+  editor. They differ from `config unset` in two things: a comment trailing a
+  removed key is moved to a line of its own instead of going with the key, and a
+  file holding no value, or only `{}`, is written out laid for reading.
   `servo config edit` replaces the whole file from an editor's draft, only while
   the file still holds what the draft was made from. Every write validates the
   whole candidate file on its own (the schema, every extracted value, and the

@@ -5,8 +5,6 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use jsonc_parser::ast::{ObjectProp, Value as AstValue};
-use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Number, Value};
@@ -498,199 +496,157 @@ pub(super) fn link_target(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn edit_plugin_disabled(text: &str, id: &str, disabled: bool) -> Result<String, (String, String)> {
-    let (bom, body) = match text.strip_prefix('\u{feff}') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
-    let options = strict_options();
-    let parsed = parse_to_ast(body, &CollectOptions::default(), &options).map_err(|error| {
-        (
-            format!("is not valid JSONC: {error}"),
-            "fix the syntax in the user config".to_owned(),
-        )
-    })?;
-    let Some(value) = parsed.value else {
-        return if disabled {
-            let prefix = if bom { "\u{feff}" } else { "" };
-            let body_without_bom = body;
-            let separator = if body_without_bom.is_empty() || body_without_bom.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            Ok(format!(
-                "{prefix}{body_without_bom}{separator}{{\n  \"{}\": {{\n    \"disabled\": true\n  }}\n}}\n",
-                id
-            ))
-        } else {
-            Ok(text.to_owned())
-        };
-    };
-    let root = value.as_object().ok_or_else(|| {
-        (
-            "must hold a JSON object at the top level".to_owned(),
-            "wrap the settings in `{ }`".to_owned(),
-        )
-    })?;
-    let updated = edit_plugin_object(body, root, id, disabled)?;
-    Ok(if bom {
-        format!("\u{feff}{updated}")
-    } else {
-        updated
-    })
-}
-
-fn edit_plugin_object(
-    text: &str,
-    root: &jsonc_parser::ast::Object<'_>,
-    id: &str,
-    disabled: bool,
-) -> Result<String, (String, String)> {
-    let plugin_prop = last_property(root, id);
-    let Some(plugin_prop) = plugin_prop else {
-        if !disabled {
-            return Ok(text.to_owned());
-        }
-        let multiline = format!("\"{}\": {{\n  \"disabled\": true\n}}", id);
-        let inline = format!("\"{}\": {{ \"disabled\": true }}", id);
-        return Ok(insert_object_entry(text, root, &multiline, &inline));
-    };
-    let Some(plugin) = plugin_prop.value.as_object() else {
+    let settings = editable(text, "fix the syntax in the user config")?;
+    let plugin = settings.as_ref().and_then(|settings| settings.get(id));
+    if plugin.is_some_and(|plugin| !plugin.is_object()) {
         return Err((
             format!("`{id}` in the user config is not an object"),
             format!("set `{id}` to an object before changing its disabled state"),
         ));
-    };
-    let disabled_prop = last_property(plugin, "disabled");
-    match (disabled_prop, disabled) {
-        (Some(prop), true) => {
-            if matches!(&prop.value, AstValue::BooleanLit(lit) if lit.value) {
-                return Ok(text.to_owned());
-            }
-            let mut out = text.to_owned();
-            out.replace_range(prop.value.range().start..prop.value.range().end, "true");
-            Ok(out)
-        }
-        (None, true) => Ok(insert_object_entry(
-            text,
-            plugin,
-            "\"disabled\": true",
-            "\"disabled\": true",
-        )),
-        (Some(_), false) => Ok(remove_properties(
-            text,
-            plugin
-                .properties
-                .iter()
-                .filter(|candidate| candidate.name.as_str() == "disabled")
-                .collect(),
-        )),
-        (None, false) => Ok(text.to_owned()),
     }
+    let keys = [id.to_owned(), "disabled".to_owned()];
+    let change = if disabled {
+        Change::Set(Value::Bool(true))
+    } else {
+        Change::Remove
+    };
+    edit_keys(text, &keys, &change)
+}
+
+/// The settings `text` holds, `None` for a file with no value at all, refused
+/// when it is not JSONC or its top level is not an object.
+fn editable(text: &str, syntax_hint: &str) -> Result<Option<Value>, (String, String)> {
+    let settings = parse_jsonc(text).map_err(|error| {
+        (
+            format!("is not valid JSONC: {error}"),
+            syntax_hint.to_owned(),
+        )
+    })?;
+    if settings.as_ref().is_some_and(|value| !value.is_object()) {
+        return Err((
+            "must hold a JSON object at the top level".to_owned(),
+            "wrap the settings in `{ }`".to_owned(),
+        ));
+    }
+    Ok(settings)
 }
 
 /// The text of a config file after `change` is made at `keys`.
 ///
-/// Edits only the bytes they touch, so comments and formatting elsewhere survive.
-/// Objects along the path that do not exist are created.
+/// Edits only the bytes they touch, through the same CST editor as a config key
+/// write, so comments and formatting elsewhere survive. Objects along the path
+/// that do not exist are created.
 fn edit_keys(text: &str, keys: &[String], change: &Change) -> Result<String, (String, String)> {
-    let (bom, body) = match text.strip_prefix('\u{feff}') {
-        Some(rest) => (true, rest),
-        None => (false, text),
+    let settings = editable(text, "fix the syntax in the config file")?;
+    let mut held = settings.as_ref();
+    for (depth, key) in keys.iter().enumerate() {
+        held = held.and_then(|value| value.get(key));
+        let entered = depth + 1 < keys.len();
+        if entered && held.is_some_and(|value| !value.is_object()) {
+            return Err((
+                format!("`{key}` is not an object"),
+                format!("make `{key}` an object before changing what is inside it"),
+            ));
+        }
+    }
+    let value = match change {
+        Change::Remove if held.is_none() => return Ok(text.to_owned()),
+        Change::Set(value) if held == Some(value) => return Ok(text.to_owned()),
+        Change::Remove => {
+            return super::write::edit_text(&keep_trailing_comments(text, keys), keys, None);
+        }
+        Change::Set(value) => value,
     };
-    let parsed =
-        parse_to_ast(body, &CollectOptions::default(), &strict_options()).map_err(|error| {
-            (
-                format!("is not valid JSONC: {error}"),
-                "fix the syntax in the config file".to_owned(),
-            )
-        })?;
-    let prefix = if bom { "\u{feff}" } else { "" };
-    let Some(value) = parsed.value else {
-        return Ok(match change {
-            Change::Remove => text.to_owned(),
-            Change::Set(value) => {
-                let separator = if body.is_empty() || body.ends_with('\n') {
-                    ""
-                } else {
-                    "\n"
-                };
-                format!("{prefix}{body}{separator}{}\n", pretty(&nest(keys, value)))
-            }
-        });
+    // A file with nothing in it but comments or `{}` is one this edit is
+    // creating, so it gets a document laid out for reading.
+    let (prefix, body) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
     };
-    let root = value.as_object().ok_or_else(|| {
-        (
-            "must hold a JSON object at the top level".to_owned(),
-            "wrap the settings in `{ }`".to_owned(),
-        )
-    })?;
-    // A file that is only `{}` is one this edit is creating, so it gets a document
-    // laid out for reading rather than a one-line object.
-    if let Change::Set(value) = change
-        && root.properties.is_empty()
-        && body.trim() == "{}"
-    {
+    if settings.is_none() {
+        let separator = if body.is_empty() || body.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        return Ok(format!(
+            "{prefix}{body}{separator}{}\n",
+            pretty(&nest(keys, value))
+        ));
+    }
+    if body.trim() == "{}" {
         return Ok(format!("{prefix}{}\n", pretty(&nest(keys, value))));
     }
-    let updated = edit_in_object(body, root, keys, change)?;
-    Ok(format!("{prefix}{updated}"))
+    super::write::edit_text(text, keys, Some(value))
 }
 
-fn edit_in_object(
-    text: &str,
-    object: &jsonc_parser::ast::Object<'_>,
-    keys: &[String],
-    change: &Change,
-) -> Result<String, (String, String)> {
-    let (first, rest) = keys.split_first().expect("a key path is never empty");
-    let prop = last_property(object, first);
-    let Some(prop) = prop else {
-        return Ok(match change {
-            Change::Remove => text.to_owned(),
-            Change::Set(value) => {
-                let inner = nest(rest, value);
-                let key = Value::String(first.clone());
-                insert_object_entry(
-                    text,
-                    object,
-                    &format!("{key}: {}", pretty(&inner)),
-                    &format!("{key}: {inner}"),
-                )
-            }
-        });
-    };
-    if rest.is_empty() {
-        return Ok(match change {
-            Change::Remove => remove_properties(
-                text,
-                object
-                    .properties
-                    .iter()
-                    .filter(|candidate| candidate.name.as_str() == first)
-                    .collect(),
-            ),
-            Change::Set(value) => {
-                let line_start = text[..prop.range.start].rfind('\n').map_or(0, |at| at + 1);
-                let indent: String = text[line_start..]
-                    .chars()
-                    .take_while(|c| *c == ' ' || *c == '\t')
-                    .collect();
-                let rendered = pretty(value).replace('\n', &format!("\n{indent}"));
-                let range = prop.value.range();
-                let mut out = text.to_owned();
-                out.replace_range(range.start..range.end, &rendered);
-                out
-            }
-        });
+/// What follows a value on its line: how many bytes of it are spaces, its comma,
+/// and comments, whether there is a comma, and the comments.
+fn rest_of_line(text: &str) -> (usize, bool, Vec<&str>) {
+    let (mut at, mut comma, mut comments) = (0, false, Vec::new());
+    loop {
+        let rest = text[at..].trim_start_matches([' ', '\t']);
+        let start = text.len() - rest.len();
+        let taken = if rest.starts_with(',') && !comma {
+            comma = true;
+            1
+        } else if rest.starts_with("//") {
+            let line = rest.find(['\r', '\n']).unwrap_or(rest.len());
+            comments.push(&rest[..line]);
+            line
+        } else if rest.starts_with("/*") {
+            let block = rest.find("*/").map_or(rest.len(), |end| end + 2);
+            comments.push(&rest[..block]);
+            block
+        } else {
+            return (at, comma, comments);
+        };
+        at = start + taken;
     }
-    let Some(child) = prop.value.as_object() else {
-        return Err((
-            format!("`{first}` is not an object"),
-            format!("make `{first}` an object before changing what is inside it"),
-        ));
+}
+
+/// `text` with any comment that trails a property at `keys` moved to a line of
+/// its own. The CST editor takes a removed property's whole line, and a comment a
+/// person wrote there would go with it.
+fn keep_trailing_comments(text: &str, keys: &[String]) -> String {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let bom = &text[..text.len() - body.len()];
+    let parsed = parse_to_ast(body, &CollectOptions::default(), &strict_options());
+    let (Ok(parsed), Some((last, parents))) = (parsed, keys.split_last()) else {
+        return text.to_owned();
     };
-    edit_in_object(text, child, rest, change)
+    let mut object = parsed.value.as_ref().and_then(|value| value.as_object());
+    for key in parents {
+        object = object
+            .and_then(|object| {
+                let mut properties = object.properties.iter().rev();
+                properties.find(|prop| prop.name.as_str() == key)
+            })
+            .and_then(|prop| prop.value.as_object());
+    }
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = body.to_owned();
+    // Last first, so an earlier property's offsets still name the same bytes.
+    for prop in object
+        .into_iter()
+        .flat_map(|object| object.properties.iter().rev())
+        .filter(|prop| prop.name.as_str() == last)
+    {
+        let (end, comma, comments) = rest_of_line(&body[prop.range.end..]);
+        if !comments.is_empty() {
+            let line = body[..prop.range.start].rfind('\n').map_or(0, |at| at + 1);
+            let indent: String = body[line..]
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .collect();
+            let comma = if comma { "," } else { "" };
+            out.replace_range(
+                prop.range.end..prop.range.end + end,
+                &format!("{comma}{newline}{indent}{}", comments.join(" ")),
+            );
+        }
+    }
+    format!("{bom}{out}")
 }
 
 /// `value` wrapped in one object per key, outermost first.
@@ -704,210 +660,6 @@ fn nest(keys: &[String], value: &Value) -> Value {
 
 fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).expect("a JSON value serializes")
-}
-
-fn has_comma_outside_comments(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b',' => return true,
-            b'/' if bytes.get(index + 1) == Some(&b'/') => {
-                index += 2;
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-            }
-            b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
-                    index += 1;
-                }
-                index = (index + 2).min(bytes.len());
-            }
-            _ => index += 1,
-        }
-    }
-    false
-}
-
-fn skip_trivia_forward(text: &str, mut index: usize) -> usize {
-    let bytes = text.as_bytes();
-    while index < bytes.len() {
-        match bytes[index] {
-            b' ' | b'\t' | b'\r' | b'\n' => index += 1,
-            b'/' if bytes.get(index + 1) == Some(&b'/') => {
-                index += 2;
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-            }
-            b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
-                    index += 1;
-                }
-                index = (index + 2).min(bytes.len());
-            }
-            _ => break,
-        }
-    }
-    index
-}
-
-fn insert_object_entry(
-    text: &str,
-    object: &jsonc_parser::ast::Object<'_>,
-    multiline: &str,
-    inline: &str,
-) -> String {
-    let close = object.range.end.saturating_sub(1);
-    let open = object.range.start;
-    let last = object.properties.last();
-    let comma_needed =
-        last.is_some_and(|last| !has_comma_outside_comments(&text[last.range.end..close]));
-    let line_start = text[..close].rfind('\n').map_or(0, |at| at + 1);
-    let closing_alone = text[line_start..close].trim().is_empty() && line_start > open;
-    if closing_alone {
-        let indent: String = text[line_start..]
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .collect();
-        let child_indent = format!("{indent}  ");
-        let indented = multiline
-            .lines()
-            .map(|line| format!("{child_indent}{line}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut out = String::with_capacity(text.len() + indented.len() + 2);
-        if let Some(last) = last {
-            if comma_needed {
-                out.push_str(&text[..last.range.end]);
-                out.push(',');
-                out.push_str(&text[last.range.end..line_start]);
-            } else {
-                out.push_str(&text[..line_start]);
-            }
-        } else {
-            out.push_str(&text[..line_start]);
-        }
-        out.push_str(&indented);
-        out.push('\n');
-        out.push_str(&text[line_start..]);
-        return out;
-    }
-    let Some(last) = last else {
-        let inner = &text[open + 1..close];
-        if inner.trim().is_empty() {
-            return format!("{}{{ {} }}{}", &text[..open], inline, &text[close + 1..]);
-        }
-        let base = text[..close].trim_end();
-        return format!("{base} {inline} {}", &text[close..]);
-    };
-    let tail = &text[last.range.end..close];
-    if tail.trim().is_empty() {
-        return format!(
-            "{}{} {} {}",
-            &text[..last.range.end],
-            if comma_needed { "," } else { "" },
-            inline,
-            &text[close..]
-        );
-    }
-    let mut out = String::with_capacity(text.len() + inline.len() + 2);
-    out.push_str(&text[..last.range.end]);
-    if comma_needed {
-        out.push(',');
-    }
-    out.push_str(tail);
-    if !tail.ends_with(char::is_whitespace) {
-        out.push(' ');
-    }
-    out.push_str(inline);
-    out.push(' ');
-    out.push_str(&text[close..]);
-    out
-}
-
-fn last_property<'a, 'b>(
-    object: &'b jsonc_parser::ast::Object<'a>,
-    name: &str,
-) -> Option<&'b ObjectProp<'a>> {
-    object
-        .properties
-        .iter()
-        .rev()
-        .find(|prop| prop.name.as_str() == name)
-}
-
-fn remove_properties(text: &str, props: Vec<&ObjectProp<'_>>) -> String {
-    let mut out = text.to_owned();
-    for prop in props.into_iter().rev() {
-        out = remove_property(&out, prop);
-    }
-    out
-}
-
-fn remove_property(text: &str, prop: &ObjectProp<'_>) -> String {
-    let start = prop.range.start;
-    let end = prop.range.end;
-    let bytes = text.as_bytes();
-    let after = skip_trivia_forward(text, end);
-    let has_trailing_comma = bytes.get(after) == Some(&b',');
-    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
-    let line_end = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
-    let alone_before = text[line_start..start].trim().is_empty();
-    let mut previous = start;
-    while previous > 0 && matches!(bytes[previous - 1], b' ' | b'\t' | b'\r' | b'\n') {
-        previous -= 1;
-    }
-    let preceding_comma = (previous > 0 && bytes[previous - 1] == b',').then_some(previous - 1);
-
-    if has_trailing_comma {
-        let only_whitespace_before_comma = text[end..after].trim().is_empty();
-        if only_whitespace_before_comma {
-            let remove_to = after + 1;
-            // A comma on a later line is past `line_end`, so there is no whole
-            // line to take: only the property and its comma go.
-            if alone_before
-                && text
-                    .get(remove_to..line_end)
-                    .is_some_and(|rest| rest.trim().is_empty())
-            {
-                return format!("{}{}", &text[..line_start], &text[line_end..]);
-            }
-            return format!("{}{}", &text[..start], &text[remove_to..]);
-        }
-        let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..start]);
-        out.push_str(&text[end..after]);
-        out.push_str(&text[after + 1..]);
-        return out;
-    }
-
-    let suffix_empty = text[end..line_end].trim().is_empty();
-    if alone_before && suffix_empty {
-        return if let Some(comma) = preceding_comma {
-            format!(
-                "{}{}{}",
-                &text[..comma],
-                &text[comma + 1..line_start],
-                &text[line_end..]
-            )
-        } else {
-            format!("{}{}", &text[..line_start], &text[line_end..])
-        };
-    }
-    if let Some(comma) = preceding_comma {
-        let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..comma]);
-        out.push_str(&text[comma + 1..start]);
-        out.push_str(&text[end..]);
-        return out;
-    }
-    format!("{}{}", &text[..start], &text[end..])
 }
 
 pub(super) fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
