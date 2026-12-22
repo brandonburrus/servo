@@ -93,8 +93,13 @@ impl OpenSession {
     }
 
     /// Forget the pending outcomes, once the log records them.
+    ///
+    /// The log is synced first, so power loss cannot take both the records and
+    /// the outcomes they came from. A log that cannot be synced keeps them.
     pub fn forget_reaped(&self) {
-        clear_reaped(&self.dir);
+        if self.sync_log().is_ok() {
+            clear_reaped(&self.dir);
+        }
     }
 
     /// The sink the session writes through: append the log, flush it at turn
@@ -389,13 +394,15 @@ impl LogWriterState {
             // the wrong line.
             line.push(b'\n');
             self.append_line(&line)?;
-            if matches!(&event.payload, EventPayload::SessionResumed { .. }) {
-                // The record now carries the count, so the sidecar is done. It
-                // is cleared only here, after the append is durable, so the
-                // fact cannot fall between the two writes.
+            self.note(&event);
+            // The record now carries the count, so the sidecar is done. An
+            // append is not durable until it is synced, so the count goes only
+            // after a sync, or power loss could take both. A sync that fails
+            // keeps it, which at worst repeats a warning.
+            if matches!(&event.payload, EventPayload::SessionResumed { .. }) && self.sync().is_ok()
+            {
                 clear_dropped(&self.dir);
             }
-            self.note(&event);
             // A turn boundary is the record's durability point: the whole
             // turn is in the OS before the frontend hears it is over, and a
             // power loss after this cannot take back a turn already reported.

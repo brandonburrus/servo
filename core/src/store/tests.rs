@@ -4492,3 +4492,66 @@ fn a_log_of_long_lines_drops_only_its_torn_tail() {
         good.len() as u64
     );
 }
+
+/// Make every sync of the session fail: the index cannot replace a directory.
+fn unsyncable(dir: &std::path::Path) {
+    let meta = dir.join(META_FILE);
+    fs::remove_file(&meta).expect("remove the cache");
+    fs::create_dir(&meta).expect("a directory where the index goes");
+}
+
+/// The sidecar is the only other copy of the count, so it may not go while the
+/// record that took the count over could still be lost to a power cut.
+#[test]
+fn a_dropped_count_is_kept_while_the_resume_record_cannot_be_synced() {
+    let (_home, store) = store();
+    let (id, dir) = leftover(&store);
+    append(&dir, &jsonl(&[created(&id, "/work")]));
+    append(&dir, br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","ty"#);
+    let open = Arc::new(store.open(&id).expect("open"));
+    assert!(dir.join(DROPPED_FILE).exists());
+    unsyncable(&dir);
+
+    open.sink(Arc::new(DiscardEvents))
+        .write(Event::committed(
+            2,
+            "2026-12-09T10:00:02.000Z",
+            CommittedPayload::SessionResumed {
+                schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
+                recovered_events: 1,
+                dropped_bytes: open.dropped_bytes(),
+                servo_version: "0.0.0".to_owned(),
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: BlobRef::new("sha256:abc"),
+                model: None,
+                provider: None,
+                reasoning_effort: None,
+            },
+        ))
+        .expect("the record is appended");
+
+    assert!(dir.join(DROPPED_FILE).exists(), "the count was not let go");
+}
+
+#[test]
+fn reaped_outcomes_are_kept_until_the_log_that_records_them_is_synced() {
+    let (_home, store) = store();
+    let open = store.create(new_session("/work")).expect("create");
+    let reaped = vec![(Reaped::Stopped { pid: 7 }, None)];
+    open.remember_reaped(&reaped).expect("remember");
+    let meta = open.dir().join(META_FILE);
+    let cached = fs::read(&meta).ok();
+    fs::remove_file(&meta).ok();
+    fs::create_dir(&meta).expect("a directory where the index goes");
+
+    open.forget_reaped();
+
+    assert_eq!(open.pending_reaped().expect("kept"), reaped);
+
+    fs::remove_dir(&meta).expect("the store can sync again");
+    if let Some(cached) = cached {
+        fs::write(&meta, cached).expect("restore the cache");
+    }
+    open.forget_reaped();
+    assert!(open.pending_reaped().expect("forgotten").is_empty());
+}
