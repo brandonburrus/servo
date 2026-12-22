@@ -61,9 +61,10 @@ You can hand the model a skill yourself by typing its name as a slash command:
 
 Servo sends the skill's instructions, then what you typed after the name, as
 your next turn. The model starts the turn with the skill already loaded and
-your words as its task. Skills appear in `/help` alongside the other commands,
-with a hint after the name when the skill gives one, such as
-`/fix [issue-number]`.
+your words as its task. Skills appear in `/help`, after the other commands in a
+table of their own under **Skills**, with a hint after the name when the skill
+gives one, such as `/fix [issue-number]`. `/help fix` shows that skill's
+metadata and reference files.
 
 `servo skill` shows what a session started in this directory would have, and
 prints a skill exactly as the model would be given it. That is the way to check
@@ -187,7 +188,8 @@ project](/docs/concepts/configuration-and-trust/#project-trust), so
   reach; they decide what it is offered and what Servo will load for it.
 - **Tell people what to type.** If the skill takes an argument, add
   `argument-hint: [issue-number]` to the frontmatter and `/help` shows it after
-  the name.
+  the name, with `/help <name>` showing it in full beside the skill's metadata
+  and reference files.
 - **Keep one skill to one job.** A skill that covers three tasks gets loaded
   for all three. Several small skills with sharp descriptions are easier for
   the model to choose between.

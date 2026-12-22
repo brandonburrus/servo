@@ -68,9 +68,9 @@ pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, PromptAdornment,
-    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SubmitWhileRunning,
-    TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, Page, PageContent,
+    PageDetail, PageRow, PickItem, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, ElicitationOutcome, ElicitationRequest, EndReason, Hook, HookEvent,
@@ -104,8 +104,9 @@ pub use secrets::{
     Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle, StreamRedaction,
 };
 pub use session::{
-    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, PLUGIN_STATE_DIR, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned,
-    StreamItem, TurnOutcome,
+    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream,
+    InspectedMessage, Inspection, ModelInfo, ModelRole, PLUGIN_STATE_DIR, PromptReport, PromptSize,
+    ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StoredRecord, StreamItem,
+    TurnOutcome,
 };
 pub use status::StatusContribution;

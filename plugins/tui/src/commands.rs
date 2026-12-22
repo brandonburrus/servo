@@ -12,13 +12,15 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
     ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
-    ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing,
-    PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionManager, SessionMeta, SlashCommand, ThemeList, TurnReason,
+    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PageRow, PickItem, PluginApply,
+    PluginContributionsListing, PluginListing, PluginToggle, PromptReport, PromptSize,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
+    SessionMeta, SlashCommand, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
 use crate::frontend::here;
+use crate::keymap::{Key, KeyAction};
 use crate::list;
 use crate::view::MARK;
 
@@ -36,6 +38,8 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<dyn SlashC
         Arc::new(Rename),
         Arc::new(Copy),
         Arc::new(Model),
+        Arc::new(SystemPrompt),
+        Arc::new(Inspect),
         Arc::new(Effort),
         Arc::new(Plugin),
         Arc::new(Permissions),
@@ -69,8 +73,12 @@ impl SlashCommand for Help {
 
     fn details(&self) -> &str {
         "With no argument it lists every command this build has, with the arguments \
-         each one takes. With a name it says what that command does, and a command's \
-         other spellings reach it too, so `/help q` answers for `/help quit`."
+         each one takes, under **Slash Commands**, then the common shortcuts and \
+         their default keys under **Shortcuts**. With a name it says what that \
+         command does, and a command's other spellings reach it too, so `/help q` \
+         answers for `/help quit`. A command with subcommands lists them, and \
+         `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains \
+         one. For a skill it shows its metadata and reference files."
     }
 
     async fn run(
@@ -85,7 +93,7 @@ impl SlashCommand for Help {
             // name it answers for that name alone: one list read two ways, so a
             // command that can be typed can be explained.
             "" => services.print(&listing(docs, terminal_width())),
-            name => services.print(&explained(&docs, name)),
+            name => services.print(&explained_at(&docs, name, terminal_width())),
         }
         Ok(())
     }
@@ -93,8 +101,8 @@ impl SlashCommand for Help {
 
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
-/// the end. Skill commands slot between `/effort` and `/mcp`.
-const LISTED: [&str; 23] = [
+/// the end. Skills are not listed here: they follow every other command.
+const LISTED: [&str; 25] = [
     "new",
     "resume",
     "fork",
@@ -111,6 +119,8 @@ const LISTED: [&str; 23] = [
     "plugin",
     "permissions",
     "sandbox",
+    "system-prompt",
+    "inspect",
     "theme",
     "keybinds",
     "config",
@@ -121,8 +131,8 @@ const LISTED: [&str; 23] = [
 ];
 
 /// Rank every command by the canonical cross-surface order. Known commands take
-/// their listed slot, skills sit after `/effort`, unknown ordinary commands follow
-/// the listed ones, and other kinds follow in the order they first appear.
+/// their listed slot, unknown ordinary commands follow the listed ones, other
+/// kinds follow in the order they first appear, and skills follow everything.
 pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
     let mut kinds: Vec<&str> = Vec::new();
     for &(_, kind) in items {
@@ -133,10 +143,6 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
             kinds.push(kind);
         }
     }
-    let skill_slot = LISTED
-        .iter()
-        .position(|name| *name == "effort")
-        .map_or(LISTED.len() * 10, |slot| slot * 10 + 5);
     items
         .iter()
         .map(|&(name, kind)| {
@@ -144,7 +150,7 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
                 return slot * 10;
             }
             match kind {
-                Some("Skill") => skill_slot,
+                Some("Skill") => 3000,
                 Some(kind) => {
                     let index = kinds.iter().position(|known| *known == kind).unwrap_or(0);
                     2000 + index * 10
@@ -158,13 +164,16 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
 /// What `/help` says, from the commands the build registered.
 ///
 /// It is written from the same list the loop routes against, so a command cannot
-/// be added without appearing here or removed without leaving. One row per
-/// command, two columns and no headers: the command a reader can type, with the
-/// arguments it takes, and what asking for it does. An alias is a spelling of that
-/// command rather than a command of its own, so it is named once, at the end of
-/// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it. Commands of a kind, such as skills, get a
-/// table of their own under the kind's name, placed by the canonical order.
+/// be added without appearing here or removed without leaving. Ordinary commands
+/// sit under **Slash Commands**. One row per command, two columns and no headers:
+/// the command a reader can type, with the arguments it takes, and what asking
+/// for it does. An alias is a spelling of that command rather than a command of
+/// its own, so it is named once, at the end of the description, where a reader
+/// who has already read what the command does learns the shorter way to say it.
+/// Commands of a kind get a table of their own under the kind's name, placed by
+/// the canonical order; a **Shortcuts** list of the prompt gestures and their
+/// default keys sits between those tables and skills, and skills end the listing
+/// under **Skills**.
 fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     let keys: Vec<(&str, Option<&str>)> = docs
         .iter()
@@ -176,6 +185,7 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     let docs: Vec<CommandDoc> = pairs.into_iter().map(|(_, doc)| doc).collect();
     let mut text = String::new();
     let mut start = 0;
+    let mut shortcuts_written = false;
     while start < docs.len() {
         let kind = docs[start].kind.clone();
         let end = start
@@ -183,16 +193,245 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
                 .iter()
                 .position(|doc| doc.kind != kind)
                 .map_or(docs.len() - start, |offset| offset + 1);
-        if start > 0 {
-            text.push('\n');
+        if kind.as_deref() == Some("Skill") && !shortcuts_written {
+            push_section(&mut text, "Shortcuts", &shortcuts(width));
+            shortcuts_written = true;
         }
-        if let Some(kind) = kind {
-            let _ = write!(text, "**{}s**\n\n", cell(&kind));
+        let table = table(&docs[start..end], width);
+        match kind {
+            Some(kind) => push_section(&mut text, &format!("{kind}s"), &table),
+            None => push_section(&mut text, "Slash Commands", &table),
         }
-        text.push_str(&table(&docs[start..end], width));
         start = end;
     }
+    if !shortcuts_written {
+        push_section(&mut text, "Shortcuts", &shortcuts(width));
+    }
     text
+}
+
+/// Append a headed table to the listing, leaving one blank line before it.
+fn push_section(text: &mut String, heading: &str, table: &str) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let _ = write!(text, "**{}**\n\n{}", cell(heading), table);
+}
+
+/// The common shortcuts the listing teaches, in the compact key-and-action
+/// phrasing of Claude Code's shortcut list. The keys come from the keymap's
+/// defaults so the listing names what the prompt listens for.
+fn shortcut_rows() -> Vec<Shortcut> {
+    let key = |action: KeyAction| {
+        Key::parse(action.def().keys[0])
+            .expect("a default key is one this surface parses")
+            .spelled()
+    };
+    vec![
+        Shortcut {
+            key: "@".to_owned(),
+            action: "for file mentions".to_owned(),
+        },
+        Shortcut {
+            key: "!".to_owned(),
+            action: "for shell commands".to_owned(),
+        },
+        Shortcut {
+            key: "/".to_owned(),
+            action: "for commands and skills".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Edit),
+            action: "to edit the prompt in your editor".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Newline),
+            action: "to add a line".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Complete),
+            action: "to complete commands and file mentions".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::SubmitAlternate),
+            action: "to queue a message while a turn runs".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::ToggleOutput),
+            action: "to expand or collapse the newest output".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Interrupt),
+            action: "to interrupt, clear, or leave".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Cancel),
+            action: "to close a list, cancel a turn, or dismiss a question".to_owned(),
+        },
+        Shortcut {
+            key: format!(
+                "{} / {}",
+                key(KeyAction::CursorUp),
+                key(KeyAction::CursorDown)
+            ),
+            action: "to recall prompts or move between lines".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::Follow),
+            action: "to follow the newest output".to_owned(),
+        },
+    ]
+}
+
+/// One shortcut as the listing shows it: the key as it is pressed and the
+/// action it does, written as a phrase continuing the key (`@ for file
+/// mentions`, `Ctrl+E to edit the prompt in your editor`).
+struct Shortcut {
+    key: String,
+    action: String,
+}
+
+/// The **Shortcuts** section: key and action items flowed into compact
+/// borderless columns, the way Claude Code lists its shortcuts, with each key
+/// still in inline code for the accent colour. Narrow surfaces fall back to
+/// fewer columns and then to one, and items too wide for their column wrap
+/// inside it.
+fn shortcuts(width: Option<usize>) -> String {
+    let entries = shortcut_rows();
+    let available = width.map(|width| width.saturating_sub(2 * MARK));
+    let columns = match available {
+        Some(available) if available >= 84 => 3,
+        Some(available) if available >= 44 => 2,
+        _ => 1,
+    }
+    .min(entries.len());
+    let gap = 2usize;
+    let column_width = match available {
+        Some(available) => {
+            (available.saturating_sub(gap * columns.saturating_sub(1)) / columns).max(1)
+        }
+        None => 1_000_000,
+    };
+    let wrapped: Vec<Vec<ShortcutLine>> = entries
+        .iter()
+        .map(|shortcut| wrap_shortcut(shortcut, column_width))
+        .collect();
+    let target = wrapped
+        .iter()
+        .map(Vec::len)
+        .sum::<usize>()
+        .div_ceil(columns);
+    let mut groups: Vec<Vec<Vec<ShortcutLine>>> = Vec::with_capacity(columns);
+    let mut next = 0;
+    for column in 0..columns {
+        let left = columns - column - 1;
+        let mut group = Vec::new();
+        if left == 0 {
+            group.extend(wrapped[next..].iter().cloned());
+            next = wrapped.len();
+        } else {
+            let mut height = 0;
+            while next < wrapped.len() && wrapped.len() - next > left {
+                let lines = wrapped[next].len();
+                if !group.is_empty() && height + lines > target {
+                    break;
+                }
+                height += lines;
+                group.push(wrapped[next].clone());
+                next += 1;
+                if height >= target {
+                    break;
+                }
+            }
+        }
+        groups.push(group);
+    }
+    let height = |group: &[Vec<ShortcutLine>]| group.iter().map(Vec::len).sum::<usize>();
+    // Keep the first column as tall as any other so every row starts in the
+    // first column: a row opening with padding spaces would read as an indented
+    // code block to Markdown.
+    for index in (1..groups.len()).rev() {
+        while height(&groups[index]) > height(&groups[0]) && !groups[index].is_empty() {
+            let moved = groups[index].remove(0);
+            groups[index - 1].push(moved);
+        }
+    }
+    let lines: Vec<Vec<ShortcutLine>> = groups
+        .into_iter()
+        .map(|group| group.into_iter().flatten().collect())
+        .collect();
+    let rows = lines.iter().map(Vec::len).max().unwrap_or(0);
+    let mut text = String::new();
+    for row in 0..rows {
+        let last = lines
+            .iter()
+            .rposition(|column| column.get(row).is_some())
+            .unwrap_or(0);
+        let mut line = String::new();
+        for (index, column) in lines.iter().enumerate().take(last + 1) {
+            let item = column.get(row);
+            if let Some(item) = item {
+                line.push_str(&item.markdown);
+            }
+            if index < last {
+                let pad = column_width.saturating_sub(item.map_or(0, |item| item.cells));
+                line.push_str(&" ".repeat(pad + gap));
+            }
+        }
+        text.push_str(line.trim_end());
+        if row + 1 < rows {
+            text.push_str("  \n");
+        } else {
+            text.push('\n');
+        }
+    }
+    text
+}
+
+/// One wrapped line of a shortcut, with its markdown and the cells it draws in.
+#[derive(Clone)]
+struct ShortcutLine {
+    markdown: String,
+    cells: usize,
+}
+
+/// Wrap a shortcut's action to `room` cells, leaving its key whole on the first
+/// line and marking the key as inline code so it takes the accent colour.
+fn wrap_shortcut(shortcut: &Shortcut, room: usize) -> Vec<ShortcutLine> {
+    let room = room.max(1);
+    let mut rest: Vec<&str> = shortcut.action.split_whitespace().collect();
+    let mut lines = Vec::new();
+    let mut first = true;
+    while first || !rest.is_empty() {
+        let mut markdown = if first {
+            format!("`{}`", shortcut.key)
+        } else {
+            String::new()
+        };
+        let mut used = if first { list::cells(&shortcut.key) } else { 0 };
+        let mut any_word = false;
+        while let Some(word) = rest.first().copied() {
+            let word_cells = list::cells(word);
+            let separator = usize::from(first || any_word);
+            let wider = used + separator + word_cells > room;
+            if wider && (any_word || first) {
+                break;
+            }
+            if separator == 1 {
+                markdown.push(' ');
+            }
+            markdown.push_str(word);
+            used += separator + word_cells;
+            any_word = true;
+            rest.remove(0);
+        }
+        lines.push(ShortcutLine {
+            markdown,
+            cells: used,
+        });
+        first = false;
+    }
+    lines
 }
 
 /// One table of commands: a row each, the command as it is typed and what it does.
@@ -201,23 +440,79 @@ fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
 /// it. Each table is measured on its own, because a table's first column is as
 /// wide as its longest command and so what is left for the second is its own.
 fn table(docs: &[CommandDoc], width: Option<usize>) -> String {
-    let room = width.and_then(|width| summary_room(docs, width));
+    let rows: Vec<Row> = docs
+        .iter()
+        .map(|doc| Row {
+            spelled: listed_spelled(doc),
+            summary: doc.summary.clone(),
+            aliases: doc
+                .aliases
+                .iter()
+                .map(|alias| format!("/{alias}"))
+                .collect(),
+        })
+        .collect();
+    table_rows(&rows, width)
+}
+
+/// The subcommands of `/parent`, with their full spellings in the first column.
+fn subcommands_table(parent: &str, docs: &[CommandDoc], width: Option<usize>) -> String {
+    let rows: Vec<Row> = docs
+        .iter()
+        .map(|doc| {
+            let usage = listed_usage(&doc.usage);
+            let spelled = match usage.is_empty() {
+                true => format!("{parent} {}", doc.name),
+                false => format!("{parent} {} {usage}", doc.name),
+            };
+            Row {
+                spelled,
+                summary: doc.summary.clone(),
+                aliases: doc
+                    .aliases
+                    .iter()
+                    .map(|alias| format!("{parent} {alias}"))
+                    .collect(),
+            }
+        })
+        .collect();
+    table_rows(&rows, width)
+}
+
+/// A table row before its cells are escaped: the command as it is typed, the
+/// description, and the full spellings of its aliases.
+struct Row {
+    spelled: String,
+    summary: String,
+    aliases: Vec<String>,
+}
+
+/// The rows of one two-column table, with the descriptions cut to `width`.
+fn table_rows(rows: &[Row], width: Option<usize>) -> String {
+    let room = width.and_then(|width| summary_room(rows, width));
     // An empty header row is how a Markdown table says it has no headers: the
     // surface draws the rows and nothing above them.
     let mut text = String::from("| | |\n| - | - |\n");
-    for doc in docs {
-        let aliases = match doc.aliases.is_empty() {
+    for row in rows {
+        let aliases = match row.aliases.is_empty() {
             true => String::new(),
-            false => format!(" (alias: {})", spellings(&doc.aliases)),
+            false => format!(
+                " (alias: {})",
+                row.aliases
+                    .iter()
+                    .map(|alias| format!("`{alias}`"))
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            ),
         };
         let description = match room {
-            Some(room) => fitted(&doc.summary, &aliases, room),
-            None => format!("{}{aliases}", doc.summary),
+            Some(room) => fitted(&row.summary, &aliases, room),
+            None => format!("{}{aliases}", row.summary),
         };
         let _ = writeln!(
             text,
             "| `{}` | {} |",
-            cell(&doc.spelled()),
+            cell(&row.spelled),
             cell(&description)
         );
     }
@@ -245,6 +540,30 @@ fn fitted(summary: &str, aliases: &str, room: usize) -> String {
 /// is left whole and wraps, because a cut to a word and a mark says nothing.
 const MIN_SUMMARY: usize = 12;
 
+/// The longest argument hint the `/help` listing spells out, in cells. A hint
+/// longer than this is reduced to `[cmd]` in the listing; `/help <name>` still
+/// spells the full usage.
+const USAGE_HINT_MAX: usize = 30;
+
+/// The argument hint as a `/help` table spells it: whole, or `[cmd]` when it is
+/// longer than the table's hint column allows.
+fn listed_usage(usage: &str) -> &str {
+    match list::cells(usage) > USAGE_HINT_MAX {
+        true => "[cmd]",
+        false => usage,
+    }
+}
+
+/// A command as the `/help` listing spells it: its name and the arguments it
+/// takes, with a hint too long for the table reduced to `[cmd]`.
+fn listed_spelled(doc: &CommandDoc) -> String {
+    let usage = listed_usage(&doc.usage);
+    match usage.is_empty() {
+        true => format!("/{}", doc.name),
+        false => format!("/{} {usage}", doc.name),
+    }
+}
+
 /// The cells a two-column table spends outside its text: a border and a space on
 /// each side of both columns.
 const GRID: usize = 7;
@@ -252,12 +571,13 @@ const GRID: usize = 7;
 /// How many cells a description may take for its row to stay on one line in a
 /// terminal `width` cells wide, or `None` when the commands leave too few to cut to.
 ///
-/// It is the width the transcript gives a block, less the table's grid and the
-/// widest command as it is typed, since the table gives the first column what its
-/// longest row needs and the second what is left.
-fn summary_room(docs: &[CommandDoc], width: usize) -> Option<usize> {
-    let names = docs.iter().map(|doc| list::cells(&doc.spelled())).max()?;
-    let room = width.checked_sub(MARK + GRID + names)?;
+/// It is the width the transcript gives a block — the terminal less the same
+/// margin on both sides — less the table's grid and the widest command as the
+/// listing spells it, since the table gives the first column what its longest row
+/// needs and the second what is left.
+fn summary_room(rows: &[Row], width: usize) -> Option<usize> {
+    let names = rows.iter().map(|row| list::cells(&row.spelled)).max()?;
+    let room = width.checked_sub(2 * MARK + GRID + names)?;
     (room >= MIN_SUMMARY).then_some(room)
 }
 
@@ -286,31 +606,107 @@ fn cell(text: &str) -> String {
 /// can be typed can be asked about. A spelling nothing answers to is reported as a
 /// name nobody has rather than as a failure, because the person is looking for
 /// something they saw somewhere: the list that has it is a keystroke away.
+#[cfg(test)]
 fn explained(docs: &[CommandDoc], name: &str) -> String {
-    let wanted = name.trim().trim_start_matches('/').to_lowercase();
-    let Some(doc) = docs
+    explained_at(docs, name, None)
+}
+
+/// What `/help <name>` says, with tables cut to the terminal's `width` when known.
+///
+/// A target may name a subcommand path (`/jobs list`, `jobs list`, `"/jobs list"`),
+/// with each word resolved through the command it follows. A command with
+/// subcommands lists them; a subcommand is explained like a command of its own.
+fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String {
+    let words: Vec<String> = name
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c| c == '"' || c == '\'')
+                .trim_start_matches('/')
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    let wanted = words.join(" ");
+    let Some(first) = words.first() else {
+        return format!(
+            "There is no command named `/{wanted}`; `/help` lists the ones this build has"
+        );
+    };
+    let Some(top) = docs
         .iter()
-        .find(|doc| doc.name == wanted || doc.aliases.contains(&wanted))
+        .find(|doc| doc.name == *first || doc.aliases.contains(first))
     else {
         return format!(
             "There is no command named `/{wanted}`; `/help` lists the ones this build has"
         );
     };
-    let mut text = format!("**`{}`**\n\n{}", doc.spelled(), doc.summary);
+    let mut chain: Vec<&CommandDoc> = vec![top];
+    for (at, word) in words.iter().enumerate().skip(1) {
+        let parent = *chain.last().expect("the chain starts with a command");
+        let Some(next) = parent
+            .subcommands
+            .iter()
+            .find(|doc| doc.name == *word || doc.aliases.contains(word))
+        else {
+            let parent_path = canonical_path(&chain);
+            let shown = format!("{parent_path} {}", words[at..].join(" "));
+            return format!(
+                "There is no subcommand named `{shown}`; `/help {parent_path}` lists the ones it has"
+            );
+        };
+        chain.push(next);
+    }
+    let doc = *chain.last().expect("the chain starts with a command");
+    let path = canonical_path(&chain);
+    let mut text = match doc.usage.is_empty() {
+        true => format!("**`{path}`**\n\n{}", doc.summary),
+        false => format!("**`{path} {}`**\n\n{}", doc.usage, doc.summary),
+    };
     if !doc.details.is_empty() {
         let _ = write!(text, "\n\n{}", doc.details);
     }
     if !doc.aliases.is_empty() {
-        let _ = write!(text, "\n\nOther spellings: {}", spellings(&doc.aliases));
+        let parent = match chain.len() {
+            1 => String::new(),
+            _ => canonical_path(&chain[..chain.len() - 1]),
+        };
+        let _ = write!(
+            text,
+            "\n\nOther spellings: {}",
+            spellings_at(&parent, &doc.aliases)
+        );
+    }
+    if !doc.subcommands.is_empty() {
+        let _ = write!(
+            text,
+            "\n\n**Subcommands**\n\n{}",
+            subcommands_table(&path, &doc.subcommands, width)
+        );
     }
     text
 }
 
-/// How a list of aliases reads inside a sentence: `` `/exit`, `/q` ``.
-fn spellings(aliases: &[String]) -> String {
+/// The canonical spelling of a resolved command path: `/jobs`, `/jobs logs`.
+fn canonical_path(chain: &[&CommandDoc]) -> String {
+    format!(
+        "/{}",
+        chain
+            .iter()
+            .map(|doc| doc.name.as_str())
+            .collect::<Vec<&str>>()
+            .join(" ")
+    )
+}
+
+/// How a list of aliases reads inside a sentence: `` `/exit`, `/q` ``. Under a
+/// parent command each alias carries the parent's path: `` `/jobs list` ``.
+fn spellings_at(parent: &str, aliases: &[String]) -> String {
     aliases
         .iter()
-        .map(|alias| format!("`/{alias}`"))
+        .map(|alias| match parent.is_empty() {
+            true => format!("`/{alias}`"),
+            false => format!("`{parent} {alias}`"),
+        })
         .collect::<Vec<String>>()
         .join(", ")
 }
@@ -677,6 +1073,14 @@ impl SlashCommand for Permissions {
         "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; with `ls` or `list` it reports the same."
     }
 
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "Show the approval policy and what has been granted")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details("With no argument, `/permissions` does the same."),
+        ]
+    }
+
     async fn run(
         &self,
         args: &str,
@@ -789,6 +1193,186 @@ impl SlashCommand for Sandbox {
         };
         services.print(&posture_markdown(&posture, granted));
         Ok(())
+    }
+}
+
+/// `/system-prompt`: the prompt the model reads, and what each part of it costs.
+struct SystemPrompt;
+
+#[async_trait]
+impl SlashCommand for SystemPrompt {
+    fn name(&self) -> &str {
+        "system-prompt"
+    }
+
+    fn summary(&self) -> &str {
+        "Show the system prompt the model reads and what each part costs"
+    }
+
+    fn details(&self) -> &str {
+        "Opens a page with the estimated size of each contribution and of the tool schema, then the exact prompt, command index included. It is the prompt the next request carries: `/reload` rebuilds it, and `servo session inspect request` shows what an earlier request sent. It is read-only, takes no arguments, and does not interrupt a running turn."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let report = session.system_prompt().await?;
+        services
+            .page(Page::text("System prompt", prompt_page(&report)))
+            .await
+    }
+}
+
+/// `/inspect`: every message of the session as the log holds it.
+struct Inspect;
+
+#[async_trait]
+impl SlashCommand for Inspect {
+    fn name(&self) -> &str {
+        "inspect"
+    }
+
+    fn summary(&self) -> &str {
+        "Look through the session's messages and the records behind them"
+    }
+
+    fn details(&self) -> &str {
+        "Opens a table of every message the session has committed: its id, who said it, its estimated size, the record it was written from, and the commands it ran. Opening a message shows every record about it exactly as the log stores it, with nothing cut. It is read-only, takes no arguments, and does not interrupt a running turn."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let inspection = session.inspect().await?;
+        if inspection.messages.is_empty() {
+            services.print("This session has no messages yet");
+            return Ok(());
+        }
+        services.page(inspection_page(&inspection)).await
+    }
+}
+
+/// What `/inspect` opens: a row per message, and behind each row the records about it.
+fn inspection_page(inspection: &Inspection) -> Page {
+    let rows: Vec<PageRow> = inspection
+        .messages
+        .iter()
+        .map(|message| {
+            let message = message.clone();
+            let unread = inspection.unread.clone();
+            PageRow::new([
+                message.id.to_string(),
+                message.role.clone(),
+                format!("~{}", message.tokens),
+                format!("seq {} {}", message.seq, message.kind),
+                commands_cell(&message.commands),
+            ])
+            .with_detail_lazy(move || records_text(&message, unread.as_deref()))
+        })
+        .collect();
+    let count = rows.len();
+    // A problem with the log is on the page's edge as well as in every detail, so a
+    // person who reads the table and never opens a row is still told.
+    let problem = if inspection.unread.is_some() {
+        " · log problem"
+    } else {
+        ""
+    };
+    let title = format!(
+        "Session · {count} {}{problem}",
+        if count == 1 { "message" } else { "messages" }
+    );
+    Page::table(
+        title,
+        ["Message", "Role", "Tokens", "Record", "Commands"],
+        rows,
+    )
+}
+
+/// What a message ran, in the width of a cell: nothing, the one command, or how many
+/// and the first.
+fn commands_cell(commands: &[String]) -> String {
+    match commands {
+        [] => "-".to_owned(),
+        [only] => only.clone(),
+        [first, ..] => format!("{} · {first}", commands.len()),
+    }
+}
+
+/// Every record about a message, in log order, each as the line the log stores it. A
+/// record the log had no line for says so where its line would be, and a log that could
+/// not be read says why before any of them.
+fn records_text(message: &InspectedMessage, unread: Option<&str>) -> String {
+    let mut text = String::new();
+    if let Some(why) = unread {
+        let _ = write!(text, "Problem with the log: {why}\n\n");
+    }
+    let records: Vec<String> = message
+        .records
+        .iter()
+        .map(|record| match &record.json {
+            Some(json) => format!("seq {}  {}\n{json}", record.seq, record.kind),
+            None => format!(
+                "seq {}  {}: not in the log on disk",
+                record.seq, record.kind
+            ),
+        })
+        .collect();
+    text.push_str(&records.join("\n\n"));
+    text
+}
+
+/// What the page `/system-prompt` opens says: how big the prompt is and where the
+/// size comes from, then the prompt as the model reads it.
+fn prompt_page(report: &PromptReport) -> String {
+    let mut text = format!(
+        "Prompt  ~{} tokens · base ~{} of {} · warning limit {}\n",
+        report.total_tokens,
+        report.base_tokens,
+        report.base_budget_tokens,
+        report.system_prompt_warn_limit
+    );
+    if let Some(warning) = &report.warning {
+        let _ = writeln!(text, "Warning: {warning}");
+    }
+    // One column for both tables, so a tool's size sits under a contribution's.
+    let width = report
+        .contributions
+        .iter()
+        .chain(&report.tools)
+        .map(|part| part.id.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(12);
+    text.push_str("\nContributions\n");
+    sizes(&mut text, &report.contributions, width);
+    text.push_str("\nTools\n");
+    match report.tools.is_empty() {
+        true => text.push_str("  None: this session sends the prompt alone\n"),
+        false => sizes(&mut text, &report.tools, width),
+    }
+    text.push_str("\nThe prompt, exactly as the model reads it\n\n");
+    text.push_str(&report.text);
+    text
+}
+
+/// One line per part, its name at the left in `width` cells and what it costs in
+/// columns.
+fn sizes(text: &mut String, parts: &[PromptSize], width: usize) {
+    for part in parts {
+        let _ = writeln!(
+            text,
+            "  {:<width$}  {:>7} B  {:>8} tok",
+            part.id,
+            part.bytes,
+            format!("~{}", part.tokens)
+        );
     }
 }
 
@@ -1424,6 +2008,32 @@ impl SlashCommand for Plugin {
          effect in the next session."
     }
 
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "List installed plugins")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details("With no argument, `/plugin` does the same."),
+            CommandDoc::new("enable", "Enable an installed plugin")
+                .with_usage("<name>")
+                .with_details(
+                    "Writes the user config for the named plugin and reports its rebuilt \
+                     contributions. Refused for a required plugin, the active frontend plugin, \
+                     or a plugin providing the selected provider, executor, or context policy. \
+                     Changes to its own contributions arrive after `/reload`; a plugin that \
+                     owns a frontend takes effect in the next session.",
+                ),
+            CommandDoc::new("disable", "Disable an installed plugin")
+                .with_usage("<name>")
+                .with_details(
+                    "Writes the user config for the named plugin and reports its rebuilt \
+                     contributions. Refused for a required plugin, the active frontend plugin, \
+                     or a plugin providing the selected provider, executor, or context policy. \
+                     Changes to its own contributions arrive after `/reload`; a plugin that \
+                     owns a frontend takes effect in the next session.",
+                ),
+        ]
+    }
+
     async fn run(
         &self,
         args: &str,
@@ -1631,6 +2241,29 @@ impl SlashCommand for Config {
          (after `/reload`, in the next session, or after a restart) and never applies \
          it to the running session. A key is one word: a quoted key segment holding a \
          space is split at the space."
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "List every key the user config sets")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details("With no argument, `/config` does the same."),
+            CommandDoc::new("get", "Print one key's value")
+                .with_usage("<key>")
+                .with_details("Reads the key from the user config file."),
+            CommandDoc::new("set", "Set one key in the user config")
+                .with_usage("<key> <value>")
+                .with_details(
+                    "Takes the rest of the line after the key as the value, read as JSON when \
+                     it parses and as text otherwise. Validated first and refused without \
+                     touching the file. Never applies it to the running session.",
+                ),
+            CommandDoc::new("unset", "Remove one key from the user config")
+                .with_usage("<key>")
+                .with_details(
+                    "Removes the key from the user config file after validating the change.",
+                ),
+        ]
     }
 
     async fn run(
@@ -1989,6 +2622,10 @@ mod tests {
         finished: bool,
         /// The names the session was given.
         renames: Mutex<Vec<String>>,
+        /// What the session says its system prompt is.
+        prompt: Option<PromptReport>,
+        /// What the session says it has committed.
+        inspection: Option<Inspection>,
     }
 
     impl Fake {
@@ -2005,6 +2642,8 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
+                inspection: None,
             })
         }
 
@@ -2023,6 +2662,8 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
+                inspection: None,
             })
         }
 
@@ -2040,6 +2681,8 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: true,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
+                inspection: None,
             })
         }
 
@@ -2056,6 +2699,8 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
+                inspection: None,
             })
         }
 
@@ -2074,6 +2719,8 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
+                inspection: None,
             })
         }
 
@@ -2107,8 +2754,26 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
+                inspection: None,
                 reload_error: false,
             })
+        }
+
+        /// A session that says its system prompt is `report`.
+        fn prompting(report: PromptReport) -> Arc<Self> {
+            let mut fake = Self::ready();
+            let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+            this.prompt = Some(report);
+            fake
+        }
+
+        /// A session that says it has committed what `inspection` holds.
+        fn inspecting(inspection: Inspection) -> Arc<Self> {
+            let mut fake = Self::ready();
+            let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+            this.inspection = Some(inspection);
+            fake
         }
 
         /// A session whose log will not take `reasoning.changed`.
@@ -2169,6 +2834,18 @@ mod tests {
 
         fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
             self.posture.clone()
+        }
+
+        async fn system_prompt(&self) -> Result<PromptReport> {
+            self.prompt.clone().ok_or_else(|| {
+                Error::Other("the session has not published its system prompt".into())
+            })
+        }
+
+        async fn inspect(&self) -> Result<Inspection> {
+            self.inspection
+                .clone()
+                .ok_or_else(|| Error::Other("this session cannot be inspected".into()))
         }
 
         // A session that will not take a model is one whose log will not take a
@@ -2507,6 +3184,10 @@ mod tests {
         quit: Mutex<bool>,
         replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
         replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
+        /// What the commands asked to be shown as a page.
+        pages: Mutex<Vec<Page>>,
+        /// Whether the surface can show a page.
+        paging: bool,
     }
 
     impl Said {
@@ -2525,7 +3206,22 @@ mod tests {
                 quit: Mutex::new(false),
                 replaced: Mutex::new(None),
                 replaced_statuses: Mutex::new(None),
+                pages: Mutex::new(Vec::new()),
+                paging: true,
             }
+        }
+
+        /// The same surface, with nowhere to show a page.
+        fn without_pages(mut self) -> Self {
+            self.paging = false;
+            self
+        }
+
+        fn pages(&self) -> Vec<Page> {
+            self.pages
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
         }
 
         /// The same surface, with the person taking row `at` of whatever it is
@@ -2610,6 +3306,17 @@ mod tests {
             Ok(self.pick)
         }
 
+        async fn page(&self, page: Page) -> Result<()> {
+            if !self.paging {
+                return Err(Error::Invalid("this surface cannot show a page".into()));
+            }
+            self.pages
+                .lock()
+                .expect("the record is not poisoned")
+                .push(page);
+            Ok(())
+        }
+
         fn manager(&self) -> Arc<dyn SessionManager> {
             self.manager.clone()
         }
@@ -2640,6 +3347,296 @@ mod tests {
         fn quit(&self) {
             *self.quit.lock().expect("the record is not poisoned") = true;
         }
+    }
+
+    fn prompt_report() -> PromptReport {
+        let mut report = PromptReport::default();
+        report.text = "You are servo.\n\nCommands:\n- bash".to_owned();
+        report.contributions = vec![
+            PromptSize::new("core.base", 376, 94),
+            PromptSize::new("skills.index", 1_200, 300),
+        ];
+        report.tools = vec![PromptSize::new("bash", 600, 150)];
+        report.total_tokens = 394;
+        report.base_tokens = 94;
+        report.base_budget_tokens = 100;
+        report.system_prompt_warn_limit = 4_000;
+        report
+    }
+
+    /// The page opens on the size and where it comes from, and the prompt itself
+    /// follows exactly as the model reads it.
+    #[test]
+    fn the_prompt_page_says_what_it_costs_before_it_says_what_it_is() {
+        assert_eq!(
+            prompt_page(&prompt_report()),
+            "Prompt  ~394 tokens · base ~94 of 100 · warning limit 4000\n\
+             \n\
+             Contributions\n\
+             \x20 core.base         376 B       ~94 tok\n\
+             \x20 skills.index     1200 B      ~300 tok\n\
+             \n\
+             Tools\n\
+             \x20 bash              600 B      ~150 tok\n\
+             \n\
+             The prompt, exactly as the model reads it\n\
+             \n\
+             You are servo.\n\
+             \n\
+             Commands:\n\
+             - bash"
+        );
+    }
+
+    /// A prompt over its limit says so under the size, as startup does, and a
+    /// session with no tools says that rather than listing nothing.
+    #[test]
+    fn the_prompt_page_carries_the_warning_and_says_when_there_are_no_tools() {
+        let mut report = prompt_report();
+        report.warning = Some("system prompt is about 394 tokens, over the limit".to_owned());
+        report.tools.clear();
+        let page = prompt_page(&report);
+        assert!(
+            page.contains(
+                "warning limit 4000\nWarning: system prompt is about 394 tokens, over the limit\n\nContributions"
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("Tools\n  None: this session sends the prompt alone\n"),
+            "{page}"
+        );
+    }
+
+    /// An id longer than the column widens it for every row of both tables, so the
+    /// numbers stay in their columns.
+    #[test]
+    fn a_long_contribution_id_widens_the_column_for_every_row() {
+        let mut report = prompt_report();
+        report.contributions = vec![
+            PromptSize::new("plugin.a-very-long-contribution-id", 8, 2),
+            PromptSize::new("core.base", 376, 94),
+        ];
+        let page = prompt_page(&report);
+        let columns: Vec<usize> = page
+            .lines()
+            .filter(|line| line.ends_with(" tok"))
+            .map(|line| line.find(" B ").expect("a size column"))
+            .collect();
+        assert_eq!(columns.len(), 3, "{page}");
+        assert!(columns.windows(2).all(|pair| pair[0] == pair[1]), "{page}");
+    }
+
+    /// `/system-prompt` opens the session's prompt as a page and prints nothing to
+    /// the conversation.
+    #[tokio::test]
+    async fn system_prompt_opens_the_sessions_prompt_as_a_page() {
+        let said = Said::new();
+        let session = Fake::prompting(prompt_report());
+        SystemPrompt
+            .run("", &said, session)
+            .await
+            .expect("the prompt is shown");
+        let pages = said.pages();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(
+            pages[0],
+            Page::text("System prompt", prompt_page(&prompt_report()))
+        );
+        assert!(said.said().is_empty(), "the conversation is left alone");
+    }
+
+    /// A session that cannot say its prompt is a command that fails with the
+    /// session's reason, and shows no page.
+    #[tokio::test]
+    async fn system_prompt_fails_with_the_sessions_reason_when_it_has_none() {
+        let said = Said::new();
+        let error = SystemPrompt
+            .run("", &said, Fake::ready())
+            .await
+            .expect_err("the session has no prompt to show");
+        assert!(error.to_string().contains("system prompt"), "{error}");
+        assert!(said.pages().is_empty());
+    }
+
+    /// A surface with nowhere to show a page refuses, and the person is told so
+    /// rather than shown nothing.
+    #[tokio::test]
+    async fn system_prompt_fails_on_a_surface_that_cannot_show_a_page() {
+        let said = Said::new().without_pages();
+        let error = SystemPrompt
+            .run("", &said, Fake::prompting(prompt_report()))
+            .await
+            .expect_err("the surface has no page");
+        assert!(error.to_string().contains("cannot show a page"), "{error}");
+    }
+
+    fn inspection() -> Inspection {
+        use servo_agent_sdk::{MsgId, StoredRecord};
+        let mut said = InspectedMessage::new(MsgId::from("msg_1"), "user", 1, "user.message");
+        said.tokens = 3;
+        said.records = vec![StoredRecord::new(
+            1,
+            "user.message",
+            Some(r#"{"seq":1,"type":"user.message"}"#.into()),
+        )];
+        let mut ran = InspectedMessage::new(MsgId::from("msg_2"), "assistant", 3, "model.response");
+        ran.tokens = 1_250;
+        ran.commands = vec!["ls -la".to_owned(), "cargo test".to_owned()];
+        ran.records = vec![
+            StoredRecord::new(3, "model.response", Some(r#"{"seq":3}"#.into())),
+            StoredRecord::new(4, "tool.started", None),
+        ];
+        let mut one = InspectedMessage::new(MsgId::from("msg_3"), "assistant", 9, "model.response");
+        one.commands = vec!["git status".to_owned()];
+        one.records = vec![StoredRecord::new(9, "model.response", None)];
+        let mut inspection = Inspection::default();
+        inspection.messages = vec![said, ran, one];
+        inspection
+    }
+
+    /// A row is a message at a glance: its id, who said it, what it cost, the record it
+    /// came from, and what it ran, with the count when it ran more than one thing.
+    #[test]
+    fn the_inspection_page_is_a_row_per_message() {
+        let page = inspection_page(&inspection());
+        assert_eq!(page.title, "Session · 3 messages");
+        let servo_agent_sdk::PageContent::Table { columns, rows } = page.content else {
+            panic!("the inspection is a table");
+        };
+        assert_eq!(columns, ["Message", "Role", "Tokens", "Record", "Commands"]);
+        let cells: Vec<&[String]> = rows.iter().map(|row| row.cells.as_slice()).collect();
+        assert_eq!(cells[0], ["msg_1", "user", "~3", "seq 1 user.message", "-"]);
+        assert_eq!(
+            cells[1],
+            [
+                "msg_2",
+                "assistant",
+                "~1250",
+                "seq 3 model.response",
+                "2 · ls -la"
+            ]
+        );
+        assert_eq!(cells[2][4], "git status");
+    }
+
+    /// Opening a row shows every record about it in log order, each exactly as the log
+    /// stores it, and a record the log had no line for says so where its line would be.
+    #[test]
+    fn a_rows_detail_is_its_records_as_stored_and_names_the_ones_the_log_lacks() {
+        let page = inspection_page(&inspection());
+        let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
+            panic!("the inspection is a table");
+        };
+        let text =
+            |detail: Option<&servo_agent_sdk::PageDetail>| detail.map(|d| d.text().into_owned());
+        assert_eq!(
+            text(rows[0].detail.as_ref()).as_deref(),
+            Some("seq 1  user.message\n{\"seq\":1,\"type\":\"user.message\"}")
+        );
+        assert_eq!(
+            text(rows[1].detail.as_ref()).as_deref(),
+            Some(
+                "seq 3  model.response\n{\"seq\":3}\n\nseq 4  tool.started: not in the log on disk"
+            )
+        );
+    }
+
+    /// A problem with the log is on the page's edge and at the top of every detail, so the
+    /// missing lines are not mistaken for lines that were never written.
+    #[test]
+    fn a_log_that_could_not_be_read_says_why_above_the_records() {
+        let mut unread = inspection();
+        unread.unread = Some("this session keeps no log on disk".to_owned());
+        let page = inspection_page(&unread);
+        assert_eq!(page.title, "Session · 3 messages · log problem");
+        let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
+            panic!("the inspection is a table");
+        };
+        for row in &rows {
+            let detail = row.detail.as_ref().expect("a detail").text();
+            assert!(
+                detail
+                    .starts_with("Problem with the log: this session keeps no log on disk\n\nseq "),
+                "{detail}"
+            );
+        }
+    }
+
+    /// One message is a message, not "1 messages".
+    #[test]
+    fn the_title_counts_one_message_in_the_singular() {
+        let mut one = inspection();
+        one.messages.truncate(1);
+        assert_eq!(inspection_page(&one).title, "Session · 1 message");
+    }
+
+    /// `/inspect` opens the session's messages as a page and prints nothing.
+    #[tokio::test]
+    async fn inspect_opens_the_sessions_messages_as_a_page() {
+        let said = Said::new();
+        Inspect
+            .run("", &said, Fake::inspecting(inspection()))
+            .await
+            .expect("the session is inspected");
+        let [shown] = said.pages().try_into().expect("one page");
+        let expected = inspection_page(&inspection());
+        assert_eq!(shown.title, expected.title);
+        let (
+            servo_agent_sdk::PageContent::Table {
+                columns: got_columns,
+                rows: got_rows,
+            },
+            servo_agent_sdk::PageContent::Table { columns, rows },
+        ) = (&shown.content, &expected.content)
+        else {
+            panic!("the inspection is a table");
+        };
+        assert_eq!(got_columns, columns);
+        let cells = |rows: &[servo_agent_sdk::PageRow]| {
+            rows.iter().map(|row| row.cells.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(cells(got_rows), cells(rows));
+        let detail =
+            |row: &servo_agent_sdk::PageRow| row.detail.as_ref().map(|d| d.text().into_owned());
+        assert_eq!(
+            got_rows.iter().map(detail).collect::<Vec<_>>(),
+            rows.iter().map(detail).collect::<Vec<_>>()
+        );
+        assert!(said.said().is_empty(), "the conversation is left alone");
+    }
+
+    /// A session with nothing committed has nothing to look through: the person is told
+    /// so in the conversation and no empty page is opened over it.
+    #[tokio::test]
+    async fn inspect_says_so_when_there_is_nothing_to_look_through() {
+        let said = Said::new();
+        Inspect
+            .run("", &said, Fake::inspecting(Inspection::default()))
+            .await
+            .expect("an empty session is not a failure");
+        assert!(said.pages().is_empty());
+        assert_eq!(said.said(), ["This session has no messages yet"]);
+    }
+
+    /// A session that cannot be inspected is a command that fails with the session's
+    /// reason, and a surface with no pages fails with its own.
+    #[tokio::test]
+    async fn inspect_fails_with_the_reason_of_whatever_cannot_do_it() {
+        let said = Said::new();
+        let error = Inspect
+            .run("", &said, Fake::ready())
+            .await
+            .expect_err("the session cannot be inspected");
+        assert!(error.to_string().contains("cannot be inspected"), "{error}");
+        assert!(said.pages().is_empty());
+
+        let bare = Said::new().without_pages();
+        let error = Inspect
+            .run("", &bare, Fake::inspecting(inspection()))
+            .await
+            .expect_err("the surface has no page");
+        assert!(error.to_string().contains("cannot show a page"), "{error}");
     }
 
     /// Every spelling this surface contributes is listed, so `/help` and the
@@ -2694,7 +3691,12 @@ mod tests {
             "one line names `/exit`: {said}"
         );
         assert_eq!(
-            said.lines().filter(|line| line.starts_with("| `")).count(),
+            said.split_once("\n**Shortcuts**\n\n")
+                .expect("a shortcuts section")
+                .0
+                .lines()
+                .filter(|line| line.starts_with("| `"))
+                .count(),
             commands.len(),
             "one row per command: {said}"
         );
@@ -2707,10 +3709,18 @@ mod tests {
     fn help_is_a_table_without_headers() {
         let commands = builtins();
         let said = listing(crate::surface::listed(&commands), None);
-        let rows: Vec<&str> = said.lines().take(3).collect();
+        let rows: Vec<&str> = said
+            .lines()
+            .skip_while(|line| *line != "| | |")
+            .take(3)
+            .collect();
         assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
         assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
         assert!(rows[2].starts_with("| `/new` | "), "{:?}", rows[2]);
+        assert!(
+            said.starts_with("**Slash Commands**\n\n| | |\n| - | - |\n"),
+            "{said}"
+        );
         assert!(
             said.lines()
                 .any(|line| line.starts_with("| `/resume [session-id]` | ")),
@@ -2723,6 +3733,120 @@ mod tests {
         assert!(
             !said.contains("not sent to the model"),
             "the table is the list and nothing after it: {said}"
+        );
+    }
+
+    /// The listing teaches the common gestures and default keys between the
+    /// commands and the skills, as a compact list rather than a table.
+    #[test]
+    fn help_lists_common_shortcuts_between_commands_and_skills() {
+        let mut docs = crate::surface::listed(&builtins());
+        docs.push(skill("review", "", "Reviews a pull request"));
+        let said = listing(docs, None);
+        let commands = said.find("**Slash Commands**").expect("commands");
+        let shortcuts = said.find("**Shortcuts**").expect("shortcuts");
+        let skills = said.find("**Skills**").expect("skills");
+        assert!(commands < shortcuts && shortcuts < skills, "{said}");
+        let section = said
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("a shortcuts section")
+            .1
+            .split_once("\n**Skills**")
+            .expect("skills follow")
+            .0;
+        assert!(
+            !section.contains('|'),
+            "shortcuts are not a table: {section}"
+        );
+        let lines: Vec<&str> = section.lines().map(|line| line.trim_end()).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "`@` for file mentions",
+                "`!` for shell commands",
+                "`/` for commands and skills",
+                "`Ctrl+E` to edit the prompt in your editor",
+                "`Shift+Enter` to add a line",
+                "`Tab` to complete commands and file mentions",
+                "`Ctrl+Enter` to queue a message while a turn runs",
+                "`Ctrl+O` to expand or collapse the newest output",
+                "`Ctrl+C` to interrupt, clear, or leave",
+                "`Esc` to close a list, cancel a turn, or dismiss a question",
+                "`Up / Down` to recall prompts or move between lines",
+                "`Ctrl+End` to follow the newest output",
+            ],
+            "{section}"
+        );
+    }
+
+    /// On a terminal the shortcuts flow into columns, and an item too wide for
+    /// its column wraps there without turning the section into a table.
+    #[test]
+    fn help_shortcuts_flow_into_columns_and_wrap_inside_them() {
+        let docs = crate::surface::listed(&builtins());
+        let wide = listing(docs.clone(), Some(120));
+        let wide_section = wide
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("a shortcuts section")
+            .1;
+        assert!(!wide_section.contains('|'), "{wide_section}");
+        let rows = rendered_rows(&wide, 120 - MARK);
+        assert!(
+            rows.iter().any(|row| {
+                row.contains("for file mentions") && row.contains("to complete commands and file")
+            }),
+            "wide terminals put shortcuts in columns: {rows:#?}"
+        );
+        let palette = servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        );
+        let chrome = crate::markdown::Chrome::new(&palette);
+        let lines = crate::markdown::render(&wide, 120 - MARK, chrome);
+        let row = lines
+            .iter()
+            .find(|line| {
+                let text: String = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect();
+                text.contains("for file mentions")
+            })
+            .expect("the shortcuts row");
+        let key = row
+            .spans
+            .iter()
+            .find(|span| span.content.contains('@'))
+            .expect("the @ key");
+        let mention = row
+            .spans
+            .iter()
+            .find(|span| span.content == "for")
+            .unwrap_or_else(|| panic!("no action span: {row:#?}"));
+        assert_eq!(
+            key.style.fg, chrome.steer.fg,
+            "a mention key is the send control blue, not cyan: {row:?}"
+        );
+        assert_ne!(
+            mention.style.fg, chrome.steer.fg,
+            "the action stays plain: {row:?}"
+        );
+        let narrow = listing(docs, Some(40));
+        let narrow_section = narrow
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("a shortcuts section")
+            .1;
+        assert!(!narrow_section.contains('|'), "{narrow_section}");
+        let rows = rendered_rows(&narrow, 40 - MARK);
+        assert!(
+            rows.iter().any(|row| row.contains("question")),
+            "a long shortcut wraps inside its column: {rows:#?}"
+        );
+        assert!(
+            rows.iter().all(|row| list::cells(row) < 40),
+            "every shortcut stays inside the terminal: {rows:#?}"
         );
     }
 
@@ -2802,8 +3926,9 @@ mod tests {
         for width in [200, 120, 100, 80, 60] {
             let said = listing(docs.clone(), Some(width));
             let rows = rendered_rows(&said, width - MARK);
-            // Every row of either table is one line: a command wrapping onto a
-            // second line would be a second row drawn between the same borders.
+            // Every row of every command table is one line: a command wrapping
+            // onto a second line would be a second row drawn between the same
+            // borders. The shortcuts are a list and may wrap.
             let drawn = rows.iter().filter(|row| row.contains('│')).count();
             assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
             assert!(
@@ -2832,23 +3957,34 @@ mod tests {
         );
     }
 
-    /// Commands of a kind are not mixed in with the ones a build ships: they follow
-    /// them in a table of their own under the kind's name, and the table does not
-    /// repeat the kind in every description.
+    /// Commands of a kind are not mixed in with the ones a build ships: skills follow
+    /// every other command in a table of their own at the very bottom under the kind's
+    /// name, and the table does not repeat the kind in every description.
     #[test]
     fn commands_of_a_kind_are_listed_in_a_table_of_their_own() {
         let mut docs = crate::surface::listed(&builtins());
         docs.push(skill("review", "[pr]", "Reviews a pull request"));
         docs.push(skill("deploy", "", "Ships it"));
         let said = listing(docs, None);
-        let (shipped, skills) = said
+        let (shipped, rest) = said
+            .split_once("\n**Shortcuts**\n\n")
+            .unwrap_or_else(|| panic!("a Shortcuts heading splits the tables: {said}"));
+        let (shortcuts, skills) = rest
             .split_once("\n**Skills**\n\n")
             .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
+        assert!(shipped.starts_with("**Slash Commands**\n\n"), "{said}");
         assert!(shipped.contains("`/effort [level]`"), "{shipped}");
-        assert!(!shipped.contains("`/plugin"), "{shipped}");
+        assert!(
+            shipped.contains("`/quit`"),
+            "every listed command comes before the shortcuts: {shipped}"
+        );
         assert!(
             !shipped.contains("/review") && !shipped.contains("/deploy"),
             "{shipped}"
+        );
+        assert!(
+            shortcuts.contains("`@` for file mentions"),
+            "the shortcuts sit between the commands and skills: {shortcuts}"
         );
         assert!(
             skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
@@ -2856,16 +3992,25 @@ mod tests {
         );
         assert!(!said.contains("[Skill]"), "{said}");
         assert_eq!(said.matches("**Skills**").count(), 1);
+        assert_eq!(said.matches("**Shortcuts**").count(), 1);
+        assert_eq!(said.matches("**Slash Commands**").count(), 1);
     }
 
-    /// Each kind gets its own table, in the order the kinds first appear, and a
-    /// build with no commands of a kind has no heading for it.
+    /// Each kind gets its own table, in the order the kinds first appear, with
+    /// skills last after every other table and the shortcuts, and a build with no
+    /// commands of a kind has no heading for it.
     #[test]
     fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
         let mut docs = vec![doc("quit", "", "Leave")];
+        let only = listing(docs.clone(), None);
+        let commands = only
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("an ordinary command has no kind heading")
+            .0;
+        assert!(commands.starts_with("**Slash Commands**\n\n"), "{only}");
         assert!(
-            !listing(docs.clone(), None).contains("**"),
-            "no kind, no heading"
+            !commands.contains("**Skills**") && !commands.contains("**Macros**"),
+            "no kind, no kind heading: {only}"
         );
         let mut macro_doc = skill("record", "", "Records keys");
         macro_doc.kind = Some("Macro".to_owned());
@@ -2875,13 +4020,54 @@ mod tests {
         let said = listing(docs, None);
         let skills = said.find("**Skills**").expect("a Skills table");
         let macros = said.find("**Macros**").expect("a Macros table");
-        assert!(skills < macros, "{said}");
-        let between = &said[skills..macros];
+        let shortcuts = said.find("**Shortcuts**").expect("a Shortcuts table");
+        assert!(macros < shortcuts && shortcuts < skills, "{said}");
+        let between = &said[macros..skills];
         assert!(
-            between.contains("/review") && between.contains("/deploy"),
+            between.contains("/record"),
+            "the macro sits in the table before skills: {said}"
+        );
+        assert!(
+            between.contains("`Ctrl+E` to edit the prompt in your editor"),
+            "the shortcuts sit before skills: {said}"
+        );
+        assert!(
+            said[skills..].contains("/review") && said[skills..].contains("/deploy"),
             "{said}"
         );
-        assert!(!between.contains("/record"), "{said}");
+        assert!(!between.contains("/review"), "{said}");
+    }
+
+    /// A usage hint too long for the listing is reduced to `[cmd]`, while
+    /// `/help <name>` still spells the command's full usage.
+    #[test]
+    fn a_long_usage_hint_is_reduced_to_cmd_in_the_listing() {
+        let fits = format!("[{}]", "x".repeat(28));
+        let wide = format!("[{}]", "x".repeat(29));
+        let jobs = doc(
+            "jobs",
+            "[list | logs <id> [--tail N | --from BYTE] | kill <id>]",
+            "List jobs",
+        );
+        let said = listing(
+            vec![
+                doc("fits", &fits, "Fits"),
+                doc("wide", &wide, "Too long"),
+                jobs.clone(),
+            ],
+            None,
+        );
+        assert!(
+            said.contains(&format!("| `/fits {fits}` | Fits |")),
+            "{said}"
+        );
+        assert!(said.contains("| `/wide [cmd]` | Too long |"), "{said}");
+        assert!(said.contains("| `/jobs [cmd]` | List jobs |"), "{said}");
+        let full = explained(&[jobs], "jobs");
+        assert!(
+            full.starts_with("**`/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`**"),
+            "{full}"
+        );
     }
 
     /// Each table is cut to the room its own first column leaves: a long name in
@@ -2901,7 +4087,7 @@ mod tests {
                     "Leave the surface and all of the things in it for good",
                 ),
             ],
-            Some(70),
+            Some(75),
         );
         let row = |name: &str| {
             said.lines()
@@ -2936,9 +4122,23 @@ mod tests {
             "{kept}"
         );
         let dropped = listing(vec![quit.clone()], Some(40));
-        let row = dropped.lines().last().expect("a row");
+        let row = dropped
+            .lines()
+            .find(|line| line.contains("`/quit`"))
+            .expect("a /quit row");
         assert!(row.contains('…') && !row.contains("alias"), "{dropped}");
-        assert_eq!(rendered_rows(&dropped, 40 - MARK).len(), 3, "{dropped}");
+        let command_table = dropped
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("the shortcuts follow the commands")
+            .0
+            .split_once("\n\n")
+            .expect("the command table follows its heading")
+            .1;
+        assert_eq!(
+            rendered_rows(command_table, 40 - MARK).len(),
+            3,
+            "{dropped}"
+        );
         let whole = listing(vec![doc("q", "", "Leave")], Some(60));
         assert!(whole.contains("| Leave |"), "{whole}");
     }
@@ -2997,6 +4197,173 @@ mod tests {
         );
     }
 
+    /// A command with subcommands lists them by their full spellings in its own
+    /// help, and a path reaches one directly with or without its slashes.
+    #[test]
+    fn help_of_a_command_lists_its_subcommands_and_explains_one_by_path() {
+        let docs = vec![
+            doc(
+                "jobs",
+                "[list | logs <id> [--tail N | --from BYTE] | kill <id>]",
+                "Manage background jobs",
+            )
+            .with_details("Run jobs in the background.")
+            .with_subcommands(vec![
+                doc("list", "", "List this session's background jobs"),
+                doc(
+                    "logs",
+                    "<id> [--tail N | --from BYTE]",
+                    "Read a background job's log",
+                )
+                .with_details("Reads the job's log."),
+                doc("kill", "<id>", "Stop a background job"),
+                doc(
+                    "watch",
+                    "<id> [--follow | --no-follow] [--interval N]",
+                    "Watch a background job",
+                ),
+            ]),
+            doc("mcp", "[command]", "Configure MCP servers").with_subcommands(vec![
+                doc("ls", "", "List configured MCP servers").with_aliases(vec!["list".to_owned()]),
+                doc("rm", "<name>", "Remove an MCP server")
+                    .with_aliases(vec!["remove".to_owned(), "delete".to_owned()]),
+            ]),
+        ];
+        let jobs = explained(&docs, "jobs");
+        assert!(
+            jobs.starts_with("**`/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`**"),
+            "{jobs}"
+        );
+        assert!(jobs.contains("**Subcommands**"), "{jobs}");
+        assert!(
+            jobs.contains("| `/jobs list` | List this session's background jobs |"),
+            "{jobs}"
+        );
+        assert!(
+            jobs.contains(
+                "| `/jobs logs <id> [--tail N \\| --from BYTE]` | Read a background job's log |"
+            ),
+            "{jobs}"
+        );
+        assert!(
+            jobs.contains("| `/jobs kill <id>` | Stop a background job |"),
+            "{jobs}"
+        );
+        assert!(
+            jobs.contains("| `/jobs watch [cmd]` | Watch a background job |"),
+            "a hint too long for the column is reduced to [cmd]: {jobs}"
+        );
+
+        let logs = explained(&docs, "jobs logs");
+        assert!(
+            logs.starts_with("**`/jobs logs <id> [--tail N | --from BYTE]`**"),
+            "{logs}"
+        );
+        assert!(logs.contains("Reads the job's log."), "{logs}");
+        assert_eq!(
+            explained(&docs, "/jobs list"),
+            explained(&docs, "jobs list")
+        );
+        assert_eq!(
+            explained(&docs, "/jobs logs"),
+            logs,
+            "the detail spelling reaches the same subcommand"
+        );
+        assert_eq!(
+            explained(&docs, "\"/jobs logs\""),
+            logs,
+            "a quoted path reaches it too"
+        );
+        assert_eq!(
+            explained(&docs, "jobs nope"),
+            "There is no subcommand named `/jobs nope`; `/help /jobs` lists the ones it has"
+        );
+    }
+
+    /// A subcommand's aliases are named under their parent, both in its own help
+    /// and in its row of the parent's table, and resolve to the canonical name.
+    #[test]
+    fn help_resolves_subcommand_aliases_under_their_parent() {
+        let docs = vec![
+            doc("mcp", "[command]", "Configure MCP servers").with_subcommands(vec![
+                doc("ls", "", "List configured MCP servers").with_aliases(vec!["list".to_owned()]),
+                doc("rm", "<name>", "Remove an MCP server")
+                    .with_aliases(vec!["remove".to_owned(), "delete".to_owned()]),
+            ]),
+        ];
+        let mcp = explained(&docs, "mcp");
+        assert!(
+            mcp.contains("| `/mcp ls` | List configured MCP servers (alias: `/mcp list`) |"),
+            "{mcp}"
+        );
+        assert!(
+            mcp.contains(
+                "| `/mcp rm <name>` | Remove an MCP server (alias: `/mcp remove`, `/mcp delete`) |"
+            ),
+            "{mcp}"
+        );
+        let list = explained(&docs, "mcp list");
+        assert!(list.starts_with("**`/mcp ls`**"), "{list}");
+        assert!(
+            list.contains("Other spellings: `/mcp list`"),
+            "the alias carries its parent: {list}"
+        );
+        assert_eq!(explained(&docs, "mcp ls"), list);
+        assert_eq!(explained(&docs, "/mcp list"), list);
+        let rm = explained(&docs, "mcp delete");
+        assert!(rm.starts_with("**`/mcp rm <name>`**"), "{rm}");
+        assert!(
+            rm.contains("Other spellings: `/mcp remove`, `/mcp delete`"),
+            "{rm}"
+        );
+        assert_eq!(
+            explained(&docs, "mcp nope"),
+            "There is no subcommand named `/mcp nope`; `/help /mcp` lists the ones it has"
+        );
+    }
+
+    /// Every subcommand a built-in documents can be asked about, and `/help` says
+    /// which nested commands it accepts.
+    #[test]
+    fn every_builtin_subcommand_can_be_asked_about() {
+        let docs = crate::surface::listed(&builtins());
+        let help = explained(&docs, "help");
+        assert!(
+            help.contains("`/help <command> <subcommand>`")
+                && help.contains("`/help /<command> <subcommand>`"),
+            "{help}"
+        );
+        for doc in &docs {
+            for sub in &doc.subcommands {
+                let path = format!("{} {}", doc.name, sub.name);
+                let said = explained(&docs, &path);
+                assert!(
+                    !said.contains("There is no subcommand"),
+                    "{path} is explained: {said}"
+                );
+                assert!(
+                    said.starts_with(&format!("**`/{path}")),
+                    "the heading names the full path: {said}"
+                );
+                for alias in &sub.aliases {
+                    assert_eq!(
+                        explained(&docs, &format!("{} {}", doc.name, alias)),
+                        said,
+                        "{alias} is another way to say {path}"
+                    );
+                }
+            }
+        }
+        let plugin = explained(&docs, "plugin");
+        assert!(plugin.contains("| `/plugin ls` | "), "{plugin}");
+        assert!(plugin.contains("(alias: `/plugin list`)"), "{plugin}");
+        let list = explained(&docs, "plugin list");
+        assert!(list.starts_with("**`/plugin ls`**"), "{list}");
+        assert!(list.contains("Other spellings: `/plugin list`"), "{list}");
+        let set = explained(&docs, "config set");
+        assert!(set.starts_with("**`/config set <key> <value>`**"), "{set}");
+    }
+
     /// `/help <name>` is a question about one command, not a listing: the answer
     /// starts with the way that command is typed and does not repeat the table.
     #[tokio::test]
@@ -3030,9 +4397,13 @@ mod tests {
     fn help_lists_the_commands_in_the_order_a_session_uses_them() {
         let commands = builtins();
         let said = listing(crate::surface::listed(&commands), None);
-        let named: Vec<&str> = said
+        let commands_part = said
+            .split_once("\n**Shortcuts**\n\n")
+            .expect("shortcuts follow the commands")
+            .0;
+        let named: Vec<&str> = commands_part
             .lines()
-            .skip(2)
+            .skip(4)
             .filter_map(|row| row.split('`').nth(1))
             .map(|spelled| spelled.split_whitespace().next().unwrap_or(spelled))
             .collect();
@@ -3049,6 +4420,8 @@ mod tests {
                 "/plugin",
                 "/permissions",
                 "/sandbox",
+                "/system-prompt",
+                "/inspect",
                 "/theme",
                 "/keybinds",
                 "/config",

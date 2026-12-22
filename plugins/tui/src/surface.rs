@@ -20,7 +20,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
+    CommandDoc, CommandLevel, Error, FrontendServices, Page, PickItem, PromptAdornment, Result,
     SessionHandle, SessionManager, SlashCommand, StatusContribution, StreamItem,
 };
 
@@ -31,6 +31,7 @@ use crate::history;
 use crate::keybinds::{Editor, Outcome};
 use crate::keymap::{KeyAction, Keymap};
 use crate::menu::{Candidate, Kind};
+use crate::pager::{Control, Pager};
 use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
@@ -594,6 +595,41 @@ impl Shared {
         }
     }
 
+    /// Move through the page until it closes.
+    ///
+    /// The page is the app's while it is up, so the frame the loop draws and the keys
+    /// this waits for are the same page: one draw path, one set of keys, and a resize
+    /// that reaches both. The frame comes first on every pass, because what a key
+    /// moves through is what the last frame measured.
+    async fn paging(&self) -> Result<()> {
+        loop {
+            self.draw()?;
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                // Nothing was typed: the wait is resumed rather than ended, for the
+                // same reasons an ask's is.
+                Err(_) => continue,
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    let control = self.app().page.as_mut().map(|page| page.key(key));
+                    if control != Some(Control::Stay) {
+                        return Ok(());
+                    }
+                }
+                Input::Resize(_, _)
+                | Input::Paste(_)
+                | Input::FocusGained
+                | Input::FocusLost
+                | Input::Mouse(_) => {}
+            }
+        }
+    }
+
     /// How many rows the terminal has, for a box that has to be sized before the
     /// frame that draws it is built.
     ///
@@ -735,6 +771,24 @@ impl FrontendServices for Shared {
         self.draw()
     }
 
+    /// Show the page, and give the surface back when it is closed.
+    ///
+    /// Nothing is printed first and nothing is logged: a page is something looked at,
+    /// and the transcript keeps the turn that asked for it.
+    async fn page(&self, page: Page) -> Result<()> {
+        {
+            let mut app = self.app();
+            app.page = Some(Pager::new(page, self.height()));
+            app.input.clear();
+        }
+        let shown = self.paging().await;
+        // The page comes down whatever ended it, and the frame that follows is the
+        // surface the person was looking at before they asked.
+        self.app().page = None;
+        self.draw()?;
+        shown
+    }
+
     fn submit(&self, text: String) -> Result<()> {
         self.submitted.push(text);
         Ok(())
@@ -821,6 +875,9 @@ impl FrontendServices for Shared {
     }
 }
 
+/// The longest description the command list shows before cutting it at a word.
+const SUMMARY_MAX: usize = 80;
+
 /// The rows a line can be completed to, from the commands the build registered.
 ///
 /// The same list `/help` prints and the router dispatches, derived rather than
@@ -835,20 +892,25 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
         .iter()
         .zip(ranks)
         .map(|(command, rank)| {
+            let description = crate::list::fit_at_word(command.summary(), SUMMARY_MAX);
             let candidate = Candidate {
                 name: command.name().to_owned(),
                 // A command of a kind says so before what it does, so a list of
                 // commands that mixes kinds reads as one.
                 summary: match command.kind() {
-                    Some(kind) => format!("[{kind}] {}", command.summary()),
-                    None => command.summary().to_owned(),
+                    Some(kind) => format!("[{kind}] {description}"),
+                    None => description,
                 },
                 aliases: command
                     .aliases()
                     .iter()
                     .map(|alias| (*alias).to_owned())
                     .collect(),
-                kind: Kind::Command,
+                kind: if command.kind() == Some("Skill") {
+                    Kind::Skill
+                } else {
+                    Kind::Command
+                },
             };
             (rank, candidate)
         })
@@ -892,6 +954,7 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
                         .map(|alias| (*alias).to_owned())
                         .collect(),
                 )
+                .with_subcommands(command.subcommands())
         })
         .collect()
 }
@@ -1213,6 +1276,8 @@ mod tests {
                 "plugin",
                 "permissions",
                 "sandbox",
+                "system-prompt",
+                "inspect",
                 "theme",
                 "keybinds",
                 "config",
@@ -1222,6 +1287,89 @@ mod tests {
                 "quit",
             ]
         );
+    }
+
+    struct Kinded {
+        name: &'static str,
+        kind: Option<&'static str>,
+    }
+
+    #[async_trait]
+    impl SlashCommand for Kinded {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn kind(&self) -> Option<&str> {
+            self.kind
+        }
+
+        fn summary(&self) -> &str {
+            "a command"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Long;
+
+    #[async_trait]
+    impl SlashCommand for Long {
+        fn name(&self) -> &str {
+            "long"
+        }
+
+        fn summary(&self) -> &str {
+            "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The list a line opens keeps a command's description to one readable row,
+    /// cut at a word, while `/help` gets the whole description to fit the terminal.
+    #[test]
+    fn the_command_list_cuts_a_long_description_at_a_word() {
+        let commands: Vec<Arc<dyn SlashCommand>> = vec![Arc::new(Long)];
+        let rows = candidates(&commands);
+        assert_eq!(
+            rows[0].summary,
+            "This skill should be used when analyzing, aggregating, summarizing, or plotting…"
+        );
+    }
+
+    /// A command of a kind reaches the list with that kind, so completion can
+    /// tell a skill from an ordinary command without parsing its summary.
+    #[test]
+    fn candidates_keep_the_kind_of_a_skill() {
+        let commands: Vec<Arc<dyn SlashCommand>> = vec![
+            Arc::new(Kinded {
+                name: "help",
+                kind: None,
+            }),
+            Arc::new(Kinded {
+                name: "review",
+                kind: Some("Skill"),
+            }),
+        ];
+        let rows = candidates(&commands);
+        assert_eq!(rows[0].kind, Kind::Command);
+        assert_eq!(rows[1].kind, Kind::Skill);
+        assert_eq!(rows[1].summary, "[Skill] a command");
     }
 
     /// A session switched to is a fresh `App`, so the completion list is the

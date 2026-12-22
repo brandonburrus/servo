@@ -1,0 +1,59 @@
+---
+title: /inspect
+description: "Look through the session's messages and the records behind them."
+order: 45
+---
+
+`/inspect` opens a page listing every message the session has committed, so you can
+see the session as the log stores it rather than as it reads.
+
+```text
+/inspect
+```
+
+Each row is one message:
+
+| Column | Meaning |
+|---|---|
+| Message | The id an edit of the context names it by. |
+| Role | `user`, `developer`, or `assistant`. A tool result is counted into the assistant message that made the call, and a finished `!` shell command folds into a `user` message. |
+| Tokens | The estimated size of the message, with the results of its calls. It is the size [`context`](/reference/built-in-plugins/context/) reports, in tokens instead of bytes. |
+| Record | The log record the message was written from: its place in the log and its type. |
+| Commands | What the message ran: `-` for nothing, the command for one, and the count then the first for several. |
+
+Press `Enter` on a row to open it. The page then shows every record about that message,
+in log order, each exactly as the log stores it, with nothing cut or reformatted: the
+record the message was written from, the start and end of each call it made, the plugin
+commands those calls invoked, the approvals they asked for, a person's shell command
+and its result, and the context edits that name the message. A row's records are read
+from the log only when you open it, and are held while it stays open. `Esc` goes back
+to the table and `Esc` again closes the page. See
+[Keybinds](/reference/keybinds/#page).
+
+A record the log has no line for is named as missing where its line would be. If something
+is wrong with the log on disk (it cannot be read, it is gone, or some of its lines are not
+records) the page title ends `· log problem` and each opened row says what is wrong above
+its records. The messages are still listed, and the lines that could be read are shown.
+
+The lines are read from the log on disk, so they are the bytes that were written,
+including fields a later version of Servo may have added. A character a terminal would
+act on, such as an escape in a command's output, or that draws as nothing, such as a
+zero-width or tag character, is shown spelled out (`\u{1b}`) rather than sent or hidden. Nothing on the page is logged or sent to the model.
+
+`/inspect` is read-only, takes no arguments, and works while a turn is running; it shows
+what had been committed when you opened it, and does not update while the page is up. The
+conversation behind the page is not redrawn either, and a turn that needs an approval
+waits for you to close it. A session with no messages yet says so and opens nothing.
+It does not change the session: pruning what the model sees is done with
+[`context`](/reference/built-in-plugins/context/) and
+[`/compact`](/reference/slash-commands/compact/).
+
+To look at what was sent to the model rather than what the session stored, use
+[`servo session inspect request`](/reference/commands/session/).
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [Session events](/reference/servo-events/)
+- [Session files](/reference/session-files/)
+- [`/system-prompt`](/reference/slash-commands/system-prompt/)

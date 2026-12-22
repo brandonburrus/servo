@@ -1303,8 +1303,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     // `/help` lists skills in a table of their own, where the heading says what
     // they are and the rows need not.
     surface.type_at("/help\r");
-    surface.wait_for("/quit");
-    surface.page_up_to("Demonstrates a skill.");
+    surface.wait_for("Demonstrates a skill.");
     let help = surface.screen.text();
     surface.page_up_to("Skills");
     surface.wait_for("Skills");
@@ -1440,10 +1439,10 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/quit");
-    surface.page_up_to("/deploy");
-    surface.page_up_to("/fix [issue-number]");
-    surface.wait_for(SETTLED);
+    surface.wait_for("/fix [issue-number]");
+    // Follow the listing to its end and let the frame finish before reading it:
+    // the skills table is the last section, so it is wholly on screen there.
+    surface.follow_newest();
     // Each skill is one row of the list, its description cut where the row ends.
     let help = surface.screen.text();
     assert!(
@@ -1467,7 +1466,6 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
             "{command} stays on one line, but the next row is {next:?}:\n{help}"
         );
     }
-    surface.follow_newest();
     surface.type_at("/quiet\r");
     surface.wait_for("there is no `/quiet`");
     surface.wait_for(SETTLED);
@@ -1940,6 +1938,147 @@ fn the_surface_refuses_to_disable_the_store_holding_the_provider_key() {
     );
 }
 
+/// `/system-prompt` opens the prompt the model reads as a page over the surface, with
+/// what each part costs, and closing it gives the surface back. A page is looked at:
+/// it spends no turn and the conversation is as it was.
+#[test]
+fn system_prompt_opens_a_page_the_person_reads_and_closes() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("Contributions");
+    // The sizes come first, then the prompt exactly as the model reads it, from the
+    // base contribution to the closing line.
+    surface.wait_for("core.base");
+    surface.wait_for("The prompt, exactly as the model reads it");
+    surface.wait_for("You are servo, a helpful coding agent.");
+    surface.wait_for("Esc Close");
+    assert!(
+        !surface.screen.text().contains(SETTLED),
+        "the page holds the keys while it is up:\n{}",
+        surface.screen.text()
+    );
+
+    // The page is longer than a 24-row screen, so it scrolls to the closing line.
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("When the task is complete, reply with an overview summary");
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_until_gone("The prompt, exactly as the model reads it");
+    assert_eq!(mock.received(), 0, "a page spends no turn");
+
+    // The command can be run again: the surface is the one it was before.
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("Contributions");
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// `/inspect` lists every message the session committed, opens the records behind one
+/// exactly as the log stores them, and backs out a step at a time. Like any page it
+/// spends no turn, and it answers a session that has not said anything yet.
+#[test]
+fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running("echo from-the-tool"), saying("all done")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Nothing is committed yet, so there is nothing to look through and no page.
+    surface.type_at("/inspect\r");
+    surface.wait_for("This session has no messages yet");
+    surface.wait_for(SETTLED);
+
+    turn(&mut surface, "run it", "all done");
+    let spent = mock.received();
+    assert_eq!(spent, 2, "the command's turn took two requests");
+
+    // The person's line, and the model's two replies: the one that ran the command
+    // and the one that answered.
+    surface.type_at("/inspect\r");
+    surface.wait_for("Session · 3 messages");
+    surface.wait_for("Commands");
+    surface.wait_for("user.message");
+    surface.wait_for("model.response");
+    surface.wait_for("echo from-the-tool");
+    surface.wait_for("Esc Close");
+
+    // The model's first reply made the call: opening it shows the records of the call
+    // as the log stores them.
+    surface.type_at("j");
+    surface.type_at("\r");
+    surface.wait_for("Session · 3 messages · msg_");
+    surface.wait_for("tool.started");
+    surface.wait_for("tool.finished");
+    surface.wait_for(r#""type":"tool.started""#);
+    surface.wait_for("Esc Back");
+
+    // Esc goes back to the table, and the next one closes the page.
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Esc Back");
+    surface.wait_for("Esc Close");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_until_gone("Session · 3 messages");
+    assert_eq!(mock.received(), spent, "a page spends no turn");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A page opens over a turn that is running, and the turn goes on behind it: nothing
+/// it commits while the page is up is lost, and what it said is on screen when the
+/// page closes.
+#[test]
+fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running("sleep 2"), saying("finished behind the page")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("The prompt, exactly as the model reads it");
+    // The command is still running when the page opens. Wait until the turn has had
+    // time to finish and ask the model again, with the page still up.
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the turn never reached its answer"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !surface.screen.text().contains("finished behind the page"),
+        "the conversation behind a page is not redrawn:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\u{1b}");
+    surface.wait_for("finished behind the page");
+    surface.wait_for(SETTLED);
+
+    // The records of the turn that ran behind the page are all there.
+    surface.type_at("/inspect\r");
+    surface.wait_for("Session · 3 messages");
+    surface.wait_for("sleep 2");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/help` is answered from the registry, so what it lists is what can be typed —
 /// including the commands other plugins contributed.
 #[test]
@@ -1950,9 +2089,12 @@ fn help_lists_the_commands_this_build_has() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    // The listing draws whole, already scrolled to its last rows: the plugin
-    // commands at the end, past the built-ins (`/help` included) near the top.
-    surface.wait_for("/fixture-thing");
+    // The listing draws whole, already scrolled to its last rows: the
+    // shortcuts list at the end, past the plugin commands and the built-ins
+    // (`/help` included) above it.
+    surface.wait_for("for file mentions");
+    surface.page_up_to("Shortcuts");
+    surface.page_up_to("/fixture-thing");
     // Page up to the first of the built-ins, then further to an alias suffix in
     // the table's second column.
     surface.page_up_to("/worktree [command]");
@@ -1961,6 +2103,53 @@ fn help_lists_the_commands_this_build_has() {
 
     // `/exit` is the other name `/quit` answers to.
     surface.type_at("/exit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// `/help <skill>` names the skill's metadata and its reference files, and
+/// `/help <command> <subcommand>` reaches a nested command with or without its
+/// slashes.
+#[test]
+fn help_explains_a_skill_and_a_nested_command_by_path() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/fix");
+    std::fs::create_dir_all(dir.join("references")).expect("a references directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: fix\ndescription: Fix a bug.\nargument-hint: [issue-number]\ndisable-model-invocation: true\n---\n\nBody of fix.\n",
+    )
+    .expect("a skill file");
+    std::fs::write(dir.join("references/guide.md"), "guide\n").expect("a reference file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help fix\r");
+    surface.wait_for("Scope: global");
+    surface.wait_for("Argument hint: [issue-number]");
+    surface.wait_for("Invocation: you only; the model cannot invoke it");
+    let skill = surface.screen.text();
+    assert!(skill.contains("Reference files"), "{skill}");
+    assert!(
+        skill.contains("./references/guide.md"),
+        "the reference file is listed: {skill}"
+    );
+    assert_eq!(mock.received(), 0, "help is answered by the surface");
+
+    surface.type_at("/help jobs\r");
+    surface.wait_for("Subcommands");
+    surface.wait_for("/jobs kill <id>");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help /jobs list\r");
+    surface.wait_for("does the same.");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help jobs kill\r");
+    surface.wait_for("Stops the job with the given id.");
+    assert_eq!(mock.received(), 0, "help is answered by the surface");
+
+    surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -1986,10 +2175,11 @@ fn a_switched_surface_still_completes() {
     surface.type_at("/new\r");
     surface.wait_for(SETTLED);
     // The first Enter finishes the name, the second runs it. The listing draws
-    // scrolled to its last rows, so wait for one of those, then page up to the
-    // alias column of a built-in's row.
+    // scrolled to its last rows, so wait for the shortcuts there, then page up to
+    // `/quit` and the alias column of a built-in's row.
     surface.type_at("/he\r\r");
-    surface.wait_for("/quit");
+    surface.wait_for("for file mentions");
+    surface.page_up_to("/quit");
     surface.page_up_to("/mcp [command]");
     surface.page_up_to("alias:");
 

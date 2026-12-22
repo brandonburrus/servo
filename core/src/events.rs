@@ -7,8 +7,9 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use futures::StreamExt;
@@ -626,6 +627,9 @@ pub struct Fanout {
     /// committed have to agree: a commit landing between them would be replayed
     /// as a gap it is not.
     record: Mutex<Record>,
+    /// Where the log this fanout records for is kept, once the session that owns it
+    /// says. A fanout over no file, which is every one a test builds, has none.
+    log: OnceLock<PathBuf>,
 }
 
 /// What a watcher receives: the event, the slot it was broadcast in so a reader
@@ -709,7 +713,21 @@ impl Fanout {
             live,
             ended,
             record: Mutex::new(Record { sent: 0, committed }),
+            log: OnceLock::new(),
         })
+    }
+
+    /// Say where the log this fanout records for is kept, so a surface that shows
+    /// the session as it is stored can read the lines behind the events. Said once:
+    /// a later call is ignored, because the log does not move.
+    pub fn set_log(&self, path: PathBuf) {
+        let _ = self.log.set(path);
+    }
+
+    /// Where the log is kept, when the session said.
+    #[must_use]
+    pub fn log(&self) -> Option<&Path> {
+        self.log.get().map(PathBuf::as_path)
     }
 
     /// The committed events, in the order the log has them.

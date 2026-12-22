@@ -104,6 +104,78 @@ pub(crate) fn row(
     Line::from(spans)
 }
 
+/// One edge of a box, exactly `width` cells wide.
+///
+/// Every edge is built here and nowhere else, and the rule is what is left after the
+/// corners and whatever the edge carries: a corner cannot land inside the rows' own
+/// edge because nothing but this function decides where the edge ends. `ahead` sits
+/// against the left corner, `behind` against the right one, and the rule fills
+/// between them.
+fn seam(
+    corner: char,
+    close: char,
+    ahead: Vec<Span<'static>>,
+    behind: Vec<Span<'static>>,
+    width: usize,
+    palette: &Palette,
+) -> Line<'static> {
+    let dim = palette.style(Role::Dim);
+    let carried: usize = ahead
+        .iter()
+        .chain(behind.iter())
+        .map(Span::width)
+        .sum::<usize>()
+        + 2;
+    let rule = width.saturating_sub(carried);
+    let mut spans = vec![Span::styled(corner.to_string(), dim)];
+    spans.extend(ahead);
+    spans.push(Span::styled("─".repeat(rule), dim));
+    spans.extend(behind);
+    spans.push(Span::styled(close.to_string(), dim));
+    Line::from(spans)
+}
+
+/// A box's top edge: what the box is, the keys that answer it, and a rule filling
+/// what is left.
+///
+/// The title is the box; the keys are the same on every box of its kind. The rule
+/// gives way first, then the keys, and the title is what stays.
+pub(crate) fn top(width: usize, title: &str, keys: &str, palette: &Palette) -> Line<'static> {
+    let dim = palette.style(Role::Dim);
+    let with_keys = width > 8 + cells(title) + cells(keys);
+    let question = match with_keys {
+        true => title.to_owned(),
+        false => fit(title, width.saturating_sub(5)),
+    };
+    let mut ahead = vec![
+        Span::raw(" "),
+        Span::styled(question, palette.style(Role::Prose)),
+    ];
+    match with_keys {
+        true => {
+            ahead.push(Span::raw("  "));
+            ahead.push(Span::styled(keys.to_owned(), dim));
+            ahead.push(Span::raw(" "));
+        }
+        false => ahead.push(Span::raw(" ")),
+    }
+    seam('╭', '╮', ahead, Vec::new(), width, palette)
+}
+
+/// A box's bottom edge, with the rows on screen against its end when the list is
+/// longer than the box.
+pub(crate) fn bottom(width: usize, range: Option<String>, palette: &Palette) -> Line<'static> {
+    let behind = match range.map(|range| fit(&range, width.saturating_sub(6))) {
+        Some(marker) => vec![
+            Span::raw(" "),
+            Span::styled(marker, palette.style(Role::Faint)),
+            Span::raw(" "),
+        ],
+        None => Vec::new(),
+    };
+    seam('╰', '╯', Vec::new(), behind, width, palette)
+}
+
 /// A row's content cut to fit, with the mark that says it was cut.
 ///
 /// `room` is in display cells, so the cut is too: a label with a wide character
@@ -117,6 +189,23 @@ pub(crate) fn fit(text: &str, room: usize) -> String {
         return text.to_owned();
     }
     let kept = head(text, room - 1);
+    format!("{kept}…")
+}
+
+/// A row's content cut to at most `max` characters at the last word that fits,
+/// with `…` for what is left out. A word longer than half of what fits is cut
+/// where it is: a list that keeps one word and drops the rest has said nothing.
+pub(crate) fn fit_at_word(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max - 1).collect();
+    let on_a_boundary = text.chars().nth(max - 1).is_some_and(char::is_whitespace);
+    let kept = match kept.rfind(' ') {
+        Some(space) if !on_a_boundary && space >= max / 2 => &kept[..space],
+        _ => &kept,
+    };
+    let kept = kept.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
     format!("{kept}…")
 }
 
@@ -243,7 +332,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use super::{cells, fit, mid};
+    use super::{cells, fit, fit_at_word, mid};
 
     /// The room a row has is in cells, and a wide label spends two of them per
     /// character: a cut counted in characters pushed the row's right edge off the
@@ -283,5 +372,28 @@ mod tests {
         assert_eq!(fit("reference", 20), "reference");
         assert_eq!(fit("reference", 5), "refe…");
         assert_eq!(mid("01M9R629G4SAM434V6H5BPR7PB", 9), "01M9…R7PB");
+    }
+
+    #[test]
+    fn a_cut_at_a_word_never_leaves_half_a_word_or_a_dangling_comma() {
+        let text =
+            "Use this when analyzing, aggregating, summarizing, or plotting data in any format";
+        assert_eq!(
+            fit_at_word(text, 40),
+            "Use this when analyzing, aggregating…"
+        );
+        assert_eq!(fit_at_word(text, 33), "Use this when analyzing…");
+    }
+
+    #[test]
+    fn a_single_long_word_is_cut_where_it_is() {
+        let cut = fit_at_word(&"x".repeat(200), 20);
+        assert_eq!(cut, format!("{}…", "x".repeat(19)));
+        let early = fit_at_word(&format!("a {}", "b".repeat(100)), 20);
+        assert_eq!(
+            early,
+            format!("a {}…", "b".repeat(17)),
+            "a short first word is not all that is kept"
+        );
     }
 }

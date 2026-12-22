@@ -92,6 +92,9 @@ On 16 colours, the roles are:
 | Alert | bright red |
 | Warn | bright yellow |
 | Heading | bright green |
+| Key | bright green |
+| Paste | magenta |
+| Shell | yellow |
 
 Code in a reply falls back the same way:
 
@@ -164,12 +167,15 @@ The roles you can set:
 | Role | What it colours |
 |---|---|
 | `prose` | The model's words, your words, the model's name. |
-| `dim` | A command, a state word, the verb in a key hint, the prompt field's border. |
+| `dim` | A command, a state word, the verb in a key hint, the prompt field's border outside shell mode. |
 | `faint` | Rules, counts, a link's target. |
-| `accent` | The `$` of a command, the spinner, inline code, the `?` of a question. |
+| `accent` | The `$` of a command, the spinner, inline code that is not a shortcut or key chord, the `?` of a question, a typed leading `/` command, and a changed keybind's action label. |
 | `user` | The `◆` in front of your turn. |
 | `queued` | The docked `◆` of a queued line and the heading over it. |
-| `steer` | The `→` that sends or steers, the `Steering Messages` dock, and odd headings (H1, H3, H5). |
+| `steer` | The `→` that sends or steers, the `Steering Messages` dock, odd headings (H1, H3, H5), typed `@` mentions, and an `@` shortcut. |
+| `key` | Key caps on `/keybinds` and key chords in shortcuts. |
+| `paste` | Held paste placeholders in the prompt. |
+| `shell` | The prompt border and send control while a typed `!` makes a shell line, and a `!` shortcut. |
 | `alert` | A failure. |
 | `warn` | A warning, a stopped command, a retry. |
 | `heading` | Even headings in a reply (H2, H4, H6). |

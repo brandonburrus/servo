@@ -55,11 +55,11 @@ While the transcript follows the newest output, a streaming block that grows lif
 
 Press `Esc` or `Ctrl+C` to interrupt the running turn. While background jobs run, the readout shows a spinner and `Background Job(s): N` in the prompt's above-right slot, just before the turn clock so the total session clock stays visually last. On an idle session with running jobs, `Esc` asks `Stop background jobs?`: `Enter` force-stops them, and `Esc`, `Ctrl+C`, or any other key closes the question without stopping them. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut and how to change them.
 
-Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/permissions` shows what has been granted beyond the sandbox, and `/sandbox` shows what confines the session's commands. `/theme` changes the colours and saves the choice, and `/keybinds` lists every key and changes them. `/help` lists every command. The [slash commands reference](/reference/slash-commands/) covers each built-in command and how it behaves.
+Lines that start with `/` control the terminal interface itself instead of reaching the model. A typed leading `/` command turns cyan in the prompt. Use `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/system-prompt` shows the prompt the model reads, and `/inspect` lists the session's messages and the records behind them. `/permissions` shows what has been granted beyond the sandbox, and `/sandbox` shows what confines the session's commands. `/theme` changes the colours and saves the choice, and `/keybinds` lists every key and changes them. `/help` lists every command. The [slash commands reference](/reference/slash-commands/) covers each built-in command and how it behaves.
 
 ## Mention files
 
-Type `@` to name a file in the project. A list of the workspace's files opens above the prompt with `Files` on its top edge. Keep typing to narrow it, move with `Up` and `Down`, and take a row with `Tab` or `Enter`. A directory, shown with a trailing `/`, opens its contents; a file ends the mention.
+Type `@` to name a file in the project. A list of the workspace's files opens above the prompt with `Files` on its top edge. Keep typing to narrow it, move with `Up` and `Down`, and take a row with `Tab` or `Enter`. A directory, shown with a trailing `/`, opens its contents; a file ends the mention. A typed mention turns blue in the prompt.
 
 ```text
 Explain how @src/main.rs starts up
@@ -71,13 +71,13 @@ A file is read when it is inside the project folder and outside the paths the sa
 
 ## Run a command yourself
 
-Start a line with `!` to run a shell command without the model. `!git status` runs `git status` in the project folder through the same executor as the model's commands, so the same sandbox applies, and a refused command raises the same question for you. The output appears in the transcript as a command block, shown in full, and `Ctrl+C` stops one that runs long. While the line starts with a `!` you typed, the status row says `Enter Run`. If a large paste is part of the command, the first `Enter` brings the line back with the paste written out in full and a warning, and the second runs it, so you read what runs.
+Start a line with `!` to run a shell command without the model. `!git status` runs `git status` in the project folder through the same executor as the model's commands, so the same sandbox applies, and a refused command raises the same question for you. The output appears in the transcript as a command block, shown in full, and `Ctrl+C` stops one that runs long. While the line starts with a `!` you typed, the prompt outline and send arrow turn orange and the status row says `Enter Run`. If a large paste is part of the command, the first `Enter` brings the line back with the paste written out in full and a warning, and the second runs it, so you read what runs.
 
 A command you run takes no model turn, but the model reads it: what you ran and what it printed reach the model with your next message. It runs between turns only. With [`worktree.auto`](/reference/built-in-plugins/worktree/) on, the first `!` of a session moves it into its worktree the way a first prompt does, so the command runs where your next message is sent. While a turn runs, the line stays in the prompt and a warning says so. Commands run without a terminal, so interactive programs do not work. To send text that begins with `!` to the model, put a space before it.
 
 ## Paste text
 
-A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted 42 lines]` placeholder instead of filling the prompt. The cursor moves over it and `Backspace` removes it as a single character, and the model receives the whole text. Pasted text is never a command: a pasted `/Users/me/notes.md` goes to the model as text, and a pasted `!` or `@` means nothing special. If you type `!` and then paste a large block, Servo shows the whole block in the prompt before running anything, because a command is the one place the text you paste has to be the text you read. Line breaks in a paste become newlines.
+A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted 42 lines]` placeholder instead of filling the prompt. The cursor moves over it and `Backspace` removes it as a single character, and the model receives the whole text. Pasted text is never a command: a pasted `/Users/me/notes.md` goes to the model as text, and a pasted `!` or `@` means nothing special. If you type `!` and then paste a large block, Servo shows the whole block in the prompt before running anything, because a command is the one place the text you paste has to be the text you read. Line breaks in a paste become newlines.
 
 ## Write a prompt in your editor
 

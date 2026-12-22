@@ -4,7 +4,7 @@ description: "Reference every keyboard shortcut in the Servo terminal interface,
 order: 40
 ---
 
-The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, a picker, the approval question, the owner question, the answer box, or the force-stop question. This page lists every built-in binding. To change one, run [`/keybinds`](#change-keys-from-inside-servo) or see [Customize keybinds](#customize-keybinds).
+The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, a picker, a page, the approval question, the owner question, the answer box, or the force-stop question. This page lists every built-in binding. To change one, run [`/keybinds`](#change-keys-from-inside-servo) or see [Customize keybinds](#customize-keybinds).
 
 ## Prompt
 
@@ -19,7 +19,7 @@ The terminal interface uses different keys depending on what has focus: the prom
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
@@ -45,13 +45,13 @@ The mouse wheel scrolls the transcript by two rows per notch. Servo has no click
 
 ## Completion
 
-The completion list opens while the text under the cursor is naming something it can finish. A prompt that starts with `/` names a command or skill, and the list's top edge says `Commands and skills`. A typed `@` that begins a word, anywhere else in the prompt, names a file in the session's workspace, and the edge says `Files`. A prompt that starts with `!` is offered nothing, and neither is pasted text.
+The completion list opens while the text under the cursor is naming something it can finish. A prompt that starts with `/` names a command or skill, and the list's top edge says `Commands and skills`. A `/` that begins a later word names only a skill, and the edge says `Skills`; taking one replaces just that word and keeps the rest of the prompt. A typed `@` that begins a word names a file in the session's workspace, and the edge says `Files`. A prompt that starts with `!` is offered nothing, and neither is pasted text.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` | Move through the matching rows. |
-| `Tab` | Take the selected row. A command becomes the line, with the space its arguments start after. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
-| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A file you spelled out in full closes the list, so `Enter` sends the line. |
+| `Tab` | Take the selected row. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A skill or file you spelled out in full closes the list, so `Enter` sends the line. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
 ## Picker
@@ -66,6 +66,23 @@ Commands that ask you to choose from a list, such as `/resume` with no session I
 | `Esc` / `Ctrl+C` | Cancel without choosing. |
 
 `/theme` with no argument opens a picker that previews: the screen is restyled in the theme under the cursor as you move, and `Esc` puts the original theme back.
+
+## Page
+
+Commands that show something to read or look through, such as `/system-prompt` and `/inspect`, open a page over everything between the title and the status row. The prompt, the transcript and its other rows are underneath and come back as they were. The keys on the page's top edge and in the status row say what the next key does.
+
+| Key | Action |
+|---|---|
+| `Up` / `k` | Move to the row above in a table, or scroll up one line. In a table this wraps from the first row to the last. |
+| `Down` / `j` | Move to the row below in a table, or scroll down one line. In a table this wraps from the last row to the first. |
+| `PageUp` / `Ctrl+B` | Move or scroll up one page, less one line of overlap. |
+| `PageDown` / `Ctrl+F` | Move or scroll down one page, less one line of overlap. |
+| `Home` / `End` | Go to the first or last row or line. |
+| `Enter` / `Space` | In a table, open the selected row if it has something to show. |
+| `Esc` | Leave an opened row and go back to the table. Otherwise close the page. |
+| `Ctrl+C` | Close the page. |
+
+Other keys do nothing while a page is up. The conversation behind it is not redrawn until you close the page, and a running turn that needs an approval waits for you there.
 
 ## Approval question
 
@@ -147,9 +164,9 @@ The screen takes the place of the transcript and the prompt until you close it, 
 
 | Column | Shows |
 |---|---|
-| Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Keys that differ from the defaults are in the accent colour, and an action with none reads `no key`. |
+| Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Each key cap is green, the `+` and `, ` separators are ordinary text, and an action with none reads `no key`. |
 | Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, or `force_stop`. |
-| Action | What the action does. A **Fixed** action says so at the right edge and cannot be changed. |
+| Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
 Once you type, the search line counts the rows that match (`6 of 49`). When the list is longer than the box, the bottom edge says which rows are showing, for example rows 1 to 17 of 49. The status row teaches the keys that apply at each step.
 
