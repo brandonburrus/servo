@@ -292,12 +292,10 @@ fn validate_response_format(value: &Value) -> Result<()> {
 /// every property required.
 ///
 /// Strict mode has no optional fields, so a property that was optional becomes
-/// required but nullable, which is how the model still says "not given". A
-/// property that already has an array type, or none, is only listed as required:
-/// guessing at its shape would change what the model may send. The rewrite is
-/// idempotent and runs on the serialized copy, so the constant the model is
-/// documented against stays as it is. Only top-level properties are rewritten;
-/// nested objects keep the schema their tool declared.
+/// required but nullable ([`make_nullable`]), which is how the model still says
+/// "not given". The rewrite is idempotent and runs on the serialized copy, so the
+/// constant the model is documented against stays as it is. Only top-level
+/// properties are rewritten; nested objects keep the schema their tool declared.
 fn make_strict(tool: &mut Value) {
     let Some(function) = tool.get_mut("function").and_then(Value::as_object_mut) else {
         return;
@@ -324,15 +322,53 @@ fn make_strict(tool: &mut Value) {
     {
         for (name, property) in properties {
             names.push(Value::String(name.clone()));
-            if !required.contains(name)
-                && let Some(kind) = property.get("type").and_then(Value::as_str)
-            {
-                property["type"] = json!([kind, "null"]);
+            if !required.contains(name) {
+                make_nullable(property);
             }
         }
     }
     parameters.insert("required".to_owned(), Value::Array(names));
     parameters.insert("additionalProperties".to_owned(), Value::Bool(false));
+}
+
+/// Let `property` be `null`. A value has to satisfy every keyword that restricts
+/// it, so each of `type`, `enum`, `anyOf`, and `oneOf` that is present is widened;
+/// a schema with none of them already admits `null`.
+fn make_nullable(property: &mut Value) {
+    let Some(property) = property.as_object_mut() else {
+        return;
+    };
+    match property.get_mut("type") {
+        Some(Value::String(kind)) if kind != "null" => {
+            let kind = std::mem::take(kind);
+            property.insert("type".to_owned(), json!([kind, "null"]));
+        }
+        Some(Value::Array(kinds)) if !kinds.iter().any(|kind| kind == "null") => {
+            kinds.push(json!("null"));
+        }
+        _ => {}
+    }
+    if let Some(Value::Array(values)) = property.get_mut("enum")
+        && !values.contains(&Value::Null)
+    {
+        values.push(Value::Null);
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(branches)) = property.get_mut(keyword)
+            && !branches.iter().any(admits_null)
+        {
+            branches.push(json!({"type": "null"}));
+        }
+    }
+}
+
+/// Whether a branch already matches `null` by its `type` or `enum`. A second
+/// matching branch would break `oneOf`.
+fn admits_null(schema: &Value) -> bool {
+    let listed = |keyword: &str| schema.get(keyword).and_then(Value::as_array);
+    schema.get("type").is_some_and(|kind| kind == "null")
+        || listed("type").is_some_and(|kinds| kinds.iter().any(|kind| kind == "null"))
+        || listed("enum").is_some_and(|values| values.contains(&Value::Null))
 }
 
 /// The body the dialect sends for `req`, from the two things the endpoint adds to
@@ -4655,36 +4691,82 @@ mod tests {
             );
         }
 
-        /// A property that already has an array type, or none, is not guessed at:
-        /// it is only listed as required.
+        /// Every keyword that restricts an optional property has to admit
+        /// `null`, or a strict model cannot say the property was not given.
         #[test]
-        fn an_optional_property_with_an_array_or_no_type_keeps_its_shape() {
+        fn an_optional_property_admits_null_under_every_keyword_that_restricts_it() {
+            let text = || json!({"type": "string"});
+            let number = || json!({"type": "integer"});
+            let nothing = || json!({"type": "null"});
             let tools = strict_body(vec![tool(json!({
                 "type": "object",
                 "properties": {
+                    "any": {"anyOf": [text(), number()]},
+                    "choice": {"type": "string", "enum": ["a", "b"]},
                     "either": {"type": ["string", "integer"]},
                     "free": {"description": "anything"},
-                    "must": {"type": "string"},
-                    "opt": {"type": "boolean"}
-                },
-                "required": ["must"]
+                    "listed": {"enum": [1, 2]},
+                    "nothing": {"type": "null"},
+                    "one": {"oneOf": [text(), number()]}
+                }
             }))])["tools"]
                 .clone();
-            let parameters = &tools[0]["function"]["parameters"];
+            let properties = &tools[0]["function"]["parameters"]["properties"];
             assert_eq!(
-                parameters["required"],
-                json!(["either", "free", "must", "opt"])
+                properties["any"],
+                json!({"anyOf": [text(), number(), nothing()]})
             );
             assert_eq!(
-                parameters["properties"]["either"]["type"],
-                json!(["string", "integer"])
+                properties["choice"],
+                json!({"type": ["string", "null"], "enum": ["a", "b", null]})
             );
-            assert!(parameters["properties"]["free"].get("type").is_none());
-            assert_eq!(parameters["properties"]["must"]["type"], "string");
             assert_eq!(
-                parameters["properties"]["opt"]["type"],
-                json!(["boolean", "null"])
+                properties["either"],
+                json!({"type": ["string", "integer", "null"]})
             );
+            assert_eq!(properties["free"], json!({"description": "anything"}));
+            assert_eq!(properties["listed"], json!({"enum": [1, 2, null]}));
+            assert_eq!(properties["nothing"], nothing());
+            assert_eq!(
+                properties["one"],
+                json!({"oneOf": [text(), number(), nothing()]})
+            );
+        }
+
+        /// A second `null` would be a duplicate in a `type` or `enum` list, and
+        /// a second branch that matches it breaks `oneOf`'s exactly-one rule.
+        #[test]
+        fn an_optional_property_that_already_admits_null_is_left_as_it_is() {
+            let properties = json!({
+                "any": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "choice": {"type": ["string", "null"], "enum": ["a", null]},
+                "one": {"oneOf": [{"type": ["string", "null"]}, {"type": "integer"}]},
+                "picked": {"oneOf": [{"enum": [null]}, {"type": "integer"}]}
+            });
+            let tools = strict_body(vec![tool(json!({
+                "type": "object",
+                "properties": properties.clone()
+            }))])["tools"]
+                .clone();
+            assert_eq!(tools[0]["function"]["parameters"]["properties"], properties);
+        }
+
+        /// Required properties keep the shape their tool declared: the model
+        /// always gives them.
+        #[test]
+        fn a_required_property_is_not_made_nullable() {
+            let properties = json!({
+                "any": {"anyOf": [{"type": "string"}]},
+                "choice": {"type": "string", "enum": ["a"]},
+                "either": {"type": ["string", "integer"]}
+            });
+            let tools = strict_body(vec![tool(json!({
+                "type": "object",
+                "properties": properties.clone(),
+                "required": ["any", "choice", "either"]
+            }))])["tools"]
+                .clone();
+            assert_eq!(tools[0]["function"]["parameters"]["properties"], properties);
         }
 
         /// A schema with nothing to rewrite is made strict without inventing
