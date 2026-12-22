@@ -21,8 +21,8 @@ use crate::{
 };
 use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
-    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions, Spawned,
-    StreamItem, TurnOutcome,
+    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
+    Spawned, StreamItem, TurnOutcome,
 };
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -997,7 +997,9 @@ impl Sessions for FakeManager {
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
-        let ResumeOpts { target, cwd, model, .. } = opts;
+        let ResumeOpts {
+            target, cwd, model, ..
+        } = opts;
         let cwd = cwd.as_path();
         let opened = self.opened();
         let session = match target {

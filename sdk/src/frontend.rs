@@ -14,8 +14,8 @@ use futures::future::BoxFuture;
 
 use crate::Result;
 use crate::manager::{
-    ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
-    WorktreeAdmin,
+    ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
+    Sessions, WorktreeAdmin,
 };
 use crate::session::SessionHandle;
 use crate::theme::{Role, Theme};

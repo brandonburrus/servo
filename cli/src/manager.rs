@@ -12,14 +12,16 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Closer, DiscardEvents, NewSession, OpenSession, ProjectConfigPolicy, SessionStore, Started,
+    Attachment, Closer, DiscardEvents, NewSession, OpenSession, ProjectConfigPolicy, SessionStore,
+    Started, TuiConfig,
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened,
-    Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo,
-    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, OpenOptions,
+    Opened, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped,
+    ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
+    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 
 use crate::app;
@@ -28,6 +30,7 @@ use crate::assemble::{self, Built, Installed, Opening, Request};
 use crate::config;
 use crate::logging::LoggingCell;
 use crate::plugins;
+use crate::run;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::trust;
@@ -107,6 +110,8 @@ struct Deferred {
     source: PathBuf,
     /// The worktree settings the session was built with.
     worktrees: Worktrees,
+    /// How the session was opened, which its replacement is too.
+    open: OpenOptions,
 }
 
 impl Registered {
@@ -161,6 +166,8 @@ struct Settled {
     warnings: Vec<String>,
     /// Where the session may move before its first prompt, for `Auto`.
     deferred: Option<Deferred>,
+    /// How the caller asked for the session to be opened.
+    open: OpenOptions,
 }
 
 impl Manager {
@@ -206,7 +213,7 @@ impl Manager {
         &self,
         settled: Settled,
         prepared: app::Prepared,
-        open: Arc<OpenSession>,
+        session: Arc<OpenSession>,
         workspace: String,
         resuming: bool,
     ) -> Result<Opened> {
@@ -218,11 +225,17 @@ impl Manager {
             descendants,
             warnings,
             deferred,
+            open,
         } = settled;
+        // A new session was checked before it was stored; a resumed one is
+        // checked here, before anything is written to its log.
+        if resuming {
+            accepted(&prepared, &open.attachments).map_err(refusal)?;
+        }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
             store,
-            open,
+            open: session,
             prepared,
             workspace: workspace.clone(),
             resuming,
@@ -230,16 +243,14 @@ impl Manager {
             rewrite,
             unsettled,
             descendants,
+            params: open.params,
+            effort: open.effort,
             // A surface renders what it subscribes to; the log is written either
-            // way, so nothing is forwarded anywhere else.
-            params: serde_json::Map::new(),
-            effort: None,
-            forward: Arc::new(DiscardEvents),
-            // Only the terminal surface is built over this manager, and it
-            // draws the question.
-            asks: true,
-            owner_questions: true,
-            approve: None,
+            // way, so nothing is forwarded unless the caller asked for it.
+            forward: open.forward.unwrap_or_else(|| Arc::new(DiscardEvents)),
+            asks: open.asks,
+            owner_questions: open.owner_questions,
+            approve: open.approval,
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
             policy: self.policy(),
@@ -514,37 +525,17 @@ impl Manager {
     }
 }
 
-#[async_trait]
-impl Sessions for Manager {
-    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
-        // A frontend's session is the top of its tree: nothing spawned above it
-        // to inherit a model from, and no stored log to resume.
-        let CreateOpts {
-            cwd: asked,
-            model,
-            worktree,
-        } = opts;
-        // A new worktree branches from the directory asked for, or else from the
-        // one this surface started in.
-        let asked = match &worktree {
-            WorktreeChoice::New(_) => asked.or_else(|| self.cwd.clone()),
-            _ => asked,
-        };
-        let here = named(asked.as_deref())?;
-        let policy = self.policy();
-        let prepare_model = model.clone();
-        // The store's opening, the config load, the key resolution, and the
-        // session's directory are all filesystem work; a current-thread runtime
-        // has no other thread to drive the frontend while they run.
-        let (opening, prepared) = tokio::task::spawn_blocking(move || {
-            let opening = assemble::opening(None, here.as_deref())?;
-            let prepared =
-                assemble::prepare_with_policy(prepare_model.as_deref(), here.as_deref(), policy)
-                    .map_err(failed)?;
-            Ok::<_, Error>((opening, prepared))
-        })
-        .await
-        .map_err(|error| Error::Other(format!("the session could not be opened: {error}")))??;
+impl Manager {
+    /// Build the new session `opening` and `prepared` describe, in the worktree
+    /// `worktree` asks for. `prepare_in` prepares it again in one made now.
+    async fn create_prepared(
+        &self,
+        opening: Opening,
+        prepared: app::Prepared,
+        worktree: WorktreeChoice,
+        open: OpenOptions,
+        prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail> + Send + 'static,
+    ) -> Result<Opened> {
         let Opening {
             store,
             cwd,
@@ -554,10 +545,18 @@ impl Sessions for Manager {
             ..
         } = opening;
         // git runs on the blocking pool, off the thread driving the sessions.
+        let attachments = open.attachments.clone();
+        let asked = open.clone();
         let (prepared, deferred) = tokio::task::spawn_blocking(move || {
-            arranged(prepared, worktree, |path| {
-                assemble::prepare_with_policy(model.as_deref(), Some(path), policy)
-            })
+            // Refused while nothing is stored: the worktree's own config decides
+            // for a session made in one, and a worktree refused here is discarded.
+            let arranged = arranged(prepared, worktree, &asked, |path| {
+                let next = prepare_in(path)?;
+                accepted(&next, &attachments)?;
+                Ok(next)
+            })?;
+            accepted(&arranged.0, &attachments)?;
+            Ok(arranged)
         })
         .await
         .map_err(|error| {
@@ -567,7 +566,7 @@ impl Sessions for Manager {
         })?
         .map_err(refusal)?;
         let workspace = assemble::workspace(None, &prepared, &cwd);
-        let open = {
+        let session = {
             let workspace = workspace.clone();
             let model_id = prepared.config.model.id.clone();
             let provider = prepared.config.model.provider.clone();
@@ -594,23 +593,20 @@ impl Sessions for Manager {
             descendants: Vec::new(),
             warnings: Vec::new(),
             deferred,
+            open,
         };
-        self.build(settled, prepared, Arc::new(open), workspace, false)
+        self.build(settled, prepared, Arc::new(session), workspace, false)
             .await
     }
 
-    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
-        let ResumeOpts { target, cwd, model } = opts;
-        let request = match target {
-            ResumeTarget::Latest => Resume::Latest,
-            ResumeTarget::Id(id) => Resume::Id(id),
-            _ => {
-                return Err(Error::Invalid(
-                    "the resume target is not one this build recognizes".to_owned(),
-                ));
-            }
-        };
-        let here = workspace(&cwd)?;
+    /// Bring back the session `opening` locked, as `prepare` prepares it once
+    /// its index has been read.
+    async fn resume_opened(
+        &self,
+        opening: Opening,
+        open: OpenOptions,
+        prepare: impl FnOnce(&OpenSession) -> std::result::Result<app::Prepared, Fail> + Send + 'static,
+    ) -> Result<Opened> {
         let Opening {
             store,
             cwd: started_in,
@@ -621,11 +617,10 @@ impl Sessions for Manager {
             recovery,
             skipped,
             descendants,
-        } = assemble::opening_without_blocking(Some(request), Some(here)).await?;
+        } = opening;
         let Some(locked) = locked else {
             return Err(Error::Invalid(NO_SESSION.to_owned()));
         };
-        let policy = self.policy();
         // The index read, the log repair, the config load, and the key resolution
         // block on files; they run on the blocking pool so the runtime can keep
         // driving the surface while they do.
@@ -635,15 +630,8 @@ impl Sessions for Manager {
                 // where an unreadable log or an unidentified directory fails the
                 // resume.
                 let (stored, torn) = assemble::scan(locked)?;
-                // The stored provider is what the session resumes on, and a
-                // provider that has since been removed or lost its key would fail
-                // here: the override is read into the spec so the replacement is
-                // chosen before setup.
-                let spec = assemble::spec(model.as_deref(), Some(&stored));
                 let stored_cwd = stored.meta().cwd;
-                let prepared =
-                    assemble::prepare_with_policy(spec.as_deref(), Some(&stored_cwd), policy)
-                        .map_err(failed)?;
+                let prepared = prepare(&stored).map_err(failed)?;
                 Ok((stored, torn, prepared, stored_cwd))
             })
             .await
@@ -668,9 +656,79 @@ impl Sessions for Manager {
             warnings,
             // A resumed session keeps the directory it was started in.
             deferred: None,
+            open,
         };
         self.build(settled, prepared, Arc::new(stored), workspace, true)
             .await
+    }
+}
+
+#[async_trait]
+impl Sessions for Manager {
+    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        // A frontend's session is the top of its tree: nothing spawned above it
+        // to inherit a model from, and no stored log to resume.
+        let CreateOpts {
+            cwd: asked,
+            model,
+            worktree,
+            open,
+        } = opts;
+        // A new worktree branches from the directory asked for, or else from the
+        // one this surface started in.
+        let asked = match &worktree {
+            WorktreeChoice::New(_) => asked.or_else(|| self.cwd.clone()),
+            _ => asked,
+        };
+        let here = named(asked.as_deref())?;
+        let policy = self.policy();
+        let prepare_model = model.clone();
+        // The store's opening, the config load, the key resolution, and the
+        // session's directory are all filesystem work; a current-thread runtime
+        // has no other thread to drive the frontend while they run.
+        let (opening, prepared) = tokio::task::spawn_blocking(move || {
+            let opening = assemble::opening(None, here.as_deref())?;
+            let prepared =
+                assemble::prepare_with_policy(prepare_model.as_deref(), here.as_deref(), policy)
+                    .map_err(failed)?;
+            Ok::<_, Error>((opening, prepared))
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the session could not be opened: {error}")))??;
+        self.create_prepared(opening, prepared, worktree, open, move |path| {
+            assemble::prepare_with_policy(model.as_deref(), Some(path), policy)
+        })
+        .await
+    }
+
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        let ResumeOpts {
+            target,
+            cwd,
+            model,
+            open,
+        } = opts;
+        let request = match target {
+            ResumeTarget::Latest => Resume::Latest,
+            ResumeTarget::Id(id) => Resume::Id(id),
+            _ => {
+                return Err(Error::Invalid(
+                    "the resume target is not one this build recognizes".to_owned(),
+                ));
+            }
+        };
+        let here = workspace(&cwd)?;
+        let opening = assemble::opening_without_blocking(Some(request), Some(here)).await?;
+        let policy = self.policy();
+        self.resume_opened(opening, open, move |stored| {
+            // The stored provider is what the session resumes on, and a provider
+            // that has since been removed or lost its key would fail here: the
+            // override is read into the spec so the replacement is chosen before
+            // setup.
+            let spec = assemble::spec(model.as_deref(), Some(stored));
+            assemble::prepare_with_policy(spec.as_deref(), Some(&stored.meta().cwd), policy)
+        })
+        .await
     }
 
     async fn list(&self, filter: ListFilter) -> Result<Listing> {
@@ -707,6 +765,29 @@ impl Sessions for Manager {
         Vec::new()
     }
 
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        let id = session.id();
+        // Removed only for the instance this handle names. The lock is released
+        // before the close is awaited: teardown reads the store, and holding the
+        // registry across it would stop every other session being opened.
+        let mine = {
+            let mut open = self.registry()?;
+            match open.get(&id) {
+                Some(registered) if registered.holds(&session) => open.remove(&id),
+                _ => None,
+            }
+        };
+        match mine {
+            Some(registered) => registered.closer.close(reason).await,
+            None => Err(Error::Invalid(format!(
+                "session {id} is not one this manager opened"
+            ))),
+        }
+    }
+}
+
+#[async_trait]
+impl SessionControl for Manager {
     fn startup_question(&self) -> Option<StartupQuestion> {
         self.startup
             .lock()
@@ -726,8 +807,8 @@ impl Sessions for Manager {
         };
         let decision = question.answer(accept).map_err(failed)?;
         let (policy, warning) = match decision {
-            trust::TuiDecision::Quit => return Ok(StartupAnswer::stop()),
-            trust::TuiDecision::Continue { policy, warning } => (policy, warning),
+            trust::Decision::Quit => return Ok(StartupAnswer::stop()),
+            trust::Decision::Continue { policy, warning } => (policy, warning),
         };
         let (plugins, tui) =
             app::load_plugins_and_tui_at_policy(self.cwd.as_deref(), policy).map_err(failed)?;
@@ -740,30 +821,8 @@ impl Sessions for Manager {
             warnings: warning.into_iter().collect(),
             commands: Some(plugins::commands(&plugins)),
             prompt_adornments: Some(plugins::adornments(&plugins)),
-            command_level: Some(tui.bash_verbosity),
-            transcript: Some(tui.transcript_verbosity),
-            submit_while_running: Some(tui.submit_while_running),
+            presentation: Some(presentation_of(&tui)),
         })
-    }
-
-    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
-        let id = session.id();
-        // Removed only for the instance this handle names. The lock is released
-        // before the close is awaited: teardown reads the store, and holding the
-        // registry across it would stop every other session being opened.
-        let mine = {
-            let mut open = self.registry()?;
-            match open.get(&id) {
-                Some(registered) if registered.holds(&session) => open.remove(&id),
-                _ => None,
-            }
-        };
-        match mine {
-            Some(registered) => registered.closer.close(reason).await,
-            None => Err(Error::Invalid(format!(
-                "session {id} is not one this manager opened"
-            ))),
-        }
     }
 
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
@@ -789,13 +848,12 @@ impl Sessions for Manager {
                 return Err(refusal(fail));
             }
         };
-        let mut opts = CreateOpts::none()
-            .with_cwd(&made.created.path)
-            .without_worktree();
-        let model = session.model();
-        if !model.is_empty() {
-            opts = opts.with_model(model);
-        }
+        let opts = replacement(
+            &deferred.open,
+            &made.created.path,
+            session.model(),
+            session.reasoning().effort.as_deref(),
+        );
         let mut opened = match self.create(opts).await {
             Ok(opened) => opened,
             Err(error) => {
@@ -839,12 +897,7 @@ impl Sessions for Manager {
 
 impl SessionSurfaces for Manager {
     fn presentation(&self, cwd: &Path) -> Presentation {
-        let tui = app::tui_at_policy(Some(cwd), self.policy());
-        Presentation {
-            commands: tui.bash_verbosity,
-            transcript: tui.transcript_verbosity,
-            submit_while_running: tui.submit_while_running,
-        }
+        presentation_of(&app::tui_at_policy(Some(cwd), self.policy()))
     }
 
     fn slash_commands(
@@ -1066,12 +1119,53 @@ fn holder_of(
     Ok(None)
 }
 
+/// How a surface presents a workspace whose terminal settings are `tui`.
+pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
+    Presentation {
+        commands: tui.bash_verbosity,
+        transcript: tui.transcript_verbosity,
+        submit_while_running: tui.submit_while_running,
+    }
+}
+
+/// The session that takes the place of one moving into the worktree at `path`:
+/// opened the same way, on the model it asks now.
+fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&str>) -> CreateOpts {
+    let mut open = open.clone();
+    // The level the session was opened with is insisted on only while it is the
+    // one in force: a model switched since may not declare it. Whatever is in
+    // force is carried over once the replacement is open.
+    if open.effort.as_ref().map(ReasoningEffort::as_str) != effort {
+        open.effort = None;
+    }
+    let opts = CreateOpts::none()
+        .with_cwd(path)
+        .without_worktree()
+        .with_open(open);
+    if model.is_empty() {
+        opts
+    } else {
+        opts.with_model(model)
+    }
+}
+
+/// Refuse a file of a kind the prepared model is declared not to take.
+fn accepted(prepared: &app::Prepared, attachments: &[Attachment]) -> std::result::Result<(), Fail> {
+    run::check_declared_parts(
+        &prepared.config.reasoning_profile(&prepared.config.model),
+        &prepared.config.model.provider,
+        &prepared.config.model.id,
+        attachments,
+    )
+}
+
 /// What a new session is built from, given where it was asked to work: the
 /// prepared source, with a deferral for `Auto` that the first send settles, or a
 /// session `prepare_in` prepared again in the worktree `New` made.
 fn arranged(
     prepared: app::Prepared,
     choice: WorktreeChoice,
+    open: &OpenOptions,
     prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail>,
 ) -> std::result::Result<(app::Prepared, Option<Deferred>), Fail> {
     match choice {
@@ -1080,6 +1174,7 @@ fn arranged(
             let deferred = Deferred {
                 source: prepared.cwd.clone(),
                 worktrees: Worktrees::of(&prepared)?,
+                open: open.clone(),
             };
             Ok((prepared, Some(deferred)))
         }

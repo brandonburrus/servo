@@ -262,7 +262,7 @@ pub enum ToolBeforeAnswer {
 
 **Settings per file.** `PluginConfig::settings()` is the merged answer, and core merges objects key by key, so two files that define the same entry under a plugin's block produce one entry neither wrote. A plugin that applies its own precedence between files reads `PluginConfig::extension::<Vec<SettingsLayer>>()` instead: each config file's own block for the plugin, the user file first and the nearest project file last, with the host-reserved keys (`disabled`, `hook_timeout_s`, `command`, `args`) removed as they are from the merged block. The `mcp` plugin does this so the nearest definition of a server wins whole. Core carries the layers inside the merged plugin settings under the host-reserved key `$layers`, strips it before the plugin reads its settings, and attaches the layers to the `PluginConfig` as that typed extension; `servo_agent_core::plugin_config(&PluginSettings, id, host)` builds a plugin's `PluginConfig` that way, layers included, for a surface that reads a plugin's configuration without loading the plugin set. A `PluginConfig` made with `PluginConfig::new`, as a unit test does, has no layers extension, which is not the same as no settings.
 
-**Editing a plugin's settings.** `SessionManager::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
+**Editing a plugin's settings.** `PluginAdmin::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
 
 **Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and the TUI `/plugin` command. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, frontends, secret stores, redactors, executors, providers, context policies, and external commands — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
 
@@ -315,7 +315,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn id(&self) -> &str;
     /// Owns the process for the length of the call: sets the surface up, drives the
     /// session, and puts everything back before returning, including on a panic.
-    async fn run(&self, mgr: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
+    async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
 pub struct SecretEntry {
@@ -358,9 +358,7 @@ pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,      // None: start a new session
     pub model: Option<String>,             // resolved the way `run -m` resolves it
     pub task: Option<String>,              // sent as the session's first turn
-    pub commands: CommandLevel,            // how much of a command the surface shows
-    pub transcript: TranscriptVerbosity,   // full or condensed working
-    pub submit_while_running: SubmitWhileRunning, // what a line sent mid-turn does by default
+    pub presentation: Presentation,        // how the surface shows the workspace's session
     pub theme: Theme,                      // the colours the surface draws in; user-only, read once at start
 }
 ```
@@ -375,52 +373,36 @@ pub struct FrontendStart {
 - **A slash command can say it is cancellable.** A frontend awaits a command, so a command that waits on something slow holds the surface. `cancellable()` (default `false`) lets a person cancel it with Esc or Ctrl-C: the frontend drops the command where it waits, which releases what it held (a child it spawned stops, per the abandoned-spawn rule above), and says the command was cancelled and nothing was changed. The contract on the command: commit nothing until finished, and read no keys of its own. The terminal surface keeps drawing on its tick while it waits and ignores every other key typed meanwhile (not queued, not applied to the prompt). Only `/compact` is cancellable today.
 - **Prompt adornments are live, modular prompt chrome.** A plugin registers a `PromptAdornment` with `Registry::prompt_adornment`; its `slot()` picks `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight` around the input field and `order()` places it within the slot (lower draws first; ties keep plugin registration order). `render(&PromptAdornmentEnv)` reads one deterministic copy of the frame's live state (`cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, and the animation `tick`) and returns `None` or styled spans; one call is drawn contiguously, separate adornments are separated by at least one cell, and right-edge slots align against the right edge. The TUI registers a built-in `BackgroundJobs` adornment above-right that shows the accent wedge spinner and `Background Job(s): N` in dim while jobs run, before the turn clock, so the total session work clock stays visually last at the right edge; the row stays visible while idle with jobs. Narrow rows shed the clock first, then whole right-edge adornments from the front, then trailing left-row pieces while more than one remains, clipping the last left piece. Plugins' adornments are installed with `Frontend::install_prompt_adornments` at startup and replaced through `FrontendServices::replace_prompt_adornments` on `/reload` or a session switch; the TUI merges its built-ins before plugin adornments and hides below-field adornments while `/keybinds` owns that row. Each listing renders an adornment as `<id>@<slot>:<order>` in the `ADORNMENTS` column, with `{id, slot, order}` objects in the JSON `prompt_adornments` array.
 - **A slash command can keep its line off the screen.** `echoed()` (default `true`) is whether a surface shows the line that ran the command where a typed line goes. A command whose answer is kept out of the conversation returns `false`, as `/btw` does, so nothing of it is left once it is done. The line is still kept for recall.
-- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `warn(message)` for a bare-text warning the surface draws in its own warning style (the default prints it with a `Warning:` label), `ask(question) -> answer` for free text, `pick(title, items: Vec<PickItem>) -> Option<usize>` for a choice, `pick_previewing(title, items, start, preview) -> Option<usize>` for a choice whose effect can be seen before it is made, `theme()` and `set_theme(theme)`, `manager()`, `switch_to(session)`, `slash_commands()`, `slash_aliases()`, and `quit()`; `open_view(view)` is planned with canvases. `PickItem` is a label, an optional second line, and an optional `trailing` column drawn at the right edge and dimmed — the id of what the label names, added with `with_trailing()` and defaulted to absent, so a frontend that draws nothing there still compiles. A pick is interactive wherever the frontend can be: it draws the list, moves it with `j`/`k` and Up/Down, takes the row on `Enter` or Space, and answers `None` on Esc, so a command offers rows rather than asking for a number to be typed. `pick_previewing` is the same list opened on row `start`, calling `preview(row)` for the row under the cursor each time it moves. The preview is the command's to undo: a `None` answer leaves whatever it changed changed. Its default never calls `preview` and falls back to `pick`, so a frontend that draws no list still compiles. `set_theme(theme)` makes the surface draw in that theme from now on, redrawing what is on screen, and writes nothing to config, which is the command's to do. Its default refuses, for a surface with no colours to change ([ADR-0033](../adr/0033-themes.md)). `aside(title, reply)` shows an answer apart from the conversation: it takes a `BoxFuture<Result<String>>` and a surface that floats boxes returns at once and owns it, so the conversation keeps drawing while the answer is out, closing the box first drops the future (which is how the work behind it is cancelled), and nothing is added to the transcript or the log; the default waits for the answer and prints it under the title, for a surface with nowhere to float one. `slash_aliases()` is the other spellings each command answers to, by the command's own name, because routing wants an alias collapsed onto the command while a listing wants it named on that command's row. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/reload`, `/plugin`, `/theme`, `/quit`, with `/exit` and `/q` aliases of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
+- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `warn(message)` for a bare-text warning the surface draws in its own warning style (the default prints it with a `Warning:` label), `ask(question) -> answer` for free text, `pick(title, items: Vec<PickItem>) -> Option<usize>` for a choice, `pick_previewing(title, items, start, preview) -> Option<usize>` for a choice whose effect can be seen before it is made, `theme()` and `set_theme(theme)`, `sessions()` with the optional `control()`, `surfaces()`, `config()`, `plugins()`, and `worktrees()`, `switch_to(session)`, `slash_commands()`, `slash_aliases()`, and `quit()`; `open_view(view)` is planned with canvases. `PickItem` is a label, an optional second line, and an optional `trailing` column drawn at the right edge and dimmed — the id of what the label names, added with `with_trailing()` and defaulted to absent, so a frontend that draws nothing there still compiles. A pick is interactive wherever the frontend can be: it draws the list, moves it with `j`/`k` and Up/Down, takes the row on `Enter` or Space, and answers `None` on Esc, so a command offers rows rather than asking for a number to be typed. `pick_previewing` is the same list opened on row `start`, calling `preview(row)` for the row under the cursor each time it moves. The preview is the command's to undo: a `None` answer leaves whatever it changed changed. Its default never calls `preview` and falls back to `pick`, so a frontend that draws no list still compiles. `set_theme(theme)` makes the surface draw in that theme from now on, redrawing what is on screen, and writes nothing to config, which is the command's to do. Its default refuses, for a surface with no colours to change ([ADR-0033](../adr/0033-themes.md)). `aside(title, reply)` shows an answer apart from the conversation: it takes a `BoxFuture<Result<String>>` and a surface that floats boxes returns at once and owns it, so the conversation keeps drawing while the answer is out, closing the box first drops the future (which is how the work behind it is cancelled), and nothing is added to the transcript or the log; the default waits for the answer and prints it under the title, for a surface with nowhere to float one. `slash_aliases()` is the other spellings each command answers to, by the command's own name, because routing wants an alias collapsed onto the command while a listing wants it named on that command's row. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/reload`, `/plugin`, `/theme`, `/quit`, with `/exit` and `/q` aliases of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
 - **Context policy:** the host selects one registered `ContextPolicy` per session and threads it into the request-building point. The default is `identity` when no other policy is enabled. Policies compose by naming the policy they wrap with `ContextPolicy::wraps()`; the host selects the single outermost policy (the one no other registered policy wraps), and never uses `Manifest::priority`. `check_context_policies` rejects an empty or duplicate id, an identity wrap, a self-wrap, a wrap of an unknown policy, a cycle, and more than one outermost policy at load, naming both plugins. The SDK built-ins `core.edits` (`EditContextPolicy`) and `identity` stay valid wrap targets even when their plugin is disabled, so an auto-compaction policy that wraps `core.edits` still loads. There is no `context.policy` config key. The selected policy is installed at session start and for a child, and swapped on `/reload` with the rest of the session wiring. The edit-applying policy `core.edits` applies the committed `context.edit` records to the folded view ([protocols](protocols.md#fold-to-messages)).
 
 ## Session API
 
+A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, and `WorktreeAdmin` are each
+optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
+slash command the same set, so a consumer depends on no capability it does not
+use.
+
 ```rust
 #[async_trait]
-pub trait SessionManager: Send + Sync + 'static {
+pub trait Sessions: Send + Sync + 'static {
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
     /// Copy a stored session up to a finished turn into a new stored session.
-    /// The source is read without its lock; the fork is not opened. Defaults
-    /// to `Invalid` for a manager with no store.
+    /// The source is read without its lock; the fork is not opened.
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
-    /// The presentation settings of the workspace at `cwd`; switching to a
-    /// session in another workspace applies that destination's config.
-    fn presentation(&self, cwd: &Path) -> Presentation;
-    /// The slash commands of the plugins an open session loaded; switching
-    /// installs them, and `None` keeps the frontend's own.
-    fn slash_commands(&self, session: &Arc<dyn SessionHandle>)
-        -> Option<Vec<Arc<dyn SlashCommand>>>;
-    /// The prompt adornments of the plugins an open session loaded; `None`
-    /// leaves the frontend's adornments as they are.
-    fn prompt_adornments(&self, session: &Arc<dyn SessionHandle>)
-        -> Option<Vec<Arc<dyn PromptAdornment>>>;
-    /// Change one plugin setting in the user's config or the trusted project's.
-    /// Default: refuses with `Invalid`. The change reaches a session on its next reload.
-    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
-    /// The user config file only (`F89`): every leaf, one key, or a write that
-    /// validates the whole candidate file first and says when a running servo
-    /// applies it. Each defaults to a refusal for a manager without config access.
-    fn config_list(&self) -> Result<Vec<ConfigEntry>>;
-    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
-    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
-    fn config_unset(&self, key: &str) -> Result<ConfigChange>;
-    /// The themes a person can select (`F27`): the built-ins in order, then the
-    /// user theme files by name, each with its path and why choosing it would
-    /// fail. Defaults to the built-ins, for a manager with no themes directory.
-    fn themes(&self) -> Result<ThemeList>;
-    /// The theme called `name`, read from its file when it is a user theme. An
-    /// unknown name or a file that does not load is refused, never replaced by a
-    /// default. Defaults to the built-ins.
-    fn theme(&self, name: &str) -> Result<Theme>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+}
+
+/// Optional lifecycle hooks; every method has a default.
+#[async_trait]
+pub trait SessionControl: Send + Sync + 'static {
+    /// What must be asked before a session opens. Default: `None`.
+    fn startup_question(&self) -> Option<StartupQuestion>;
+    async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer>;
     /// Where a session created with `WorktreeChoice::Auto` belongs, asked once
     /// before its first prompt is sent: `Moved` is a replacement in a new
     /// worktree the frontend switches to and sends to. Defaults to `Kept`.
@@ -428,7 +410,65 @@ pub trait SessionManager: Send + Sync + 'static {
     /// The process holding a session open, by a lock probe that never waits.
     /// Defaults to `None`.
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
-    /// Remove a worktree Servo created, never forced. Defaults to unsupported.
+}
+
+/// What a surface reads back; every method has a default.
+pub trait SessionSurfaces: Send + Sync + 'static {
+    /// The presentation settings of the workspace at `cwd`; switching to a
+    /// session in another workspace applies that destination's config.
+    fn presentation(&self, cwd: &Path) -> Presentation;
+    /// The slash commands of the plugins an open session loaded; switching
+    /// installs them, and `None` keeps the frontend's own.
+    fn slash_commands(&self, session: &Arc<dyn SessionHandle>)
+        -> Option<Vec<Arc<SlashCommandEntry>>>;
+    /// The prompt adornments of the plugins an open session loaded; `None`
+    /// leaves the frontend's adornments as they are.
+    fn prompt_adornments(&self, session: &Arc<dyn SessionHandle>)
+        -> Option<Vec<Arc<dyn PromptAdornment>>>;
+}
+
+#[async_trait]
+pub trait PluginAdmin: Send + Sync + 'static {
+    async fn plugins(&self) -> Result<Vec<PluginListing>>;
+    async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
+    async fn set_plugin_enabled_for_session(
+        &self, session: &Arc<dyn SessionHandle>, name: &str, enabled: bool,
+    ) -> Result<PluginToggle>;
+    /// Change one plugin setting in the user's config or the trusted project's.
+    /// The change reaches a session on its next reload.
+    async fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
+}
+
+#[async_trait]
+pub trait ThemeAdmin: Send + Sync + 'static {
+    /// The themes a person can select (`F27`): the built-ins in order, then the
+    /// user theme files by name, each with its path and why choosing it would fail.
+    async fn themes(&self) -> Result<ThemeList>;
+    /// The theme called `name`, read from its file when it is a user theme. An
+    /// unknown name or a file that does not load is refused, never replaced by a default.
+    async fn theme(&self, name: &str) -> Result<Theme>;
+}
+
+/// The user config file only (`F89`): every leaf, one key, or a write that
+/// validates the whole candidate file first and says when a running servo
+/// applies it.
+#[async_trait]
+pub trait ConfigAdmin: ThemeAdmin {
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
+    async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
+    async fn config_unset(&self, key: &str) -> Result<ConfigChange>;
+    async fn config_set_for_session(
+        &self, session: &Arc<dyn SessionHandle>, key: &str, value: &str,
+    ) -> Result<ConfigChange>;
+    async fn config_unset_for_session(
+        &self, session: &Arc<dyn SessionHandle>, key: &str,
+    ) -> Result<ConfigChange>;
+}
+
+#[async_trait]
+pub trait WorktreeAdmin: Send + Sync + 'static {
+    /// Remove a worktree Servo created, never forced.
     async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
 }
 
@@ -454,6 +494,7 @@ pub enum ConfigApply { Reload, NextSession, Restart }  // "after /reload", "next
 pub struct Presentation {
     pub commands: CommandLevel,            // how much of a command the surface shows
     pub transcript: TranscriptVerbosity,   // full or condensed working
+    pub submit_while_running: SubmitWhileRunning, // what a line sent mid-turn does by default
 }
 
 pub struct Opened {
@@ -470,6 +511,19 @@ pub struct CreateOpts {
     pub cwd: Option<PathBuf>,
     pub model: Option<String>,
     pub worktree: WorktreeChoice,          // Auto unless asked otherwise
+    pub open: OpenOptions,                 // `interactive()` unless asked otherwise
+}
+/// How a session is opened. `interactive()` (the default) has a person who answers;
+/// `headless()` clears `asks` and `owner_questions`. A session moved into a
+/// worktree is replaced by one opened with the same options.
+pub struct OpenOptions {
+    pub asks: bool,                        // a person approves tool calls
+    pub owner_questions: bool,             // a command may ask the owner
+    pub approval: Option<ApprovalPolicy>,  // over `permissions.approval.headless`
+    pub params: serde_json::Map<String, Value>, // provider request parameters
+    pub effort: Option<ReasoningEffort>,
+    pub attachments: Vec<Attachment>,      // a kind the model does not take is refused before a session is stored
+    pub forward: Option<Arc<dyn EventSink>>, // receives events besides the log
 }
 /// `Auto` follows `worktree.auto` on the first prompt; `Off` stays in `cwd`;
 /// `New` creates a worktree branched from `cwd` now, named or random.
@@ -493,6 +547,7 @@ pub struct ResumeOpts {
     pub target: ResumeTarget,
     pub cwd: PathBuf,
     pub model: Option<String>,
+    pub open: OpenOptions,
 }
 pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
 pub struct ForkOpts { pub source: String, pub turn: Option<u32> }   // id or prefix; turn from 1, None = latest finished
@@ -623,7 +678,7 @@ pub struct ChildSpec {
 - **`rename` names the session without driving it.** It commits a `session.renamed` through the handle the session hosts, as `edit_context` commits an edit, so it does not wait for the turn that is running and works while one runs. The name crosses the session's redaction boundary like a message does, then is trimmed and cut to the title length; an empty name or one with a control character is refused, and so is a session that has not started, because its first record would be a rename ahead of `session.created`. A child's handle answers with the default error.
 - **`context_text` reads messages as text.** `context_text(ids)` renders the named messages in transcript order as `[<id> <role>]` blocks, with an assistant message followed by `called <tool>: <arguments>` and `result: <output>` lines, each piece shortened to 4000 characters; an id the session does not hold is refused. The session publishes a copy of its transcript, extended by what it appended, into the same cell as the sizes, so a plugin that summarizes reads it without asking the session.
 - **`ChildSpec` can ask a model role.** `model_role` is `Default` or `Summarizer`; with no `model` named, the child runs on the role's model from its own config (`model.summarizer`, which falls back to the default role). A role on a provider other than the child's own is prepared without the default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides, so it keeps its provider's endpoint and key source, the way `Config::endpoint_for_role` resolves it, and the parent's log records a role other than the default in `child.spawned{spec}`.
-- **`reload` is explicit and all-or-nothing (`S131`).** A host `SessionRefresher` re-reads config/environment and builds a fresh `PluginSet`, re-rendered prompt, hooks, command table, slash commands, provider, executor, and context policy while keeping the session's current model/provider selector, and adopts the session's existing background service so live jobs keep their existing guards while later spawns use the refreshed executor, environment, and grace settings; a reload also fires plugin `SessionStart`/`SessionEnd` pairs for added or removed hooks, which for the jobs plugin means bookkeeping only, never stopping live jobs. The stored reasoning effort override is kept while the refreshed model declares it, otherwise the same `session.reloaded` record clears it (`reasoning_effort_cleared`), so the reload and the withdrawal are one write; a refreshed provider that cannot carry the resulting level refuses the reload. The refresh is refused while a turn or hosted command is active. Before anything swaps, prompt bytes are stored, replacement shims are prepared, and (for a started session) `session.reloaded{system_prompt_sha256, system_prompt_blob, plugins, api, executor, reasoning_effort_cleared?}` is committed; a failure at any step rolls back prepared commands and leaves the old prompt, plugins, hooks, commands, provider, executor, and policy untouched. The active frontend stays, and `FrontendServices::replace_slash_commands` installs the rebuilt list for later input while a running command keeps its own `Arc`, while `FrontendServices::replace_prompt_adornments` replaces the surface's prompt adornments with the rebuilt list. A session switch installs that session's adornments through `SessionManager::prompt_adornments`. A newly created dispatcher is bound and shimmed during preparation but accepts only after the commit; a failed commit removes its socket and shims. Command admission, on an existing dispatcher or a new one, opens last, once the new redaction boundary and what children inherit are installed. `ReloadReport::warnings` carries what a start on the reloaded config would have warned about (plugin warnings, the prompt budget, shadowed command names, an ignored `extra_body.reasoning_effort`) and what the reload changed under the session: a cleared effort level, and a changed sandbox executor or network policy, naming old and new as the executors report them. They are report only: a warning never refuses a reload.
+- **`reload` is explicit and all-or-nothing (`S131`).** A host `SessionRefresher` re-reads config/environment and builds a fresh `PluginSet`, re-rendered prompt, hooks, command table, slash commands, provider, executor, and context policy while keeping the session's current model/provider selector, and adopts the session's existing background service so live jobs keep their existing guards while later spawns use the refreshed executor, environment, and grace settings; a reload also fires plugin `SessionStart`/`SessionEnd` pairs for added or removed hooks, which for the jobs plugin means bookkeeping only, never stopping live jobs. The stored reasoning effort override is kept while the refreshed model declares it, otherwise the same `session.reloaded` record clears it (`reasoning_effort_cleared`), so the reload and the withdrawal are one write; a refreshed provider that cannot carry the resulting level refuses the reload. The refresh is refused while a turn or hosted command is active. Before anything swaps, prompt bytes are stored, replacement shims are prepared, and (for a started session) `session.reloaded{system_prompt_sha256, system_prompt_blob, plugins, api, executor, reasoning_effort_cleared?}` is committed; a failure at any step rolls back prepared commands and leaves the old prompt, plugins, hooks, commands, provider, executor, and policy untouched. The active frontend stays, and `FrontendServices::replace_slash_commands` installs the rebuilt list for later input while a running command keeps its own `Arc`, while `FrontendServices::replace_prompt_adornments` replaces the surface's prompt adornments with the rebuilt list. A session switch installs that session's adornments through `SessionSurfaces::prompt_adornments`. A newly created dispatcher is bound and shimmed during preparation but accepts only after the commit; a failed commit removes its socket and shims. Command admission, on an existing dispatcher or a new one, opens last, once the new redaction boundary and what children inherit are installed. `ReloadReport::warnings` carries what a start on the reloaded config would have warned about (plugin warnings, the prompt budget, shadowed command names, an ignored `extra_body.reasoning_effort`) and what the reload changed under the session: a cleared effort level, and a changed sandbox executor or network policy, naming old and new as the executors report them. They are report only: a warning never refuses a reload.
 - **`dir` and `plugin_dir` name where a session keeps its files.** `dir()` is the session's own directory in the store, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`, the same path `SessionCtx::plugin_dir()` gives a hook. Both are defaults that answer `None` (a handle that only reproduces a stored log, or a test stub), and the host overrides `dir()` on the handle a frontend drives, the handle a command runs with, and a child's handle, so a spawned child's handle names the **child's own** directory and never its parent's. Neither creates anything. A session's directory holds the log and the host's files, so a plugin never writes at its top level.
 - **`hooks_active` says whether a plugin's hooks still run.** A fail-open hook that faults turns off only itself for the rest of the session (and a reload keeps that), while its plugin's other hooks and any fail-closed hooks stay active. The host answers `true` only while every hook the plugin registered is active, so a slash command that works through its plugin's hooks, such as one that leaves a note for a hook to deliver, asks first and refuses when any hook has been turned off or the plugin itself is off. The default answers `true`, as a handle with no hooks of its own does. The host answers from the session's shared fault set, which it gives to the frontend's, a command's, and a child's handles, so a fault that happens after the handle was made is still seen.
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.

@@ -21,7 +21,7 @@ One Servo process per session ([ADR-0005](../adr/0005-process-per-session.md)). 
 ```mermaid
 flowchart TB
   subgraph servo process
-    FE[Frontend<br/>tui / headless / serve] -->|SessionHandle| SM[SessionManager]
+    FE[Frontend<br/>tui / headless / serve] -->|SessionHandle| SM[Sessions]
     SM --> S[Session actor<br/>tokio task]
     S --> LOOP[Agent loop]
     LOOP --> PB[Prompt builder]

@@ -461,9 +461,8 @@ use std::path::PathBuf;
 
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, CreateOpts, EndReason, EventStream, ListFilter, Listing, ModelInfo,
-    Opened, PickItem, PluginAdmin, ResumeOpts, SessionId, SessionManager, SessionSnapshot,
-    SessionSurfaces, Sessions, SettingChange, SettingEdit, SettingEditReport, Spawned, TurnId,
-    TurnOutcome,
+    Opened, PickItem, PluginAdmin, ResumeOpts, SessionId, SessionSnapshot, SessionSurfaces,
+    Sessions, SettingChange, SettingEdit, SettingEditReport, Spawned, TurnId, TurnOutcome,
 };
 
 use crate::testing::{self, Fake, Step};
@@ -589,7 +588,7 @@ impl FrontendServices for Said {
         Ok(None)
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
+    fn sessions(&self) -> Arc<dyn Sessions> {
         self.manager.clone()
     }
 

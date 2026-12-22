@@ -184,11 +184,12 @@ parent's explicit reasoning-effort override.
 
 ## Surfaces call the same session API
 
-The TUI and `servo run` are frontends that use `SessionManager` and
-`SessionHandle` from the SDK. `create` or `resume` yields a handle; the frontend
-sends messages, subscribes to events, interrupts, and waits for the turn to
-finish. Keeping that API as the single entry point is what makes a new frontend a
-plugin rather than a second loop.
+The TUI is a frontend that uses `Sessions` and `SessionHandle` from the SDK.
+`create` or `resume` yields a handle; the frontend sends messages, subscribes to
+events, interrupts, and waits for the turn to finish. Keeping that API as the
+single entry point is what makes a new frontend a plugin rather than a second
+loop. `servo run` builds its session with the same assembly and drives it
+directly.
 
 ## Next
 

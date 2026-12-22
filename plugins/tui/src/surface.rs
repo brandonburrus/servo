@@ -23,8 +23,8 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
-    PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces,
-    Sessions, SlashCommandEntry, StreamItem, WorktreeAdmin,
+    PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces, Sessions,
+    SlashCommandEntry, StreamItem, WorktreeAdmin,
 };
 
 use crate::app::{App, Block};

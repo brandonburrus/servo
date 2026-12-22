@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions, WorktreeAdmin,
+    SessionControl, SessionDriver, SessionOps, SessionRef, Sessions, WorktreeAdmin,
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -164,15 +164,17 @@ impl Sessions for Manager {
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
-    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
-        Ok(self.held.get(id.as_str()).copied())
-    }
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
 
-impl SessionSurfaces for Manager {}
+#[async_trait]
+impl SessionControl for Manager {
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        Ok(self.held.get(id.as_str()).copied())
+    }
+}
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
@@ -241,8 +243,11 @@ impl FrontendServices for Said {
     async fn pick(&self, _title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
         Ok(self.pick.filter(|index| *index < items.len()))
     }
-    fn manager(&self) -> Arc<dyn SessionManager> {
-        Arc::clone(&self.manager) as Arc<dyn SessionManager>
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        Arc::clone(&self.manager) as Arc<dyn Sessions>
+    }
+    fn control(&self) -> Option<Arc<dyn SessionControl>> {
+        Some(Arc::clone(&self.manager) as Arc<dyn SessionControl>)
     }
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         Some(Arc::clone(&self.manager) as Arc<dyn WorktreeAdmin>)
@@ -338,13 +343,17 @@ async fn worktree_new_opens_a_session_in_a_named_worktree_and_switches_to_it() {
         .await
         .unwrap();
     let created = said.manager.created.lock().unwrap().clone();
+    let asked: Vec<_> = created
+        .iter()
+        .map(|opts| (opts.cwd.clone(), opts.model.clone(), opts.worktree.clone()))
+        .collect();
     assert_eq!(
-        created,
-        vec![
-            CreateOpts::none()
-                .with_cwd(&repo)
-                .with_worktree(Some("fix".to_owned()))
-        ]
+        asked,
+        vec![(
+            Some(repo.clone()),
+            None,
+            WorktreeChoice::New(Some("fix".to_owned()))
+        )]
     );
     let text = said.text();
     assert!(text.contains("Warning: heads up"), "{text}");

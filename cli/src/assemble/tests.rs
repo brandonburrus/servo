@@ -221,7 +221,7 @@ async fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
     stored_with(dir, CONFIG, None).await
 }
 
-async fn stored_with(
+pub(crate) async fn stored_with(
     dir: &std::path::Path,
     config: &str,
     effort: Option<&str>,

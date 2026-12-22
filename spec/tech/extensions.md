@@ -32,4 +32,4 @@ The test of the seams is that a planned capability lands as a contribution rathe
 | Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` session RPC operations. Interface details are open. |
 | Inspector | Desktop view over events and request recipes, using planned session RPC inspection operations |
 | Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
-| ACP, web UI | Frontend plugins over `SessionManager` |
+| ACP, web UI | Frontend plugins over `Sessions` |

@@ -34,9 +34,9 @@ mod context;
 #[cfg(feature = "protocol")]
 mod error;
 #[cfg(feature = "plugin")]
-mod executor;
-#[cfg(feature = "plugin")]
 mod events;
+#[cfg(feature = "plugin")]
+mod executor;
 #[cfg(feature = "plugin")]
 mod extensions;
 #[cfg(feature = "plugin")]
@@ -115,11 +115,11 @@ pub use error::{
     Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError, SessionError,
 };
 #[cfg(feature = "plugin")]
+pub use events::{DiscardEvents, EventSink};
+#[cfg(feature = "plugin")]
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
-#[cfg(feature = "plugin")]
-pub use events::{DiscardEvents, EventSink};
 #[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, PickItem,
@@ -140,8 +140,8 @@ pub use hooks::{
 };
 #[cfg(feature = "plugin")]
 pub use manager::{
-    ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, PluginAdmin,
-    OpenOptions, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
+    ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
+    PluginAdmin, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
     StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]

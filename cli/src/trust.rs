@@ -17,9 +17,9 @@ use crate::app;
 use crate::args::{Fail, TrustArgs};
 use crate::style;
 
-/// What the terminal surface does after its startup question is answered.
+/// What a surface does after its startup question is answered.
 #[derive(Debug)]
-pub(crate) enum TuiDecision {
+pub(crate) enum Decision {
     /// Stop without opening the surface.
     Quit,
     /// Open the surface with this policy, and show `warning` when one is set.
@@ -29,7 +29,7 @@ pub(crate) enum TuiDecision {
     },
 }
 
-/// An untrusted workspace the TUI must ask about before opening a session.
+/// An untrusted workspace a surface must ask about before opening a session.
 #[derive(Debug)]
 pub(crate) struct Question {
     sources: Sources,
@@ -45,7 +45,7 @@ impl Question {
     }
 
     /// Record the answer and say how the surface continues.
-    pub(crate) fn answer(&self, accept: bool) -> Result<TuiDecision, Fail> {
+    pub(crate) fn answer(&self, accept: bool) -> Result<Decision, Fail> {
         if accept {
             let current =
                 ProjectContent::resolve(self.content.root().as_path()).map_err(trust_fail)?;
@@ -57,7 +57,7 @@ impl Question {
             }
             let store = TrustStore::for_env(&self.sources.env).map_err(trust_fail)?;
             store.grant(&current).map_err(trust_fail)?;
-            return Ok(TuiDecision::Continue {
+            return Ok(Decision::Continue {
                 policy: ProjectConfigPolicy::RequireTrust,
                 warning: None,
             });
@@ -71,12 +71,12 @@ impl Question {
     }
 }
 
-/// Decide whether `cwd` needs a trust question in the TUI before it opens.
+/// Decide whether `cwd` needs a trust question in a surface before it opens.
 ///
 /// A refused untrusted project is asked about in the surface once; declining
 /// follows the user's `trust.deny_behavior`: quit, or continue with every layer
 /// of the untrusted project's config skipped.
-pub(crate) struct TuiInspection {
+pub(crate) struct Inspection {
     pub question: Option<Question>,
     /// The workspace config already loaded when no trust question is needed,
     /// so startup can register plugins and read TUI settings without reading
@@ -84,7 +84,7 @@ pub(crate) struct TuiInspection {
     pub loaded: Option<(Sources, PromptSetup)>,
 }
 
-pub(crate) fn inspect_tui(cwd: Option<&Path>) -> Result<TuiInspection, Fail> {
+pub(crate) fn inspect(cwd: Option<&Path>) -> Result<Inspection, Fail> {
     let mut sources = Sources::from_process().map_err(app::fail_from)?;
     if let Some(cwd) = cwd {
         sources.cwd = cwd.to_path_buf();
@@ -97,11 +97,11 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
     Ok(inspect_with_loaded(sources)?.question)
 }
 
-fn inspect_with_loaded(sources: &Sources) -> Result<TuiInspection, Fail> {
+fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
     match load_prompt_config_report(sources) {
         Ok((setup, _)) => {
             if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
-                return Ok(TuiInspection {
+                return Ok(Inspection {
                     question: None,
                     loaded: Some((sources.clone(), setup)),
                 });
@@ -110,12 +110,12 @@ fn inspect_with_loaded(sources: &Sources) -> Result<TuiInspection, Fail> {
             let root = content.root().clone();
             let store = TrustStore::for_env(&sources.env).map_err(trust_fail)?;
             if store.status(&content).map_err(trust_fail)? {
-                return Ok(TuiInspection {
+                return Ok(Inspection {
                     question: None,
                     loaded: Some((sources.clone(), setup)),
                 });
             }
-            Ok(TuiInspection {
+            Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
                     content,
@@ -140,7 +140,7 @@ fn inspect_with_loaded(sources: &Sources) -> Result<TuiInspection, Fail> {
                 .clone()
                 .with_project_config(ProjectConfigPolicy::SkipUntrusted);
             let (setup, _) = load_prompt_config_report(&skipped_sources).map_err(app::fail_from)?;
-            Ok(TuiInspection {
+            Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
                     content,
@@ -162,9 +162,9 @@ fn decline(
     root: &ProjectRoot,
     behavior: TrustDenyBehavior,
     policy: ProjectConfigPolicy,
-) -> Result<TuiDecision, Fail> {
+) -> Result<Decision, Fail> {
     match behavior {
-        TrustDenyBehavior::Quit => Ok(TuiDecision::Quit),
+        TrustDenyBehavior::Quit => Ok(Decision::Quit),
         TrustDenyBehavior::NoConfig => {
             let skipped_sources = sources.clone().with_project_config(policy);
             let (_, skipped) =
@@ -185,7 +185,7 @@ fn decline(
                     listed.join(", ")
                 )
             };
-            Ok(TuiDecision::Continue {
+            Ok(Decision::Continue {
                 policy,
                 warning: Some(warning),
             })

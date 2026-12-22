@@ -1,10 +1,10 @@
 ---
 title: Front-ends
-description: "The Frontend and SlashCommand traits, FrontendServices, SessionManager, and SessionHandle."
+description: "The Frontend and SlashCommand traits, FrontendHost, FrontendServices, the session traits, and SessionHandle."
 order: 50
 ---
 
-A frontend owns the interactive loop for a session. It receives the slash commands contributed by enabled plugins, drives the session manager, and returns an exit code.
+A frontend owns the interactive loop for a session. It receives the slash commands contributed by enabled plugins, drives sessions through its host, and returns an exit code.
 
 ## Frontends and slash commands
 
@@ -14,7 +14,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {}
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
-    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
+    async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
 #[async_trait]
@@ -54,9 +54,9 @@ once before `run` with every prompt adornment the enabled plugins contributed;
 a surface with no prompt can ignore it. `run` owns the process for the length
 of the call and returns the exit code written to the shell.
 
-`FrontendStart` carries `resume`, `model`, `task`, the resolved `commands`
-verbosity (`CommandLevel::Command` by default), `transcript`, `submit_while_running`,
-and `theme`, the `Theme` the surface draws in. The theme is user-only and read once
+`FrontendStart` carries `resume`, `model`, `task`, `presentation` (the resolved
+`commands` verbosity, `CommandLevel::Command` by default, `transcript`, and
+`submit_while_running`), and `theme`, the `Theme` the surface draws in. The theme is user-only and read once
 when the process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
 
@@ -71,7 +71,8 @@ when the process starts, so it is the same in every workspace the surface opens
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
-| `manager` | The `SessionManager` to create, resume, list, or close sessions. |
+| `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
+| `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
@@ -130,71 +131,98 @@ than vanishing.
 `Frontend::install_prompt_adornments` installs the initial set before `run`.
 After `/reload`, the terminal replaces its set with
 `ReloadReport::prompt_adornments` through `replace_prompt_adornments`; when it
-switches sessions it asks `SessionManager::prompt_adornments` for the
+switches sessions it asks `SessionSurfaces::prompt_adornments` for the
 destination and replaces the set the same way.
 
-## Session manager and handles
+## Session lifecycle and handles
+
+`Frontend::run` is handed a `FrontendHost`. Only the session lifecycle is
+required; every other capability is optional, so a frontend depends on no more
+than it uses. Slash commands reach the same capabilities through
+`FrontendServices`.
+
+| Trait | `FrontendHost` builder | Accessor | Covers |
+|---|---|---|---|
+| `Sessions` | `FrontendHost::new` | `sessions()` | Create, resume, list, fork, and close sessions |
+| `SessionControl` | `with_control` | `control()` | The startup question, worktree placement, and lock holders |
+| `SessionSurfaces` | `with_surfaces` | `surfaces()` | Presentation, slash commands, and prompt adornments to read back |
+| `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
+| `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
+| `WorktreeAdmin` | `with_worktrees` | `worktrees()` | Removing a worktree |
 
 ```rust
 #[async_trait]
-pub trait SessionManager: Send + Sync + 'static {
+pub trait Sessions: Send + Sync + 'static {
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
-    fn plugins(&self) -> Result<Vec<PluginListing>>;
-    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
-    fn set_plugin_enabled_for_session(
-        &self, session: &Arc<dyn SessionHandle>, name: &str, enabled: bool,
-    ) -> Result<PluginToggle>;
+}
+
+#[async_trait]
+pub trait SessionControl: Send + Sync + 'static {
+    fn startup_question(&self) -> Option<StartupQuestion>;
+    async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer>;
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+}
+
+pub trait SessionSurfaces: Send + Sync + 'static {
+    fn presentation(&self, cwd: &Path) -> Presentation;
     fn slash_commands(
         &self, session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+    ) -> Option<Vec<Arc<SlashCommandEntry>>>;
     fn prompt_adornments(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn PromptAdornment>>>;
-    fn themes(&self) -> Result<ThemeList>;
-    fn theme(&self, name: &str) -> Result<Theme>;
-    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
-    async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
-    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
 }
 ```
-
-`plugins`, `set_plugin_enabled`, and `set_plugin_enabled_for_session` default to
-unsupported errors so non-host managers still compile; the CLI manager implements
-them with the shared admin logic. The `_for_session` form uses the running
-session's active frontend, provider `api`, and executor id for
-refusal and applicability.
 
 `fork` copies a stored session up to a finished turn into a new stored session
 and returns its id; it does not open it, so a frontend that wants to show the fork
 resumes it by that id. The source is read without its lock, so the session a
-frontend is showing can be forked. It defaults to an `Invalid` error for a manager
-with no store.
+frontend is showing can be forked.
 
-`slash_commands` returns the commands of the plugins an open session loaded, which
-the terminal installs when it switches sessions. It defaults to `None`, which
-leaves the frontend's commands as they are. `prompt_adornments` returns the
-prompt adornments of the plugins that session loaded for the same switch; it
-also defaults to `None`, leaving the frontend's adornments as they are.
+### Open options
 
-`themes` lists what a person can select: a `ThemeList` whose `entries` are the
-built-in themes in their own order, then the user theme files by name. Each
-`ThemeEntry` has the `name` it is selected by, the `path` of its file (`None` for a
-built-in), and an `error` saying why choosing it would fail, such as a file that
-does not load or one named like a built-in, which the built-in shadows.
-`ThemeList::overridden_by` names `SERVO_THEME` or `-c theme=...` when one of them,
-rather than the user config file, decides the theme a new `servo` starts on, so a
-frontend that saves a choice can say the saved value will not take effect. `theme` returns the
-resolved `Theme` for a name, and refuses a name nothing carries or a file that does
-not load instead of substituting a default. Both defaults know only the built-ins.
+`CreateOpts` and `ResumeOpts` each carry an `OpenOptions`, set with
+`with_open`, that says how the session is opened. The default is
+`OpenOptions::interactive()`, for a surface with a person at it.
+`OpenOptions::headless()` is for a run with nobody to ask.
 
-The three worktree methods have defaults, so a manager that knows nothing of
-worktrees still compiles:
+| Field | Default | Builder | Meaning |
+|---|---|---|---|
+| `asks` | `true`; `false` when headless | | A person approves tool calls. |
+| `owner_questions` | `true`; `false` when headless | | A command may ask the owner a question. |
+| `approval` | `None` | `with_approval` | The `ApprovalPolicy` when nobody is asked, over `permissions.approval.headless`. |
+| `params` | empty | `with_params` | Provider request parameters. |
+| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not declare it. |
+| `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
+| `forward` | `None` | `with_forward` | An `EventSink` that receives the session's events besides the log. |
+
+`EventSink::write` takes one stamped `Event` and must not block;
+`wants_transient` says whether it needs uncommitted events, and `sync` flushes
+it. `DiscardEvents` is the sink that drops everything.
+
+A session moved into a worktree is replaced by one opened with the same options.
+
+### The startup question and presentation
+
+A frontend asks `startup_question` before it opens a session. When there is one,
+it shows the `detail`, `question`, and `choices`, and passes the choice to
+`answer_startup`. The `StartupAnswer` says whether to `proceed`, carries
+`warnings`, and, when they changed, the slash `commands`, `prompt_adornments`,
+and `presentation` to use.
+
+`Presentation` is how a surface shows a workspace's session: `commands`,
+`transcript`, and `submit_while_running`. A frontend asks
+`SessionSurfaces::presentation` when it switches to a session in another
+workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
+open session loaded, for the same switch; `None` leaves the frontend's own.
+
+### Worktrees
 
 - `before_first_send` says where a session belongs. A frontend calls it once,
   just before it sends a new session's first prompt. A session created with
@@ -209,31 +237,47 @@ worktrees still compiles:
   session's lock that never waits, so the answer is true only of the moment it
   was asked. A holder that has not yet written its process id is reported as `0`.
   The default answers `None`.
-- `remove_worktree` removes a worktree the manager created, never forced. A
-  worktree a live session holds, one with uncommitted changes, and one another
-  tool created are refused. The branch it had checked out is deleted only when
-  git agrees it is merged. The default returns an unsupported error.
+- `WorktreeAdmin::remove_worktree` removes a worktree the host created, never
+  forced. A worktree a live session holds, one with uncommitted changes, and one
+  another tool created are refused. The branch it had checked out is deleted only
+  when git agrees it is merged.
 
-`CreateOpts` has a `worktree` field, so a struct literal of `CreateOpts` must name
-it; building one with `CreateOpts::none()` and the `with_*` methods avoids that.
+### Administration
+
+`PluginAdmin` lists the build's plugins with `plugins` and changes them with
+`set_plugin_enabled`, `set_plugin_enabled_for_session` (which uses the running
+session's active frontend, provider `api`, and executor id for refusal and
+applicability), and `edit_plugin_setting`.
+
+`ConfigAdmin` reads and writes the user config file with `config_list`,
+`config_get`, `config_set`, `config_unset`, and the `_for_session` forms of the
+last two. It extends `ThemeAdmin`: `themes` returns a `ThemeList` whose `entries`
+are the built-in themes in their own order, then the user theme files by name.
+Each `ThemeEntry` has the `name` it is selected by, the `path` of its file
+(`None` for a built-in), and an `error` saying why choosing it would fail, such
+as a file that does not load or one named like a built-in, which the built-in
+shadows. `ThemeList::overridden_by` names `SERVO_THEME` or `-c theme=...` when
+one of them, rather than the user config file, decides the theme a new `servo`
+starts on, so a frontend that saves a choice can say the saved value will not
+take effect. `theme` returns the resolved `Theme` for a name, and refuses a name
+nothing carries or a file that does not load instead of substituting a default.
 
 | Type | Surface |
 |---|---|
-| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`; `worktree` is `WorktreeChoice::Auto` unless set |
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `with_open(OpenOptions)`; `worktree` is `WorktreeChoice::Auto` unless set |
 | `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
 | `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |
 | `WorktreeRemoved` | `path`, `branch` (the branch it had checked out, if any), `branch_deleted`, and `kept_because` (why the branch stayed, when it did) |
-| `ResumeOpts` | `new(ResumeTarget, PathBuf)`, `with_model(&str)` |
+| `ResumeOpts` | `new(ResumeTarget, PathBuf)`, `with_model(&str)`, `with_open(OpenOptions)` |
 | `ResumeTarget` | `Latest`, `Id(String)`, `from_arg(Option<&str>)` |
 | `ListFilter` | `all()`, `in_dir(path)`, `with_limit(n)`; directory and limit filtering |
 | `ForkOpts` | `new(source)`, `at(turn)`; `source` is an id or a prefix naming one session, `turn` counts from 1 and defaults to the latest finished |
 | `Forked` | `id` of the new session, `from: ForkedFrom` (`session_id`, `turn`, `seq`), and the `TurnReason` the turn ended with |
-| `Listing` | The session metadata rows |
+| `Listing` | The session metadata rows and `warnings` about sessions that could not be read |
 | `Opened` | `session: Arc<dyn SessionHandle>` and `warnings` to surface |
 
 The CLI's concrete manager lives in `cli/src/manager.rs`; it is not part of the
-SDK. A frontend plugin receives it as `Frontend::run`'s first argument, and slash
-commands reach it through `FrontendServices::manager`.
+SDK.
 
 ```rust
 #[async_trait]
@@ -518,13 +562,12 @@ literal does not compile outside the SDK.
 
 ### Plugin setting edits
 
-`edit_plugin_setting` lets a surface change one key below a plugin's block in the
-user's config, or in the trusted project's `.servo.json`, without disturbing the
-file's comments or formatting. A slash command reaches it through
-`FrontendServices::manager`. The host owns the write because it knows where each
-file is, which project is trusted, and how to edit a file in place. The default
-refuses every edit with `this manager cannot change plugin settings`, so a manager
-that cannot write files reports no change rather than a false one.
+`PluginAdmin::edit_plugin_setting` lets a surface change one key below a plugin's
+block in the user's config, or in the trusted project's `.servo.json`, without
+disturbing the file's comments or formatting. A slash command reaches it through
+`FrontendServices::plugins`, which is `None` on a host that cannot edit files.
+The host owns the write because it knows where each file is, which project is
+trusted, and how to edit a file in place.
 
 ```rust
 pub struct SettingEdit {

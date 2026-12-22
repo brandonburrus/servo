@@ -114,7 +114,7 @@ fn accepting_trust_grants_the_root_and_reloads() {
     let decision = question.answer(true).expect("the question is answered");
     assert!(matches!(
         decision,
-        TuiDecision::Continue {
+        Decision::Continue {
             policy: ProjectConfigPolicy::RequireTrust,
             warning: None
         }
@@ -139,7 +139,7 @@ fn declining_with_no_config_skips_the_project_config_and_warns() {
         .expect("the workspace is inspected")
         .expect("untrusted config asks");
     let decision = question.answer(false).expect("the question is answered");
-    let TuiDecision::Continue { policy, warning } = decision else {
+    let Decision::Continue { policy, warning } = decision else {
         panic!("no_config continues");
     };
     assert_eq!(policy, ProjectConfigPolicy::IgnoreUntrusted);
@@ -167,7 +167,7 @@ fn declining_with_no_config_warns_about_every_skipped_project_key() {
         .expect("the workspace is inspected")
         .expect("an untrusted repository asks");
     let decision = question.answer(false).expect("the question is answered");
-    let TuiDecision::Continue { policy, warning } = decision else {
+    let Decision::Continue { policy, warning } = decision else {
         panic!("no_config continues");
     };
     assert_eq!(policy, ProjectConfigPolicy::IgnoreUntrusted);
@@ -189,7 +189,7 @@ fn accepting_an_untrusted_repository_without_config_grants_the_root() {
     let decision = question.answer(true).expect("the question is answered");
     assert!(matches!(
         decision,
-        TuiDecision::Continue {
+        Decision::Continue {
             policy: ProjectConfigPolicy::RequireTrust,
             warning: None
         }
@@ -212,7 +212,7 @@ fn accepting_safe_config_outside_a_repository_grants_the_root() {
     let decision = question.answer(true).expect("the question is answered");
     assert!(matches!(
         decision,
-        TuiDecision::Continue {
+        Decision::Continue {
             policy: ProjectConfigPolicy::RequireTrust,
             warning: None
         }
@@ -274,7 +274,7 @@ fn declining_with_the_default_deny_behavior_quits() {
         .expect("the workspace is inspected")
         .expect("untrusted config asks");
     let decision = question.answer(false).expect("the question is answered");
-    assert!(matches!(decision, TuiDecision::Quit));
+    assert!(matches!(decision, Decision::Quit));
     let store = TrustStore::for_env(&sources.env).expect("store");
     let content = ProjectContent::resolve(dir.path()).expect("content");
     assert!(!store.status(&content).expect("status"));

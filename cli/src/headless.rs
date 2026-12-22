@@ -14,7 +14,7 @@ use servo_agent_sdk::TurnReason;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, Frontend, FrontendHost, FrontendStart, Opened, Placed, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
+    ResumeOpts, ResumeTarget, SessionHandle, Sessions,
 };
 use tokio::task::JoinHandle;
 
@@ -36,7 +36,8 @@ impl Frontend for Headless {
     }
 
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8> {
-        let manager = host.manager();
+        let manager = host.sessions();
+        let control = host.control();
         let here = here()?;
         let opened = open(manager.as_ref(), &start, &here).await?;
         for warning in &opened.warnings {
@@ -65,7 +66,11 @@ impl Frontend for Headless {
         };
         // Where the session belongs is settled before its first prompt: with
         // `worktree.auto` set, that can be a replacement in a worktree of its own.
-        let session = match manager.before_first_send(&session).await {
+        let placed = match &control {
+            Some(control) => control.before_first_send(&session).await,
+            None => Ok(Placed::Kept { note: None }),
+        };
+        let session = match placed {
             Ok(Placed::Kept { note }) => {
                 if let Some(note) = note {
                     eprintln!("{}", style::stderr(note));
@@ -307,7 +312,7 @@ fn watch_interrupt(session: Arc<dyn SessionHandle>) -> JoinHandle<()> {
 }
 
 /// Open the session the start describes, resuming when it named one.
-async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) -> Result<Opened> {
+async fn open(manager: &dyn Sessions, start: &FrontendStart, here: &Path) -> Result<Opened> {
     match &start.resume {
         Some(target) => {
             // A resumed session keeps the model it was opened with unless it is

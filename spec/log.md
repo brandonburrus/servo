@@ -2,6 +2,10 @@
 
 ## 2026-12-21
 
+- Split the session manager contract (`ARCH-26`): `Sessions` is the required
+  lifecycle, `SessionControl` and `SessionSurfaces` are optional beside the admin
+  traits, `create` and `resume` take `OpenOptions` in place of the values the
+  terminal surface needed, and `EventSink` moved to the SDK.
 - Publish `servo-agent-plugin-jobs` (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so its manifest sets `publish = true` and the release tooling

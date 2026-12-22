@@ -694,7 +694,7 @@ fn refused(error: AttachmentError) -> Fail {
 ///
 /// The session checks again when it takes the message, but by then it is made;
 /// asking here is what lets the run end with nothing stored for it.
-fn check_declared_parts(
+pub(crate) fn check_declared_parts(
     profile: &ReasoningProfile,
     provider: &str,
     model: &str,

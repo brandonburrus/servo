@@ -16,11 +16,11 @@ use crate::admin::{
     ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
     ThemeList,
 };
+use crate::attachment::Attachment;
+use crate::events::EventSink;
 use crate::frontend::{
     CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
 };
-use crate::attachment::Attachment;
-use crate::events::EventSink;
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, TurnReason,
 };

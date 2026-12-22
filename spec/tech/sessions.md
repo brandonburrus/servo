@@ -28,15 +28,19 @@ the redacted question records and outcomes, never an answer.
 The signatures and the rules behind them are in
 [tech/plugin-system.md](plugin-system.md#session-api). A durable fork a plugin drives
 (`S246`), and a method that requests an approval (`S248`), are planned, not
-methods on today's handle; a person's fork goes through `SessionManager::fork`
+methods on today's handle; a person's fork goes through `Sessions::fork`
 ([Forks](#forks)). `ephemeral_fork` is the one fork a handle makes today: an
 in-memory copy for a question that must leave nothing behind ([Ephemeral
 forks](#ephemeral-forks)).
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`, and the worktree
-methods `before_first_send`, `holder`, and `remove_worktree`) is handed to frontends and to
-plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
-`servo run` goes through, so a surface and a script cannot open a session differently. `list`
+`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and
+to plugins that need top-level sessions. A host may add `SessionControl` (the startup question,
+`before_first_send`, `holder`), `SessionSurfaces` (what a surface reads back), and the admin
+traits, `WorktreeAdmin::remove_worktree` among them ([plugin system](plugin-system.md#session-api)).
+`create` and `resume` take `OpenOptions`: who answers approvals and owner questions, the request
+parameters, effort, attachments, and an extra event sink. `servo-agent` implements the traits
+once, over the same assembly `servo run` goes through, so a surface and a script cannot open a
+session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
 directory left out of a listing is still named by every surface that shows one, not only by
 `servo session ls`: narrowing that report to the command that happens to print it would make the
@@ -73,8 +77,8 @@ How later features map onto the API (validation of "zero loop changes"):
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
-| Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
-| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionManager::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
+| Desktop | `serve` frontend: JSON-RPC over stdio mapped to `Sessions` and `SessionHandle` |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
 
@@ -240,7 +244,7 @@ an ordinary session in its source's working directory, with its own directory,
 log, and lock, and nothing about it is special-cased by a listing, a resume, or
 recovery, except that a resume reads as its children only the `child.spawned` records
 the fork wrote itself. `SessionStore::fork(source, turn)` makes one; `servo session fork` and
-`SessionManager::fork` are that call, after the source prefix is resolved the way
+`Sessions::fork` are that call, after the source prefix is resolved the way
 a resume resolves one.
 
 - **The cut.** Turns are counted from 1 by `turn.started`, because a turn id is

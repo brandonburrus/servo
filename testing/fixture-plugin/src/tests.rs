@@ -8,8 +8,7 @@ use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
     API_VERSION, CommandDoc, Contributions, CreateOpts, EndReason, Error, EventStream, ListFilter,
-    ModelInfo, PickItem, ResumeOpts, SessionManager, SessionSurfaces, Sessions, Spawned,
-    TurnOutcome,
+    ModelInfo, PickItem, ResumeOpts, Sessions, Spawned, TurnOutcome,
 };
 
 use super::*;
@@ -272,8 +271,6 @@ impl Sessions for NoManager {
     }
 }
 
-impl SessionSurfaces for NoManager {}
-
 /// A surface that only records what it was told, so the marker a slash
 /// command prints can be read back.
 #[derive(Debug, Default)]
@@ -302,7 +299,7 @@ impl FrontendServices for Said {
         Ok(None)
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
+    fn sessions(&self) -> Arc<dyn Sessions> {
         Arc::new(NoManager)
     }
 

@@ -4,8 +4,8 @@ use std::sync::Mutex;
 
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, EventStream, ModelInfo, PickItem, SessionManager, SessionSnapshot,
-    Spawned, TurnId, TurnOutcome,
+    ChildSpec, CommandDoc, EventStream, ModelInfo, PickItem, SessionSnapshot, Sessions, Spawned,
+    TurnId, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 
@@ -39,8 +39,8 @@ impl FrontendServices for Surface {
         Ok(None)
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
-        unreachable!("a skill never asks for the manager")
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        unreachable!("a skill never asks for the sessions")
     }
 
     async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {

@@ -461,7 +461,7 @@ the [plugin system](plugin-system.md):
   own settings with its scope and path.
 - `Registry::secrets()` (a `SecretsHandle`), the build's secret store, readable once
   registration is over.
-- `SessionManager::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
+- `PluginAdmin::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
   `/mcp rm` write config through the host's JSONC writer, which core also exposes as
   `servo_agent_core::edit_plugin_setting` for the CLI.
 

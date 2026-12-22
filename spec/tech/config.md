@@ -464,14 +464,14 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
 - **No contrast check.** Servo does not measure, warn about, or refuse a user theme.
   The built-in themes hold their floors in tests ([DESIGN](../DESIGN.md#themes)); a
   user theme holds whatever its file says.
-- **Listing.** `SessionManager::themes()` returns `ThemeList`: the built-ins in their
+- **Listing.** `ThemeAdmin::themes()` returns `ThemeList`: the built-ins in their
   own order, then the user files by name, each a `ThemeEntry { name, path, error }`.
   `path` is `None` for a built-in, and `error` says why choosing the entry would fail
   (a user file that does not load, or a file shadowed by a built-in's name).
   `overridden_by` names `SERVO_THEME` or `-c theme=...` when one of them, rather than
   the user file, decides the theme a new `servo` starts on, which is why writing the
-  key would not change it. `SessionManager::theme(name)` returns the resolved `Theme`
-  or refuses; both default to the built-ins for a manager with no themes directory.
+  key would not change it. `ThemeAdmin::theme(name)` returns the resolved `Theme`
+  or refuses.
 
 ## Future config structure
 
@@ -754,7 +754,7 @@ Future domains, owned by existing roadmap slices, are:
   (`F92`) is user-only session behavior.
 - **Writes:** config writers preserve JSONC and target user config, with one
   exception: the plugin settings writer (`servo_agent_core::edit_plugin_setting`, or
-  `SessionManager::edit_plugin_setting` from a surface) may also write the trusted
+  `PluginAdmin::edit_plugin_setting` from a surface) may also write the trusted
   project's `.servo.json`. Today only `servo mcp add` and `servo mcp rm` with
   `--scope project`, and `/mcp add` and `/mcp rm`, ask it to
   ([ADR-0025](../adr/0025-mcp-client.md), amending

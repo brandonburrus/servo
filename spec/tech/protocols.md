@@ -198,7 +198,7 @@ The system message is the session's current system prompt: from the latest `sess
 
 ## Serve protocol
 
-This proposed operation surface exposes `SessionManager` and `SessionHandle`
+This proposed operation surface exposes `Sessions` and `SessionHandle`
 to an out-of-process client over a wire-protocol RPC. The transport, framing,
 and wire format are chosen later; clients do not depend on stdio. The method
 names below are provisional and may change when the RPC is chosen.

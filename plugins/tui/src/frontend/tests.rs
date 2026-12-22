@@ -586,7 +586,7 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
     let mut app = App::new(String::new(), History::at(None));
     app.commands = servo_agent_sdk::CommandLevel::Description;
     app.transcript = servo_agent_sdk::TranscriptVerbosity::Condensed;
-    apply_presentation(&mut app, &manager, Some(&info.cwd));
+    apply_presentation(&mut app, Some(&manager), Some(&info.cwd));
     assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
     assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
     assert_eq!(
@@ -698,6 +698,7 @@ impl Sessions for Where {
     }
 }
 
+#[async_trait]
 impl servo_agent_sdk::SessionControl for Where {
     async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         *self.asked.lock().expect("the record is not poisoned") += 1;
@@ -728,6 +729,15 @@ impl SessionSurfaces for Where {
     }
 }
 
+/// The capabilities of a host whose one manager provides all of them.
+fn caps(manager: &Arc<Where>) -> Capabilities {
+    Capabilities {
+        sessions: Arc::clone(manager) as Arc<dyn Sessions>,
+        control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
+        surfaces: Some(Arc::clone(manager) as Arc<dyn SessionSurfaces>),
+    }
+}
+
 /// The manager's answer that the session was rebuilt as `session`, in a new
 /// worktree, with `note` to show and `warnings` to say.
 fn moved(session: Arc<Taking>, note: &str, warnings: &[&str]) -> Result<Placed> {
@@ -754,7 +764,7 @@ async fn a_first_prompt_goes_to_the_session_the_manager_moved_it_to() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -772,7 +782,7 @@ async fn the_session_a_first_prompt_moved_away_from_is_closed() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -795,7 +805,7 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    let settled = settle_placement(&shared, &mut session, &*manager)
+    let settled = settle_placement(&shared, &mut session, &caps(&manager))
         .await
         .expect("placement settles");
     assert!(matches!(settled, Settled::Moved(_)), "a move is reported");
@@ -804,7 +814,7 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
 
     // Settled once, a second call (as a second submitted turn would make)
     // does nothing further.
-    let again = settle_placement(&shared, &mut session, &*manager)
+    let again = settle_placement(&shared, &mut session, &caps(&manager))
         .await
         .expect("still settled");
     assert!(matches!(again, Settled::AlreadyPlaced));
@@ -823,7 +833,7 @@ async fn the_note_of_a_move_is_in_the_replacements_transcript() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -847,7 +857,7 @@ async fn a_kept_session_shows_why_and_takes_the_prompt_itself() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -873,7 +883,7 @@ async fn a_prompt_whose_placement_failed_is_not_sent() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the surface carries on");
 
@@ -896,7 +906,7 @@ async fn a_held_prompt_leaves_the_line_before_it_marked_as_run() {
     shared.app().slashed("/model a/b");
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the surface carries on");
 
@@ -917,7 +927,7 @@ async fn a_held_prompt_is_put_back_in_the_field() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the surface carries on");
 
@@ -935,7 +945,7 @@ async fn a_second_prompt_is_sent_without_asking_again() {
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
     for line in ["one", "two"] {
-        deliver(&shared, &mut session, &*manager, line.to_owned())
+        deliver(&shared, &mut session, &caps(&manager), line.to_owned())
             .await
             .expect("the prompt is delivered");
     }
@@ -957,7 +967,7 @@ async fn a_prompt_after_a_failed_placement_asks_again() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
     for _ in 0..2 {
-        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+        deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
             .await
             .expect("the surface carries on");
     }
@@ -973,15 +983,21 @@ async fn a_switched_to_sessions_first_prompt_asks_again() {
     let manager = Arc::new(Where::default());
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
-    deliver(&shared, &mut session, &*manager, "one".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "one".to_owned())
         .await
         .expect("the prompt is delivered");
     let next = Taking::named("next");
-    let _stream = switch(&shared, &mut session, next.clone(), Vec::new(), &*manager)
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next.clone(),
+        Vec::new(),
+        &caps(&manager),
+    )
+    .await
+    .expect("the switch is made");
 
-    deliver(&shared, &mut session, &*manager, "two".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "two".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -1005,7 +1021,7 @@ async fn a_switch_keeps_the_theme_in_force() {
         &mut session,
         Taking::named("next"),
         Vec::new(),
-        &*manager,
+        &caps(&manager),
     )
     .await
     .expect("the switch is made");
@@ -1020,7 +1036,7 @@ async fn a_quietly_kept_session_says_nothing_and_takes_the_prompt() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -1037,7 +1053,7 @@ async fn a_moved_first_prompt_is_the_replacements_turn_on_screen() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -1058,7 +1074,7 @@ async fn the_warnings_of_a_moved_session_follow_its_note() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
         .await
         .expect("the prompt is delivered");
 
@@ -1300,7 +1316,7 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let fresh = Taking::working_in("fresh", Some(worktree.clone()));
 
-    let _stream = switch(&shared, &mut session, fresh, Vec::new(), &*manager)
+    let _stream = switch(&shared, &mut session, fresh, Vec::new(), &caps(&manager))
         .await
         .expect("the switch is made");
 
@@ -1373,7 +1389,7 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
 
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let next = Taking::named("next");
-    let _stream = switch(&shared, &mut session, next, Vec::new(), &*manager)
+    let _stream = switch(&shared, &mut session, next, Vec::new(), &caps(&manager))
         .await
         .expect("the switch is made");
     assert_eq!(
@@ -1389,7 +1405,7 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
         .expect("the record is not poisoned") = Some(vec![replacement]);
     let mut session: Arc<dyn SessionHandle> = Taking::named("second");
     let last = Taking::named("last");
-    let _stream = switch(&shared, &mut session, last, Vec::new(), &*manager)
+    let _stream = switch(&shared, &mut session, last, Vec::new(), &caps(&manager))
         .await
         .expect("the switch is made");
     assert_eq!(

@@ -41,8 +41,8 @@ use std::sync::Arc;
 
 use servo_agent_core::ProjectConfigPolicy;
 use servo_agent_sdk::{
-    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionManager,
-    WorktreeAdmin,
+    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionControl,
+    SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
 use args::{Command, Fail, InspectArgs, McpArgs, PluginArgs, SandboxArgs, SessionArgs};
@@ -302,7 +302,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
     let cwd = at.as_deref().map(Path::new);
-    let inspection = match trust::inspect_tui(cwd) {
+    let inspection = match trust::inspect(cwd) {
         Ok(inspection) => inspection,
         Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
@@ -365,9 +365,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // The level comes from the workspace the session runs in, which is known
     // only here: `started` read it from the directory the command was typed in,
     // and that is the wrong project whenever one is resumed from another.
-    start.commands = setup.tui.bash_verbosity;
-    start.transcript = setup.tui.transcript_verbosity;
-    start.submit_while_running = setup.tui.submit_while_running;
+    start.presentation = manager::presentation_of(&setup.tui);
     start.theme = setup.tui.theme;
     let runtime = match runtime() {
         Ok(runtime) => runtime,
@@ -385,11 +383,15 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
         question,
         Some(chosen.id.clone()),
     ));
-    let manager: Arc<dyn SessionManager> = assembled.clone();
+    let sessions: Arc<dyn Sessions> = assembled.clone();
+    let control: Arc<dyn SessionControl> = assembled.clone();
+    let surfaces: Arc<dyn SessionSurfaces> = assembled.clone();
     let config: Arc<dyn ConfigAdmin> = assembled.clone();
     let plugins: Arc<dyn PluginAdmin> = assembled.clone();
     let worktrees: Arc<dyn WorktreeAdmin> = assembled;
-    let host = FrontendHost::new(manager)
+    let host = FrontendHost::new(sessions)
+        .with_control(control)
+        .with_surfaces(surfaces)
         .with_config(config)
         .with_plugins(plugins)
         .with_worktrees(worktrees);

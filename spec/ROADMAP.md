@@ -168,7 +168,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S10** — Expose `SessionHandle::send`, `interrupt`, `wait_idle`, `snapshot`, and `subscribe` with event replay.
     - [x] **S11** — Stop queued work on close, release subscribers, and report failed turns without treating partial output as success.
     - [x] **S12** — Apply `SessionHandle::set_model` between turns. Commit `model.changed` only after model resolution, and resume on the last model unless explicitly overridden.
-    - [x] **S268** — Share `SessionManager::{create,resume,list,models,close}` across frontends, including open-time warnings and workspace-filtered listing.
+    - [x] **S268** — Share `Sessions::{create,resume,list,models,close}` across frontends, including open-time warnings and workspace-filtered listing.
   - [x] **F15 — Request and response records** (M2) ([session](../core/src/session.rs), [blob tests](../testing/testkit/tests/loop.rs))
     - [x] **S37** — Record encoder version, message IDs, prompt hash, parameters, and body fingerprint in `model.request`, including hook changes but excluding authorization headers.
     - [x] **S38** — Write the parsed reply blob before `model.response` cites it, without claiming it is the raw provider wire response.

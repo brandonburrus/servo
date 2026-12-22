@@ -107,7 +107,10 @@ impl Frontend for Interactive {
         let signals = Signals::install();
         let mut kept_terminal = None;
         let control = caps.control.clone();
-        if let Some(question) = control.as_deref().and_then(SessionControl::startup_question) {
+        if let Some(question) = control
+            .as_deref()
+            .and_then(SessionControl::startup_question)
+        {
             let Some((accept, kept)) = self
                 .startup(
                     host.clone(),
@@ -1258,11 +1261,7 @@ fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.
-fn apply_presentation(
-    app: &mut App,
-    surfaces: Option<&dyn SessionSurfaces>,
-    cwd: Option<&str>,
-) {
+fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, cwd: Option<&str>) {
     let presentation = cwd.map_or_else(Default::default, |cwd| {
         surfaces.map_or_else(Default::default, |surfaces| {
             surfaces.presentation(Path::new(cwd))

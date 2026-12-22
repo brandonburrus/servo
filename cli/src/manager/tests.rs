@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use std::path::PathBuf;
 
+use servo_agent_sdk::EventPayload;
+
 use super::*;
 
 fn tempdir() -> PathBuf {
@@ -299,6 +301,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         descendants: Vec::new(),
         warnings: vec!["a plugin had something to say".to_owned()],
         deferred: None,
+        open: OpenOptions::default(),
     };
 
     let opened = sessions
@@ -373,6 +376,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
             descendants: Vec::new(),
             warnings: vec![owed.to_owned()],
             deferred: None,
+            open: OpenOptions::default(),
         };
         opened.push(
             sessions
@@ -587,16 +591,22 @@ fn prepared_in(config: &Path, cwd: &Path) -> app::Prepared {
 fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let (prepared, deferred) = arranged(prepared_in(&dir, &dir), WorktreeChoice::Auto, |_| {
-        panic!("nothing is prepared again")
-    })
+    let (prepared, deferred) = arranged(
+        prepared_in(&dir, &dir),
+        WorktreeChoice::Auto,
+        &OpenOptions::default(),
+        |_| panic!("nothing is prepared again"),
+    )
     .expect("arranged");
     assert_eq!(prepared.cwd, dir);
     assert_eq!(deferred.expect("deferred").source, dir);
 
-    let (prepared, deferred) = arranged(prepared_in(&dir, &dir), WorktreeChoice::Off, |_| {
-        panic!("nothing is prepared again")
-    })
+    let (prepared, deferred) = arranged(
+        prepared_in(&dir, &dir),
+        WorktreeChoice::Off,
+        &OpenOptions::default(),
+        |_| panic!("nothing is prepared again"),
+    )
     .expect("arranged");
     assert_eq!(prepared.cwd, dir);
     assert!(deferred.is_none());
@@ -616,6 +626,7 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
     let (prepared, deferred) = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
+        &OpenOptions::default(),
         |path| Ok(prepared_in(&config, Path::new(path))),
     )
     .expect("arranged");
@@ -628,9 +639,12 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
 fn new_outside_a_checkout_is_refused() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let fail = arranged(prepared_in(&dir, &dir), WorktreeChoice::New(None), |_| {
-        panic!("nothing is prepared again")
-    })
+    let fail = arranged(
+        prepared_in(&dir, &dir),
+        WorktreeChoice::New(None),
+        &OpenOptions::default(),
+        |_| panic!("nothing is prepared again"),
+    )
     .expect_err("not a checkout");
     assert!(
         fail.to_string().contains("is not in a git checkout"),
@@ -652,6 +666,7 @@ fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
     let fail = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
+        &OpenOptions::default(),
         |_| Err(Fail::new("rejected config", "fix it")),
     )
     .expect_err("prepare_in failed");
@@ -730,6 +745,7 @@ async fn open_in(sessions: &Manager, dir: &Path, deferred: Option<Deferred>) -> 
         descendants: Vec::new(),
         warnings: Vec::new(),
         deferred,
+        open: OpenOptions::default(),
     };
     sessions
         .build(settled, prepared(dir), open, workspace, false)
@@ -756,6 +772,7 @@ fn deferred(source: &Path, root: &Path, auto: bool) -> Deferred {
             root.parent().map(|parent| parent.join("home")),
         )
         .expect("settings"),
+        open: OpenOptions::default(),
     }
 }
 
@@ -884,4 +901,451 @@ async fn a_placement_git_could_not_make_is_tried_again_on_the_next_send() {
         .close(opened.session, EndReason::Completed)
         .await
         .expect("closed");
+}
+
+/// What `Manager::create` and `resume` open before they build, over a store
+/// under `dir` rather than the person's own.
+fn opening_in(
+    store: SessionStore,
+    dir: &Path,
+    locked: Option<servo_agent_core::LockedDir>,
+) -> Opening {
+    Opening {
+        store,
+        cwd: dir.to_string_lossy().into_owned(),
+        locked,
+        left_behind: Vec::new(),
+        rewrite: true,
+        unsettled: false,
+        recovery: Vec::new(),
+        skipped: Vec::new(),
+        descendants: Vec::new(),
+    }
+}
+
+/// The events forwarded beyond the log.
+#[derive(Default)]
+struct Recorded(Mutex<Vec<EventPayload>>);
+
+impl servo_agent_core::EventSink for Recorded {
+    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+        self.0.lock().expect("the record").push(event.payload);
+        Ok(())
+    }
+}
+
+impl Recorded {
+    fn saw(&self, wanted: impl Fn(&EventPayload) -> bool) -> bool {
+        self.0.lock().expect("the record").iter().any(wanted)
+    }
+}
+
+/// An endpoint that refuses one request for good and hands back the body it was
+/// sent, so a turn ends at once and what it asked with can be read.
+fn refusing_endpoint() -> (String, std::sync::mpsc::Receiver<serde_json::Value>) {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}/v1", listener.local_addr().expect("an address"));
+    let (send, sent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("a request");
+        let mut reader = std::io::BufReader::new(stream);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a header");
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().expect("a length");
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).expect("the body");
+        reader
+            .get_mut()
+            .write_all(
+                b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            )
+            .expect("a refusal");
+        let _ = send.send(serde_json::from_slice(&body).expect("a JSON body"));
+    });
+    (url, sent)
+}
+
+/// The system prompt a session stored, which is its only blob before a turn.
+fn stored_prompt(session: &Arc<dyn SessionHandle>) -> String {
+    let blobs = session
+        .dir()
+        .expect("a stored session")
+        .join(servo_agent_core::BLOBS_DIR);
+    let entry = std::fs::read_dir(blobs)
+        .expect("the blobs")
+        .next()
+        .expect("the prompt")
+        .expect("an entry");
+    std::fs::read_to_string(entry.path()).expect("text")
+}
+
+fn high() -> servo_agent_sdk::ReasoningEffort {
+    servo_agent_sdk::ReasoningEffort::parse("high").expect("a level")
+}
+
+/// A caller with nobody to ask opens its session that way, and the turn it
+/// sends carries what it asked for.
+#[tokio::test]
+async fn a_new_session_is_opened_as_its_options_say() {
+    use crate::assemble::tests::{LEVELS, prepared_with};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let (endpoint, sent) = refusing_endpoint();
+    let config = LEVELS.replace("https://api.example.test/v1", &endpoint);
+    let forwarded = Arc::new(Recorded::default());
+    let params = serde_json::json!({ "servo_probe": 7 });
+    let open = OpenOptions::headless()
+        .with_approval(servo_agent_sdk::ApprovalPolicy::Always)
+        .with_effort(high())
+        .with_params(params.as_object().cloned().expect("an object"))
+        .with_forward(forwarded.clone());
+
+    let sessions = manager();
+    let opened = sessions
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &dir, None),
+            prepared_with(&dir, &config),
+            WorktreeChoice::Off,
+            open,
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect("a session");
+
+    let approval = opened.session.approval_report().expect("approvals");
+    assert!(!approval.asks, "nobody is asked");
+    assert_eq!(approval.headless, servo_agent_sdk::ApprovalPolicy::Always);
+    assert_eq!(opened.session.reasoning().effort.as_deref(), Some("high"));
+    let prompt = stored_prompt(&opened.session);
+    assert!(!prompt.contains("ask-user"), "nobody to question: {prompt}");
+
+    opened
+        .session
+        .send(servo_agent_sdk::Input::new("hello"))
+        .await
+        .expect("sent");
+    opened.session.wait_idle().await.expect("the turn ended");
+    let body = sent
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the request");
+    assert_eq!(body["servo_probe"], 7, "{body}");
+    assert!(
+        forwarded.saw(|event| matches!(event, EventPayload::UserMessage { .. })),
+        "the turn's events are forwarded"
+    );
+}
+
+/// The default is a surface with a person at it.
+#[tokio::test]
+async fn a_session_opened_without_options_asks_a_person() {
+    use crate::assemble::tests::{LEVELS, prepared_with};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let sessions = manager();
+    let opened = sessions
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &dir, None),
+            prepared_with(&dir, LEVELS),
+            WorktreeChoice::Off,
+            OpenOptions::default(),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect("a session");
+
+    assert!(opened.session.approval_report().expect("approvals").asks);
+    assert_eq!(opened.session.reasoning().effort.as_deref(), Some("medium"));
+    assert!(stored_prompt(&opened.session).contains("ask-user"));
+}
+
+/// A level the model does not declare is refused, as a flag's is.
+#[tokio::test]
+async fn a_new_session_refuses_an_effort_its_model_does_not_declare() {
+    use crate::assemble::tests::prepared;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let error = manager()
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &dir, None),
+            prepared(&dir),
+            WorktreeChoice::Off,
+            OpenOptions::interactive().with_effort(high()),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect_err("no levels declared");
+    assert!(
+        error.to_string().contains("declares no reasoning levels"),
+        "{error}"
+    );
+}
+
+/// A resumed session is opened the way the caller asked, not the way the one
+/// that stored it was.
+#[tokio::test]
+async fn a_resumed_session_is_opened_as_its_options_say() {
+    use crate::assemble::tests::{LEVELS, prepared_with, stored_with};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let (store, id) = stored_with(&dir, LEVELS, None).await;
+    let locked = store.lock_only(&id).expect("the lock");
+    let forwarded = Arc::new(Recorded::default());
+    let open = OpenOptions::headless()
+        .with_effort(high())
+        .with_forward(forwarded.clone());
+
+    let prepared_dir = dir.clone();
+    let opened = manager()
+        .resume_opened(opening_in(store, &dir, Some(locked)), open, move |_| {
+            Ok(prepared_with(&prepared_dir, LEVELS))
+        })
+        .await
+        .expect("a resumed session");
+
+    assert_eq!(opened.session.id(), id);
+    assert!(!opened.session.approval_report().expect("approvals").asks);
+    assert_eq!(opened.session.reasoning().effort.as_deref(), Some("high"));
+    assert!(
+        forwarded.saw(|event| matches!(event, EventPayload::SessionResumed { .. })),
+        "the resume is forwarded"
+    );
+}
+
+/// A model declared to take text and images, and no PDF.
+fn without_pdf() -> String {
+    crate::assemble::tests::LEVELS.replace(
+        r#""capabilities": {"#,
+        r#""capabilities": {"parts": ["text", "image"], "#,
+    )
+}
+
+fn file(name: &str, bytes: &[u8]) -> OpenOptions {
+    OpenOptions::default().with_attachments(vec![servo_agent_core::Attachment::new(
+        name,
+        bytes.to_vec(),
+    )])
+}
+
+fn pdf() -> OpenOptions {
+    file("spec.pdf", b"%PDF-1.7\n")
+}
+
+/// The session directories under `store`'s home, started or not.
+fn stored_sessions(home: &Path) -> usize {
+    std::fs::read_dir(home.join("sessions")).map_or(0, Iterator::count)
+}
+
+/// A file the model cannot be sent is refused while there is still nothing
+/// stored for it.
+#[tokio::test]
+async fn an_attachment_the_model_does_not_take_is_refused_before_a_session_is_stored() {
+    use crate::assemble::tests::prepared_with;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    for (open, expected) in [
+        (pdf(), "declared not to accept pdf input"),
+        (file("blob.bin", &[0, 159, 146, 150]), "blob.bin"),
+    ] {
+        let error = manager()
+            .create_prepared(
+                opening_in(SessionStore::new(dir.join("store")), &dir, None),
+                prepared_with(&dir, &without_pdf()),
+                WorktreeChoice::Off,
+                open,
+                |_| panic!("nothing is prepared again"),
+            )
+            .await
+            .expect_err("refused");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains(expected)),
+            "{error:?}"
+        );
+        assert_eq!(stored_sessions(&dir.join("store")), 0, "nothing was stored");
+    }
+}
+
+/// A kind the model takes opens the session.
+#[tokio::test]
+async fn an_attachment_the_model_takes_opens_the_session() {
+    use crate::assemble::tests::prepared_with;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    manager()
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &dir, None),
+            prepared_with(&dir, &without_pdf()),
+            WorktreeChoice::Off,
+            file("shot.png", b"\x89PNG\r\n\x1a\n"),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect("a session");
+}
+
+/// The worktree's own config decides what its session takes, and a worktree
+/// made for a session that is refused does not stay behind.
+#[tokio::test]
+async fn a_worktree_made_for_a_refused_attachment_is_discarded() {
+    use crate::assemble::tests::prepared_with;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let repo = dir.join("proj");
+    crate::worktree::testing::repository(&repo, false);
+    let config = dir.join("config");
+    std::fs::create_dir_all(&config).expect("config dir");
+
+    let there = config.clone();
+    let error = manager()
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &repo, None),
+            prepared_in(&config, &repo),
+            WorktreeChoice::New(Some("fix".to_owned())),
+            pdf(),
+            move |path| {
+                let mut prepared = prepared_with(&there, &without_pdf());
+                prepared.cwd = PathBuf::from(path);
+                Ok(prepared)
+            },
+        )
+        .await
+        .expect_err("the worktree's model takes no PDF");
+
+    assert!(error.to_string().contains("pdf input"), "{error}");
+    assert!(!config.join("home/worktrees/proj/fix").exists());
+    assert_eq!(stored_sessions(&dir.join("store")), 0);
+}
+
+/// A resume is refused too, with nothing written to the session's log.
+#[tokio::test]
+async fn a_resume_with_an_attachment_the_model_does_not_take_writes_nothing() {
+    use crate::assemble::tests::{prepared_with, stored_with};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let (store, id) = stored_with(&dir, &without_pdf(), None).await;
+    let locked = store.lock_only(&id).expect("the lock");
+    let log = locked.dir().join(servo_agent_core::EVENTS_FILE);
+    let before = std::fs::read_to_string(&log).expect("the log");
+
+    let prepared_dir = dir.clone();
+    let error = manager()
+        .resume_opened(opening_in(store, &dir, Some(locked)), pdf(), move |_| {
+            Ok(prepared_with(&prepared_dir, &without_pdf()))
+        })
+        .await
+        .expect_err("refused");
+
+    assert!(
+        matches!(&error, Error::Invalid(message) if message.contains("pdf input")),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&log).expect("the log"), before);
+}
+
+/// What a caller with nobody to ask opens with, every knob set.
+fn every_option(forward: Arc<Recorded>) -> OpenOptions {
+    OpenOptions::headless()
+        .with_approval(servo_agent_sdk::ApprovalPolicy::Always)
+        .with_effort(high())
+        .with_params(
+            serde_json::json!({ "servo_probe": 7 })
+                .as_object()
+                .cloned()
+                .expect("an object"),
+        )
+        .with_attachments(vec![servo_agent_core::Attachment::new(
+            "shot.png",
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+        )])
+        .with_forward(forward)
+}
+
+/// Every option but the forward sink, which is compared by identity.
+fn assert_opened_alike(open: &OpenOptions, asked: &OpenOptions) {
+    assert_eq!(open.asks, asked.asks);
+    assert_eq!(open.owner_questions, asked.owner_questions);
+    assert_eq!(open.approval, asked.approval);
+    assert_eq!(open.params, asked.params);
+    assert_eq!(open.effort, asked.effort);
+    assert_eq!(open.attachments, asked.attachments);
+    let (Some(forward), Some(wanted)) = (&open.forward, &asked.forward) else {
+        panic!("the forward sink is not carried");
+    };
+    assert!(Arc::ptr_eq(forward, wanted), "the same sink");
+}
+
+/// A session that may still move into a worktree remembers how it was opened.
+#[tokio::test]
+async fn a_session_that_may_move_remembers_how_it_was_opened() {
+    use crate::assemble::tests::{LEVELS, prepared_with};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let asked = every_option(Arc::default());
+    let sessions = manager();
+    let opened = sessions
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &dir, None),
+            prepared_with(&dir, LEVELS),
+            WorktreeChoice::Auto,
+            asked.clone(),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect("a session");
+
+    let deferred = sessions
+        .take_deferred(&opened.session)
+        .expect("the registry")
+        .expect("deferred");
+    assert_opened_alike(&deferred.open, &asked);
+}
+
+/// Its replacement is opened the same way, in the worktree, on the model it
+/// asks now.
+#[test]
+fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
+    let asked = every_option(Arc::default());
+
+    let opts = replacement(
+        &asked,
+        Path::new("/trees/proj/fix"),
+        "openai/gpt-5".to_owned(),
+        Some("high"),
+    );
+
+    assert_eq!(opts.cwd.as_deref(), Some(Path::new("/trees/proj/fix")));
+    assert_eq!(opts.model.as_deref(), Some("openai/gpt-5"));
+    assert_eq!(opts.worktree, WorktreeChoice::Off);
+    assert_opened_alike(&opts.open, &asked);
+}
+
+/// A model switched before the first prompt may not take the level the session
+/// was opened with, so the replacement does not insist on it: the level in
+/// force is carried over once it is open.
+#[test]
+fn a_replacement_does_not_insist_on_an_effort_no_longer_in_force() {
+    let asked = every_option(Arc::default());
+    for in_force in [Some("low"), None] {
+        let opts = replacement(&asked, Path::new("/trees/x"), String::new(), in_force);
+        assert_eq!(opts.open.effort, None, "{in_force:?}");
+        assert_eq!(opts.model, None, "a session that names no model asks none");
+        assert_eq!(opts.open.params, asked.params);
+    }
 }

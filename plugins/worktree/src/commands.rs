@@ -471,8 +471,8 @@ impl SlashCommand for BranchCommand {
                         std::slice::from_ref(&other),
                     )
                     .await?
-                        .pop()
-                        .unwrap_or_default();
+                    .pop()
+                    .unwrap_or_default();
                     let by = held
                         .first()
                         .map(|(id, pid)| format!(", where session `{id}` (process {pid}) is open"))
@@ -541,11 +541,11 @@ async fn status(
         std::slice::from_ref(&checkout.root),
     )
     .await?
-        .pop()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(id, _)| *id != session.id().to_string())
-        .collect();
+    .pop()
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|(id, _)| *id != session.id().to_string())
+    .collect();
     lines.push(if others.is_empty() {
         "No other session is open in this checkout".to_owned()
     } else {

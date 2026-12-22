@@ -12,7 +12,7 @@ use servo_agent_sdk::{
     BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
     FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
     SessionDriver, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionInfo,
-    SessionManager, SessionOps, SessionRef, SessionSnapshot, Sha256Hex, Spawned, ToolAfterAnswer,
+    SessionOps, SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer,
     ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId,
     TurnOutcome, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
     UserMessageInput,
@@ -139,8 +139,8 @@ impl FrontendServices for Surface {
         Ok(*self.choose.lock().unwrap())
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
-        unreachable!("/undo never asks for the manager")
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        unreachable!("/undo never asks for the sessions")
     }
 
     async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {

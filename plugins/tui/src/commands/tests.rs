@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin,
-    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome,
+    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, SessionSurfaces,
+    Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
