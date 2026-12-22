@@ -122,9 +122,10 @@ tasks:
     cmds:
       - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass --locked
       - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos/)'
-      # The end-to-end escalation tests need the real kernel and binary too.
+      # The end-to-end containment tests need the real kernel and binary too:
+      # escalation, the mach-lookup allowlist, and the refused terminal write.
       - cargo build -p servo-agent --bin servo --locked
-      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun/)'
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_command_cannot/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
