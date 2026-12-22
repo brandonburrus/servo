@@ -2037,3 +2037,24 @@ proptest! {
         }
     }
 }
+
+#[tokio::test]
+async fn an_output_that_cannot_be_saved_is_still_returned_with_the_reason() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let outputs = root.path().join("outputs");
+    std::fs::write(&outputs, "a file where the output directory should be").expect("write");
+    let shell = saving_shell(root.path(), &outputs);
+
+    let outcome = shell
+        .run(call("seq 1 100", 30), &CancellationToken::new())
+        .await
+        .expect("the command still runs");
+
+    assert_eq!(outcome.output_path, None);
+    let warning = outcome.output_warning.expect("the reason is reported");
+    assert!(
+        warning.contains("full output could not be saved"),
+        "{warning}"
+    );
+    assert!(outcome.output.contains("100"), "{}", outcome.output);
+}

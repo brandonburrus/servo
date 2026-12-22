@@ -572,3 +572,166 @@ fn a_malformed_store_fails_a_trust_decision_closed() {
     fs::write(store.path(), "nonsense").expect("write");
     assert!(ProjectTrust::resolve(project.path(), &store).is_err());
 }
+
+/// Write `text` as the store and report why a grant check refused it.
+fn refusal_for(text: &str) -> String {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    fs::write(store.path(), text).expect("write");
+    let error = store
+        .status(&content(project.path()))
+        .expect_err("a damaged store trusts nothing");
+    assert!(!error.hint().is_empty(), "{error}");
+    error.to_string()
+}
+
+#[test]
+fn every_way_a_store_can_be_damaged_is_refused_saying_which() {
+    let digest = "0".repeat(64);
+    let entry = format!(r#"{{"root":"/r","content_sha256":"{digest}"}}"#);
+    let store = |trusted: &str, approvals: &str| {
+        format!(r#"{{"version":2,"trusted":[{trusted}],"approvals":[{approvals}]}}"#)
+    };
+    let approval = |root: &str, plugin: &str, name: &str, hash: &str| {
+        store(
+            &entry,
+            &format!(
+                r#"{{"root":{root},"plugin":{plugin},"entry":{name},"definition_sha256":{hash}}}"#
+            ),
+        )
+    };
+    let hash = format!("\"{}\"", "a".repeat(64));
+    let cases = [
+        ("[]".to_owned(), "top level is not an object"),
+        (r#"{"trusted":[]}"#.to_owned(), "`version` is missing"),
+        (
+            r#"{"version":1,"other":1}"#.to_owned(),
+            "unknown field `other`",
+        ),
+        (r#"{"version":1}"#.to_owned(), "`trusted_roots` is missing"),
+        (
+            r#"{"version":1,"trusted_roots":[3]}"#.to_owned(),
+            "a trusted root is not a string",
+        ),
+        (
+            r#"{"version":1,"trusted_roots":["relative"]}"#.to_owned(),
+            "is invalid",
+        ),
+        (r#"{"version":2}"#.to_owned(), "`trusted` is missing"),
+        (store("3", ""), "a trusted entry is not an object"),
+        (store(r#"{"content_sha256":"x"}"#, ""), "`root` is missing"),
+        (store(r#"{"root":"/r"}"#, ""), "`content_sha256` is missing"),
+        (
+            store(r#"{"root":"/r","content_sha256":"ABC"}"#, ""),
+            "is not 64 lowercase hex digits",
+        ),
+        (
+            store(&format!("{entry},{entry}"), ""),
+            "appears more than once",
+        ),
+        (store(&entry, "3"), "an approval is not an object"),
+        (
+            approval("4", "\"mcp\"", "\"s\"", &hash),
+            "an approval's `root`",
+        ),
+        (
+            approval("\"/r\"", "4", "\"s\"", &hash),
+            "an approval's `plugin`",
+        ),
+        (
+            approval("\"/r\"", "\"m c\"", "\"s\"", &hash),
+            "plugin id `m c`",
+        ),
+        (
+            approval("\"/r\"", "\"mcp\"", "4", &hash),
+            "an approval's `entry`",
+        ),
+        (
+            approval("\"/r\"", "\"mcp\"", "\" s\"", &hash),
+            "entry name ` s`",
+        ),
+        (
+            approval("\"/r\"", "\"mcp\"", "\"s\"", "4"),
+            "`definition_sha256` is missing",
+        ),
+        (
+            approval("\"/r\"", "\"mcp\"", "\"s\"", "\"nope\""),
+            "the approved definition hash `nope`",
+        ),
+    ];
+    for (text, wanted) in cases {
+        let said = refusal_for(&text);
+        assert!(said.contains(wanted), "{text}: {said}");
+    }
+}
+
+#[test]
+fn an_approval_with_an_unusable_plugin_or_entry_is_not_written() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    let content = content(project.path());
+    store.grant(&content).expect("grant");
+    let hash = Sha256Hex::new("a".repeat(64));
+    let long = "p".repeat(MAX_PLUGIN_ID_LEN + 1);
+
+    for (plugin, entry) in [
+        ("", "s"),
+        (long.as_str(), "s"),
+        ("mcp", ""),
+        ("mcp", "a\tb"),
+    ] {
+        let error = store
+            .approve(&content, plugin, entry, &hash)
+            .expect_err("refused");
+        assert!(error.problem().contains("not valid"), "{error}");
+    }
+    let error = store
+        .approve(&content, "mcp", "s", &Sha256Hex::new("short"))
+        .expect_err("a short hash");
+    assert!(error.problem().contains("64 lowercase hex"), "{error}");
+    assert!(store.approvals(&content).expect("readable").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_home_that_is_a_file_refuses_the_grant() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join("home"), "in the way").expect("write");
+    let project = repo();
+
+    let error = store(dir.path())
+        .grant(&content(project.path()))
+        .expect_err("no directory to write into");
+
+    assert!(
+        error
+            .problem()
+            .contains("could not create the trust store directory"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_content_that_cannot_be_read_fails_the_fingerprint() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let project = repo();
+    let locked = project.path().join("locked");
+    fs::create_dir(&locked).expect("mkdir");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock");
+
+    let result = ProjectContent::resolve(project.path());
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("unlock");
+    let error = result.expect_err("an unreadable directory may hide a config file");
+    assert!(
+        error
+            .problem()
+            .contains("could not read the project content"),
+        "{error}"
+    );
+}
