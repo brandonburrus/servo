@@ -54,13 +54,14 @@ const showDocsRs =
   description={description}
   version={version}
   options={options}
-  activeArea={archived ? undefined : section}
+  activeArea={section}
   navGroups={groups}
   activeSlug={slug}
 >
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} />
     <div class="docs-main">
+      <Toc headings={headings} variant="inline" />
       <article class="prose glass-reading">
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}
         <header class="article-head">

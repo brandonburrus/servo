@@ -5,25 +5,30 @@ import type { VersionOption } from '../lib/nav';
 interface Props {
   options: VersionOption[];
   activeVersion: string;
+  variant?: 'header' | 'footer' | 'inline';
+  idPrefix?: string;
 }
 
-const { options, activeVersion } = Astro.props;
+const { options, activeVersion, variant = 'footer', idPrefix = 'version' } = Astro.props;
 const activeLabel = options.find((option) => option.version === activeVersion)?.label ?? activeVersion;
+const summaryLabel = variant === 'header' ? activeVersion : activeLabel;
+const inputId = `${idPrefix}-search-input`;
+const menuId = `${idPrefix}-menu`;
 ---
 
-<details class="version-switcher">
-  <summary aria-label={`Docs version: ${activeLabel}. Change version`}>
-    <Icon name="history" size={16} />
-    <span class="version-current">{activeLabel}</span>
+<details class:list={['version-switcher', `version-switcher--${variant}`]}>
+  <summary aria-label={`Docs version: ${activeLabel}. Change version`} aria-controls={menuId}>
+    {variant !== 'header' && <Icon name="history" size={16} />}
+    <span class="version-current">{summaryLabel}</span>
     <Icon name="chevron-down" size={16} class="chev" />
   </summary>
-  <div class="version-menu">
+  <div class="version-menu" id={menuId}>
     <div class="version-search">
       <Icon name="search" size={14} />
-      <label class="sr-only" for="version-search-input">Find a docs version</label>
+      <label class="sr-only" for={inputId}>Find a docs version</label>
       <input
         class="version-search-input"
-        id="version-search-input"
+        id={inputId}
         type="search"
         placeholder="Find a version"
         autocomplete="off"
@@ -34,7 +39,14 @@ const activeLabel = options.find((option) => option.version === activeVersion)?.
       {options.map((option) => (
         <li data-version={`${option.version.toLowerCase()} ${option.label.toLowerCase()}`}>
           <a href={option.href} aria-current={option.current ? 'true' : undefined}>
-            <span>{option.label}</span>
+            <span class="version-option-label">
+              <span>{option.label}</span>
+              {option.fallback && (
+                <span class="version-fallback" title="This page is not in this version; opens its home">
+                  Home
+                </span>
+              )}
+            </span>
             {option.current && <Icon name="check" size={15} />}
           </a>
         </li>

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import Slugger from 'github-slugger';
 
 type Node = {
   type: string;
@@ -11,13 +12,24 @@ type Node = {
   children?: Node[];
 };
 
+type MarkdownFile = { path?: string };
+
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
 const versions = JSON.parse(
   readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'),
 ) as { current: string; releases: { version: string; archived?: boolean }[] };
 
-function versionFromFile(file: string | undefined): string | null {
+function normalizeFilePath(file: string | undefined): string | null {
   if (!file) return null;
-  const match = file.replaceAll('\\', '/').match(/\/content\/versions\/([^/]+)\//);
+  const normalized = file.replaceAll('\\', '/');
+  return normalized.startsWith('/') ? normalized : `/${normalized}`;
+}
+
+function versionFromFile(file: string | undefined): string | null {
+  const normalized = normalizeFilePath(file);
+  if (!normalized) return null;
+  const match = normalized.match(/\/content\/versions\/([^/]+)\//);
   return match ? match[1] : null;
 }
 
@@ -46,13 +58,55 @@ export function remarkVersionLinks() {
   };
 }
 
+function changelogPrefix(file: MarkdownFile | undefined): string | null {
+  const normalized = normalizeFilePath(file?.path);
+  const match = normalized?.match(/\/content\/changelog\/([^/]+)\.(?:md|mdx)$/);
+  if (!match) return null;
+  return `v${match[1].replace(/[^0-9A-Za-z]+/g, '-').replace(/-+$/g, '')}`;
+}
+
+function headingText(node: Node, isMdx: boolean): string {
+  let text = '';
+  for (const child of node.children ?? []) {
+    if (child.type === 'text') {
+      text += child.value ?? '';
+    } else if (child.type === 'raw') {
+      if (!/^\n?<.*>\n?$/.test(child.value ?? '')) text += child.value ?? '';
+    } else if (child.type === 'mdxTextExpression') {
+      if (isMdx) text += child.value ?? '';
+    } else if (child.children) {
+      text += headingText(child, isMdx);
+    }
+  }
+  return text;
+}
+
 function textContent(node: Node): string {
   if (node.type === 'text') return node.value ?? '';
   return (node.children ?? []).map(textContent).join('');
 }
 
+/**
+ * Adds stable heading ids before Astro's rehypeHeadingIds runs (which preserves
+ * an existing id), then enhances h2/h3 headings with permalink anchors.
+ */
 export function rehypeDocEnhance() {
-  return (tree: Node) => {
+  return (tree: Node, file?: MarkdownFile) => {
+    const slugger = new Slugger();
+    const prefix = changelogPrefix(file);
+    const isMdx = Boolean(file?.path?.endsWith('.mdx'));
+
+    const ensureIds = (node: Node) => {
+      if (node.type === 'element' && node.tagName && HEADING_TAGS.has(node.tagName)) {
+        const existing = typeof node.properties?.id === 'string' ? node.properties.id : null;
+        const slug = existing ?? slugger.slug(headingText(node, isMdx));
+        const id = prefix ? `${prefix}-${slug}` : slug;
+        node.properties = { ...(node.properties ?? {}), id };
+      }
+      node.children?.forEach(ensureIds);
+    };
+    ensureIds(tree);
+
     const walk = (node: Node) => {
       if (!node.children) return;
       node.children = node.children.map((child) => {
@@ -64,6 +118,9 @@ export function rehypeDocEnhance() {
             properties: { class: 'table-scroll', role: 'region', tabindex: '0', 'aria-label': 'Table' },
             children: [child],
           };
+        }
+        if (child.type === 'element' && child.tagName === 'h2' && prefix) {
+          child.tagName = 'h3';
         }
         if (child.type === 'element' && (child.tagName === 'h2' || child.tagName === 'h3')) {
           walk(child);
@@ -82,10 +139,9 @@ export function rehypeDocEnhance() {
                 properties: {
                   class: 'heading-anchor',
                   href: `#${id}`,
-                  'aria-hidden': 'true',
-                  tabindex: '-1',
+                  'aria-label': `Link to ${label}`,
                 },
-                children: [{ type: 'text', value: '#' }],
+                children: [],
               },
             ];
           }

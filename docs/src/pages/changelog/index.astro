@@ -4,14 +4,30 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import Icon from '../../components/Icon.astro';
 import { mdxComponents } from '../../lib/mdx-components';
 import { manifest } from '../../lib/site';
-import { changelogAnchor, compareVersions, formatDate } from '../../lib/versioning';
+import {
+  changelogAnchor,
+  compareVersions,
+  formatDate,
+  versionRoot,
+} from '../../lib/versioning';
 
 const entries = (await getCollection('changelog')).sort((a, b) =>
   compareVersions(b.data.version, a.data.version),
 );
 const rendered = await Promise.all(
-  entries.map(async (entry) => ({ entry, ...(await render(entry)) })),
+  entries.map(async (entry) => {
+    const latest = entry.data.version === manifest.current;
+    return {
+      entry,
+      anchor: changelogAnchor(entry.data.version),
+      latest,
+      label: `v${entry.data.version}${latest ? ' (latest)' : ''}`,
+      ...(await render(entry)),
+    };
+  }),
 );
+const currentReleaseLabel =
+  rendered.find(({ latest }) => latest)?.label ?? `v${manifest.current} (latest)`;
 ---
 
 <BaseLayout
@@ -20,20 +36,64 @@ const rendered = await Promise.all(
   version={manifest.current}
   activeArea="changelog"
 >
-  <div class="standalone">
+  <div class="standalone changelog-page">
     <div class="standalone-head">
       <h1>Changelog</h1>
-      <p>Release notes for Servo, newest first. Each release also keeps its own docs in the version selector below.</p>
+      <p>Release notes for every Servo release, newest first. Jump to a release below, or open the docs for that version.</p>
     </div>
-    {rendered.map(({ entry, Content }) => (
-      <article class="changelog-entry" id={changelogAnchor(entry.data.version)}>
-        <p class="changelog-date">
+    <nav class="changelog-jump" aria-label="Releases">
+      <span class="changelog-picker-label" id="changelog-picker-label">Jump to release</span>
+      <details class="changelog-picker">
+        <summary
+          aria-labelledby="changelog-picker-label changelog-picker-current"
+          aria-controls="changelog-release-menu"
+        >
           <Icon name="history" size={15} />
-          {formatDate(entry.data.date)} <span aria-hidden="true">/</span>
-          <a href={`#${changelogAnchor(entry.data.version)}`}>v{entry.data.version}</a>
-        </p>
-        <Content components={mdxComponents} />
-      </article>
-    ))}
+          <span class="changelog-picker-current" id="changelog-picker-current">{currentReleaseLabel}</span>
+          <Icon name="chevron-down" size={15} class="chev" />
+        </summary>
+        <div class="version-menu changelog-picker-menu" id="changelog-release-menu">
+          <ul class="version-options">
+            {rendered.map(({ anchor, latest, label }) => (
+              <li>
+                <a
+                  href={`#${anchor}`}
+                  data-release={anchor}
+                  data-release-label={label}
+                  aria-current={latest ? 'true' : undefined}
+                >
+                  <span>{label}</span>
+                  <Icon name="check" size={15} class="changelog-picker-check" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
+    </nav>
+    {rendered.map(({ entry, anchor, Content }) => {
+      const latest = entry.data.version === manifest.current;
+      return (
+        <article class="changelog-entry" id={anchor}>
+          <header class="changelog-release-head">
+            <h2 class="changelog-release-title">
+              <a href={`#${anchor}`}>v{entry.data.version}</a>
+              {latest && <span class="changelog-latest">Latest</span>}
+            </h2>
+            <div class="changelog-release-meta">
+              <p class="changelog-date">
+                <Icon name="history" size={15} />
+                {formatDate(entry.data.date)}
+              </p>
+              <a class="changelog-docs-link" href={versionRoot(manifest, entry.data.version)}>
+                {latest ? 'Current docs' : `Docs for v${entry.data.version}`}
+                <Icon name="arrow-right" size={14} />
+              </a>
+            </div>
+          </header>
+          <Content components={mdxComponents} />
+        </article>
+      );
+    })}
   </div>
 </BaseLayout>

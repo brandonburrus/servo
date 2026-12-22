@@ -5,15 +5,18 @@ interface Heading {
   text: string;
 }
 
+import Icon from './Icon.astro';
+
 interface Props {
   headings: Heading[];
+  variant?: 'sidebar' | 'inline';
 }
 
-const { headings } = Astro.props;
+const { headings, variant = 'sidebar' } = Astro.props;
 const items = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
 ---
 
-{items.length > 0 && (
+{items.length > 0 && variant === 'sidebar' && (
   <nav class="docs-toc" id="docs-toc" aria-label="On this page" data-pagefind-ignore="all">
     <p>On this page</p>
     <ul>
@@ -24,4 +27,22 @@ const items = headings.filter((heading) => heading.depth === 2 || heading.depth 
       ))}
     </ul>
   </nav>
+)}
+
+{items.length > 0 && variant === 'inline' && (
+  <details class="docs-toc-inline" data-pagefind-ignore="all">
+    <summary>
+      <span>On this page</span>
+      <Icon name="chevron-down" size={15} class="docs-toc-inline-chevron" />
+    </summary>
+    <nav class="docs-toc" id="docs-toc-inline" aria-label="On this page">
+      <ul>
+        {items.map((heading) => (
+          <li class:list={[heading.depth === 3 && 'toc-h3']}>
+            <a href={`#${heading.slug}`}>{heading.text}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  </details>
 )}

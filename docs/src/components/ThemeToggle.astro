@@ -1,0 +1,26 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  variant?: 'header' | 'footer' | 'mobile';
+}
+
+const { variant = 'header' } = Astro.props;
+---
+
+<button
+  type="button"
+  class:list={[
+    'icon-button',
+    'theme-toggle',
+    variant === 'footer' && 'footer-theme-toggle',
+    variant === 'mobile' && 'mobile-theme-toggle',
+  ]}
+  aria-label="Switch to dark theme"
+>
+  <span class="theme-glyph" aria-hidden="true">
+    <Icon name="sun" size={17} class="theme-icon theme-icon--sun" />
+    <Icon name="moon" size={17} class="theme-icon theme-icon--moon" />
+  </span>
+  <span class="theme-label">Dark</span>
+</button>
