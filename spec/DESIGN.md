@@ -122,7 +122,7 @@ components:
 > surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
 > neither is restated or overruled here. The role table and the five built-in
 > themes are read from [`sdk/src/palette.rs`](../sdk/src/palette.rs) and
-> [`sdk/src/palette/themes.rs`](../sdk/src/palette/themes.rs), and the drawing from
+> [`sdk/src/palette/themes.rs`](../sdk/src/theme/themes.rs), and the drawing from
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
 > [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
 > [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and

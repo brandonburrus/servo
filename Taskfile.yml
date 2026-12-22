@@ -244,6 +244,11 @@ tasks:
     cmds:
       - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
 
+  spec:lint:
+    desc: Check roadmap IDs, checkboxes, relative links, and roadmap line length
+    cmds:
+      - python3 scripts/spec-lint.py spec
+
   schema:check:
     desc: Verify the wire JSON Schema snapshot matches the SDK protocol types
     cmds:
@@ -253,6 +258,7 @@ tasks:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
       - task: schema:check
+      - task: spec:lint
       - cargo check -p servo-agent --no-default-features --locked
       - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
       - python3 -m unittest discover -s scripts/tests
