@@ -1958,3 +1958,62 @@ fn an_unbuildable_exporter_is_reported_with_fixed_text() {
     assert!(error.reason().contains("OTLP"), "{error}");
     assert!(!format!("{error:?}").contains("TOKEN_SECRET"));
 }
+
+/// A hook span hangs under whatever work is innermost when it runs, so a slow
+/// hook is charged to the step that waited on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_is_traced_under_the_innermost_work_in_progress() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    {
+        let mut trace = session.lock().expect("trace");
+        let outside = trace.start_hook(HookPoint::SessionStart, "before-session");
+        drop(outside);
+        for (hook, event) in [
+            ("in-session", EventPayload::from(session_created("sess-1"))),
+            (
+                "in-turn",
+                EventPayload::TurnStarted {
+                    turn_id: TurnId::from("turn-1"),
+                },
+            ),
+            ("in-model", model_request("req-1")),
+            ("in-tool", tool_started("run", "ls")),
+            ("in-command", command_invoked("probe")),
+        ] {
+            trace.observe(&event);
+            drop(trace.start_hook(HookPoint::ToolBefore, hook));
+        }
+        assert!(format!("{trace:?}").contains("commands: 1"), "{trace:?}");
+        trace.finish("completed", false);
+    }
+
+    let spans = exported(&telemetry, &collector).await;
+
+    let hook = |plugin: &str| {
+        spans
+            .iter()
+            .find(|span| attr(span, "servo.plugin").as_deref() == Some(plugin))
+            .unwrap_or_else(|| panic!("no hook span for {plugin}: {spans:?}"))
+    };
+    let parent_of = |plugin: &str| {
+        let parent = hook(plugin).parent_span_id;
+        spans
+            .iter()
+            .find(|span| span.span_context.span_id() == parent)
+    };
+    assert!(parent_of("before-session").is_none());
+    let parents: Vec<&str> = ["in-session", "in-turn", "in-model", "in-tool", "in-command"]
+        .into_iter()
+        .map(|plugin| parent_of(plugin).expect("a parent").name.as_ref())
+        .collect();
+    let mut distinct = parents.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(
+        distinct.len(),
+        5,
+        "each step has its own parent: {parents:?}"
+    );
+}

@@ -378,3 +378,31 @@ fn a_trust_store_that_cannot_be_read_skips_the_project_and_says_why() {
     assert!(matches!(project.state, ConfigLayerState::SkippedUntrusted));
     assert_eq!(project.skipped_keys, ["hello.mine"]);
 }
+
+#[test]
+fn a_project_layer_that_weakens_the_sandbox_is_marked_invalid_and_not_merged() {
+    let (_dir, sources) = checkout(
+        r#"{"providers": {"main": {"base_url": "https://main.test", "api_key_env": "K"}},
+            "model": {"default": "main/big"}, "sandbox": {"mode": "macos"}}"#,
+        Some(r#"{"sandbox": {"mode": "none"}}"#),
+    );
+
+    let diagnosis = diagnose(&sources);
+
+    let project = diagnosis
+        .layers
+        .iter()
+        .find(|layer| layer.scope == ConfigScope::Project)
+        .expect("a project layer");
+    assert!(
+        matches!(&project.state, ConfigLayerState::Invalid { problem, .. }
+            if problem.contains("weakens the sandbox")),
+        "{:?}",
+        project.state
+    );
+    assert_eq!(
+        diagnosis.settings.expect("settings").sandbox_mode,
+        "macos",
+        "the refused layer changes nothing"
+    );
+}

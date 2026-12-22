@@ -3299,3 +3299,20 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         .expect("a call that was already interrupted is refused");
     assert!(error.contains("interrupted"), "{error}");
 }
+
+#[test]
+fn preparing_a_dispatcher_outside_a_runtime_says_so_instead_of_panicking() {
+    let error = Dispatcher::prepare(
+        None,
+        None,
+        &registered(vec![Arc::new(Echo)]),
+        Emitter::new(Arc::new(DiscardEvents)),
+        None,
+    )
+    .expect_err("nothing to serve the socket from later");
+
+    assert!(
+        error.problem().contains("runtime is unavailable"),
+        "{error}"
+    );
+}

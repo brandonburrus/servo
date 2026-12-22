@@ -750,7 +750,12 @@ async fn cancelling_a_running_program_stops_it_and_keeps_what_it_wrote() {
     let command = command(program, None);
     let running = command.invoke(call, io);
     let canceller = async {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
         while !marker.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the program never ran"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         cancel.cancel();

@@ -1623,3 +1623,19 @@ async fn a_stop_made_for_a_fault_is_tagged_hook_fault() {
         assert_eq!(hint, None, "{point:?}: the surface words its own advice");
     }
 }
+
+#[tokio::test]
+async fn an_elicitation_nobody_can_answer_is_declined_and_says_why() {
+    let (chain, _log) = chain(Vec::new(), BTreeMap::new());
+    let request: servo_agent_sdk::ElicitationRequest = serde_json::from_value(serde_json::json!({
+        "server": "docs", "request_id": "r1", "mode": "form", "message": "name?"
+    }))
+    .expect("a request");
+
+    let outcome = chain.elicit(request).await;
+
+    assert_eq!(outcome.action, "decline");
+    assert_eq!(outcome.source, "policy");
+    assert_eq!(outcome.reason.as_deref(), Some("no_owner"));
+    assert!(outcome.content.is_none());
+}
