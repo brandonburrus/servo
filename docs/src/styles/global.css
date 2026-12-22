@@ -1559,6 +1559,22 @@ body.has-no-chrome {
   opacity: 1;
 }
 
+.sidebar-children a.is-external .sidebar-label {
+  flex: 1;
+}
+
+.sidebar-external-indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--faint);
+  transition: color var(--dur-fast) ease;
+}
+
+.sidebar-children a.is-external:hover .sidebar-external-indicator {
+  color: var(--accent);
+}
+
 .docs-main {
   min-width: 0;
 }

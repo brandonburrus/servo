@@ -17,6 +17,7 @@ export interface NavEntry {
   area: string;
   order: number;
   href: string;
+  external?: boolean;
   children?: NavEntry[];
 }
 
@@ -368,6 +369,25 @@ export function docsRsUrl(version: string): string {
 
 export function docsRsAvailable(release: Release): boolean {
   return release.cratesPublished === true;
+}
+
+/** Adds the published Rust API reference as the last Plugin SDK sidebar link. */
+export function appendPluginSdkApiLink(items: NavEntry[], release: Release): NavEntry[] {
+  if (!docsRsAvailable(release)) return items;
+  const link: NavEntry = {
+    slug: 'reference/plugin-sdk/rust-api',
+    title: 'Rust API',
+    description: `Rust API reference for servo-agent-sdk ${release.version} on docs.rs.`,
+    area: 'reference',
+    order: Number.MAX_SAFE_INTEGER,
+    href: docsRsUrl(release.version),
+    external: true,
+  };
+  return items.map((item) =>
+    item.slug === 'reference/plugin-sdk'
+      ? { ...item, children: [...(item.children ?? []), link] }
+      : item,
+  );
 }
 
 export function releaseLabel(manifest: Manifest, release: Release): string {

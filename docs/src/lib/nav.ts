@@ -1,7 +1,9 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
 import {
+  appendPluginSdkApiLink,
   archivedReleases,
+  assertKnownVersion,
   CHANGELOG_AREA,
   DOC_GROUP_LABELS,
   DOC_GROUP_ORDER,
@@ -72,12 +74,17 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
   if (section === 'docs') return groupNav(items);
   if (items.length === 0) return [];
   const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
-  return [{ area: section, label: SECTION_LABELS[section], items: nestNavEntries(sorted) }];
+  const release = assertKnownVersion(manifest, version);
+  const nested = nestNavEntries(sorted);
+  const withSdkApi = section === 'reference' ? appendPluginSdkApiLink(nested, release) : nested;
+  return [{ area: section, label: SECTION_LABELS[section], items: withSdkApi }];
 }
 
 export function flattenedNav(groups: NavGroup[]): NavEntry[] {
   const flatten = (items: NavEntry[]): NavEntry[] =>
-    items.flatMap((item) => [item, ...flatten(item.children ?? [])]);
+    items.flatMap((item) =>
+      item.external ? [] : [item, ...flatten(item.children ?? [])],
+    );
   return groups.flatMap((group) => flatten(group.items));
 }
 

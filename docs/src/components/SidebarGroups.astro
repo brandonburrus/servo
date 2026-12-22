@@ -62,9 +62,25 @@ const isMonoTitle = (title: string) =>
                 <ul>
                   {children.map((child) => (
                     <li>
-                      <a href={child.href} aria-current={activeSlug === child.slug ? 'page' : undefined}>
-                        <Icon name={pageIcons[child.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
+                      <a
+                        href={child.href}
+                        aria-current={activeSlug === child.slug ? 'page' : undefined}
+                        target={child.external ? '_blank' : undefined}
+                        rel={child.external ? 'noopener noreferrer' : undefined}
+                        class:list={{ 'is-external': child.external }}
+                      >
+                        <Icon
+                          name={child.external ? 'file-code-corner' : pageIcons[child.slug] ?? 'file-text'}
+                          size={14}
+                          class="sidebar-page-icon"
+                        />
                         <span class:list={['sidebar-label', { 'is-mono': isMonoTitle(child.title) }]}>{child.title}</span>
+                        {child.external && (
+                          <span class="sidebar-external-indicator" aria-hidden="true">
+                            <Icon name="arrow-up-right" size={12} />
+                          </span>
+                        )}
+                        {child.external && <span class="sr-only"> (opens in a new tab)</span>}
                       </a>
                     </li>
                   ))}

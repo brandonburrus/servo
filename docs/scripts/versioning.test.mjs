@@ -5,6 +5,7 @@ import {
   allReleases,
   archivedReleases,
   assertKnownVersion,
+  appendPluginSdkApiLink,
   baseForVersion,
   changelogAnchor,
   compareVersions,
@@ -267,6 +268,34 @@ test('changelog anchors, docs.rs links, and publication gating', () => {
     docsRsUrl('0.1.0'),
     'https://docs.rs/servo-agent-sdk/0.1.0/servo_agent_sdk/',
   );
+});
+
+test('plugin sdk navigation links the published Rust API below its pages', () => {
+  const sdk = {
+    slug: 'reference/plugin-sdk',
+    title: 'Plugin SDK',
+    description: '',
+    area: 'reference',
+    order: 60,
+    href: '/reference/plugin-sdk/',
+    children: [
+      {
+        slug: 'reference/plugin-sdk/errors',
+        title: 'Error Handling',
+        description: '',
+        area: 'reference',
+        order: 80,
+        href: '/reference/plugin-sdk/errors/',
+      },
+    ],
+  };
+  const items = [sdk];
+  const linked = appendPluginSdkApiLink(items, manifest.releases[0]);
+  assert.equal(linked[0].children.at(-1).title, 'Rust API');
+  assert.equal(linked[0].children.at(-1).href, 'https://docs.rs/servo-agent-sdk/0.1.0/servo_agent_sdk/');
+  assert.equal(linked[0].children.at(-1).external, true);
+  assert.equal(sdk.children.length, 1);
+  assert.equal(appendPluginSdkApiLink(items, manifest.releases[1]), items);
 });
 
 test('remarkVersionLinks keeps archived links inside their version tree', () => {
