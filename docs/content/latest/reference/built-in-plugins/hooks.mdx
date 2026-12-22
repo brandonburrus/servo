@@ -59,7 +59,7 @@ a configuration error naming the file and key.
 | `timeout_s` | integer | Seconds from 1 through 600. Default `30`. |
 
 A project `.servo.json` may set `hooks` only when the project root is
-[trusted](/docs/customize/configuration-and-trust/#project-trust). User handlers
+[trusted](/docs/customize/configuration-and-trust/#trust-a-project). User handlers
 and trusted project handlers are concatenated in that order; an untrusted
 project's whole `hooks` block is skipped and the user handlers still run.
 `hooks.disabled` and `hooks.hook_timeout_s` are user-only, so a project file

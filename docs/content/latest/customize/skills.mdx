@@ -34,12 +34,11 @@ there.
 
 ## How the model uses one
 
-1. It reads the list. The system prompt names each skill with its description. A
-   good description says what the skill does and when to reach for it, because
-   that line is all the model has to decide with.
-2. It loads one when a task matches. The model runs `skill load <name>` through
-   `bash`. Servo prints the skill's instructions, then the path to its directory
-   and the other files it carries.
+1. It reads the list. The model sees each skill's name and description. A good
+   description says what the skill does and when to reach for it, because that
+   line is all the model has to decide with.
+2. It loads one when a task matches. The model loads the skill and sees its
+   instructions, then the path to its directory and the other files it carries.
 3. It reads more only if it needs to. A long skill is cut at 200 lines with a
    note saying where the rest is, and the files beside it are listed, not read.
    The model opens them when the instructions say to.
@@ -73,10 +72,11 @@ a library built for one of those tools loads with no configuration. The `skills`
 block in your config changes either list.
 
 When two skills share a name, the project's wins over yours, and within each
-place the earlier directory wins. Servo never merges them or guesses: the one
-that lost is named by `servo skill ls`, so a skill that seems to be ignored has
-an explanation. A skill that breaks a rule of the specification is skipped and
-reported the same way.
+place the earlier directory wins. The one that lost is named by
+`servo skill ls`, so a skill that seems to be ignored has an explanation. A
+skill that breaks a rule of the specification is skipped and reported the same
+way. The [skills plugin reference](/reference/built-in-plugins/skills/) lists
+the directories and precedence rules.
 
 ## Write your own skill
 
@@ -160,7 +160,7 @@ and a new session has it from the start. Type `/release-notes` to run it
 yourself, or ask for release notes and watch the model load it.
 
 A skill kept in a project loads only once you
-[trust the project](/docs/customize/configuration-and-trust/#project-trust), so
+[trust the project](/docs/customize/configuration-and-trust/#trust-a-project), so
 `servo skill ls` shows it under `not loaded` until you run `servo trust grant`.
 
 ## Tips for a skill that works
@@ -177,7 +177,7 @@ A skill kept in a project loads only once you
 
   Add `user-invocable: false` to background knowledge the model reaches for on
   its own: it has no slash command. Neither is a lock, since the model can still
-  read any file its commands reach; they decide what it is offered and what
+  read any file its commands reach. They decide what it is offered and what
   Servo loads for it.
 
 - Tell people what to type. If the skill takes an argument, add
@@ -199,7 +199,7 @@ A skill kept in a project loads only once you
 A project skill is text from a repository, and the model is told to follow it.
 That is the same kind of power a project's config has, so it gets the same
 protection. Servo reads a project's skills only after you
-[trust the project](/docs/customize/configuration-and-trust/#project-trust).
+[trust the project](/docs/customize/configuration-and-trust/#trust-a-project).
 Until then the session starts, tells you how many project skills it left alone
 and how to trust the project, and never opens the files.
 
@@ -224,6 +224,17 @@ particular job comes up, make it a skill and spend nothing the rest of the time.
   is nothing to turn off if you do not use them.
 - Many skills with long descriptions make the prompt larger. The prompt-size
   warning names the skills block when it is the cause.
+
+## Recap
+
+- A skill is a directory with `SKILL.md` and any files its instructions point
+  at.
+- The model sees a one-line description and loads the full skill only when a
+  task matches.
+- Run a skill yourself by typing its name as a slash command.
+- Put project skills in the repository and trust the project before they load.
+- Use skills for occasional jobs and project instructions for always-true
+  repository facts.
 
 ## Next
 

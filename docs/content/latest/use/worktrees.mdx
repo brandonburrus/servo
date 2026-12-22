@@ -5,8 +5,8 @@ order: 25
 ---
 
 Two sessions in the same folder edit the same files and share one branch. A
-worktree gives a session its own linked checkout and its own branch in the same
-repository, so parallel work stays out of the way of other sessions.
+worktree gives a session its own checkout and branch in the same repository, so
+parallel work stays out of the way of other sessions.
 
 ## What a worktree is
 
@@ -14,10 +14,9 @@ A git worktree is a second working directory backed by the same repository. It
 has its own files and branch while sharing commits, history, and remotes with
 the checkout it came from.
 
-Servo creates one with `git worktree add` under `worktree.root` at
-`<worktree.root>/<repo>/<name>`, on a new branch named `servo/<name>`. Once it
-exists, git and your editor treat it like any other checkout, and
-`git worktree list` shows it beside the rest.
+Servo creates one under `worktree.root` at `<worktree.root>/<repo>/<name>`, on
+a new branch named `servo/<name>`. Once it exists, git and your editor treat it
+like any other checkout, and `git worktree list` shows it beside the rest.
 
 ## Create a worktree
 
@@ -37,16 +36,15 @@ There are three ways to get one:
 ```
 
 With `auto` on, a bare `servo`, `/new`, and a plain `servo run` each get a
-worktree. Resuming keeps the directory a session already has, and a helper
-session shares its parent's directory. If the folder is not a git checkout, is
-already a worktree, or has no commit to branch from, Servo runs in place and
-says why.
+worktree. Resuming keeps the directory a session already has. If the folder is
+not a git checkout, is already a worktree, or has no commit to branch from,
+Servo runs in place and says why.
 
-Leave the name out and Servo draws one from a word list under an `agents/`
-segment, such as `agents/mechanical-dragon-7d2`. Name it yourself with
-`/worktree new fix-login` or `servo run --worktree=fix-login` when you expect to
-come back. The name is also the branch, `servo/fix-login`, and appears in
-`git worktree list` and `servo session ls`.
+Leave the name out and Servo draws one under an `agents/` segment, such as
+`agents/mechanical-dragon-7d2`. Name it yourself with `/worktree new fix-login`
+or `servo run --worktree=fix-login` when you expect to come back. The name is
+also the branch, `servo/fix-login`, and appears in `git worktree list` and
+`servo session ls`.
 
 Set `worktree.default_prefix` to change or turn off the drawn prefix. See the
 [worktree plugin reference](/reference/built-in-plugins/worktree/) for naming
@@ -57,8 +55,8 @@ and location settings.
 A worktree is still a directory, so the usual session views tell you where you
 are:
 
-- The title row in the terminal interface shows the working directory and
-  branch, and updates as you switch branches.
+- The title row shows the working directory and branch, and updates as you
+  switch branches.
 - `servo session ls` includes a `BRANCH` column.
 - `/worktree` reports the main repository, the branch, and any other session in
   the same checkout.
@@ -86,6 +84,14 @@ branch you renamed away from that pattern is left for you to remove.
 
 A worktree you made yourself with `git worktree add` is yours to remove with
 `git worktree remove`.
+
+## Recap
+
+- A worktree is a separate checkout and branch for one session.
+- Create one with `servo run --worktree`, `/worktree new`, or `worktree.auto`.
+- `/worktree ls` and `servo session ls` show where each session works.
+- Servo copies trust from the source checkout to the new worktree.
+- `/worktree rm` removes only clean worktrees with no live session.
 
 ## Next
 

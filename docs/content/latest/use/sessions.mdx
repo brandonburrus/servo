@@ -5,8 +5,9 @@ order: 10
 ---
 
 A session is one conversation in one working directory. Servo saves it as you
-work, so you can close the terminal, come back later, and continue from the same
-context.
+work, so you can close the terminal and pick up later with the earlier
+conversation intact. This page covers finding, resuming, naming, and branching
+sessions.
 
 ## Resume a session
 
@@ -23,23 +24,25 @@ Use an ID to resume a specific session:
 servo session resume <id>
 ```
 
-A resumed session loads its stored working directory, which may differ from the
-folder where you ran the command. If you moved or removed that directory, the
-stored path may no longer exist.
+A resumed session opens in its stored working directory. That may differ from
+the folder where you ran the command, and the stored path may no longer exist
+if you moved or removed it.
 
-For one-shot tasks, `servo run` resumes without opening the terminal interface:
+The prompt continues the earlier conversation, with its next message becoming
+the next turn.
+
+## Run one-shot tasks against a session
+
+`servo run` resumes without opening the terminal interface:
 
 ```sh
 servo run --resume "Now run the failing test by itself."
 servo run --resume=<id> "Try the other approach."
 ```
 
-Without an ID, `--resume` picks the latest session a person started in the
-working directory. A helper session that Servo or a plugin spawned is never
-picked without its ID, though `servo session ls` still lists it.
-
-Reopening a session keeps its conversation in context. The next prompt becomes
-the next turn.
+Without an ID, `--resume` picks the latest session you started in the working
+directory. Sessions Servo creates on its own are not picked without an ID, and
+`servo session ls` still lists them.
 
 ## List and name sessions
 
@@ -50,12 +53,9 @@ servo session ls
 servo session ls --all
 ```
 
-A new session is titled from its first message. Servo sends that message to the
-`summarizer` model (the default model when none is set) for a few words. The
-request runs beside the first turn and does not hold it up. If it fails, the
-first line of the message becomes the title. Set `session.auto_title` to `false`
-in [`config.json`](/reference/configuration/config-json/#session) to turn titles
-off.
+A new session is titled from its first message. Set `session.auto_title` to
+`false` in [`config.json`](/reference/configuration/config-json/#session) to
+turn titles off.
 
 Give a session your own name with `/rename <name>` in the terminal interface, or
 from the shell when nothing is running:
@@ -87,7 +87,7 @@ Checkpoints stay with the session that made them, so a fork starts without its
 source's checkpoints. A fork appears in the same directory with `(forked)` after
 its title and resumes like any other session.
 
-Only a session you started can be forked. A helper session is refused.
+Only a session you started can be forked.
 
 ## Switch models and effort
 
@@ -96,19 +96,17 @@ Use `/model` between turns to switch models while keeping the conversation. Use
 provider and model, and both wait for a running turn to finish or be
 interrupted.
 
-See [Choosing a Model](/docs/use/models/) for what changes when you
-switch.
+See [Choosing a Model](/docs/use/models/) for what changes when you switch.
 
 ## After an interruption
 
-Servo writes completed steps as they happen. A crash or closed terminal leaves
-finished work on disk. When you reopen the session, Servo marks the unfinished
-turn `interrupted` and keeps every completed step.
+Servo saves completed steps as they happen. A crash or closed terminal leaves
+finished work on disk.
 
-A question still waiting for an answer is marked cancelled, and the model is
-told no answer was given. Commands and background jobs that the previous process
-left running are checked on resume. Their outcome is recorded so the model does
-not repeat work blindly. See
+When you reopen the session, Servo marks the unfinished turn as interrupted and
+keeps every completed step. A question still waiting for an answer is marked
+cancelled, and the model is told no answer was given. Commands and background
+jobs that were still running are checked on resume. See
 [How Sessions Remember](/docs/understand/sessions-and-memory/) for the full
 behavior.
 
@@ -125,6 +123,14 @@ servo session inspect response <session> <seq>
 
 The [servo session reference](/reference/commands/session/) covers every flag
 and output field.
+
+## Recap
+
+- `servo session resume` reopens the latest session; pass an ID to choose one.
+- `servo run --resume` continues a session without the terminal interface.
+- `servo session fork <id> --at <turn>` branches from an earlier finished turn.
+- `/model` and `/effort` change the model for the conversation that follows.
+- `servo session inspect` shows the prompt and the recorded requests.
 
 ## Next
 

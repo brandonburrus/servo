@@ -4,8 +4,9 @@ description: "Switch models, set reasoning effort, send files, and recover from 
 order: 20
 ---
 
-Servo sends each session to the provider and model you configure. You can pick a
-default in your config and switch models or reasoning effort between turns.
+Servo sends each session to the provider and model you configure. This page
+shows how to choose a model, adjust how hard it thinks, attach files, and
+recover when a request fails.
 
 ## Switch models in a session
 
@@ -13,10 +14,10 @@ Run `/model` to see the current model and choose another one. The conversation
 carries over. A running turn has to finish or be interrupted before a switch
 takes effect.
 
-If the new model name cannot be resolved, the session stays on its current model
-and reports why. Explicit reasoning effort is remembered per provider and model,
-so a switch restores the level previously set for the target model. When none is
-remembered, the target model's configured default applies.
+If Servo cannot resolve the new model name, the session stays on its current
+model and reports why. An explicit reasoning effort is remembered per provider
+and model, so a switch restores the level previously set for the target model.
+When none is remembered, the target model's configured default applies.
 
 <Callout type="warning" label="Switching models causes a cache loss">
 Switching to another model sends the whole session to the new model, so you pay
@@ -39,9 +40,8 @@ model supports. Set one with a level name:
 `default_reasoning_effort`, and when neither is set, requests carry no effort.
 
 Servo refuses a level the model does not declare and leaves the session
-unchanged. It does not guess endpoint capabilities. Declare levels in
-`providers.<name>.capabilities.reasoning.efforts` or on one model under
-`providers.<name>.models.<id>.capabilities.reasoning.efforts`. The
+unchanged. If a model's available levels are missing, declare them under
+`providers.<name>.capabilities.reasoning.efforts` or on one model. The
 [config.json reference](/reference/configuration/config-json/) lists the fields.
 
 The terminal interface remembers an effort level per provider and model.
@@ -83,10 +83,10 @@ Whether a model can read a file depends on the endpoint behind it. Declare
 - If a kind is declared and missing, Servo refuses a new attachment of that kind
   before storing anything.
 - If no parts are declared, Servo sends the file. If the endpoint refuses it,
-  the session records one warning that names the setting to declare.
-- If you switch a session to a model that cannot read a kind it already holds,
-  Servo sends a note in the file's place and says so once per turn. The file
-  stays in the log and is sent again if you switch back.
+  the session records one warning naming the setting to declare.
+- If you switch to a model that cannot read a kind the session already holds,
+  Servo sends a note in the file's place and says so once per turn. The file is
+  sent again if you switch back.
 
 Servo redacts secrets from text. It does not read inside an image or PDF, so
 anything in a file is sent as it is.
@@ -100,6 +100,16 @@ attempt is recorded in the session.
 If the model still fails, the turn ends with an error. The session remains
 valid, and you can resume it or inspect what happened. Earlier turns and the
 failed attempt stay in its history.
+
+## Recap
+
+- Use `/model` between turns; switching sends the whole conversation and costs a
+  cache loss.
+- Use `/effort` or `servo run --effort` to set reasoning effort.
+- Set `model.default` to `<provider>/<model>` in your config.
+- `servo run --attach` sends images and PDFs when the model accepts them.
+- Failed requests retry according to `model.retry`, then end the turn with an
+  error.
 
 ## Next
 

@@ -9,7 +9,7 @@ reads your project, runs commands, changes files, and reports what it found.
 
 You can ask Servo to fix a failing test, explain an unfamiliar module, update a
 dependency, or carry out a multi-step change. It works in the folder where you
-start it and asks before doing anything the sandbox blocks.
+start it and runs commands under a sandbox.
 
 ## What you can do with Servo
 
@@ -22,19 +22,18 @@ start it and asks before doing anything the sandbox blocks.
 ## How Servo works
 
 Servo sends your messages to the model provider you configure. The model replies
-with text or asks to run a command through one tool, `bash`. Servo runs the
-command, shows you the result, and sends it back to the model for the next step.
+with text or asks to run a command. Servo runs the command, shows you the
+result, and sends it back to the model for the next step.
 
-Because every capability is a command, the model uses the same shell tools you
-already have, such as `git`, `rg`, or `npm`. It can combine them in one call and
-see what failed before trying again.
+The model works with the same shell tools you already use, such as `git`, `rg`,
+or `npm`. It can combine them in one command and see what failed before trying
+again.
 
 ## What stays under your control
 
 Servo keeps you in the loop. Commands run under a sandbox that limits writes and
-network access. When a command fails because the sandbox refused something,
-Servo asks whether to deny it, allow the named access once, or run it without
-the sandbox.
+network access. When the sandbox refuses a command, Servo asks whether to deny
+it, allow the named access once, or run it without the sandbox.
 
 Every session is saved, every change to a git checkout gets a restore point, and
 you can inspect the requests the model saw.
@@ -51,5 +50,5 @@ smallest change that solves your problem.
 ## Next
 
 - [Installing Servo](/docs/install/)
-- [Setup a Model Provider](/docs/setup-provider/)
+- [Set Up a Model Provider](/docs/setup-provider/)
 - [Starting Your First Session](/docs/first-session/)

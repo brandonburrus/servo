@@ -1,11 +1,12 @@
 ---
-title: Setup a Model Provider
+title: Set Up a Model Provider
 description: "Connect Servo to a model provider and pick a default model."
 order: 20
 ---
 
-Servo does not include a model. You connect it to a provider you already have
-access to, and choose the model Servo uses by default.
+Servo does not include a model. Connect it to a provider you already have
+access to, then choose the model Servo uses by default. You should have finished
+[Installing Servo](/docs/install/) first.
 
 This page sets up an OpenAI-compatible Chat Completions endpoint. For every
 provider option, see the
@@ -65,7 +66,8 @@ Run one prompt in a project folder:
 servo run "Reply with the single word ready."
 ```
 
-Servo prints the model's reply and exits. If it reports a missing key or an
+Servo prints the model's reply and exits. A reply of `ready` confirms the
+provider, endpoint, and key all work. If Servo reports a missing key or an
 unknown provider, check that the environment variable is set in this terminal
 and that `model.default` uses the same provider key as your config.
 

@@ -17,16 +17,14 @@ one is part of the task.
   Fix the failing test in tests/todo.test.ts, then run the todo suite.
 </Prompt>
 
-The model can inspect the project from there. Name a file or run a command when
-you want to point it at something specific.
+Servo can inspect the project from there. Name a file or a command when you want
+to point it at something specific.
 
 ## Mention files with `@`
 
 Type `@` to pick a file from the workspace. A `Files` list opens above the
 prompt. Keep typing to narrow it, move with `Up` and `Down`, and press `Tab` or
-`Enter` to take a row.
-
-A directory, shown with a trailing `/`, opens its contents. A file ends the
+`Enter` to take a row. A directory opens its contents, and a file ends the
 mention.
 
 <Prompt>
@@ -37,23 +35,17 @@ When you send the line, Servo reads each named file and sends its text after
 your words. The transcript shows what you typed plus one row per file, such as
 `File · src/main.rs, 120 lines`.
 
-A mention is read when it passes these checks:
-
-- The file is inside the project folder and outside protected paths.
-- It is UTF-8 text.
-- It is at most 256 KiB, and all mentions in one line total at most 1 MiB.
+Servo reads a mentioned file only when it is inside the project folder and
+outside protected paths, is UTF-8 text, and is at most 256 KiB. All mentions in
+one line can total at most 1 MiB.
 
 Write a path containing spaces as `@"my notes.txt"`. If a file cannot be read,
-Servo sends the mention as typed and shows a warning under your line, so an `@`
-in ordinary prose never blocks a message.
+Servo sends the mention as typed and shows a warning under your line. The file
+list hides hidden files and paths ignored by `.gitignore`, though typing the
+full path still reads the file if it passes the checks.
 
-The list hides hidden files and paths ignored by `.gitignore`. Typing a full
-path still reads it if it passes the checks above.
-
-Servo reads mentions only in a line you typed that does not start with `/` or
-`!`. Pasted text and the model's own messages are never scanned for mentions. A
-file that changes while being read, or a name with a quote, angle bracket, or
-line break, is also sent as typed with a warning.
+Servo scans only a line you typed that does not start with `/` or `!`. Pasted
+text and the model's own messages never become mentions.
 
 ## Run a command yourself
 
@@ -63,10 +55,9 @@ Start a line with `!` to run a shell command without the model:
   !git status
 </Prompt>
 
-The command runs in the project folder through the same executor as the model's
-commands, so the same sandbox applies. A refused command raises the same
-approval question. While the line starts with the `!` you typed, the status row
-says `Enter Run`.
+The command runs in the project folder under the same sandbox as the model's
+commands, and a refused command raises the same approval question. While the
+line starts with `!`, the status row says `Enter Run`.
 
 The output appears in the transcript in full. Press `Ctrl+C` to stop a long
 command.
@@ -92,8 +83,8 @@ the model as text, and a pasted `!` or `@` means nothing special. Line breaks in
 a paste become newlines.
 
 If you type `!` and then paste a large block, Servo shows the whole block in the
-prompt before running anything. The first `Enter` brings the line back with the
-paste written out, and the second `Enter` runs it.
+prompt before running anything. The first `Enter` writes the paste out in the
+line, and the second `Enter` runs it.
 
 ## Edit a long prompt
 
@@ -117,6 +108,14 @@ behavior over `ssh`.
 `/clear` starts a fresh session with an empty screen, the same as `/new`. It
 deletes nothing. If the session you left has anything in it, the transcript
 shows its ID, and `/resume` with that ID brings it back.
+
+## Recap
+
+- Describe the change and how to verify it in the same prompt.
+- Type `@path` to send a file with your message; use `@"name with spaces"`.
+- Type `!command` to run a shell command yourself between turns.
+- Press `Ctrl+E` to edit a long prompt in your editor.
+- Use `/copy` to copy a reply and `/new` or `/clear` to start fresh.
 
 ## Next
 

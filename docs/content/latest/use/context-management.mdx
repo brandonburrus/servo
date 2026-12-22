@@ -16,19 +16,15 @@ anything from the history, and resuming the session rebuilds the same view.
 
 A compaction summarizes everything before the last turn, with these exceptions:
 
-- The last turn stays as it was, including anything you steered into it, so the
+- The last turn stays as it was, including anything you steered into it. The
   model keeps the output of the command it just ran.
 - A message the model pinned with `context pin` is never replaced.
 - The system prompt is not part of the conversation and is left alone.
 
 A message the model dropped is not summarized, and a message an earlier
-compaction summarized is not read again. A second compaction hands the
-summarizer the first summary plus what came after it, and the new summary
-replaces the old one. A long session carries one summary of everything before
-the last turn.
-
-A pinned message that was summarized before it was pinned keeps the summary it
-was under. The new summary covers the rest.
+compaction summarized is not read again. A second compaction builds on the
+first summary, so a long session carries one summary of everything before the
+last turn.
 
 ## Compact on request
 
@@ -37,18 +33,13 @@ and the next step does not need its transcript. Servo reports how many messages
 it replaced, a rough count of tokens freed, and the tokens the last request
 used.
 
-```text
-compacted 4 messages into one summary, freeing roughly 900 tokens. The last
-request used 7000 tokens. The last turn and pinned messages are kept as they were.
-The provider's prompt cache is invalidated from the first replaced message on, so
-the next request is a cache miss from there.
-```
-
-The last sentence is left out for a model whose `caching.mode` is `none`.
+The report also notes when the replaced messages invalidate the provider's
+prompt cache. That sentence is left out for a model whose `caching.mode` is
+`none`.
 
 When nothing older than the last turn is left to replace, `/compact` says so and
-asks no model. While the summarizer works, press `Esc` or `Ctrl+C` to cancel.
-The summarizer stops, nothing changes, and you continue.
+asks no model. While compaction runs, press `Esc` or `Ctrl+C` to cancel. Nothing
+changes and you continue.
 
 ## Compact automatically
 
@@ -64,17 +55,13 @@ Servo checks at the start of a turn and compacts when the last reply used at
 least `compaction.auto_threshold_percent` of the model's context window. The
 default is 80 percent.
 
-It needs two numbers and skips the turn if either is missing:
+Automatic compaction needs two numbers and skips the turn if either is missing:
 
-- The last reply's token count. A new session, or the first turn after a resume,
-  has none yet, so compaction waits for the first reply.
+- The last reply's token count. A new session has none yet, so compaction waits
+  for the first reply.
 - The model's context window. Set `providers.<name>.models.<id>.context_window`
   in your config, or use a model the [models.dev](https://models.dev) catalog
-  lists. When the window is unknown, Servo warns once and does not compact.
-
-After a compaction, Servo forgets the old reading until a reply measures the
-compacted context again. A reply that reports no usage cannot trigger another
-compaction on the old figure.
+  lists.
 
 If the summarizer fails or runs out of time, the turn still runs on the context
 it had and the session reports what happened. Automatic compaction does not run
@@ -85,35 +72,34 @@ it is for the interactive terminal.
 
 Compaction gives up two things in exchange for room:
 
-- Fidelity. The model reads a summary instead of the original messages, and a
-  detail the summarizer left out is no longer in front of it. The full text
+- Detail. The model reads a summary instead of the original messages, and a
+  detail left out of the summary is no longer in front of it. The full text
   stays in the session history. Ask the model to pin anything it must keep
   verbatim before you compact.
 - The prompt cache. Providers that cache a request prefix bill the unchanged
   start of a conversation at a lower rate. Compaction changes the conversation
   from the first replaced message onward, so the next request is a cache miss
-  from that point. Compacting often costs more than compacting once the window
-  is close to full. Switching models has the same effect.
+  from that point. Compact once the window is close to full rather than often.
+  Switching models has the same effect.
 
 The `summarizer` model role writes the summary, or the default model when you
 have not set one. Point `summarizer` at a cheaper model if you compact often.
 
-The summarizer runs without tools, so a command that appears in the conversation
-text cannot be run through it. If it fails, returns nothing, is interrupted, or
-hits its output limit, nothing changes and Servo tells you why. The summary is
-redacted for secrets before it is recorded.
+The summarizer runs without tools, so a command that appears in the
+conversation text cannot be run through it. If it fails, returns nothing, is
+interrupted, or hits its output limit, nothing changes and Servo tells you why.
 
 ## Read the context meter
 
-A text tool result ends with a line such as `[context 63%]` when the window was
+Servo shows the model a short line such as `[context 63%]` when the window was
 that full at the last reply. The meter first appears at 50 percent and speaks
-again at each 10 percent step above that, then stays quiet until the next step.
-From 90 percent the line becomes a warning that tells the model to use the
-`context` command to drop or summarize old messages.
+again at each 10 percent step above that. From 90 percent the line becomes a
+warning that tells the model to use the `context` command to drop or summarize
+old messages.
 
-If the window shrinks, for example after a compaction, the meter speaks again as
-it climbs back. A new session shows no meter until its first reply, and neither
-does the first turn after a resume.
+A new session shows no meter until its first reply, and neither does the first
+turn after a resume. If the window shrinks, the meter speaks again as it climbs
+back.
 
 Run `context usage` to see exact numbers. The command prints the tokens used
 against the window, then one row per message with its ID, role, size in bytes,
@@ -121,9 +107,8 @@ and whether an edit pinned it or took it out of view. It ends with the committed
 edits and the text of each summary. After a compaction, this is where you read
 the summary that replaced older messages.
 
-Both the meter and automatic compaction measure against the model's context
-window. If the window is unknown, the meter has no percentage to show and stays
-silent, and `context usage` says the window is not set.
+If the model's context window is unknown, the meter has no percentage to show
+and stays silent, and `context usage` says the window is not set.
 
 ## Edit what the model receives
 
@@ -137,12 +122,12 @@ The `context` command changes the model's view without deleting history:
 
 Edits apply in the order they were made. A pin does not bring back a message an
 earlier edit removed, and `drop` or `summarize` on a pinned message is refused
-until you unpin it. A tool result has no ID of its own, so it is edited with the
-assistant message that made the call.
+until you unpin it. A tool result is edited with the assistant message that
+made the call.
 
-The model runs `context` through `bash`, so you steer it in plain language. Ask
-it to pin a file listing it needs, or to drop a noisy test log. A resumed
-session sends the model the same edited view.
+You steer the model in plain language, and the model uses `context` to apply
+the edit. Ask it to pin a file listing it needs, or to drop a noisy test log. A
+resumed session sends the model the same edited view.
 
 Compaction is the automatic form of the same work. Use compaction for one step
 and a summary written for you. Use `context` when you or the model know exactly

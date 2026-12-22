@@ -5,28 +5,25 @@ order: 22
 ---
 
 The Model Context Protocol (MCP) lets a program offer tools to an AI agent. You
-list a server in config, and Servo adds one command for it, `mcp-<name>`, to the
-commands the model can run through `bash`. The server's tools are that command's
-subcommands.
+list a server in config, and Servo adds one command for it, `mcp-<name>`, that
+the model can run. The server's tools are that command's subcommands.
 
 ## One command per server
 
-Servo gives the model a single tool, `bash`, and every other capability is a
-command reachable through it. An MCP server follows the same rule. The command
-index in the system prompt gains one line for each server:
+Each server adds one line to the commands the model sees:
 
 ```text
 - mcp-github: GitHub issues, pull requests, and code search.
 ```
 
 That line is the server's `description`, or a default naming the server when you
-give none. The model sees no tool schema until it asks. Running `mcp-github`
+give none. The model sees no tool details until it asks. Running `mcp-github`
 lists the tools, `mcp-github <tool> --help` shows one tool's description and
 input schema, and `mcp-github <tool> --json '{...}'` calls it. The result is
 text on stdout, so the model can pipe it through the same shell tools it uses
 for everything else.
 
-A server you do not use in a turn costs one line instead of putting every schema
+A server you do not use in a turn costs one line instead of putting every tool
 of every server into every request.
 
 ## What trusting a server means
@@ -38,15 +35,13 @@ sandbox's network proxy.
 
 Servers in your user config are your own choice. A server in a project's
 `.servo.json` needs a
-[project trust grant](/docs/customize/configuration-and-trust/#project-trust),
+[project trust grant](/docs/customize/configuration-and-trust/#trust-a-project),
 and granting trust to a project that defines servers lets those programs run on
 your machine. Read a project's `.servo.json` before you trust it.
 
 The model cannot add a server. `servo mcp add`, `rm`, and `login` are refused
-inside bash tool calls. On macOS the sandbox also write-protects `.servo.json`,
-though that protection has a known gap: a command can build a directory tree
-outside the workspace and rename it into place. The boundary is the
-configuration and the trust grant, not the write protection.
+inside commands the model runs. The boundary is the configuration and the trust
+grant, not the write protection.
 
 ## Add a stdio server
 
@@ -118,22 +113,29 @@ failure and adjust.
 
 ## Answering a server question
 
-Servo advertises form and URL elicitation to an MCP server, so a server can ask
-for input instead of failing. A form asks for strings, numbers, booleans, or
-choices within bounds, with labels and descriptions. A URL mode asks you to
-accept or decline and never opens a browser.
+Servo lets an MCP server ask for input instead of failing. A form request asks
+for strings, numbers, booleans, or choices within bounds, with labels and
+descriptions. A URL request asks you to accept or decline and never opens a
+browser.
 
-When a server asks, `mcp_elicitation` [hooks](/docs/customize/hooks/) see the
-request first and may decline it. Otherwise Servo asks you, and with nobody
-attached the request is declined. Servo never accepts an elicitation
-automatically. Accepted content is never logged, only its field names.
+When a server asks, a [hook](/docs/customize/hooks/) can decline the request
+first. Otherwise Servo asks you. When no one can answer, the request is
+declined, and Servo never accepts one automatically. Accepted answers are not
+written to session logs, only their field names.
 
 A pending request is cancelled when its connection drops or the session ends.
-Each resolution records its action and source, and then fires the result hook.
+
+## Recap
+
+- Each MCP server adds one command, `mcp-<name>`, with its tools as
+  subcommands.
+- Add stdio servers with `servo mcp add` and keep tokens in the secret store.
+- Remote servers may need `servo mcp login` before they show `ready`.
+- Server programs run outside the sandbox and need project trust.
+- Use `/reload` to pick up a new server in a running session.
 
 ## Next
 
 - [MCP plugin reference](/reference/built-in-plugins/mcp/)
 - [`servo mcp`](/reference/commands/mcp/)
 - [Secrets](/docs/customize/secrets/)
-- [Configuration and Trust](/docs/customize/configuration-and-trust/)
