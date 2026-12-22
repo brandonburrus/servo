@@ -4921,7 +4921,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
 fn a_surface_that_sent_nothing_has_nothing_to_resume() {
     let mut app = app();
     assert!(
-        !app.committed,
+        !app.committed(),
         "a session that has not been written is not one"
     );
 
@@ -4943,7 +4943,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         forked_from: None,
     }));
     assert!(
-        app.committed,
+        app.committed(),
         "the first thing a session commits is what a resume finds"
     );
 }

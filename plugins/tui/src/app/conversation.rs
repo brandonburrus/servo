@@ -1,12 +1,14 @@
 use super::*;
-use servo_agent_sdk::Transcript;
+use servo_agent_sdk::{Change, Message, Transcript};
 
 /// The headless conversation view-model of a session.
 ///
-/// It owns the canonical [`Transcript`] every event is folded through, plus the
-/// view blocks and UI state a surface draws from it: no input handling, keymap,
-/// scroll, or terminal buffer lives here, so another frontend can drive the same
-/// reducer without ratatui. [`App`] wraps this and adds input and viewport state.
+/// It owns the canonical [`Transcript`] every event is folded through: the
+/// session's facts and the words of each committed message are read back from
+/// it. Beside it are the view blocks, which also hold what the reducer does not
+/// record (a running call's output, a streaming reply, notes). No input
+/// handling, keymap, scroll, or terminal buffer lives here; [`App`] wraps this
+/// and adds input and viewport state.
 pub(crate) struct Conversation {
     pub(crate) canonical: Transcript,
     pub(crate) blocks: Vec<Block>,
@@ -14,7 +16,6 @@ pub(crate) struct Conversation {
     pub(crate) effort: Option<String>,
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
-    pub(crate) committed: bool,
     pub(crate) queued: Vec<String>,
     pub(crate) steering: Vec<SteeredLine>,
     pub(crate) expanded_reply: Option<usize>,
@@ -52,7 +53,6 @@ impl Conversation {
             effort: None,
             usage: None,
             status: Status::Idle,
-            committed: false,
             queued: Vec::new(),
             steering: Vec::new(),
             expanded_reply: None,
@@ -81,6 +81,17 @@ impl Conversation {
             mention_notes: Vec::new(),
             person: None,
         }
+    }
+
+    /// Whether the session has a log, which the first committed turn creates.
+    pub(crate) fn committed(&self) -> bool {
+        self.canonical.session().is_some()
+    }
+
+    /// The message the reducer just appended, which is what a surface draws.
+    fn appended(&self, change: Change) -> Option<&Message> {
+        let entry = self.canonical.entries().get(change.first_changed?)?;
+        Some(&entry.message)
     }
 
     /// Move the clock on the thought being streamed, if one is.
@@ -591,9 +602,7 @@ impl Conversation {
             ),
             other => (other, false),
         };
-        // Keep the canonical frontend-agnostic transcript in step with the view
-        // blocks: the SDK reducer owns the message history every frontend reads.
-        self.canonical.apply(&payload);
+        let change = self.canonical.apply(&payload);
         match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
@@ -620,7 +629,6 @@ impl Conversation {
                 provider, model, ..
             } => {
                 self.model = format!("{provider}/{model}");
-                self.committed = true;
                 false
             }
             EventPayload::ReasoningChanged { reasoning_effort } => {
@@ -649,9 +657,11 @@ impl Conversation {
                 self.reply = None;
                 true
             }
-            EventPayload::UserMessage {
-                content, steered, ..
-            } => {
+            EventPayload::UserMessage { steered, .. } => {
+                let content = match self.appended(change) {
+                    Some(Message::User { content, .. }) => content.clone(),
+                    _ => return false,
+                };
                 let text = content
                     .iter()
                     .filter_map(|part| match part {
@@ -764,15 +774,13 @@ impl Conversation {
                 changed
             }
             EventPayload::ModelResponse {
-                blocks,
-                thought_ms,
-                usage,
-                ..
+                thought_ms, usage, ..
             } => {
                 self.usage = Some(usage);
-                let message = servo_agent_sdk::Message::assistant_blocks(blocks.clone());
-                let text = message.text();
-                let reasoning = message.reasoning();
+                let (text, reasoning) = self.appended(change).map_or_else(
+                    || (String::new(), None),
+                    |message| (message.text(), message.reasoning()),
+                );
                 // The reply is authoritative: a delta lost to a lag is made good by
                 // what the response says the message was, and a retry that ends
                 // with no text at all replaces what the attempt before it streamed.

@@ -842,7 +842,7 @@ impl Interactive {
         for item in drain(&mut stream) {
             shared.app().apply(item);
         }
-        let committed = shared.app().committed;
+        let committed = shared.app().committed();
         let palette = shared.app().palette.clone();
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
