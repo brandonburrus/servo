@@ -1182,6 +1182,9 @@ async fn run(
                 futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending.as_mut()));
             futures::pin_mut!(polling);
             tokio::select! {
+                // The turn is tried first: an answer that is ready in the same
+                // poll its asker gives up is a finished turn, not an abandoned one.
+                biased;
                 done = &mut polling => break done,
                 _ = &mut dropped, if !abandoned && answer.is_some() => {
                     // The asker went away before the turn finished: stop it
