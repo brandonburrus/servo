@@ -263,6 +263,7 @@ tasks:
       - cargo check -p servo-agent --no-default-features --locked
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
       - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
+      - python3 scripts/check-sdk-non-exhaustive.py
       - python3 -m unittest discover -s scripts/tests
       - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests
       - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests
