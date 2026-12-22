@@ -52,6 +52,9 @@ jobs:
       - name: Fuzz context-files parser
         working-directory: fuzz
         run: cargo +nightly fuzz run context_files_parser -- -max_total_time=60
+      - name: Fuzz broker request framing
+        working-directory: fuzz
+        run: cargo +nightly fuzz run broker_framing -- -max_total_time=60
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

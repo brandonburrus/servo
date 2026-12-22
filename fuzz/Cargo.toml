@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 servo-agent-core = { path = "../core", default-features = false, features = ["fuzz"] }
 servo-agent-plugin-context-files = { path = "../plugins/context-files", features = ["fuzz"] }
+servo-agent-plugin-sandbox = { path = "../plugins/sandbox", features = ["fuzz"] }
 
 [[bin]]
 name = "sse_parser"
@@ -43,6 +44,13 @@ bench = false
 [[bin]]
 name = "context_files_parser"
 path = "fuzz_targets/context_files_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "broker_framing"
+path = "fuzz_targets/broker_framing.rs"
 test = false
 doc = false
 bench = false

@@ -1,9 +1,27 @@
+use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use servo_agent_sdk::{HostPort, NetworkMode, NetworkPolicy};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use servo_agent_sdk::{
+    HostPort, NetworkDenial, NetworkMode, NetworkPolicy, SessionId, TextRedactor,
+};
 
 use super::*;
+use crate::audit::{Audit, json_string};
+use crate::broker::REFUSALS_PER_CREDENTIAL;
+use crate::broker::request::format_host_header;
+use crate::broker::server::{
+    AcceptState, Connections, Handlers, MAX_ACTIVE_HANDLERS, accept_loop_with,
+};
+use crate::broker::upstream::{Resolver, dial_candidates, relay_tunnel, resolved_denial_reason};
+use crate::denials::REFUSALS_DROPPED;
+use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
+use crate::layout::{git_write_patterns, project_file_pattern};
+use crate::profile::MACH_SERVICES;
 
 fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
     NetworkPolicy {
@@ -21,14 +39,16 @@ fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
 
 fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
     Profile {
-        writable: vec![PathBuf::from("/work")],
-        protected: vec![PathBuf::from("/home/me/.ssh")],
-        read_deny: Vec::new(),
-        own_session: None,
-        scratch: Vec::new(),
-        write_denied: Vec::new(),
-        write_denied_entries: Vec::new(),
-        write_denied_patterns: Vec::new(),
+        layout: Layout {
+            writable: vec![PathBuf::from("/work")],
+            protected: vec![PathBuf::from("/home/me/.ssh")],
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+        },
         policy,
         broker_port,
     }
@@ -72,7 +92,7 @@ fn profile_allows_only_the_services_commands_need_and_not_the_pasteboard_or_keyc
     let rendered = profile(policy(NetworkMode::Off, &[], &[]), None);
     assert!(rendered.contains("(allow mach-lookup\n"), "{rendered}");
     assert!(!rendered.contains("(allow mach-lookup)\n"), "{rendered}");
-    for service in super::MACH_SERVICES {
+    for service in MACH_SERVICES {
         assert!(
             rendered.contains(&format!("(global-name \"{service}\")")),
             "{service} missing from profile:\n{rendered}"
@@ -91,14 +111,16 @@ fn profile_allows_only_the_services_commands_need_and_not_the_pasteboard_or_keyc
 fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
     let grant = Capabilities::new(vec!["/home/me".to_owned()], Some(NetworkGrant::Open));
     let layout = Profile {
-        writable: vec![PathBuf::from("/work")],
-        protected: vec![PathBuf::from("/home/me/.ssh")],
-        read_deny: Vec::new(),
-        own_session: None,
-        scratch: Vec::new(),
-        write_denied: Vec::new(),
-        write_denied_entries: Vec::new(),
-        write_denied_patterns: Vec::new(),
+        layout: Layout {
+            writable: vec![PathBuf::from("/work")],
+            protected: vec![PathBuf::from("/home/me/.ssh")],
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+        },
         policy: policy(NetworkMode::Off, &[], &[]),
         broker_port: None,
     };
@@ -140,14 +162,16 @@ fn profile_network_modes_render_off_and_open_without_a_broker_rule() {
 #[test]
 fn profile_quotes_paths_with_spaces_and_quotes() {
     let rendered = Profile {
-        writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
-        protected: Vec::new(),
-        read_deny: Vec::new(),
-        own_session: None,
-        scratch: Vec::new(),
-        write_denied: Vec::new(),
-        write_denied_entries: Vec::new(),
-        write_denied_patterns: Vec::new(),
+        layout: Layout {
+            writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
+            protected: Vec::new(),
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+        },
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
@@ -457,14 +481,16 @@ fn executor_with_broker() -> MacosExecutor {
             ),
         ),
         profile: Profile {
-            writable: vec![PathBuf::from("/work")],
-            protected: Vec::new(),
-            read_deny: Vec::new(),
-            own_session: None,
-            scratch: Vec::new(),
-            write_denied: Vec::new(),
-            write_denied_entries: Vec::new(),
-            write_denied_patterns: Vec::new(),
+            layout: Layout {
+                writable: vec![PathBuf::from("/work")],
+                protected: Vec::new(),
+                read_deny: Vec::new(),
+                own_session: None,
+                scratch: Vec::new(),
+                write_denied: Vec::new(),
+                write_denied_entries: Vec::new(),
+                write_denied_patterns: Vec::new(),
+            },
             policy: network,
             broker_port: Some(port),
         },
@@ -2531,18 +2557,20 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
     let events = own_session.join("events.jsonl");
     let pattern = "^/work/(.*/)?[^/]*\\.git$";
     let rendered = Profile {
-        writable: vec![home.clone(), PathBuf::from("/work")],
-        protected: vec![
-            home.join(".ssh"),
-            home.join(".servo/sessions"),
-            logs.clone(),
-        ],
-        read_deny: Vec::new(),
-        own_session: Some(own_session.clone()),
-        scratch: vec![own_session.join("tmp")],
-        write_denied: vec![own_session.join("run"), events.clone()],
-        write_denied_entries: vec![own_session.clone(), events.clone()],
-        write_denied_patterns: vec![pattern.to_owned()],
+        layout: Layout {
+            writable: vec![home.clone(), PathBuf::from("/work")],
+            protected: vec![
+                home.join(".ssh"),
+                home.join(".servo/sessions"),
+                logs.clone(),
+            ],
+            read_deny: Vec::new(),
+            own_session: Some(own_session.clone()),
+            scratch: vec![own_session.join("tmp")],
+            write_denied: vec![own_session.join("run"), events.clone()],
+            write_denied_entries: vec![own_session.clone(), events.clone()],
+            write_denied_patterns: vec![pattern.to_owned()],
+        },
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
     }
@@ -2627,14 +2655,16 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
 fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_directory() {
     let rendered = |socket: &str| {
         Profile {
-            writable: Vec::new(),
-            protected: Vec::new(),
-            read_deny: Vec::new(),
-            own_session: None,
-            scratch: Vec::new(),
-            write_denied: Vec::new(),
-            write_denied_entries: Vec::new(),
-            write_denied_patterns: Vec::new(),
+            layout: Layout {
+                writable: Vec::new(),
+                protected: Vec::new(),
+                read_deny: Vec::new(),
+                own_session: None,
+                scratch: Vec::new(),
+                write_denied: Vec::new(),
+                write_denied_entries: Vec::new(),
+                write_denied_patterns: Vec::new(),
+            },
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
         }
@@ -3863,14 +3893,7 @@ fn layout_for(workspace: &Path) -> Layout {
 
 fn rendered(layout: Layout) -> String {
     Profile {
-        writable: layout.writable,
-        protected: layout.protected,
-        read_deny: layout.read_deny,
-        own_session: layout.own_session,
-        scratch: layout.scratch,
-        write_denied: layout.write_denied,
-        write_denied_entries: layout.write_denied_entries,
-        write_denied_patterns: layout.write_denied_patterns,
+        layout,
         policy: NetworkPolicy::default(),
         broker_port: None,
     }

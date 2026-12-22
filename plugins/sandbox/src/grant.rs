@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkPolicy, PROJECT_FILE};
 
+use crate::layout::is_shared_temp;
+
 /// The operation of a refusal the egress broker made, whose target is
 /// `host:port`. The kernel has no such operation.
 pub(crate) const PROXY_REFUSAL: &str = "network-proxy";
@@ -71,7 +73,7 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
 fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
     // Shared temporary directories are never a writable root, and the fallback
     // dispatcher socket directory lives in one: no grant is offered there.
-    if super::is_shared_temp(path) {
+    if is_shared_temp(path) {
         return None;
     }
     let roots = || {
