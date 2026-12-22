@@ -837,7 +837,7 @@ Future domains, owned by existing roadmap slices, are:
   block's timing). Plugin enable/disable writes only `<id>.disabled` in the
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The
-  edit is a JSONC-aware targeted scan (not a parse-and-reserialize), writes through
+  edit is a jsonc-parser CST edit (not a parse-and-reserialize), writes through
   a temp file in the same directory and atomic rename (a symlinked config is written
   at its link's target, so the link survives), creates missing directories
   and files as `0700`/`0600`, preserves an existing file's mode, and leaves an

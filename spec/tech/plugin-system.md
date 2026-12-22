@@ -769,8 +769,9 @@ pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
 pub struct ForkOpts { pub source: String, pub turn: Option<u32> }   // id or prefix; turn from 1, None = latest finished
 pub struct Forked { pub id: SessionId, pub from: ForkedFrom, pub reason: TurnReason }
 
+/// What a handle can say about its session.
 #[async_trait]
-pub trait SessionHandle: Send + Sync {
+pub trait SessionRef: Send + Sync {
     fn id(&self) -> SessionId;
     fn depth(&self) -> u8;                 // 0 is the session a person started
     /// The model the next turn asks, as `provider/model`; empty when unsayable.
@@ -781,6 +782,10 @@ pub trait SessionHandle: Send + Sync {
     /// The session's own directory in the store, when the handle can say; `None`
     /// for a stub or a handle that only reproduces a stored log. Default: `None`.
     fn dir(&self) -> Option<PathBuf>;
+    /// The session's background processes, when the host runs any. Default: `None`.
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>>;
+    /// `text` with secrets redacted. Default: unchanged.
+    fn redact_text(&self, text: &str) -> String;
     /// Where `plugin` keeps this session's state, `<dir>/plugins/<plugin>`; not
     /// created. Provided: `dir()` joined with `PLUGIN_STATE_DIR` and the id.
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
@@ -789,14 +794,41 @@ pub trait SessionHandle: Send + Sync {
     /// as a whole when disabled. Answers `false` if the whole plugin is off or
     /// any hook of it is off. Default: `true`.
     fn hooks_active(&self, plugin: &str) -> bool;
+    fn sandbox(&self) -> Option<SandboxPosture>;           // default: None
+    /// How this session answers approval requests.
+    fn approval_report(&self) -> Option<ApprovalReport>;   // default: None
     /// The reasoning effort the next turn asks for and the levels the model supports.
     fn reasoning(&self) -> ReasoningInfo;
+}
+
+/// What a command or hook runs on a session; nothing here drives it.
+#[async_trait]
+pub trait SessionOps: SessionRef {
+    async fn fire_hook(&self, payload: HookPayload) -> HookOutcome;              // default: Continue
+    async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome;   // default: declined
     /// Start a child, run `spec`'s task as its first turn, and report the answer.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    /// Commit a `session.renamed`; refused for a name that is empty or holds a control
+    /// character, and for a session whose log has no `session.created` yet. Defaults
+    /// to an error.
+    async fn rename(&self, title: &str) -> Result<()>;
+    /// The messages an edit can name, the last request's input tokens, the model's
+    /// context window, and the edits so far, and
+    /// `rejected_for_length`, set when the last request failed as over the window and
+    /// cleared by the next reply (`S419`). Defaults to an error.
+    async fn context(&self) -> Result<ContextInfo>;
+    /// Commit a `context.edit`; refused when it names no held message or a summary
+    /// has no text. Defaults to an error.
+    async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
+    /// The named messages as text a model can read. Defaults to an error.
+    async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
+}
+
+/// What drives a session: a frontend, a slash command, or a plugin on its own child.
+#[async_trait]
+pub trait SessionDriver: SessionOps {
     /// One more turn on a session that was already started.
     async fn ask(&self, task: &str) -> Result<String>;
-
-    // What a frontend drives a session with.
     async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments }
     async fn steer(&self, input: &str) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
@@ -812,18 +844,6 @@ pub trait SessionHandle: Send + Sync {
     /// Run `command` for the person, outside any turn; returns its `shell_<n>` id once it
     /// has started. Refused while a turn runs. Defaults to an error.
     async fn run_shell(&self, command: &str) -> Result<CallId>;
-    /// The messages an edit can name, the last request's input tokens, the model's
-    /// context window, and the edits so far, and
-    /// `rejected_for_length`, set when the last request failed as over the window and
-    /// cleared by the next reply (`S419`). Defaults to an error.
-    async fn context(&self) -> Result<ContextInfo>;
-    /// Commit a `context.edit`; refused when it names no held message or a summary
-    /// has no text. Defaults to an error.
-    async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
-    /// Commit a `session.renamed`; refused for a name that is empty or holds a control
-    /// character, and for a session whose log has no `session.created` yet. Defaults
-    /// to an error.
-    async fn rename(&self, title: &str) -> Result<()>;
     /// The prompt the next request carries, with the size of each contribution and of
     /// the tool schema. Read from what the session published; defaults to an error.
     async fn system_prompt(&self) -> Result<PromptReport>;
@@ -831,15 +851,16 @@ pub trait SessionHandle: Send + Sync {
     /// each as the log's own line. Read from the committed events; defaults to an error.
     async fn inspect(&self) -> Result<Inspection>;
 
-    // Approvals: who answers, and the answer to one pending request.
-    fn approval_report(&self) -> Option<ApprovalReport>;            // default: None
+    // Approvals and questions: the answer to one pending request or question.
     async fn resolve_approval(&self, approval_id: &ApprovalId,
                               decision: ApprovalDecision) -> Result<()>; // default: Invalid
-
-    // Questions: the separate plane, and the answer to one pending question.
     async fn resolve_question(&self, question_id: &QuestionId,
                               reply: QuestionReply) -> Result<()>; // default: Invalid
 }
+
+/// The full handle; every `SessionDriver` is one.
+pub trait SessionHandle: SessionDriver {}
+impl<T: SessionDriver + ?Sized> SessionHandle for T {}
 
 #[non_exhaustive]  // serde; data only, built with ReloadReport::new(sha256, blob).with_plugins(..)
 pub struct ReloadReport {

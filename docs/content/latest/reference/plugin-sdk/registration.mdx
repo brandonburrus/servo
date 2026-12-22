@@ -17,17 +17,30 @@ pub enum NarrowCheck {
     DefaultOn,
 }
 
-pub struct NarrowRule { /* key, check */ }
+#[non_exhaustive]
+pub struct NarrowRule {
+    pub key: Cow<'static, str>,
+    pub check: NarrowCheck,
+}
 
 impl NarrowRule {
     pub const fn limit(key: &'static str) -> Self;
     pub const fn default_on(key: &'static str) -> Self;
 }
 
-pub struct Manifest { /* private */ }
+#[non_exhaustive]
+pub struct Manifest {
+    pub id: Cow<'static, str>,
+    pub version: Cow<'static, str>,
+    pub api_version: u32,
+    pub description: Cow<'static, str>,
+    pub priority: PluginPriority,
+    pub hook_timeout_s: Option<u64>,
+    pub narrow: Cow<'static, [NarrowRule]>,
+}
 
 impl Manifest {
-    pub fn new(id: &str, version: &str, description: &str) -> Self;
+    pub fn new(id: &'static str, version: &'static str, description: &'static str) -> Self;
     pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self;
     pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self;
 }
