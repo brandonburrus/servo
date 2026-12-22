@@ -2,6 +2,12 @@
 
 ## 2026-12-22
 
+- Designed the first part of session management (`F8`, `F34`): the planned
+  [fork worktrees](tech/fork-worktrees.md) and [named shells](tech/named-shells.md) specs, with
+  [ADR-0059](adr/0059-forks-get-a-worktree.md) and
+  [ADR-0060](adr/0060-named-shells-are-saved-state.md), which replaces decision `A3`. The planned
+  `session` parameter of `bash` is `shell`. Added `S563` and `S564`, and parked typing into programs
+  as `F134`.
 - The owner approved the `auto` permissions design (`F124`): the planned [auto permissions](tech/auto-permissions.md)
   spec and [ADR-0058](adr/0058-auto-refuses-first.md), which amends ADR-0034, ADR-0054, and ADR-0057:
   a flagged command is refused before the owner is asked. Added `S560` to `S562`, and moved the

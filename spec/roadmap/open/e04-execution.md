@@ -24,11 +24,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S517** — Let a trusted project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
   - [ ] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
   - [ ] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.
-- [ ] **F34 — Named persistent shells** (M11) (P2) (after `F31`)
-  - [ ] **S95** — Retain cwd and environment across calls addressed to a named shell.
-  - [ ] **S96** — Enforce the per-session shell limit and make loss of state explicit after a timeout reset.
-  - [ ] **S97** — Close named shells with the session and verify their executor and recovery behavior.
-  - [ ] **S444** — Record named persistent-shell latency against the documented target.
+- [ ] **F34 — Named shells** (M11) (P2) (after `F31`) ([ADR-0060](../../adr/0060-named-shells-are-saved-state.md), [spec](../../tech/named-shells.md))
+  - [ ] **S95** — Keep the folder and exported variables between commands that name the same `shell`, each in a fresh process.
+  - [ ] **S96** — Keep at most eight shells in memory, and say in the result when a command's state was not saved, a shell is new, or one was replaced.
+  - [ ] **S97** — Hold the sandbox, withheld variables, and permission rules in a named shell, and apply the read-only list only when no changed variable could alter what runs.
+  - [ ] **S444** — Record named-shell latency against the documented target.
+- [ ] **F134 — Interactive programs (deferred)**
+  - [ ] **S565** — Let the model type into a running program, such as a debugger, a database prompt, or `ssh`, once it is decided what a permission means for typed text.
 - [ ] **F39 — Linux containment** (M17) (P5) (after `F31`, `S129`)
   - [ ] **S109** — Select a supported Linux backend based on kernel support and implement the approved workspace policy.
   - [ ] **S110** — Verify policy, interrupt, and resume on supported Linux systems.

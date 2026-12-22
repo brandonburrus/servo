@@ -11,9 +11,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e01-core.md](../delivered/e01-core.md)
 
-- [ ] **F8 — Forked workspace isolation** (M11) (P2) (after `F7`, `F101`)
-  - [ ] **S21** — Keep documentable boundaries between transcript forks and optional Git worktrees.
-  - [ ] **S22** — Demonstrate isolated file changes without modifying or automatically deleting the source workspace.
+- [ ] **F8 — Forked workspace isolation** (M11) (P2) (after `F7`, `F101`) ([ADR-0059](../../adr/0059-forks-get-a-worktree.md), [spec](../../tech/fork-worktrees.md))
+  - [ ] **S21** — Give a fork its own worktree and branch by default, with `--here` to share the source's folder, and tell its model which folder and files it has.
+  - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out.
+  - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
+  - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
 - [ ] **F9 — Alternate providers** (M10) (P2) (after `S129`) ([ADR-0057](../../adr/0057-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
   - [ ] **S23** — Run a session through an Anthropic Messages provider plugin (`messages`).
   - [ ] **S24** — Run a session through an OpenAI Responses provider plugin (`responses`), sending the whole conversation each time and storing nothing on the server.

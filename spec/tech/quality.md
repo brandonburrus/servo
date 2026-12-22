@@ -20,7 +20,7 @@ What the build promises, how it is measured, and what happens when a component f
 |---|---|---|
 | TUI cold start to first frame | ≤150ms p95 | `scripts/tui-bench.py` over an idle session |
 | Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager (planned, `S177`) |
-| Persistent-shell call overhead | ≤5ms p95 | criterion bench (planned, `S444`) |
+| Named-shell call overhead | ≤5ms p95 | criterion bench (planned, `S444`) |
 | Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell (planned, `S177`) |
 | Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
 | Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
@@ -52,7 +52,7 @@ Wiring the base budget into `task verify` is separate work.
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
 | Mid-stream disconnect | Stream error | The text that arrived is committed as `model.response`, then the turn ends with an error | Rerun the task |
 | Malformed tool call | JSON parse, schema, or a required value that is blank | Tool result `invalid arguments: …`, never a started call | The model retries itself |
-| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
+| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | A named shell keeps the state from before the command, and the model is told ([planned](named-shells.md)) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
 | Process crash / `kill -9` | Next open: partial line, unfinished turn | Take the lock alone and reconcile `run/` first, then persist the truncation offset, tail length and running total, truncate, synthesize interrupted results, and warn about the dropped bytes | `servo run --resume`, or `servo session resume` in the frontend |

@@ -37,7 +37,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Proposed, amends 0011, 0015 | 2026-12-17 |
 | 0026 | [Publish the MCP plugin as the eleventh crate](0026-publish-the-mcp-plugin.md) | Proposed, amends 0013, 0016, 0020, 0022, 0024, amended by 0029 | 2026-12-17 |
 | 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Proposed, amends 0008, 0009, amended by 0036 | 2026-12-18 |
-| 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Proposed, amends 0011, 0013, 0017, 0020, amended by 0029 | 2026-12-18 |
+| 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Proposed, amends 0011, 0013, 0017, 0020, amended by 0029, 0059 | 2026-12-18 |
 | 0029 | [Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Proposed, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034, 0056 | 2026-12-18 |
 | 0030 | [A person's shell command is a session call with its own events, folded to a user message](0030-person-run-shell-commands.md) | Proposed, amends 0003, 0018 | 2026-12-18 |
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Proposed, amends 0011, 0029 | 2026-12-19 |
@@ -57,3 +57,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Proposed, amends 0029, 0036 | 2026-12-22 |
 | 0057 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0057-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, amended by 0058 | 2026-12-22 |
 | 0058 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0058-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0057 | 2026-12-22 |
+| 0059 | [A fork gets its own worktree, and its work comes back as uncommitted changes](0059-forks-get-a-worktree.md) | Proposed, amends 0028 | 2026-12-22 |
+| 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |

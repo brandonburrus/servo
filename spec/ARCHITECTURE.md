@@ -54,8 +54,8 @@ revisit conditions distinguish settled contracts from assumptions to test.
 | # | Assumption | Why | Reverse if |
 |---|---|---|---|
 | A1 | Background jobs are a `job` **command** from the jobs plugin (shipped, [ADR-0036](adr/0036-session-owned-background-jobs.md)). They are not a `background` field on the bash tool. | Keeps the tool schema at three fields. Jobs become disableable like every other feature, consistent with "everything is a command". | Evals show models reaching for `nohup … &` despite the index line |
-| A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. Persistent shells stay simple. | A plugin needs separated streams |
-| A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
+| A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. | A plugin needs separated streams |
+| A3 | Replaced on 2026-12-22 by [ADR-0060](adr/0060-named-shells-are-saved-state.md): a named shell is a folder and exported variables that Servo keeps between fresh processes, so a timeout loses only the changes of the command that timed out. | An approved path, the sandbox profile, and a call's token belong to one process | Interactive programs (`F134`) are taken up |
 | A4 | Requests are logged as **hash + recipe** (message ids, params, reasoning effort, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching ([Providers](tech/providers.md#providers)). Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
 | A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, OpenTelemetry SDK with OTLP export (gRPC via tonic, HTTP via reqwest), sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
@@ -169,7 +169,7 @@ planned, not an existing out-of-process session transport.
 |---|---|---|---|
 | Minimal prompt underperforms on the benchmark subset | Medium | High: the premise | Compare each run with the recorded baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
 | Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
-| Persistent shell sentinel protocol breaks on odd output (sentinel in output) | Low | Medium | Per-call random nonce plus the `\x1e` prefix. Fuzz test. |
+| A named shell carries a variable that changes what a later command runs | Medium | Medium | Exported functions and `BASH_ENV` are dropped, and the read-only list applies only when every changed variable is known to be harmless ([named shells](tech/named-shells.md)). |
 | Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |
 | FSL deters contributors | Medium | Low | MIT for the SDK. Revisit trigger in ADR-0010. |
 | Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`; keep changes additive within a published major version. |

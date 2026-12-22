@@ -117,7 +117,7 @@ Every open feature, by priority, with deferred ones last:
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M11 | `F7`, `F101` |
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M11 | `F19`, `F37` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M11 |  |
-| [F34](roadmap/open/e04-execution.md) | Named persistent shells | P2 | M11 | `F31` |
+| [F34](roadmap/open/e04-execution.md) | Named shells | P2 | M11 | `F31` |
 | [F93](roadmap/open/e03-tui.md) | Keybindings | P2 | M11 |  |
 | [F128](roadmap/open/e03-tui.md) | Voice input | P2 | M11 |  |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M12 |  |
@@ -157,6 +157,7 @@ Every open feature, by priority, with deferred ones last:
 | [F130](roadmap/open/e01-core.md) | Bedrock and Vertex sign-in | P5 | M17 | `F9` |
 | [F57](roadmap/open/e05-plugins.md) | Language-server integration (deferred) |  |  |  |
 | [F116](roadmap/open/e03-tui.md) | Plan mode (deferred) |  |  |  |
+| [F134](roadmap/open/e04-execution.md) | Interactive programs (deferred) |  |  |  |
 <!-- /generated:open -->
 
 Each count links to the file that holds those features:
@@ -167,7 +168,7 @@ Each count links to the file that holds those features:
 | E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [5](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
+| E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [6](roadmap/open/e07-desktop.md) | 0 |
@@ -197,6 +198,8 @@ decision before it becomes a feature.
 - **Interactive provider login.** `F13` stores credentials and redacts secrets
   instead. A browser OAuth flow for a provider may be added later; MCP OAuth
   (`S307`) is the exception because the server requires it.
+- **Interactive programs.** Typing into a running program (`F134`) is parked. Named shells
+  (`F34`) keep only a folder and exported variables.
 - **Language servers.** Diagnostics and definition lookup (`F57`) are parked.
 - **Project instruction bootstrap (`/init`).** Dropped. Good public skills already cover
   that kind of workflow.

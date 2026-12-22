@@ -199,6 +199,9 @@ Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id
 
 ## Forks
 
+Today a fork shares its source's folder. [Fork worktrees](fork-worktrees.md) plans one of its own
+(`F8`).
+
 A fork is a new session copied from a stored one at a finished turn (`F7`). It is
 an ordinary session in its source's working directory, with its own directory,
 log, and lock, and nothing about it is special-cased by a listing, a resume, or
