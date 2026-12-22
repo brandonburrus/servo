@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { NavGroup } from '../lib/versioning';
+import { toneForArea } from '../lib/versioning';
 import { pageIcons } from '../lib/page-icons';
 
 interface Props {
@@ -18,7 +19,9 @@ const isMonoTitle = (title: string) =>
 
 {groups.map((group) => (
   <div class="sidebar-group">
-    {groups.length > 1 && <p class="sidebar-group-label">{group.label}</p>}
+    {groups.length > 1 && (
+      <p class:list={['sidebar-group-label', `tone-${toneForArea(group.area)}`]}>{group.label}</p>
+    )}
     <ul>
       {group.items.map((item) => {
         const children = item.children ?? [];
