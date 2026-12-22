@@ -1991,17 +1991,17 @@ body.has-no-chrome {
 /* Match the landing install bar: 8px outer inset, 14px gap before the copy control */
 .prose .expressive-code .frame .copy {
   inset-inline-end: 8px;
-}
-
-.prose .expressive-code .frame.has-title:not(.is-terminal) .copy {
-  inset-block-start: 1px;
-}
-
-.prose .expressive-code .frame:not(.has-title):not(.is-terminal) .copy {
   inset-block-start: 8px;
 }
 
-.prose .expressive-code .frame:not(.has-title):not(.is-terminal) .ec-line:nth-child(1 of .ec-line) .code {
+/* Keep the control in the code area below the title bar instead of the title bar
+   itself. Title bar height mirrors uiPaddingBlock, uiFontSize, uiLineHeight, and
+   borderWidth from astro.config.mjs. */
+.prose .expressive-code .frame.has-title:not(.is-terminal) .copy {
+  inset-block-start: calc(1px + 1.2rem + 0.74rem * 1.2 + 8px);
+}
+
+.prose .expressive-code .frame:not(.is-terminal) .ec-line:nth-child(1 of .ec-line) .code {
   padding-inline-end: 53px;
 }
 
