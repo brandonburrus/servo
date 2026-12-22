@@ -39,7 +39,8 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   its announcement but opens the real URL. Do not add a display path that
   formats a server name, description, schema, result, stderr line, or error
   without these helpers.
-- `admin.rs` and `slash.rs` back `servo mcp` (in `cli/src/mcp.rs`) and `/mcp`.
+- `admin.rs` holds the operations behind `servo mcp` (in `cli/src/mcp.rs`) and
+  `/mcp` (`slash.rs`); `surface.rs` holds the flags and wording both use.
   Unapproved servers are `needs approval` (`needs_approval` in JSON), are not probed
   or started, and `tools`/`login` fail with the terminal-only `servo mcp approve`
   hint. There is no `/mcp approve`; approval is a person's terminal action, also

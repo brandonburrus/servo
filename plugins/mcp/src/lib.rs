@@ -18,6 +18,7 @@ mod render;
 mod slash;
 mod sse;
 mod stdio;
+mod surface;
 #[cfg(test)]
 mod testing;
 
@@ -30,6 +31,6 @@ pub use config::{
 };
 pub use error::{Kind, McpError};
 pub use plugin::plugin;
-pub use slash::{
+pub use surface::{
     AddRequest, forget_removed_login, login_report, parse_scope, status_text, tool_listing,
 };
