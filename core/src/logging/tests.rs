@@ -167,7 +167,7 @@ fn tool_finished(
 #[test]
 fn approvals_are_logged_without_their_paths_unless_content_is_wanted() {
     for include_content in [false, true] {
-        let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+        let (_dir, _clock, log, handle) = setup(LogLevel::Info, include_content, 0);
         handle.observe(
             &session(),
             &EventPayload::ApprovalRequested {
@@ -192,7 +192,7 @@ fn approvals_are_logged_without_their_paths_unless_content_is_wanted() {
             },
         );
 
-        let text = fs::read_to_string(log_path(&dir)).expect("log");
+        let text = read_log(&log);
         assert!(text.contains("approval.requested"), "{text}");
         assert!(text.contains(r#"kind="sandbox.escalation""#), "{text}");
         assert!(text.contains("approval.resolved"), "{text}");
@@ -205,7 +205,7 @@ fn approvals_are_logged_without_their_paths_unless_content_is_wanted() {
 #[test]
 fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
     for include_content in [false, true] {
-        let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+        let (_dir, _clock, log, handle) = setup(LogLevel::Info, include_content, 0);
         handle.observe(
             &session(),
             &EventPayload::QuestionRequested {
@@ -226,7 +226,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
             },
         );
 
-        let text = fs::read_to_string(log_path(&dir)).expect("log");
+        let text = read_log(&log);
         assert!(text.contains("question.requested"), "{text}");
         assert!(text.contains(r#"question_id="q_1""#), "{text}");
         assert!(text.contains("question.resolved"), "{text}");
@@ -245,7 +245,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
 #[test]
 fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
     for include_content in [false, true] {
-        let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+        let (_dir, _clock, log, handle) = setup(LogLevel::Info, include_content, 0);
         handle.observe(
             &session(),
             &EventPayload::ShellStarted {
@@ -282,7 +282,7 @@ fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
             },
         );
 
-        let text = fs::read_to_string(log_path(&dir)).expect("log");
+        let text = read_log(&log);
         assert!(text.contains("shell.started"), "{text}");
         assert!(text.contains(r#"shell_id="shell_1""#), "{text}");
         assert!(text.contains("shell.finished"), "{text}");
@@ -299,7 +299,7 @@ fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
 /// A command a person ran that failed is an error line, the way a model's is.
 #[test]
 fn a_persons_command_that_failed_is_logged_as_an_error() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 0);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Error, false, 0);
     for (exit_code, interrupted) in [(Some(0), false), (Some(1), false), (None, true)] {
         handle.observe(
             &session(),
@@ -319,7 +319,7 @@ fn a_persons_command_that_failed_is_logged_as_an_error() {
             },
         );
     }
-    let text = fs::read_to_string(log_path(&dir)).expect("log");
+    let text = read_log(&log);
     assert_eq!(
         text.matches("shell.finished").count(),
         2,
@@ -331,12 +331,20 @@ fn log_path(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join("logs").join("servo.log")
 }
 
-fn read_log(dir: &tempfile::TempDir) -> String {
-    fs::read_to_string(log_path(dir)).unwrap_or_default()
+/// The active file once the writer has caught up.
+fn read_log(log: &LocalLog) -> String {
+    log.flush();
+    fs::read_to_string(&log.inner.sink.active).unwrap_or_default()
 }
 
-fn lines(dir: &tempfile::TempDir) -> Vec<String> {
-    read_log(dir).lines().map(str::to_owned).collect()
+fn lines(log: &LocalLog) -> Vec<String> {
+    read_log(log).lines().map(str::to_owned).collect()
+}
+
+/// Write one line as the writer thread does, on this thread.
+fn append(log: &LocalLog, line: &str) -> bool {
+    let sink = &log.inner.sink;
+    sink.append((sink.now)(), line)
 }
 
 /// A resumed session settling a descendant's group names the descendant in its
@@ -344,7 +352,7 @@ fn lines(dir: &tempfile::TempDir) -> Vec<String> {
 /// session that wrote it, and a second one would hide or repeat that.
 #[test]
 fn a_descendants_reaped_command_names_the_descendant_beside_the_writer() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::CommandReaped {
@@ -354,7 +362,7 @@ fn a_descendants_reaped_command_names_the_descendant_beside_the_writer() {
             session_id: Some(SessionId::from("ses_child")),
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("command.reaped"), "{text}");
     assert!(text.contains("descendant_id=\"ses_child\""), "{text}");
     assert_eq!(text.matches("session_id=").count(), 1, "{text}");
@@ -365,9 +373,9 @@ fn a_descendants_reaped_command_names_the_descendant_beside_the_writer() {
 /// session: no attribute for a descendant that is not there.
 #[test]
 fn a_sessions_own_reaped_command_logs_no_descendant() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     handle.observe(&session(), &stopped_reap());
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("command.reaped"), "{text}");
     assert!(!text.contains("descendant_id"), "{text}");
 }
@@ -390,12 +398,12 @@ fn level_threshold_filters_each_event_class() {
             vec!["tool.started", "warning", "command.reaped", "plugin.error"],
         ),
     ] {
-        let (dir, _clock, _log, handle) = setup(level, false, 1_780_000_000);
+        let (_dir, _clock, log, handle) = setup(level, false, 1_780_000_000);
         handle.observe(&session(), &tool_started("list", "ls"));
         handle.observe(&session(), &warning("slow"));
         handle.observe(&session(), &stopped_reap());
         handle.observe(&session(), &plugin_error());
-        let records = lines(&dir);
+        let records = lines(&log);
         let names: Vec<&str> = records
             .iter()
             .map(|line| line.split(' ').nth(2).expect("name"))
@@ -447,7 +455,7 @@ fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
 #[test]
 fn endpoint_derived_secrets_are_redacted_from_logs() {
     let secrets = endpoint_credentials();
-    let (dir, _clock, log, _) = setup(LogLevel::Debug, true, 1_780_000_000);
+    let (_dir, _clock, log, _) = setup(LogLevel::Debug, true, 1_780_000_000);
     let handle = log.session(LogLevel::Debug, true, secrets.values().to_vec());
     handle.observe(
         &session(),
@@ -460,7 +468,7 @@ fn endpoint_derived_secrets_are_redacted_from_logs() {
                 "curl 'https://alice:endpoint-url-password@gateway.test/v1?api-key=endpoint-query-secret'",
             ),
         );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("warning"), "{text}");
     assert!(text.contains("tool.started"), "{text}");
     assert!(text.contains("[redacted]"), "{text}");
@@ -471,7 +479,7 @@ fn endpoint_derived_secrets_are_redacted_from_logs() {
 
 #[test]
 fn every_record_is_one_escaped_redacted_line() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, true, 1_780_000_000);
     let secret = "token-123-secret";
     let handle = handle.log.session(
         handle.level(),
@@ -486,7 +494,7 @@ fn every_record_is_one_escaped_redacted_line() {
         ),
     );
     handle.observe(&session(), &warning("line one\nline two"));
-    let lines = lines(&dir);
+    let lines = lines(&log);
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(
         lines
@@ -509,7 +517,7 @@ fn every_record_is_one_escaped_redacted_line() {
         "{}",
         lines[0]
     );
-    assert!(!read_log(&dir).contains(secret));
+    assert!(!read_log(&log).contains(secret));
     assert!(
         lines[1].contains(r#"message="line one\nline two""#),
         "{}",
@@ -525,7 +533,7 @@ fn every_record_is_one_escaped_redacted_line() {
 
 #[test]
 fn content_fields_stay_out_without_opt_in() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     let handle = handle
         .log
         .session(LogLevel::Debug, false, vec!["top-secret".to_owned()]);
@@ -542,7 +550,7 @@ fn content_fields_stay_out_without_opt_in() {
             stopped_by: Some(StoppedBy::new("guard".to_owned(), "because".to_owned())),
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("tool.started"), "{text}");
     assert!(text.contains("plugin=\"guard\""), "{text}");
     assert!(
@@ -561,7 +569,7 @@ fn content_fields_stay_out_without_opt_in() {
 
 #[test]
 fn transient_deltas_and_tool_output_are_ignored() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Trace, true, 1_780_000_000);
+    let (dir, _clock, log, handle) = setup(LogLevel::Trace, true, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::Transient(TransientPayload::ModelDelta {
@@ -580,12 +588,12 @@ fn transient_deltas_and_tool_output_are_ignored() {
         }),
     );
     assert!(!log_path(&dir).exists());
-    assert!(lines(&dir).is_empty());
+    assert!(lines(&log).is_empty());
 }
 
 #[test]
 fn model_response_and_user_message_respect_content_opt_in() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     let response = EventPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
@@ -640,7 +648,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
     handle.observe(&session(), &response);
     handle.observe(&session(), &user);
     handle.observe(&session(), &developer);
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("tool_call_count=1"), "{text}");
     assert!(text.contains("parts=1"), "{text}");
     assert!(text.contains("cached_tokens=2"), "{text}");
@@ -655,7 +663,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         assert!(!text.contains(hidden), "leaked {hidden}: {text}");
     }
 
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     let developer = EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg_2"),
         content: "private wake".to_owned(),
@@ -664,7 +672,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
     handle.observe(&session(), &response);
     handle.observe(&session(), &user);
     handle.observe(&session(), &developer);
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("text=\"private answer\""), "{text}");
     assert!(text.contains("content=\"private wake\""), "{text}");
     assert!(text.contains("reasoning=\"private thought\""), "{text}");
@@ -678,21 +686,21 @@ fn a_rename_is_logged_as_a_length_unless_content_is_allowed() {
         title: "private name".to_owned(),
         generated: false,
     };
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     handle.observe(&session(), &renamed);
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("session.renamed"), "{text}");
     assert!(text.contains("chars=12"), "{text}");
     assert!(!text.contains("private name"), "leaked the name: {text}");
 
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     handle.observe(&session(), &renamed);
-    assert!(read_log(&dir).contains("title=\"private name\""));
+    assert!(read_log(&log).contains("title=\"private name\""));
 }
 
 #[test]
 fn session_event_never_records_cwd_or_prompt_blobs() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::SessionCreated {
@@ -713,7 +721,7 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
             forked_from: None,
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("session.created"), "{text}");
     assert!(text.contains("session_id=\"ses_1\""), "{text}");
     assert_eq!(text.matches("session_id=").count(), 1, "{text}");
@@ -723,7 +731,7 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
 
 #[test]
 fn reasoning_events_record_the_effort_they_use() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     let high = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
     let low = servo_agent_sdk::ReasoningEffort::parse("low").unwrap();
     handle.observe(
@@ -798,7 +806,7 @@ fn reasoning_events_record_the_effort_they_use() {
             reasoning_effort: None,
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("session.created"), "{text}");
     assert!(text.contains("session.resumed"), "{text}");
     assert!(text.contains("model.request"), "{text}");
@@ -818,7 +826,7 @@ fn reasoning_events_record_the_effort_they_use() {
 /// summary text is conversation content and stays out of the diagnostic log.
 #[test]
 fn a_context_edit_is_logged_without_its_summary() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::ContextEdit {
@@ -829,7 +837,7 @@ fn a_context_edit_is_logged_without_its_summary() {
             ),
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("context.edit"), "{text}");
     assert!(text.contains("op=\"summarize\""), "{text}");
     assert!(text.contains("message_count=2"), "{text}");
@@ -838,7 +846,7 @@ fn a_context_edit_is_logged_without_its_summary() {
 
 #[test]
 fn a_reload_that_withdraws_the_effort_says_so_in_the_log() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::SessionReloaded {
@@ -850,19 +858,20 @@ fn a_reload_that_withdraws_the_effort_says_so_in_the_log() {
             reasoning_effort_cleared: true,
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("reasoning_effort_cleared=true"), "{text}");
 }
 
 #[test]
 fn local_date_rotation_moves_the_active_file_to_an_archive() {
-    let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (dir, clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     let first_day = local_date((clock.0.lock().expect("clock")).to_owned());
     handle.observe(&session(), &warning("first"));
     clock.advance(86_400);
     let second_day = local_date((clock.0.lock().expect("clock")).to_owned());
     assert_ne!(first_day, second_day);
     handle.observe(&session(), &warning("second"));
+    log.flush();
     let archive = dir
         .path()
         .join("logs")
@@ -873,19 +882,20 @@ fn local_date_rotation_moves_the_active_file_to_an_archive() {
         archived.starts_with("2026-05-28T20:26:40.000Z"),
         "{archived:?}"
     );
-    assert_eq!(lines(&dir).len(), 1);
+    assert_eq!(lines(&log).len(), 1);
     assert!(
-        read_log(&dir).starts_with("2026-05-29T20:26:40.000Z"),
+        read_log(&log).starts_with("2026-05-29T20:26:40.000Z"),
         "{:?}",
-        read_log(&dir)
+        read_log(&log)
     );
 }
 
 #[test]
 fn rotation_appends_into_an_existing_archive_of_the_same_day() {
-    let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (dir, clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     let first_day = local_date((clock.0.lock().expect("clock")).to_owned());
     handle.observe(&session(), &warning("one"));
+    log.flush();
     clock.advance(86_400);
     let archive = dir
         .path()
@@ -893,6 +903,7 @@ fn rotation_appends_into_an_existing_archive_of_the_same_day() {
         .join(format!("servo.log.{first_day}"));
     fs::write(&archive, "earlier\n").expect("seed archive");
     handle.observe(&session(), &warning("two"));
+    log.flush();
     let archived = fs::read_to_string(&archive).expect("archive");
     assert!(archived.starts_with("earlier\n"), "{archived:?}");
     assert!(
@@ -900,9 +911,9 @@ fn rotation_appends_into_an_existing_archive_of_the_same_day() {
         "{archived:?}"
     );
     assert!(
-        read_log(&dir).starts_with("2026-05-29T20:26:40.000Z"),
+        read_log(&log).starts_with("2026-05-29T20:26:40.000Z"),
         "{:?}",
-        read_log(&dir)
+        read_log(&log)
     );
 }
 
@@ -920,6 +931,7 @@ fn retention_keeps_six_newest_archives_and_ignores_other_files() {
     let log = LocalLog::with_clock(dir.path(), clock.getter());
     let handle = log.session(LogLevel::Info, false, Vec::new());
     handle.observe(&session(), &warning("now"));
+    log.flush();
     let mut archives: Vec<String> = fs::read_dir(&logs)
         .expect("read")
         .filter_map(Result::ok)
@@ -953,8 +965,9 @@ fn status_reports_active_path_size_and_next_midnight() {
     );
     assert!(before.next_rotation_at.contains('T'));
     handle.observe(&session(), &warning("one"));
+    log.flush();
     let after = log.status();
-    assert_eq!(after.size_bytes as usize, read_log(&dir).len());
+    assert_eq!(after.size_bytes as usize, read_log(&log).len());
 }
 
 #[test]
@@ -962,6 +975,7 @@ fn directory_and_lock_are_private() {
     let (dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     assert!(log.initialize());
     handle.observe(&session(), &warning("one"));
+    log.flush();
     let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
     assert_eq!(mode(&dir.path().join("logs")), 0o700);
     assert_eq!(
@@ -1021,14 +1035,14 @@ fn a_rotation_by_another_process_does_not_rotate_the_new_active_file() {
     let log_b = LocalLog::with_clock(home, clock_b.getter());
     assert!(log_a.initialize());
     assert!(log_b.initialize());
-    assert!(log_a.append("a day one"));
-    assert!(log_b.append("b day one"));
+    assert!(append(&log_a, "a day one"));
+    assert!(append(&log_b, "b day one"));
     let first_day = local_date(clock_a.current());
     let second_day_time = now + Duration::from_secs(86_400);
     assert_ne!(local_date(now), local_date(second_day_time));
     clock_a.set(day_one + 86_400);
     clock_b.set(day_one + 86_400);
-    assert!(log_a.append("a day two"));
+    assert!(append(&log_a, "a day two"));
     let active = home.join("logs").join("servo.log");
     fs::File::options()
         .write(true)
@@ -1036,7 +1050,7 @@ fn a_rotation_by_another_process_does_not_rotate_the_new_active_file() {
         .expect("active")
         .set_modified(second_day_time)
         .expect("mtime");
-    assert!(log_b.append("b day two"));
+    assert!(append(&log_b, "b day two"));
     let archive = fs::read_to_string(home.join("logs").join(format!("servo.log.{first_day}")))
         .expect("archive");
     assert_eq!(archive.lines().count(), 2, "{archive}");
@@ -1072,7 +1086,7 @@ fn concurrent_writers_append_every_line_once() {
             scope.spawn(move || {
                 let log = LocalLog::at(&home);
                 for seq in 0..40 {
-                    assert!(log.append(&format!("thread={thread} seq={seq}")));
+                    assert!(append(&log, &format!("thread={thread} seq={seq}")));
                 }
             });
         }
@@ -1085,7 +1099,7 @@ fn concurrent_writers_append_every_line_once() {
 
 #[test]
 fn hook_spans_write_boundaries_and_gate_their_reason() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     handle.hook_started(&session(), HookPoint::ToolBefore, "guard");
     handle.hook_finished(
         &session(),
@@ -1103,7 +1117,7 @@ fn hook_spans_write_boundaries_and_gate_their_reason() {
         true,
         Some("secret failure"),
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert_eq!(text.lines().count(), 3, "{text}");
     assert!(
         text.contains("hook.started hook.point=\"tool_before\" plugin=\"guard\""),
@@ -1122,7 +1136,7 @@ fn hook_spans_write_boundaries_and_gate_their_reason() {
     );
     assert!(!text.contains("secret"), "{text}");
 
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, true, 1_780_000_000);
     handle.hook_finished(
         &session(),
         HookPoint::ToolBefore,
@@ -1131,14 +1145,14 @@ fn hook_spans_write_boundaries_and_gate_their_reason() {
         false,
         Some("because"),
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("reason=\"because\""), "{text}");
     assert!(!text.contains("failed=true"));
 }
 
 #[test]
 fn every_event_and_hook_line_carries_the_session_id() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     let first = SessionId::from("ses_first");
     let second = SessionId::from("ses_second");
     handle.observe(&first, &warning("one"));
@@ -1152,7 +1166,7 @@ fn every_event_and_hook_line_carries_the_session_id() {
         false,
         None,
     );
-    let records = lines(&dir);
+    let records = lines(&log);
     assert_eq!(records.len(), 4, "{records:?}");
     assert!(
         records[0].contains("session_id=\"ses_first\""),
@@ -1227,7 +1241,7 @@ fn tool_call_arguments_are_redacted_before_json_encoding() {
 #[test]
 fn model_response_arguments_do_not_leak_escaped_secrets() {
     let secret = "arg\"quote\\slash-secret";
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     let handle = handle
         .log
         .session(LogLevel::Info, true, vec![secret.to_owned()]);
@@ -1242,7 +1256,7 @@ fn model_response_arguments_do_not_leak_escaped_secrets() {
         false,
     );
     handle.observe(&session(), &response);
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("calls="), "{text}");
     assert!(!text.contains("secret"), "{text}");
     assert!(!text.contains("slash"), "{text}");
@@ -1250,7 +1264,7 @@ fn model_response_arguments_do_not_leak_escaped_secrets() {
 
 #[test]
 fn tool_call_arguments_redact_unconfigured_named_credentials() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     let response = model_response(
         vec![ToolCall::new(
             CallId::from("call_1"),
@@ -1261,7 +1275,7 @@ fn tool_call_arguments_redact_unconfigured_named_credentials() {
         false,
     );
     handle.observe(&session(), &response);
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("[redacted]"), "{text}");
     assert!(!text.contains("strawberry-747"), "{text}");
 }
@@ -1269,7 +1283,7 @@ fn tool_call_arguments_redact_unconfigured_named_credentials() {
 #[test]
 fn command_argv_is_redacted_before_json_encoding() {
     let secret = "arg\"quote\\slash-secret";
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     let handle = handle
         .log
         .session(LogLevel::Info, true, vec![secret.to_owned()]);
@@ -1286,7 +1300,7 @@ fn command_argv_is_redacted_before_json_encoding() {
             ],
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("argv="), "{text}");
     assert!(text.contains("[redacted]"), "{text}");
     assert!(!text.contains("secret"), "{text}");
@@ -1295,20 +1309,20 @@ fn command_argv_is_redacted_before_json_encoding() {
 
 #[test]
 fn failure_responses_are_logged_at_error_or_warn() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Warn, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Warn, false, 1_780_000_000);
     let interrupted = model_response(Vec::new(), "stop", true);
     let error = model_response(Vec::new(), "error", false);
     handle.observe(&session(), &interrupted);
     handle.observe(&session(), &error);
-    let records = lines(&dir);
+    let records = lines(&log);
     assert_eq!(records.len(), 2, "{records:?}");
     assert!(records[0].contains("WARN model.response"), "{records:?}");
     assert!(records[1].contains("ERROR model.response"), "{records:?}");
 
-    let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
     handle.observe(&session(), &interrupted);
     handle.observe(&session(), &error);
-    let records = lines(&dir);
+    let records = lines(&log);
     assert_eq!(records.len(), 1, "{records:?}");
     assert!(records[0].contains("ERROR model.response"), "{records:?}");
 }
@@ -1316,7 +1330,7 @@ fn failure_responses_are_logged_at_error_or_warn() {
 #[test]
 fn failed_tool_and_command_outcomes_are_logged_as_errors() {
     let ok = tool_finished(Some(0), None, false, false);
-    let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
     for payload in [
         ok.clone(),
         tool_finished(Some(1), None, false, false),
@@ -1326,7 +1340,7 @@ fn failed_tool_and_command_outcomes_are_logged_as_errors() {
     ] {
         handle.observe(&session(), &payload);
     }
-    let records = lines(&dir);
+    let records = lines(&log);
     assert_eq!(records.len(), 4, "{records:?}");
     assert!(
         records
@@ -1335,7 +1349,7 @@ fn failed_tool_and_command_outcomes_are_logged_as_errors() {
         "{records:?}"
     );
 
-    let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::CommandFinished {
@@ -1352,7 +1366,7 @@ fn failed_tool_and_command_outcomes_are_logged_as_errors() {
             duration_ms: 3,
         },
     );
-    let records = lines(&dir);
+    let records = lines(&log);
     assert_eq!(records.len(), 1, "{records:?}");
     assert!(records[0].contains("ERROR command.finished"), "{records:?}");
     assert!(
@@ -1360,7 +1374,7 @@ fn failed_tool_and_command_outcomes_are_logged_as_errors() {
         "{records:?}"
     );
 
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     handle.observe(&session(), &ok);
     handle.observe(
         &session(),
@@ -1370,7 +1384,7 @@ fn failed_tool_and_command_outcomes_are_logged_as_errors() {
             duration_ms: 3,
         },
     );
-    let records = lines(&dir);
+    let records = lines(&log);
     assert_eq!(records.len(), 2, "{records:?}");
     assert!(records[0].contains("INFO tool.finished"), "{records:?}");
     assert!(records[1].contains("INFO command.finished"), "{records:?}");
@@ -1378,7 +1392,7 @@ fn failed_tool_and_command_outcomes_are_logged_as_errors() {
 
 #[test]
 fn existing_directory_and_active_file_are_made_private() {
-    let (dir, clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (dir, clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     let logs = dir.path().join("logs");
     fs::create_dir(&logs).expect("logs dir");
     fs::set_permissions(&logs, fs::Permissions::from_mode(0o755)).expect("chmod logs");
@@ -1392,21 +1406,24 @@ fn existing_directory_and_active_file_are_made_private() {
         .set_modified(clock.current())
         .expect("mtime");
     handle.observe(&session(), &warning("one"));
+    log.flush();
     let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
     assert_eq!(mode(&logs), 0o700);
     assert_eq!(mode(&active), 0o600);
-    assert!(read_log(&dir).contains("warning"), "{}", read_log(&dir));
+    assert!(read_log(&log).contains("warning"), "{}", read_log(&log));
 }
 
 #[test]
 fn rotation_hardens_active_and_existing_archive_permissions() {
-    let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (dir, clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     let first_day = local_date(clock.current());
     handle.observe(&session(), &warning("before"));
+    log.flush();
     let active = log_path(&dir);
     fs::set_permissions(&active, fs::Permissions::from_mode(0o644)).expect("chmod active");
     clock.advance(86_400);
     handle.observe(&session(), &warning("after"));
+    log.flush();
     let archive = dir
         .path()
         .join("logs")
@@ -1415,9 +1432,10 @@ fn rotation_hardens_active_and_existing_archive_permissions() {
     assert_eq!(mode(&archive), 0o600);
     assert_eq!(mode(&active), 0o600);
 
-    let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let (dir, clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
     let first_day = local_date(clock.current());
     handle.observe(&session(), &warning("one"));
+    log.flush();
     let archive = dir
         .path()
         .join("logs")
@@ -1426,6 +1444,7 @@ fn rotation_hardens_active_and_existing_archive_permissions() {
     fs::set_permissions(&archive, fs::Permissions::from_mode(0o644)).expect("chmod archive");
     clock.advance(86_400);
     handle.observe(&session(), &warning("two"));
+    log.flush();
     assert_eq!(mode(&archive), 0o600);
     assert_eq!(mode(&log_path(&dir)), 0o600);
     let archived = fs::read_to_string(&archive).expect("archive");
@@ -1459,7 +1478,7 @@ fn a_held_lock_pauses_the_sink_without_blocking_and_warns_once() {
 /// log lines: the event, the actor, and the optional reason or message.
 #[test]
 fn hook_approval_and_elicitation_log_lines_are_pinned() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::HookCompleted {
@@ -1498,14 +1517,14 @@ fn hook_approval_and_elicitation_log_lines_are_pinned() {
             reason: Some("no_owner".to_owned()),
         },
     );
-    insta::assert_snapshot!(read_log(&dir));
+    insta::assert_snapshot!(read_log(&log));
 }
 
 /// Without content the log keeps the shape and drops the handler's reason
 /// and the server's message.
 #[test]
 fn hook_and_elicitation_content_is_omitted_unless_wanted() {
-    let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
     handle.observe(
         &session(),
         &EventPayload::HookCompleted {
@@ -1536,18 +1555,13 @@ fn hook_and_elicitation_content_is_omitted_unless_wanted() {
             reason: Some("no_owner".to_owned()),
         },
     );
-    let text = read_log(&dir);
+    let text = read_log(&log);
     assert!(text.contains("hook.completed"), "{text}");
     assert!(text.contains("mcp.elicitation.requested"), "{text}");
     assert!(text.contains("mcp.elicitation.resolved"), "{text}");
     assert!(!text.contains("not this command"), "{text}");
     assert!(!text.contains("Need your name"), "{text}");
     assert!(!text.contains("no_owner"), "{text}");
-}
-
-/// The lines the active log holds, in order, by the message each one carried.
-fn messages(dir: &tempfile::TempDir) -> String {
-    fs::read_to_string(log_path(dir)).unwrap_or_default()
 }
 
 fn hold_lock(dir: &tempfile::TempDir) -> nix::fcntl::Flock<fs::File> {
@@ -1567,12 +1581,14 @@ fn a_lock_timeout_is_retried_after_a_pause() {
     assert!(log.initialize());
     let held = hold_lock(&dir);
     handle.observe(&session(), &warning("lost-to-the-lock"));
+    log.flush();
     drop(held);
     handle.observe(&session(), &warning("lost-in-the-pause"));
+    log.flush();
     clock.advance(1);
     handle.observe(&session(), &warning("written-again"));
 
-    let written = messages(&dir);
+    let written = read_log(&log);
     assert!(written.contains("written-again"), "{written}");
     assert!(!written.contains("lost-to-the-lock"), "{written}");
     assert!(!written.contains("lost-in-the-pause"), "{written}");
@@ -1588,18 +1604,18 @@ fn a_pause_doubles_with_each_failure_up_to_a_minute() {
     let active = log_path(&dir);
     fs::create_dir_all(&active).expect("block active file");
     for pause in [1, 2, 4, 8, 16, 32, 60, 60] {
-        assert!(!log.append("fails"), "{pause}");
+        assert!(!append(&log, "fails"), "{pause}");
         clock.advance(pause - 1);
         assert!(log.is_paused(), "still pausing one second short of {pause}");
         clock.advance(1);
         assert!(!log.is_paused(), "retries after {pause}");
     }
     fs::remove_dir(&active).expect("unblock");
-    assert!(log.append("works"));
+    assert!(append(&log, "works"));
     // A success starts the next pause from a second again.
     fs::remove_file(&active).expect("rm");
     fs::create_dir_all(&active).expect("block again");
-    assert!(!log.append("fails"));
+    assert!(!append(&log, "fails"));
     clock.advance(1);
     assert!(!log.is_paused());
 }
@@ -1609,7 +1625,85 @@ fn a_clock_set_back_does_not_leave_the_sink_paused() {
     let (dir, clock, log, _) = setup(LogLevel::Info, true, 1_780_000_000);
     assert!(log.initialize());
     fs::create_dir_all(log_path(&dir)).expect("block active file");
-    assert!(!log.append("fails"));
+    assert!(!append(&log, "fails"));
     clock.set(1_780_000_000 - 3_600);
     assert!(!log.is_paused());
+}
+
+/// Events are observed on the thread that runs every session, so observing one
+/// never waits for the file: not for another process's lock, the prune, or the
+/// write.
+#[test]
+fn observing_an_event_does_not_wait_for_the_file() {
+    let (dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    assert!(log.initialize());
+    let held = hold_lock(&dir);
+
+    let started = std::time::Instant::now();
+    handle.observe(&session(), &warning("queued"));
+    let waited = started.elapsed();
+    drop(held);
+
+    assert!(waited < LOCK_WAIT, "the caller waited {waited:?}");
+}
+
+/// A file that stops taking writes costs records, never the session's time.
+#[test]
+fn a_full_queue_drops_records_instead_of_waiting() {
+    let (_dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let stall = log.inner.sink.day.lock().expect("day");
+
+    for _ in 0..QUEUE_CAPACITY + 10 {
+        handle.observe(&session(), &warning("queued"));
+    }
+    drop(stall);
+
+    let written = lines(&log).len();
+    // One more than the queue holds when the writer had already taken a line.
+    assert!(
+        (QUEUE_CAPACITY..=QUEUE_CAPACITY + 1).contains(&written),
+        "{written} lines"
+    );
+}
+
+/// Keep the writer from finishing a line for a moment, from another thread.
+fn stall_writer(log: &LocalLog) -> std::thread::JoinHandle<()> {
+    let sink = Arc::clone(&log.inner.sink);
+    let (stalled, ready) = std::sync::mpsc::channel();
+    let staller = std::thread::spawn(move || {
+        let _day = sink.day.lock().expect("day");
+        stalled.send(()).expect("signal");
+        std::thread::sleep(Duration::from_millis(50));
+    });
+    ready.recv().expect("stalled");
+    staller
+}
+
+/// A process that ends right after its last event still has that event.
+#[test]
+fn dropping_the_log_writes_what_it_still_holds() {
+    let (dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    let staller = stall_writer(&log);
+    handle.observe(&session(), &warning("last"));
+
+    drop(handle);
+    drop(log);
+
+    let written = fs::read_to_string(log_path(&dir)).unwrap_or_default();
+    assert!(written.contains("warning code=\"w\""), "{written:?}");
+    staller.join().expect("staller");
+}
+
+/// A failure still in the writer's hands at exit is reported, not dropped.
+#[test]
+fn the_shutdown_warning_waits_for_the_writer_to_fail() {
+    let (dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+    assert!(log.initialize());
+    fs::create_dir_all(log_path(&dir)).expect("block active file");
+    let staller = stall_writer(&log);
+
+    handle.observe(&session(), &warning("fails"));
+
+    assert_eq!(log.take_shutdown_warning(), Some(LOGGING_WARNING_MESSAGE));
+    staller.join().expect("staller");
 }

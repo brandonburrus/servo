@@ -250,6 +250,7 @@ async fn observe_every_event(include_content: bool) -> (String, String) {
         }
     }
     emitter.end_telemetry("completed", false).await;
+    log.flush();
 
     let text = std::fs::read_to_string(home.path().join("logs/servo.log")).expect("log");
     let spans = collector.0.lock().expect("collector").clone();

@@ -5,6 +5,9 @@
 //! serializes raw event JSON: each record is a fixed line shape built from an
 //! allowlist of fields. A write failure disables the file for the process and
 //! reports one warning rather than failing a turn or a tool.
+//!
+//! Every session runs on one thread, so a record is only formatted there. A
+//! writer thread takes it from a bounded queue and does the file work.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -12,7 +15,9 @@ use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use nix::errno::Errno;
@@ -42,6 +47,11 @@ const LOCK_POLL: Duration = Duration::from_millis(1);
 /// for each failure in a row up to [`RETRY_MAX`].
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(60);
+/// Records waiting for the writer. A file that falls this far behind loses the
+/// newest ones rather than holding up the session.
+const QUEUE_CAPACITY: usize = 1024;
+/// How long the process waits at exit for queued records to reach the file.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A sink that failed and is not tried again before `delay` has passed.
 #[derive(Clone, Copy, Debug)]
@@ -53,8 +63,8 @@ struct Pause {
 impl std::fmt::Debug for Inner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Inner")
-            .field("logs_dir", &self.logs_dir)
-            .field("pause", &self.pause)
+            .field("logs_dir", &self.sink.logs_dir)
+            .field("pause", &self.sink.pause)
             .finish()
     }
 }
@@ -82,16 +92,34 @@ struct DayState {
     inode: u64,
 }
 
-struct Inner {
+/// One formatted record, and when it was made: the day it belongs to.
+type Record = (SystemTime, String);
+
+/// The file and the state of writing it, shared with the writer thread.
+struct Sink {
     logs_dir: PathBuf,
     active: PathBuf,
     lock: PathBuf,
     now: Arc<dyn Fn() -> SystemTime + Send + Sync>,
     pause: Mutex<Option<Pause>>,
-    /// The local date and file identity of the active file after this
-    /// process's last write, so a rotation by another process invalidates it.
     day: Mutex<Option<DayState>>,
     warning: Mutex<WarningState>,
+    /// Records queued and not yet written, and the signal that there are none.
+    queued: Mutex<usize>,
+    drained: Condvar,
+}
+
+struct Inner {
+    sink: Arc<Sink>,
+    /// Started by the first record, so a process that writes none starts none.
+    writer: OnceLock<Option<SyncSender<Record>>>,
+}
+
+/// The writer outlives no one who can flush it, so the last handle to go waits.
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.sink.flush();
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -104,61 +132,49 @@ impl LocalLog {
     /// anything yet.
     #[must_use]
     pub fn at(home: &Path) -> Self {
-        let logs_dir = home.join(LOG_DIR);
-        Self {
-            inner: Arc::new(Inner {
-                active: logs_dir.join(ACTIVE_LOG),
-                lock: logs_dir.join(LOCK_FILE),
-                logs_dir,
-                now: Arc::new(SystemTime::now),
-                pause: Mutex::new(None),
-                day: Mutex::new(None),
-                warning: Mutex::new(WarningState {
-                    pending: false,
-                    claimed: None,
-                    consumed: false,
-                }),
-            }),
-        }
+        Self::with_clock(home, Arc::new(SystemTime::now))
     }
 
-    #[cfg(test)]
+    /// The same sink with an injected clock, for rotation tests.
     pub(crate) fn with_clock(home: &Path, now: Arc<dyn Fn() -> SystemTime + Send + Sync>) -> Self {
         let logs_dir = home.join(LOG_DIR);
         Self {
             inner: Arc::new(Inner {
-                active: logs_dir.join(ACTIVE_LOG),
-                lock: logs_dir.join(LOCK_FILE),
-                logs_dir,
-                now,
-                pause: Mutex::new(None),
-                day: Mutex::new(None),
-                warning: Mutex::new(WarningState {
-                    pending: false,
-                    claimed: None,
-                    consumed: false,
+                sink: Arc::new(Sink {
+                    active: logs_dir.join(ACTIVE_LOG),
+                    lock: logs_dir.join(LOCK_FILE),
+                    logs_dir,
+                    now,
+                    pause: Mutex::new(None),
+                    day: Mutex::new(None),
+                    warning: Mutex::new(WarningState {
+                        pending: false,
+                        claimed: None,
+                        consumed: false,
+                    }),
+                    queued: Mutex::new(0),
+                    drained: Condvar::new(),
                 }),
+                writer: OnceLock::new(),
             }),
         }
     }
 
-    /// Create the log directory and prove the lock file can be opened. Called
-    /// once when a process first resolves logging, so an unwritable location is
-    /// reported before any event is written.
     pub fn initialize(&self) -> bool {
-        if self.is_paused() {
+        let sink = &self.inner.sink;
+        if sink.is_paused() {
             return false;
         }
         let result = (|| -> std::io::Result<()> {
-            ensure_dir(&self.inner.logs_dir)?;
+            ensure_dir(&sink.logs_dir)?;
             let mut options = OpenOptions::new();
             options.read(true).write(true).create(true).truncate(false);
             options.mode(0o600);
-            let _ = options.open(&self.inner.lock)?;
+            let _ = options.open(&sink.lock)?;
             Ok(())
         })();
         if result.is_err() {
-            self.fail();
+            sink.fail();
             return false;
         }
         true
@@ -210,60 +226,23 @@ impl LocalLog {
     /// Current path, size, and next rotation point. Read-only and infallible.
     #[must_use]
     pub fn status(&self) -> LogStatus {
-        let size_bytes = fs::metadata(&self.inner.active)
+        let size_bytes = fs::metadata(&self.inner.sink.active)
             .ok()
             .filter(fs::Metadata::is_file)
             .map_or(0, |meta| meta.len());
         LogStatus {
-            path: self.inner.active.clone(),
+            path: self.inner.sink.active.clone(),
             size_bytes,
             next_rotation_at: next_local_midnight(),
         }
     }
 
-    /// Latch a sink failure and arm the single warning.
-    fn fail(&self) {
-        {
-            let mut pause = self.pause();
-            let delay = pause.map_or(RETRY_FIRST, |last| (last.delay * 2).min(RETRY_MAX));
-            *pause = Some(Pause {
-                since: (self.inner.now)(),
-                delay,
-            });
-        }
-        let mut warning = self
-            .inner
-            .warning
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !warning.consumed && warning.claimed.is_none() {
-            warning.pending = true;
-        }
-    }
-
-    fn pause(&self) -> std::sync::MutexGuard<'_, Option<Pause>> {
-        self.inner
-            .pause
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether the sink is still waiting out a failure. A clock set back to
-    /// before the failure ends the wait rather than stretching it.
     fn is_paused(&self) -> bool {
-        self.pause().is_some_and(|pause| {
-            (self.inner.now)()
-                .duration_since(pause.since)
-                .is_ok_and(|waited| waited < pause.delay)
-        })
+        self.inner.sink.is_paused()
     }
 
     pub(crate) fn claim_warning(&self, session: &SessionId) -> bool {
-        let mut warning = self
-            .inner
-            .warning
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut warning = lock(&self.inner.sink.warning);
         if !warning.pending || warning.claimed.is_some() || warning.consumed {
             return false;
         }
@@ -272,42 +251,27 @@ impl LocalLog {
     }
 
     pub(crate) fn warning_owned_by(&self, session: &SessionId) -> bool {
-        let warning = self
-            .inner
-            .warning
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let warning = lock(&self.inner.sink.warning);
         warning.claimed.as_ref() == Some(session)
     }
 
     pub(crate) fn consume_warning(&self) {
-        let mut warning = self
-            .inner
-            .warning
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut warning = lock(&self.inner.sink.warning);
         warning.pending = false;
         warning.claimed = None;
         warning.consumed = true;
     }
 
     pub(crate) fn release_warning(&self) {
-        let mut warning = self
-            .inner
-            .warning
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut warning = lock(&self.inner.sink.warning);
         warning.claimed = None;
     }
 
     /// Take an unclaimed warning at shutdown, so a process whose failure never
     /// reached a visible session still reports it once.
     pub fn take_shutdown_warning(&self) -> Option<&'static str> {
-        let mut warning = self
-            .inner
-            .warning
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        self.flush();
+        let mut warning = lock(&self.inner.sink.warning);
         if warning.pending && warning.claimed.is_none() && !warning.consumed {
             warning.pending = false;
             warning.consumed = true;
@@ -317,23 +281,108 @@ impl LocalLog {
         }
     }
 
+    /// Hand one formatted line to the writer. Never blocks: a full queue drops
+    /// the line, as no record is worth stalling a turn for.
+    fn enqueue(&self, at: SystemTime, line: String) {
+        let sink = &self.inner.sink;
+        let writer = self
+            .inner
+            .writer
+            .get_or_init(|| spawn_writer(Arc::clone(sink)));
+        let Some(writer) = writer else {
+            sink.fail();
+            return;
+        };
+        *lock(&sink.queued) += 1;
+        if writer.try_send((at, line)).is_err() {
+            sink.settle();
+        }
+    }
+
+    /// Wait, within a bound, for the lines queued so far to reach the file.
+    pub(crate) fn flush(&self) {
+        self.inner.sink.flush();
+    }
+}
+
+fn spawn_writer(sink: Arc<Sink>) -> Option<SyncSender<Record>> {
+    let (sender, records) = mpsc::sync_channel::<Record>(QUEUE_CAPACITY);
+    thread::Builder::new()
+        .name("servo-log".to_owned())
+        .spawn(move || {
+            for (at, line) in records {
+                sink.append(at, &line);
+                sink.settle();
+            }
+        })
+        .ok()?;
+    Some(sender)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Sink {
+    /// One record left the queue, written or not.
+    fn settle(&self) {
+        let mut queued = lock(&self.queued);
+        *queued = queued.saturating_sub(1);
+        if *queued == 0 {
+            self.drained.notify_all();
+        }
+    }
+
+    fn flush(&self) {
+        let queued = lock(&self.queued);
+        let _ = self
+            .drained
+            .wait_timeout_while(queued, FLUSH_TIMEOUT, |queued| *queued > 0);
+    }
+
+    /// Latch a sink failure and arm the single warning.
+    fn fail(&self) {
+        {
+            let mut pause = lock(&self.pause);
+            let delay = pause.map_or(RETRY_FIRST, |last| (last.delay * 2).min(RETRY_MAX));
+            *pause = Some(Pause {
+                since: (self.now)(),
+                delay,
+            });
+        }
+        let mut warning = lock(&self.warning);
+        if !warning.consumed && warning.claimed.is_none() {
+            warning.pending = true;
+        }
+    }
+
+    /// Whether the sink is still waiting out a failure. A clock set back to
+    /// before the failure ends the wait rather than stretching it.
+    fn is_paused(&self) -> bool {
+        lock(&self.pause).is_some_and(|pause| {
+            (self.now)()
+                .duration_since(pause.since)
+                .is_ok_and(|waited| waited < pause.delay)
+        })
+    }
+
     /// Append one already-formatted line, rotating and pruning under the
     /// advisory lock first. Returns false when the line was not written.
-    fn append(&self, line: &str) -> bool {
+    fn append(&self, at: SystemTime, line: &str) -> bool {
         if self.is_paused() {
             return false;
         }
-        let result = self.append_inner(line);
+        let result = self.append_inner(at, line);
         if result.is_err() {
             self.fail();
             return false;
         }
-        *self.pause() = None;
+        *lock(&self.pause) = None;
         true
     }
 
-    fn append_inner(&self, line: &str) -> std::io::Result<()> {
-        ensure_dir(&self.inner.logs_dir)?;
+    fn append_inner(&self, at: SystemTime, line: &str) -> std::io::Result<()> {
+        ensure_dir(&self.logs_dir)?;
         let mut lock_options = OpenOptions::new();
         lock_options
             .read(true)
@@ -341,17 +390,12 @@ impl LocalLog {
             .create(true)
             .truncate(false);
         lock_options.mode(0o600);
-        let lock_file = lock_options.open(&self.inner.lock)?;
+        let lock_file = lock_options.open(&self.lock)?;
         let _lock = lock_exclusive(lock_file)?;
 
-        let now = (self.inner.now)();
-        let today = local_date(now);
-        let mut day = self
-            .inner
-            .day
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let prior = match fs::metadata(&self.inner.active) {
+        let today = local_date(at);
+        let mut day = lock(&self.day);
+        let prior = match fs::metadata(&self.active) {
             Ok(meta) if !meta.is_file() => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
@@ -367,13 +411,13 @@ impl LocalLog {
         };
         if prior.as_deref().is_some_and(|old| old != today) {
             let old = prior.unwrap_or_else(|| today.clone());
-            rotate(&self.inner.active, &self.archive_for(&old))?;
+            rotate(&self.active, &self.archive_for(&old))?;
         }
         self.prune_archives()?;
 
         let mut options = OpenOptions::new();
         options.append(true).create(true).mode(0o600);
-        let mut file = options.open(&self.inner.active)?;
+        let mut file = options.open(&self.active)?;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         let meta = file.metadata()?;
         if !meta.is_file() {
@@ -391,12 +435,12 @@ impl LocalLog {
     }
 
     fn archive_for(&self, day: &str) -> PathBuf {
-        self.inner.logs_dir.join(format!("{ARCHIVE_PREFIX}{day}"))
+        self.logs_dir.join(format!("{ARCHIVE_PREFIX}{day}"))
     }
 
     fn prune_archives(&self) -> std::io::Result<()> {
         let mut archives = Vec::new();
-        for entry in fs::read_dir(&self.inner.logs_dir)? {
+        for entry in fs::read_dir(&self.logs_dir)? {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -488,14 +532,15 @@ impl LocalLogHandle {
         {
             return;
         }
+        let at = (self.log.inner.sink.now)();
         let line = format!(
             "{} {} {} {}",
-            rfc3339_millis((self.log.inner.now)()),
+            rfc3339_millis(at),
             observed.level.as_str().to_ascii_uppercase(),
             observed.name,
             self.render(session, observed)
         );
-        let _ = self.log.append(line.trim_end());
+        self.log.enqueue(at, line.trim_end().to_owned());
     }
 
     /// The `key=value` pairs of one record. Every line ends with the session

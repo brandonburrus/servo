@@ -929,7 +929,7 @@ fn temp_log(
 
 #[test]
 fn logging_observes_only_events_whose_durable_write_succeeded() {
-    let (dir, _log, handle) = temp_log(crate::config::LogLevel::Info);
+    let (dir, log, handle) = temp_log(crate::config::LogLevel::Info);
     let failed = Arc::new(Full(Mutex::new(0)));
     let emitter = Emitter::new(failed);
     emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
@@ -940,6 +940,7 @@ fn logging_observes_only_events_whose_durable_write_succeeded() {
     let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
     emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
     emitter.commit(payload());
+    log.flush();
     let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
     assert!(text.contains("warning code=\"test\""), "{text}");
     assert!(text.contains("session_id=\"ses_1\""), "{text}");
@@ -1039,12 +1040,13 @@ fn an_unclaimed_logging_failure_prints_once_at_shutdown() {
 
 #[test]
 fn hook_spans_write_their_boundaries_to_the_local_log() {
-    let (dir, _log, handle) = temp_log(crate::config::LogLevel::Debug);
+    let (dir, log, handle) = temp_log(crate::config::LogLevel::Debug);
     let recorder = recorder();
     let emitter = Emitter::new(recorder);
     emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
     let span = emitter.start_hook_span(servo_agent_sdk::HookPoint::ToolBefore, "guard");
     span.finish("continue", false, Some("hidden"));
+    log.flush();
     let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
     assert_eq!(text.lines().count(), 2, "{text}");
     assert!(
