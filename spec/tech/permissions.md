@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Permissions
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F38`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md), [ADR-0015](../adr/0015-macos-containment-policy-and-egress.md)
 
 Permissions decide whether a command the model wrote may run, before it runs. The owner
@@ -19,8 +19,8 @@ Servo asks. Agents inherit all of it.
 The sandbox is a separate thing. It limits what a running command can reach, and permission
 to run never widens it.
 
-Every config key, flag, command, event, and SDK name below is a proposal until the owner
-approves this spec.
+The owner approved the config keys, flags, commands, events, and SDK names below. A change to
+one goes back to the owner before it is built.
 
 ## Configuration
 

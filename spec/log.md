@@ -2,7 +2,7 @@
 
 ## 2026-12-22
 
-- Designed permissions (`F38`): the planned [permissions](tech/permissions.md) spec, with file
+- The owner approved the permissions design (`F38`): the planned [permissions](tech/permissions.md) spec, with file
   rules added to [ADR-0054](adr/0054-command-permissions.md), and answers that belong to the
   session and survive a resume. Rewrote the `F38` slices and the `M8` gate, adding `S546` to
   `S550`.
