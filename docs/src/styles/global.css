@@ -1357,7 +1357,7 @@ body.has-no-chrome {
   font-weight: 650;
   letter-spacing: normal;
   line-height: 1.2;
-  color: color-mix(in srgb, var(--prose) 78%, var(--dim));
+  color: var(--accent);
 }
 
 .sidebar-body > .sidebar-group:first-child .sidebar-group-label {

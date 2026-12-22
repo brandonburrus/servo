@@ -16,7 +16,7 @@ export const pageIcons: Record<string, IconName> = {
   'use/context-management': 'arrows-to-axis-dashed-horizontal',
   'use/budgets': 'gauge',
   'use/sandbox-and-permissions': 'scan-box',
-  'customize/choose-your-approach': 'compass',
+  'customize/choose-your-approach': 'pencil-ruler',
   'customize/instructions': 'files',
   'customize/skills': 'scroll-text',
   'customize/mcp': 'brand-mcp',
