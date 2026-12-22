@@ -13,7 +13,7 @@
 /// turn status, and a status that returns `None` is silent.
 pub trait StatusContribution: Send + Sync {
     /// The status's name inside its plugin, e.g. `keychain`.
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
 
     /// What to show now, or `None` when there is nothing to report.
     ///

@@ -45,5 +45,5 @@ fn a_setting_the_plugin_does_not_have_is_refused_rather_than_ignored() {
 fn the_manifest_names_the_plugin_by_the_key_its_config_uses() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "context");
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
 }

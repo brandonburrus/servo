@@ -23,12 +23,12 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
         .installed()
         .iter()
         .map(|installed| PluginListing {
-            id: installed.manifest.id.to_owned(),
-            version: installed.manifest.version.to_owned(),
-            description: installed.manifest.description.to_owned(),
+            id: installed.manifest.id.to_string(),
+            version: installed.manifest.version.to_string(),
+            description: installed.manifest.description.to_string(),
             enabled: installed.enabled,
-            required: required.contains(&installed.manifest.id),
-            owns_frontend: set.owns_frontend(installed.manifest.id),
+            required: required.contains(&&*installed.manifest.id),
+            owns_frontend: set.owns_frontend(&installed.manifest.id),
             contributions: PluginContributionsListing::default(),
         })
         .collect();
@@ -169,7 +169,7 @@ fn unknown(set: &PluginSet, id: &str) -> PluginError {
     let installed: Vec<&str> = set
         .installed()
         .iter()
-        .map(|installed| installed.manifest.id)
+        .map(|installed| &*installed.manifest.id)
         .collect();
     PluginError::new(
         format!("no plugin named `{id}` is installed"),

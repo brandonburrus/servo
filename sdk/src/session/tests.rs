@@ -248,3 +248,38 @@ async fn a_handle_that_cannot_fork_says_so() {
         "{error}"
     );
 }
+
+#[test]
+fn a_child_spec_with_every_field_set_round_trips() {
+    let mut spec = ChildSpec::new("look around")
+        .with_system_prompt("be brief")
+        .with_model("anthropic/claude")
+        .with_model_role(ModelRole::Summarizer)
+        .without_tools();
+    spec.commands = CommandFilter::Only(vec!["job".to_owned()]);
+    spec.cwd = Some(PathBuf::from("/repo"));
+    spec.max_depth = 2;
+
+    let text = serde_json::to_string(&spec).unwrap();
+
+    assert_eq!(serde_json::from_str::<ChildSpec>(&text).unwrap(), spec);
+}
+
+#[test]
+fn a_child_spec_without_a_task_is_refused() {
+    let mut wire = serde_json::to_value(ChildSpec::new("t")).unwrap();
+    wire.as_object_mut().unwrap().remove("task");
+
+    let error = serde_json::from_value::<ChildSpec>(wire).unwrap_err();
+
+    assert!(error.to_string().contains("task"), "{error}");
+}
+
+#[test]
+fn a_default_child_spec_round_trips() {
+    let spec = ChildSpec::new("");
+
+    let text = serde_json::to_string(&spec).unwrap();
+
+    assert_eq!(serde_json::from_str::<ChildSpec>(&text).unwrap(), spec);
+}

@@ -366,7 +366,7 @@ async fn a_command_reads_the_ids_the_usage_and_the_limit_its_session_published()
 
     let seen = rig.seen.lock().unwrap();
     let context = seen.context.as_ref().expect("the command read the context");
-    let roles: Vec<&str> = context.entries.iter().map(|entry| entry.role).collect();
+    let roles: Vec<&str> = context.entries.iter().map(|entry| &*entry.role).collect();
     assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
     assert!(
         context.entries.iter().all(|entry| entry.bytes > 0),

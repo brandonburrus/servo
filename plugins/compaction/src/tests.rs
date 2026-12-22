@@ -21,7 +21,7 @@ fn the_manifest_asks_for_a_long_hook_timeout_and_the_policy_declares_what_it_wra
         "composition is explicit, not priority"
     );
     assert_eq!(manifest.hook_timeout_s, Some(120));
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
 }
 
 #[test]

@@ -17,12 +17,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::context::ContextInfo;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, DEFAULT_MAX_DEPTH,
-    Event, ModelRole, QuestionId, QuestionReply, SessionId, SessionSnapshot, StoppedBy, TurnId,
-    TurnReason,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, ContextInfo,
+    DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, SessionId, SessionSnapshot,
+    StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -32,7 +31,7 @@ use crate::Result;
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
 /// What a plugin asks for when it starts a session of its own.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ChildSpec {
     /// The first thing the child is told. It is sent as one turn.

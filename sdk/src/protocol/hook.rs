@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::Usage;
+
 /// The points a session offers a plugin a hook at.
 ///
 /// The order is the order a session reaches them in: session boundaries first
@@ -97,6 +99,38 @@ impl std::fmt::Display for HookPoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// The provider and model a session is asking, as the config names them.
+///
+/// The pair is what a price table is keyed by, so a plugin that prices a request
+/// looks the table up with exactly these two strings.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRef {
+    /// The provider id, as `providers.<id>` in the config.
+    pub provider: String,
+    /// The model id the provider is asked for.
+    pub model: String,
+}
+
+/// What a hook can read about the session it runs in.
+///
+/// One snapshot, published by the host, so a hook never reads a model from one
+/// turn beside a context window from another.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionView {
+    /// The provider and model the session asks now.
+    pub model: Option<ModelRef>,
+    /// The provider API in use, such as `anthropic-messages` or `openai-chat`.
+    pub api: Option<String>,
+    /// The context window of the current model, in tokens, when known.
+    pub context_window: Option<u64>,
+    /// The usage the most recent reply reported, when it reported any.
+    pub last_usage: Option<Usage>,
+    /// How many child sessions deep this session is; the root is zero.
+    pub depth: u8,
 }
 
 #[cfg(test)]

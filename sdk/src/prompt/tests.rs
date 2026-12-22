@@ -77,3 +77,23 @@ fn the_order_is_readable_through_the_trait_object() {
         "the sorted order is what the builder renders"
     );
 }
+
+#[test]
+fn a_contribution_can_be_named_at_run_time() {
+    struct Remote(String);
+    impl PromptContribution for Remote {
+        fn id(&self) -> &str {
+            &self.0
+        }
+
+        fn order(&self) -> i32 {
+            0
+        }
+
+        fn render(&self, _: &PromptEnv) -> Option<String> {
+            None
+        }
+    }
+
+    assert_eq!(Remote(format!("remote-{}", 1)).id(), "remote-1");
+}

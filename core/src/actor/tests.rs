@@ -729,7 +729,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     shared.set(servo_agent_sdk::ContextInfo {
         entries: vec![servo_agent_sdk::ContextEntry {
             id: "msg_1".into(),
-            role: "user",
+            role: "user".into(),
             bytes: 5,
             steered: false,
         }],

@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::{ModelRef, Usage};
 
 #[test]
 fn state_is_per_plugin_and_outlives_one_hook_call() {

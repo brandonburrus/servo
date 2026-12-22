@@ -28,7 +28,7 @@ pub trait PromptContribution: Send + Sync {
     /// The host attributes the block as `<plugin id>.<id>` in the budget
     /// breakdown, so two blocks from one plugin stay distinguishable and a size
     /// report names the thing to trim rather than the whole plugin.
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
 
     /// Lower renders first. Core owns 0 (the base prompt) and 100 (the command
     /// index), leaving negative orders for a contribution that must precede the

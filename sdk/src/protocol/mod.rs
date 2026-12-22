@@ -17,11 +17,13 @@
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
 mod approval;
+mod context;
 mod dispatch;
 mod event;
 mod hook;
 mod log;
 mod message;
+mod pick;
 mod prompt;
 mod question;
 mod session;
@@ -34,6 +36,7 @@ pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,
 };
+pub use context::{ContextEntry, ContextInfo};
 pub use dispatch::{
     InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK,
     OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError, STDIN_LIMIT, Stream,
@@ -45,13 +48,14 @@ pub use event::{
     MIN_EVENT_SCHEMA_VERSION, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, StopKind,
     StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger, log_schema,
 };
-pub use hook::HookPoint;
+pub use hook::{HookPoint, ModelRef, SessionView};
 pub use log::{LogReadError, visit_committed};
 pub use message::{
     AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
     ModelRequest, ProviderOpaque, ReasoningEcho, ReasoningEffort, ReasoningField, ServedBy,
     SystemRole, ToolCall, Usage, WireRequest,
 };
+pub use pick::PickItem;
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
 pub use session::{

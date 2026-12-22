@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::ContextInfo;
 use crate::protocol::{CallId, ToolCall};
 
 fn id(n: u32) -> MsgId {

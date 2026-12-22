@@ -118,7 +118,7 @@ impl ContextEdit {
 }
 
 /// Everything the log says, in the shape a frontend or the next request needs.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct SessionSnapshot {
     pub session: Option<SessionInfo>,
@@ -212,3 +212,6 @@ pub fn answered_calls<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<Ca
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

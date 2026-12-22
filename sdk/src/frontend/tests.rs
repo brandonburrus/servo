@@ -306,3 +306,39 @@ fn a_lazy_detail_is_built_only_when_read() {
     assert_eq!(detail.text(), "built on open");
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_command_can_answer_to_aliases_it_owns() {
+    struct Remote(Vec<String>);
+    #[async_trait]
+    impl SlashCommand for Remote {
+        fn name(&self) -> &str {
+            "remote"
+        }
+
+        fn aliases(&self) -> Vec<&str> {
+            self.0.iter().map(String::as_str).collect()
+        }
+
+        fn summary(&self) -> &str {
+            "lives elsewhere"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let command = Remote(vec![format!("r{}", 1), "rem".to_owned()]);
+    assert_eq!(command.aliases(), ["r1", "rem"]);
+    assert!(Remote(Vec::new()).aliases().is_empty());
+    assert!(
+        Plain.aliases().is_empty(),
+        "a command has none unless it says"
+    );
+}

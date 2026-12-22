@@ -137,7 +137,7 @@ impl TestPlugin {
 
 impl Plugin for TestPlugin {
     fn manifest(&self) -> Manifest {
-        self.manifest
+        self.manifest.clone()
     }
 
     fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
@@ -361,8 +361,8 @@ impl SlashCommand for Typed {
         self.name
     }
 
-    fn aliases(&self) -> &[&str] {
-        self.aliases
+    fn aliases(&self) -> Vec<&str> {
+        self.aliases.to_vec()
     }
 
     fn summary(&self) -> &str {
@@ -472,7 +472,7 @@ fn a_disabled_plugin_is_not_asked_to_register() {
         "servo",
     )
     .expect("a disabled plugin does not register");
-    let ids: Vec<&str> = set.enabled().map(|manifest| manifest.id).collect();
+    let ids: Vec<&str> = set.enabled().map(|manifest| &*manifest.id).collect();
     assert_eq!(ids, ["core"]);
 }
 
@@ -480,7 +480,7 @@ fn a_disabled_plugin_is_not_asked_to_register() {
 fn the_enabled_set_is_the_static_list_order() {
     let plugins = arced(vec![TestPlugin::new("zeta"), TestPlugin::new("alpha")]);
     let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
-    let ids: Vec<&str> = set.enabled().map(|manifest| manifest.id).collect();
+    let ids: Vec<&str> = set.enabled().map(|manifest| &*manifest.id).collect();
     assert_eq!(ids, ["zeta", "alpha"], "priority does not reorder plugins");
 }
 
@@ -539,7 +539,7 @@ fn a_disabled_plugin_is_still_installed() {
     let installed: Vec<(&str, bool)> = set
         .installed()
         .iter()
-        .map(|installed| (installed.manifest.id, installed.enabled))
+        .map(|installed| (&*installed.manifest.id, installed.enabled))
         .collect();
     assert_eq!(
         installed,
@@ -2078,7 +2078,7 @@ fn the_core_plugin_is_the_loop_and_cannot_guess_at_a_surface() {
     let manifest = CorePlugin.manifest();
     assert_eq!(manifest.id, "core");
     assert_eq!(manifest.api_version, API_VERSION);
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
 }
 
 #[test]

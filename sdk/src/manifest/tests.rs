@@ -58,7 +58,7 @@ fn a_manifest_declares_no_narrowing_unless_asked_to() {
     assert!(plain.narrow.is_empty());
     const RULES: &[NarrowRule] = &[NarrowRule::limit("limits.requests")];
     let narrowed = plain.with_narrow(RULES);
-    assert!(std::ptr::eq(narrowed.narrow, RULES));
+    assert!(std::ptr::eq(narrowed.narrow.as_ref(), RULES));
     assert_eq!(narrowed.narrow[0].key, "limits.requests");
     assert_eq!(narrowed.narrow[0].check, NarrowCheck::Limit);
     assert_eq!(
@@ -103,4 +103,49 @@ fn the_longest_valid_id_is_thirty_two_characters() {
 #[test]
 fn display_names_the_version_with_the_id() {
     assert_eq!(Manifest::new("core", "1.2.3", "").to_string(), "core 1.2.3");
+}
+
+#[test]
+fn a_manifest_holding_owned_strings_round_trips() {
+    let mut manifest = Manifest::new("jobs", "0.0.0", "background jobs");
+    manifest.id = String::from("remote").into();
+    manifest.hook_timeout_s = Some(9);
+    manifest.narrow = vec![NarrowRule {
+        key: String::from("limits.turns").into(),
+        check: NarrowCheck::Limit,
+    }]
+    .into();
+
+    let wire = serde_json::to_value(&manifest).unwrap();
+    assert_eq!(
+        wire,
+        serde_json::json!({
+            "id": "remote",
+            "version": "0.0.0",
+            "api_version": API_VERSION,
+            "description": "background jobs",
+            "priority": 0,
+            "hook_timeout_s": 9,
+            "narrow": [{"key": "limits.turns", "check": "limit"}],
+        })
+    );
+    assert_eq!(serde_json::from_value::<Manifest>(wire).unwrap(), manifest);
+}
+
+#[test]
+fn a_narrow_check_this_host_does_not_know_is_refused() {
+    let wire = serde_json::json!({"key": "limits.turns", "check": "loosen"});
+
+    let error = serde_json::from_value::<NarrowRule>(wire).unwrap_err();
+
+    assert!(error.to_string().contains("loosen"), "{error}");
+}
+
+#[test]
+fn a_manifest_with_no_rules_and_no_timeout_round_trips() {
+    let manifest = Manifest::new("jobs", "0.0.0", "");
+
+    let text = serde_json::to_string(&manifest).unwrap();
+
+    assert_eq!(serde_json::from_str::<Manifest>(&text).unwrap(), manifest);
 }

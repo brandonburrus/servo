@@ -61,3 +61,45 @@ fn the_point_names_are_pinned() {
         serde_json::json!("tool_before")
     );
 }
+
+#[test]
+fn a_session_view_round_trips_with_its_model_and_usage() {
+    let view = SessionView {
+        model: Some(ModelRef {
+            provider: "anthropic".to_owned(),
+            model: "claude".to_owned(),
+        }),
+        api: Some("anthropic-messages".to_owned()),
+        context_window: Some(200_000),
+        last_usage: Some(Usage::default()),
+        depth: 2,
+    };
+
+    let wire = serde_json::to_value(&view).unwrap();
+
+    assert_eq!(
+        wire["model"],
+        serde_json::json!({"provider": "anthropic", "model": "claude"})
+    );
+    assert_eq!(serde_json::from_value::<SessionView>(wire).unwrap(), view);
+}
+
+#[test]
+fn a_session_view_without_a_depth_is_refused() {
+    let mut wire = serde_json::to_value(SessionView::default()).unwrap();
+    wire.as_object_mut().unwrap().remove("depth");
+
+    let error = serde_json::from_value::<SessionView>(wire).unwrap_err();
+
+    assert!(error.to_string().contains("depth"), "{error}");
+}
+
+#[test]
+fn an_empty_session_view_round_trips() {
+    let text = serde_json::to_string(&SessionView::default()).unwrap();
+
+    assert_eq!(
+        serde_json::from_str::<SessionView>(&text).unwrap(),
+        SessionView::default()
+    );
+}

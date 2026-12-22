@@ -211,10 +211,10 @@ pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> 
 ///
 /// Asked only when the loaded set has no such surface, so a plugin the settings
 /// turned off is named rather than reported as a surface the build never linked.
-pub(crate) fn owner(id: &str) -> Result<Option<&'static str>> {
+pub(crate) fn owner(id: &str) -> Result<Option<String>> {
     for plugin in builtins() {
         let manifest = plugin.manifest();
-        let mut registry = Registry::new(manifest.id);
+        let mut registry = Registry::new(&*manifest.id);
         plugin.register(&mut registry, &PluginConfig::new(Map::new()))?;
         let contributions = registry.into_contributions();
         if contributions
@@ -222,7 +222,7 @@ pub(crate) fn owner(id: &str) -> Result<Option<&'static str>> {
             .iter()
             .any(|registered| registered.item().id() == id)
         {
-            return Ok(Some(manifest.id));
+            return Ok(Some(manifest.id.to_string()));
         }
     }
     Ok(None)

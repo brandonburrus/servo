@@ -4,7 +4,10 @@ use servo_agent_sdk::{Manifest, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInpu
 fn ids() -> Vec<&'static str> {
     builtins()
         .iter()
-        .map(|plugin| plugin.manifest().id)
+        .map(|plugin| match plugin.manifest().id {
+            std::borrow::Cow::Borrowed(id) => id,
+            std::borrow::Cow::Owned(id) => panic!("`{id}` is not spelled in this build"),
+        })
         .collect()
 }
 
@@ -97,7 +100,7 @@ fn the_plugin_behind_a_turned_off_surface_is_still_named() {
         "a turned-off plugin registers no surface to start"
     );
     assert_eq!(
-        owner("tui").expect("the build loads"),
+        owner("tui").expect("the build loads").as_deref(),
         Some("tui"),
         "the plugin that would register it is named"
     );
@@ -613,6 +616,7 @@ fn statuses_are_ordered_by_plugin_priority_then_load_order() {
     ];
     let set =
         PluginSet::load(&plugins, &PluginSettings::default(), &[], "servo").expect("the set loads");
-    let ids: Vec<&'static str> = statuses(&set).iter().map(|status| status.id()).collect();
+    let statuses = statuses(&set);
+    let ids: Vec<&str> = statuses.iter().map(|status| status.id()).collect();
     assert_eq!(ids, ["urgent", "first", "last"]);
 }

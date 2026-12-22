@@ -1,5 +1,6 @@
 //! Who a plugin is, and which version of the contract it targets.
 
+use std::borrow::Cow;
 use std::fmt;
 
 /// The major version of `servo-agent-sdk` a plugin is written against.
@@ -183,20 +184,23 @@ impl fmt::Display for PluginPriority {
 }
 
 /// A plugin's identity, and the priority its contributions run at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// It owns what it says, so a host can read one from another process as well as
+/// from a plugin it links.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct Manifest {
     /// Unique id, `^[a-z][a-z0-9-]{1,31}$`. It is the top-level config key (`<id>`),
     /// the name the log uses, and the tag on every contribution the plugin adds.
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     /// The plugin's own version, semver. Recorded in `session.created` so a stored
     /// session names the build it ran on.
-    pub version: &'static str,
+    pub version: Cow<'static, str>,
     /// The `servo-agent-sdk` major this plugin was built against; checked with
     /// [`negotiate_api_version`].
     pub api_version: u32,
     /// One line, for `servo plugin ls`.
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
     /// Lower runs first for prompt contributions, commands, providers, executors,
     /// and frontends. It orders a plugin's contributions against other plugins'
     /// and never reorders the static list the host loads. Hooks use
@@ -208,11 +212,12 @@ pub struct Manifest {
     /// child session is one). `<id>.hook_timeout_s` in config still overrides it.
     pub hook_timeout_s: Option<u64>,
     /// Settings a repository may only make stricter than the owner left them.
-    pub narrow: &'static [NarrowRule],
+    pub narrow: Cow<'static, [NarrowRule]>,
 }
 
 /// How a project layer may change one setting declared by a plugin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum NarrowCheck {
     /// A numeric cap. A project may leave it unset, lower it, or add one where
@@ -225,11 +230,11 @@ pub enum NarrowCheck {
 
 /// One setting's narrowing check, named by its dotted path inside the plugin's
 /// config block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct NarrowRule {
     /// Dotted path below the plugin id, for example `limits.requests`.
-    pub key: &'static str,
+    pub key: Cow<'static, str>,
     /// The check the host applies to project layers.
     pub check: NarrowCheck,
 }
@@ -239,7 +244,7 @@ impl NarrowRule {
     #[must_use]
     pub const fn limit(key: &'static str) -> Self {
         Self {
-            key,
+            key: Cow::Borrowed(key),
             check: NarrowCheck::Limit,
         }
     }
@@ -248,7 +253,7 @@ impl NarrowRule {
     #[must_use]
     pub const fn default_on(key: &'static str) -> Self {
         Self {
-            key,
+            key: Cow::Borrowed(key),
             check: NarrowCheck::DefaultOn,
         }
     }
@@ -262,13 +267,13 @@ impl Manifest {
     #[must_use]
     pub fn new(id: &'static str, version: &'static str, description: &'static str) -> Self {
         Self {
-            id,
-            version,
+            id: Cow::Borrowed(id),
+            version: Cow::Borrowed(version),
             api_version: API_VERSION,
-            description,
+            description: Cow::Borrowed(description),
             priority: PluginPriority::DEFAULT,
             hook_timeout_s: None,
-            narrow: &[],
+            narrow: Cow::Borrowed(&[]),
         }
     }
 
@@ -294,7 +299,7 @@ impl Manifest {
     /// loosen.
     #[must_use]
     pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self {
-        self.narrow = narrow;
+        self.narrow = Cow::Borrowed(narrow);
         self
     }
 

@@ -205,7 +205,7 @@ pub(crate) async fn compact(
     let Some(last_turn) = info
         .entries
         .iter()
-        .rposition(|entry| matches!(entry.role, "user" | "developer") && !entry.steered)
+        .rposition(|entry| matches!(&*entry.role, "user" | "developer") && !entry.steered)
     else {
         return Ok(Outcome::Nothing);
     };
@@ -425,7 +425,7 @@ pub(crate) mod fake {
     pub(crate) fn entry(id: &str, role: &'static str, bytes: usize) -> ContextEntry {
         ContextEntry {
             id: id.into(),
-            role,
+            role: role.into(),
             bytes,
             steered: false,
         }

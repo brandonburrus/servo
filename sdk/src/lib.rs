@@ -110,8 +110,8 @@ pub use background::{
 pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 #[cfg(feature = "plugin")]
 pub use context::{
-    ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
-    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
+    ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
+    IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 #[cfg(feature = "protocol")]
 pub use error::{
@@ -127,22 +127,22 @@ pub use executor::{
 #[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, Page,
-    PageContent, PageDetail, PageRow, PickItem, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SubmitWhileRunning, TranscriptVerbosity,
+    PageContent, PageDetail, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
 pub use hooks::{
     BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
-    FaultPolicy, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRef, ModelRequestAnswer,
+    FaultPolicy, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
     ModelResponseInput, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, SessionView,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
-    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
+    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{

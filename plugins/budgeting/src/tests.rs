@@ -45,7 +45,7 @@ fn the_manifest_names_the_plugin_and_leaves_the_hook_timeout_to_the_host() {
     // The seed read is synchronous, so no timeout, long or short, can interrupt
     // it; a longer one would only look like it covered the read.
     assert_eq!(manifest.hook_timeout_s, None, "the host default applies");
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
     assert!(
         manifest.description.split_whitespace().count() < 60,
         "a summary is an index line"

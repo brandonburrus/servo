@@ -12,7 +12,7 @@ emitting a session event or blocking a turn.
 
 ```rust
 pub trait StatusContribution: Send + Sync {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
     fn status(&self) -> Option<String>;
 }
 ```

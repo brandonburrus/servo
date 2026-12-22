@@ -2235,13 +2235,13 @@ fn published_context() -> servo_agent_sdk::ContextInfo {
         entries: vec![
             servo_agent_sdk::ContextEntry {
                 id: "msg_1".into(),
-                role: "user",
+                role: "user".into(),
                 bytes: 12,
                 steered: false,
             },
             servo_agent_sdk::ContextEntry {
                 id: "msg_2".into(),
-                role: "assistant",
+                role: "assistant".into(),
                 bytes: 40,
                 steered: false,
             },

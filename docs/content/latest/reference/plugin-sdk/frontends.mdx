@@ -23,7 +23,7 @@ pub trait Frontend: Send + Sync + 'static {
 #[async_trait]
 pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;
-    fn aliases(&self) -> &[&str] { &[] }
+    fn aliases(&self) -> Vec<&str> { Vec::new() }
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }

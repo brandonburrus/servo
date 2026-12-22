@@ -11740,7 +11740,7 @@ async fn a_steered_message_is_marked_in_the_context_live_and_after_a_resume() {
         .await
         .expect("the turn runs");
 
-    let marks = |session: &Session| -> Vec<(&'static str, bool)> {
+    let marks = |session: &Session| -> Vec<(std::borrow::Cow<'static, str>, bool)> {
         session
             .context_entries()
             .into_iter()
@@ -11748,10 +11748,10 @@ async fn a_steered_message_is_marked_in_the_context_live_and_after_a_resume() {
             .collect()
     };
     let expected = [
-        ("user", false),
-        ("assistant", false),
-        ("user", true),
-        ("assistant", false),
+        ("user".into(), false),
+        ("assistant".into(), false),
+        ("user".into(), true),
+        ("assistant".into(), false),
     ];
     assert_eq!(marks(&session), expected, "live");
 
@@ -11832,7 +11832,7 @@ async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_
 
     let entries = session.context_entries();
 
-    let roles: Vec<&str> = entries.iter().map(|entry| entry.role).collect();
+    let roles: Vec<&str> = entries.iter().map(|entry| &*entry.role).collect();
     assert_eq!(roles, ["user", "assistant", "assistant"]);
     let transcript = session.messages();
     let (arguments, result) = match (&transcript[1], &transcript[2]) {

@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo,
-    StopKind, TurnId, Usage,
+    SessionView, StopKind, TurnId,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -30,18 +30,6 @@ use serde_json::Value;
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionHandle;
-
-/// The provider and model a session is asking, as the config names them.
-///
-/// The pair is what a price table is keyed by, so a plugin that prices a request
-/// looks the table up with exactly these two strings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelRef {
-    /// The provider id, as `providers.<id>` in the config.
-    pub provider: String,
-    /// The model id the provider is asked for.
-    pub model: String,
-}
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,24 +292,6 @@ impl SessionState {
             state: Arc::clone(&self.cells),
         }
     }
-}
-
-/// What a hook can read about the session it runs in.
-///
-/// One snapshot, published by the host, so a hook never reads a model from one
-/// turn beside a context window from another.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SessionView {
-    /// The provider and model the session asks now.
-    pub model: Option<ModelRef>,
-    /// The provider API in use, such as `anthropic-messages` or `openai-chat`.
-    pub api: Option<String>,
-    /// The context window of the current model, in tokens, when known.
-    pub context_window: Option<u64>,
-    /// The usage the most recent reply reported, when it reported any.
-    pub last_usage: Option<Usage>,
-    /// How many child sessions deep this session is; the root is zero.
-    pub depth: u8,
 }
 
 /// What a hook is given besides the event itself.

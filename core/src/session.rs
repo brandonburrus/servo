@@ -1490,7 +1490,7 @@ impl Session {
             .map(|size| ContextEntry {
                 steered: self.transcript.is_steered(&size.id),
                 id: size.id,
-                role: size.role,
+                role: size.role.into(),
                 bytes: size.bytes,
             })
             .collect()

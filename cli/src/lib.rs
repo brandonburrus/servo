@@ -381,7 +381,7 @@ fn surface(
         return match plugins::owner(id).ok().flatten() {
             Some(plugin) => missing(
                 &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
-                &app::enable_hint(plugin),
+                &app::enable_hint(&plugin),
             ),
             None => missing(problem, hint),
         };

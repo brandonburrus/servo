@@ -666,9 +666,9 @@ fn an_agent_refusal_names_the_verbs_it_covers() {
 
 /// Every way a verb's columns contradict one another or the build.
 fn column_problems(verbs: &[Verb]) -> Vec<String> {
-    let builtins: Vec<&str> = plugins::builtins()
+    let builtins: Vec<String> = plugins::builtins()
         .iter()
-        .map(|plugin| plugin.manifest().id)
+        .map(|plugin| plugin.manifest().id.to_string())
         .collect();
     let mut problems = Vec::new();
     for verb in verbs {
@@ -677,7 +677,7 @@ fn column_problems(verbs: &[Verb]) -> Vec<String> {
             problems.push(format!("{label} has no help page"));
         }
         if let Some(owner) = verb.plugin {
-            if !builtins.contains(&owner.id) {
+            if !builtins.iter().any(|id| id == owner.id) {
                 problems.push(format!("{label} names no built-in plugin"));
             }
             if owner.off.is_some() && verb.needs.plugins.is_none() {

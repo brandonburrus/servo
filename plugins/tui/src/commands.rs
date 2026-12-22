@@ -726,8 +726,8 @@ impl SlashCommand for New {
     /// Clearing the screen and starting from nothing is the same thing here: the
     /// model's context is the session's log, and the session that held it is kept
     /// rather than emptied, so a clear never costs a conversation.
-    fn aliases(&self) -> &[&str] {
-        &["clear"]
+    fn aliases(&self) -> Vec<&str> {
+        vec!["clear"]
     }
 
     fn summary(&self) -> &str {
@@ -1723,8 +1723,8 @@ impl SlashCommand for Effort {
         "effort"
     }
 
-    fn aliases(&self) -> &[&str] {
-        &["thinking"]
+    fn aliases(&self) -> Vec<&str> {
+        vec!["thinking"]
     }
 
     fn summary(&self) -> &str {
@@ -2611,8 +2611,8 @@ impl SlashCommand for Quit {
         "quit"
     }
 
-    fn aliases(&self) -> &[&str] {
-        &["exit", "q"]
+    fn aliases(&self) -> Vec<&str> {
+        vec!["exit", "q"]
     }
 
     fn summary(&self) -> &str {

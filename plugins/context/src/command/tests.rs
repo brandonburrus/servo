@@ -137,7 +137,7 @@ impl SessionDriver for Holds {
 fn entry(id: &str, role: &'static str, bytes: usize) -> ContextEntry {
     ContextEntry {
         id: id.into(),
-        role,
+        role: role.into(),
         bytes,
         steered: false,
     }

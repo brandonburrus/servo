@@ -56,19 +56,27 @@ The enabled ids and versions, in load order, are recorded in `session.created` s
 
 ## Core traits
 
+`Manifest`, `NarrowRule`, `NarrowCheck`, `PluginPriority`, `CommandSpec`,
+`ChildSpec`, `ContextInfo`, `ContextEntry`, and `SessionSnapshot` own their
+strings and serialize, so a host can read them from another process.
+`ContextInfo`, `ContextEntry`, `PickItem`, `ModelRef`, and `SessionView` are
+wire types in `servo_agent_sdk::protocol`, beside the
+[plugin-to-host operations](protocols.md#external-plugin-protocol-m1), and are
+re-exported at the crate root.
+
 ```rust
 pub struct Manifest {
-    pub id: &'static str,              // ^[a-z][a-z0-9]*(_[a-z0-9]+)*$, 2-32 chars, unique
-    pub version: &'static str,         // semver of the plugin
+    pub id: Cow<'static, str>,         // ^[a-z][a-z0-9]*(_[a-z0-9]+)*$, 2-32 chars, unique
+    pub version: Cow<'static, str>,    // semver of the plugin
     pub api_version: u32,              // servo-agent-sdk major it targets
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
     pub priority: PluginPriority,      // default 0; lower runs first for prompts and commands
     pub hook_timeout_s: Option<u64>,   // this plugin's hook timeout when the host default is too short
-    pub narrow: &'static [NarrowRule], // keys a project layer may only keep or tighten
+    pub narrow: Cow<'static, [NarrowRule]>, // keys a project layer may only keep or tighten
 }
 
 pub struct NarrowRule {
-    pub key: &'static str,             // relative to the plugin block, e.g. "limits.turns"
+    pub key: Cow<'static, str>,        // relative to the plugin block, e.g. "limits.turns"
     pub check: NarrowCheck,
 }
 pub enum NarrowCheck { Limit, DefaultOn }
@@ -466,7 +474,7 @@ pub struct PromptEnv {
 }
 
 pub trait PromptContribution: Send + Sync {
-    fn id(&self) -> &'static str;                             // unique within the plugin
+    fn id(&self) -> &str;                                     // unique within the plugin
     fn order(&self) -> i32;                                   // base = 0, index = 100
     fn render(&self, env: &PromptEnv) -> Option<String>;     // None = contributes nothing
 }
@@ -474,7 +482,7 @@ pub trait PromptContribution: Send + Sync {
 #[async_trait]
 pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;                // without the slash
-    fn aliases(&self) -> &[&str] { &[] }   // other spellings that route here
+    fn aliases(&self) -> Vec<&str> { Vec::new() }  // other spellings that route here
     fn summary(&self) -> &str;             // shown in /help
     fn usage(&self) -> &str { "" }         // arguments, as /help writes them
     fn details(&self) -> &str { "" }       // full text for /help <name>
@@ -524,7 +532,7 @@ pub trait SecretStore: Send + Sync + 'static {
 }
 
 pub trait StatusContribution: Send + Sync {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
     fn status(&self) -> Option<String>;             // polled per frame; None is silent
 }
 

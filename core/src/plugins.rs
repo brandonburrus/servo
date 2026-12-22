@@ -109,7 +109,7 @@ pub struct PluginSet {
     warnings: Vec<String>,
     /// The disabled plugins that own a frontend, learned only by the loads that
     /// administer a config.
-    dormant_frontends: Vec<&'static str>,
+    dormant_frontends: Vec<String>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -117,7 +117,7 @@ pub struct PluginSet {
 /// A disabled plugin is still part of the build, so it is still something a
 /// listing has to be able to name: "this build has jobs and you turned it off"
 /// is a different answer from "this build has no jobs".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
     /// The plugin's own description of itself.
     pub manifest: Manifest,
@@ -223,16 +223,16 @@ impl PluginSet {
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest) {
-                    dormant_frontends.push(manifest.id);
+                    dormant_frontends.push(manifest.id.to_string());
                 }
                 installed.push(Installed {
-                    manifest: *manifest,
+                    manifest: manifest.clone(),
                     enabled: false,
                 });
                 continue;
             }
-            let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
-            let scoped = plugin_config(settings, manifest.id, &host);
+            let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
+            let scoped = plugin_config(settings, &manifest.id, &host);
             plugin.register(&mut registry, &scoped).map_err(|error| {
                 PluginError::new(
                     format!("the `{}` plugin could not register: {error}", manifest.id),
@@ -245,7 +245,7 @@ impl PluginSet {
             })?;
             contributions.add(registry);
             installed.push(Installed {
-                manifest: *manifest,
+                manifest: manifest.clone(),
                 enabled: true,
             });
         }
@@ -306,7 +306,7 @@ impl PluginSet {
             .filter_map(|manifest| {
                 let seconds = manifest.hook_timeout_s?;
                 Some((
-                    manifest.id.to_owned(),
+                    manifest.id.to_string(),
                     std::time::Duration::from_secs(seconds.max(1)),
                 ))
             })
@@ -328,7 +328,7 @@ impl PluginSet {
     /// [`load_for_administration`](Self::load_for_administration).
     #[must_use]
     pub fn owns_frontend(&self, id: &str) -> bool {
-        self.dormant_frontends.contains(&id)
+        self.dormant_frontends.iter().any(|dormant| dormant == id)
             || self
                 .contributions
                 .frontends()
@@ -483,7 +483,7 @@ impl PluginSet {
     #[must_use]
     pub fn refs(&self) -> Vec<PluginRef> {
         self.enabled()
-            .map(|manifest| PluginRef::new(manifest.id.to_owned(), manifest.version.to_owned()))
+            .map(|manifest| PluginRef::new(manifest.id.to_string(), manifest.version.to_string()))
             .collect()
     }
 
@@ -904,7 +904,7 @@ fn check_env_allowlist(
 /// settings, and nothing else it says is kept. One that cannot register that way
 /// is taken to own none.
 fn owns_frontend(plugin: &dyn Plugin, manifest: &Manifest) -> bool {
-    let mut registry = Registry::new(manifest.id);
+    let mut registry = Registry::new(&*manifest.id);
     plugin
         .register(&mut registry, &PluginConfig::new(Map::new()))
         .is_ok()
@@ -1030,7 +1030,7 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String
         if command.yields() {
             continue;
         }
-        let spellings = std::iter::once(command.name()).chain(command.aliases().iter().copied());
+        let spellings = std::iter::once(command.name()).chain(command.aliases());
         for spelling in spellings {
             held.push((spelling.to_owned(), registered.plugin().to_owned()));
         }
@@ -1041,7 +1041,7 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String
         if !command.yields() {
             return true;
         }
-        let spellings = std::iter::once(command.name()).chain(command.aliases().iter().copied());
+        let spellings = std::iter::once(command.name()).chain(command.aliases());
         for spelling in spellings {
             if let Some((_, owner)) = held.iter().find(|(held, _)| held == spelling) {
                 warnings.push(format!(
@@ -1064,7 +1064,7 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
         let command = registered.item();
         let canonical = command.name();
         let mut spellings = vec![canonical];
-        spellings.extend(command.aliases().iter().copied());
+        spellings.extend(command.aliases());
         for spelling in spellings {
             if !CommandSpec::is_valid_spelling(spelling) {
                 return Err(PluginError::new(
@@ -1888,14 +1888,15 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
     let mut manifests: Vec<Manifest> = Vec::with_capacity(plugins.len());
     for plugin in plugins {
         let manifest = plugin.manifest();
-        if !Manifest::is_valid_id(manifest.id) {
+        if !Manifest::is_valid_id(&manifest.id) {
             return Err(PluginError::new(
                 format!("`{}` is not a usable plugin id", manifest.id),
                 "a plugin id is lower case words joined by underscores, 2 to 32 \
                  characters, starting with a letter",
             ));
         }
-        if !matches!(manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(manifest.id)
+        if !matches!(&*manifest.id, "tui" | "sandbox")
+            && crate::config::is_reserved_root(&manifest.id)
         {
             return Err(PluginError::new(
                 format!(
@@ -1914,7 +1915,7 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
             ));
         }
         if let Err(error) = manifest.compatibility() {
-            return Err(PluginError::new(error.problem(manifest.id), error.hint()));
+            return Err(PluginError::new(error.problem(&manifest.id), error.hint()));
         }
         manifests.push(manifest);
     }
@@ -1930,7 +1931,7 @@ fn check_configured_ids(
     manifests: &[Manifest],
     settings: &PluginSettings,
 ) -> std::result::Result<(), PluginError> {
-    let known: Vec<&str> = manifests.iter().map(|manifest| manifest.id).collect();
+    let known: Vec<&str> = manifests.iter().map(|manifest| &*manifest.id).collect();
     for name in settings.keys() {
         if known.contains(&name.as_str()) {
             continue;
@@ -1963,7 +1964,7 @@ fn apply_narrowing(
         if manifest.narrow.is_empty() {
             continue;
         }
-        let Some(entry) = settings.get(manifest.id) else {
+        let Some(entry) = settings.get(&*manifest.id) else {
             continue;
         };
         let Some(layers) = entry.get(crate::config::PLUGIN_LAYERS_KEY) else {
@@ -1985,9 +1986,9 @@ fn apply_layer_narrowing(
     layer: &SettingsLayer,
     effective: &Value,
 ) -> std::result::Result<(), PluginError> {
-    for rule in manifest.narrow {
+    for rule in manifest.narrow.iter() {
         check_rule(
-            manifest.id,
+            &manifest.id,
             rule,
             &layer.settings,
             effective,
@@ -2205,13 +2206,13 @@ fn is_enabled(
     // Only a literal `true` disables: the config layer already rejected anything
     // that is not a boolean, so a value that is not `true` here is not a disable.
     let disabled = settings
-        .get(manifest.id)
+        .get(&*manifest.id)
         .and_then(|settings| settings.get("disabled"))
         == Some(&Value::Bool(true));
     if !disabled {
         return Ok(true);
     }
-    if required.contains(&manifest.id) {
+    if required.contains(&&*manifest.id) {
         return Err(PluginError::new(
             format!("the `{}` plugin cannot be disabled", manifest.id),
             format!(
@@ -2302,8 +2303,8 @@ pub fn diagnose_plugins(
     for (index, plugin) in plugins.iter().enumerate() {
         let manifest = plugin.manifest();
         let entry = PluginDiagnosisEntry {
-            id: manifest.id.to_owned(),
-            version: manifest.version.to_owned(),
+            id: manifest.id.to_string(),
+            version: manifest.version.to_string(),
             enabled: true,
             issues: Vec::new(),
         };
@@ -2312,7 +2313,7 @@ pub fn diagnose_plugins(
         let issue = |diagnosis: &mut PluginDiagnosis, error: PluginError| {
             diagnosis.plugins[entry_index].issues.push(error);
         };
-        if !Manifest::is_valid_id(manifest.id) {
+        if !Manifest::is_valid_id(&manifest.id) {
             issue(
                 &mut diagnosis,
                 PluginError::new(
@@ -2323,7 +2324,8 @@ pub fn diagnose_plugins(
             );
             continue;
         }
-        if !matches!(manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(manifest.id)
+        if !matches!(&*manifest.id, "tui" | "sandbox")
+            && crate::config::is_reserved_root(&manifest.id)
         {
             issue(
                 &mut diagnosis,
@@ -2338,7 +2340,7 @@ pub fn diagnose_plugins(
             );
             continue;
         }
-        if seen.iter().any(|id| id == manifest.id) {
+        if seen.iter().any(|id| *id == manifest.id) {
             issue(
                 &mut diagnosis,
                 PluginError::new(
@@ -2349,18 +2351,18 @@ pub fn diagnose_plugins(
             );
             continue;
         }
-        seen.push(manifest.id.to_owned());
+        seen.push(manifest.id.to_string());
         if let Err(error) = manifest.compatibility() {
             issue(
                 &mut diagnosis,
-                PluginError::new(error.problem(manifest.id), error.hint()),
+                PluginError::new(error.problem(&manifest.id), error.hint()),
             );
             continue;
         }
         valid.push((index, plugin, manifest));
     }
 
-    let known: Vec<&str> = valid.iter().map(|(_, _, manifest)| manifest.id).collect();
+    let known: Vec<&str> = valid.iter().map(|(_, _, manifest)| &*manifest.id).collect();
     for name in settings.keys() {
         if !known.contains(&name.as_str()) {
             diagnosis.errors.push(PluginError::new(
@@ -2377,7 +2379,10 @@ pub fn diagnose_plugins(
         }
     }
 
-    let manifests: Vec<Manifest> = valid.iter().map(|(_, _, manifest)| *manifest).collect();
+    let manifests: Vec<Manifest> = valid
+        .iter()
+        .map(|(_, _, manifest)| manifest.clone())
+        .collect();
     if let Err(error) = apply_narrowing(&manifests, settings) {
         diagnosis.errors.push(error);
     }
@@ -2390,12 +2395,12 @@ pub fn diagnose_plugins(
             .position(|entry| entry.id == manifest.id)
             .unwrap_or_default();
         let disabled = settings
-            .get(manifest.id)
+            .get(&*manifest.id)
             .and_then(|settings| settings.get("disabled"))
             == Some(&Value::Bool(true));
         if disabled {
             diagnosis.plugins[entry_index].enabled = false;
-            if required.contains(&manifest.id) {
+            if required.contains(&&*manifest.id) {
                 diagnosis.plugins[entry_index].issues.push(PluginError::new(
                     format!("the `{}` plugin cannot be disabled", manifest.id),
                     format!(
@@ -2407,8 +2412,8 @@ pub fn diagnose_plugins(
             }
             continue;
         }
-        let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
-        let scoped = plugin_config(settings, manifest.id, host);
+        let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
+        let scoped = plugin_config(settings, &manifest.id, host);
         match plugin.register(&mut registry, &scoped) {
             Ok(()) => contributions.add(registry),
             Err(error) => {

@@ -11,7 +11,7 @@ A plugin adds a block to the session system prompt by implementing
 
 ```rust
 pub trait PromptContribution: Send + Sync {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
     fn order(&self) -> i32;
     fn render(&self, env: &PromptEnv) -> Option<String>;
 }

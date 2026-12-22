@@ -18,6 +18,7 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin,
 };
+use crate::protocol::PickItem;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::{Role, Theme};
@@ -451,44 +452,6 @@ pub trait Frontend: Send + Sync + 'static {
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
-/// One row of a picker a slash command asks the frontend to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PickItem {
-    /// What the row says: one line, already formatted by the command.
-    pub label: String,
-    /// The second line, when there is something more to say than the label.
-    pub detail: Option<String>,
-    /// A column the row is known by, drawn at the right edge and dimmed: the id
-    /// of what the label names. It gives up width before the label does.
-    pub trailing: Option<String>,
-}
-
-impl PickItem {
-    /// A row with nothing on its second line.
-    #[must_use]
-    pub fn new(label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            detail: None,
-            trailing: None,
-        }
-    }
-
-    /// The same row with a second line.
-    #[must_use]
-    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
-        self
-    }
-
-    /// The same row with a dimmed column at its right edge.
-    #[must_use]
-    pub fn with_trailing(mut self, trailing: impl Into<String>) -> Self {
-        self.trailing = Some(trailing.into());
-        self
-    }
-}
-
 /// Something to read or look through that a slash command asks the frontend to
 /// show until the person closes it.
 ///
@@ -676,8 +639,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     ///
     /// An alias is held to the spelling shape too, which reaches one character
     /// shorter than a command name does: `/q` is a spelling, `q` is not a program.
-    fn aliases(&self) -> &[&str] {
-        &[]
+    fn aliases(&self) -> Vec<&str> {
+        Vec::new()
     }
 
     /// One line for `/help`.

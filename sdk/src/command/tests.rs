@@ -179,3 +179,39 @@ fn a_spelling_can_be_one_letter() {
         assert!(!CommandSpec::is_valid_spelling(invalid), "{invalid:?}");
     }
 }
+
+#[test]
+fn a_command_spec_round_trips() {
+    let spec = CommandSpec::new("job", "Run it later.", "Usage: job").with_env_allowlist(["HOME"]);
+
+    let wire = serde_json::to_value(&spec).unwrap();
+
+    assert_eq!(
+        wire,
+        serde_json::json!({
+            "name": "job",
+            "summary": "Run it later.",
+            "help": "Usage: job",
+            "env_allowlist": ["HOME"],
+        })
+    );
+    assert_eq!(serde_json::from_value::<CommandSpec>(wire).unwrap(), spec);
+}
+
+#[test]
+fn a_command_spec_without_a_name_is_refused() {
+    let wire = serde_json::json!({"summary": "s", "help": "h", "env_allowlist": []});
+
+    let error = serde_json::from_value::<CommandSpec>(wire).unwrap_err();
+
+    assert!(error.to_string().contains("name"), "{error}");
+}
+
+#[test]
+fn a_command_spec_with_empty_text_round_trips() {
+    let spec = CommandSpec::new("", "", "");
+
+    let text = serde_json::to_string(&spec).unwrap();
+
+    assert_eq!(serde_json::from_str::<CommandSpec>(&text).unwrap(), spec);
+}

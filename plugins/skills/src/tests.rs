@@ -57,7 +57,7 @@ fn register(workspace: &Workspace, trusted: bool, settings: serde_json::Value) -
 fn the_manifest_is_the_config_key() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "skills");
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
 }
 
 #[test]

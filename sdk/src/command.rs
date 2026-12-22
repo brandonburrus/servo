@@ -19,7 +19,7 @@ use crate::session::SessionHandle;
 /// index is a prompt contribution, and a command whose summary is a paragraph
 /// spends the session's budget on itself. `help` is printed for `--help` and is
 /// never in the prompt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct CommandSpec {
     /// The name on `PATH`, matching `^[a-z][a-z0-9-]{1,31}$`.

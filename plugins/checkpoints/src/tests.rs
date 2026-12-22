@@ -15,7 +15,7 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 fn the_manifest_names_the_plugin_and_asks_for_a_longer_hook_timeout() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "checkpoints");
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
     assert_eq!(manifest.hook_timeout_s, Some(30));
 }
 

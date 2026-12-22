@@ -15,7 +15,7 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 fn the_manifest_names_the_worktree_entry() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "worktree");
-    assert!(Manifest::is_valid_id(manifest.id));
+    assert!(Manifest::is_valid_id(&manifest.id));
 }
 
 #[test]

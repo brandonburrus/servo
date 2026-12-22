@@ -41,3 +41,19 @@ fn the_status_can_decline_to_show() {
     };
     assert_eq!(shown.status().as_deref(), Some("Waiting"));
 }
+
+#[test]
+fn a_status_can_be_named_at_run_time() {
+    struct Remote(String);
+    impl StatusContribution for Remote {
+        fn id(&self) -> &str {
+            &self.0
+        }
+
+        fn status(&self) -> Option<String> {
+            None
+        }
+    }
+
+    assert_eq!(Remote(format!("remote-{}", 1)).id(), "remote-1");
+}
