@@ -197,9 +197,12 @@ fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Res
         )))
     };
     if let Some(value) = set("tool_choice")
-        && !matches!(value.as_str(), Some("auto" | "none" | "required"))
+        && !is_tool_choice(value)
     {
-        return bad("tool_choice", "one of auto, none, or required");
+        return bad(
+            "tool_choice",
+            "auto, none, required, or an object with a `type` (and `function.name` for a function)",
+        );
     }
     if let Some(value) = set("parallel_tool_calls")
         && !value.is_boolean()
@@ -229,6 +232,28 @@ fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Res
         ));
     }
     Ok(())
+}
+
+/// A `tool_choice` the endpoint will take: one of the three strings a model
+/// profile can set, or an object a `model.request` hook wrote to force one tool
+/// or narrow the set. The object's `type` is an open list, so only the function
+/// form, which is useless without a name, is read further.
+fn is_tool_choice(value: &Value) -> bool {
+    match value {
+        Value::String(choice) => matches!(choice.as_str(), "auto" | "none" | "required"),
+        Value::Object(choice) => {
+            let text = |value: Option<&Value>| {
+                value
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            };
+            match choice.get("type").and_then(Value::as_str) {
+                Some("function") => text(choice.get("function").and_then(|f| f.get("name"))),
+                _ => text(choice.get("type")),
+            }
+        }
+        _ => false,
+    }
 }
 
 /// A `response_format` the endpoint will take: a `type` it knows, and for
@@ -4422,6 +4447,20 @@ mod tests {
             }
         }
 
+        /// A `model.request` hook may force one tool, or narrow the set, with
+        /// the object forms the endpoint takes. Config writes only the strings.
+        #[test]
+        fn the_object_forms_of_tool_choice_travel_as_a_hook_wrote_them() {
+            for value in [
+                json!({"type": "function", "function": {"name": "bash"}}),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": []}}),
+                json!({"type": "custom", "custom": {"name": "grep"}}),
+            ] {
+                let body = body(&with_param("tool_choice", value.clone()));
+                assert_eq!(body["tool_choice"], value);
+            }
+        }
+
         #[test]
         fn a_null_knob_counts_as_unset() {
             for key in [
@@ -4443,6 +4482,12 @@ mod tests {
                 ("tool_choice", json!("sometimes")),
                 ("tool_choice", json!(true)),
                 ("tool_choice", json!({"type": "function"})),
+                ("tool_choice", json!({"type": "function", "function": {}})),
+                ("tool_choice", json!({"type": "function", "function": {"name": ""}})),
+                ("tool_choice", json!({"type": "function", "function": "bash"})),
+                ("tool_choice", json!({})),
+                ("tool_choice", json!({"type": ""})),
+                ("tool_choice", json!({"type": 7})),
                 ("parallel_tool_calls", json!("yes")),
                 ("parallel_tool_calls", json!(1)),
                 ("max_completion_tokens", json!(0)),
