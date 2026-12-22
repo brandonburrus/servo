@@ -59,8 +59,8 @@ refactor, and needs an ADR in `spec/adr/`.
   new publishable crate sets its manifest `publish` flag and enters the release
   automatically; changing the published-set policy needs a new ADR. The release
   script verifies `cargo package --workspace --locked` for every published
-  crate before the first upload, and release PRs run the same preflight. Never
-  bootstrap a first version by hand outside the skill. See
+  crate before the first upload. Never bootstrap a first version by hand outside
+  the skill. See
   `spec/adr/0014-local-releases-with-the-release-skill.md` and
   `spec/adr/0042-published-set-from-manifests.md`.
 

@@ -49,8 +49,8 @@ The workspace manifests are the sole source of the published set and its order.
   index or uploading anything, so a crate that cannot be packaged fails the
   release locally while every upload is still reversible. `--list` prints the
   ordered set; `--preflight` runs only the package verification.
-- **Release PR check.** CI runs `scripts/publish-crates.sh --preflight` on
-  release pull requests, before the release PR can merge.
+- **No CI check.** Releases are published from a local checkout, so CI does not
+  package the crates; the release script's own package run is the check.
 - **Prose.** Active policy names the mechanism, not a count or a fixed list.
   Adding or removing a published crate is a manifest change; changing this
   policy needs a new ADR. Earlier decisions remain the record of why each crate
@@ -65,6 +65,6 @@ The workspace manifests are the sole source of the published set and its order.
 - A new published crate updates its manifest and any per-crate context, without
   editing a central crate list or incrementing an ordinal.
 - Packaging breakage in any published crate is caught before the first crates.io
-  upload and on the release PR.
+  upload, but not until the release is published.
 - `cargo metadata` becomes a prerequisite for release and packaging checks,
   which the workspace already has wherever Cargo runs.
