@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionHandle, SettingEdit,
-    SlashCommand,
+    CommandDoc, ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionHandle,
+    SettingEdit, SlashCommand,
 };
 
 use crate::admin::{self, Row, RowStatus, ToolInfo};
@@ -463,6 +463,45 @@ impl SlashCommand for McpSlash {
          github-mcp-server stdio`. No flag takes a secret value: store it with `servo secret \
          set` and name it. A change is written to config and applies after `/reload`. \
          `login <name>` runs the OAuth flow for a remote server and waits for the browser."
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("ls", "List configured MCP servers")
+                .with_aliases(vec!["list".to_owned()])
+                .with_details(
+                    "Lists every configured MCP server with its status and tool count, starting \
+                     any that have not started. With no argument, `/mcp` does the same.",
+                ),
+            CommandDoc::new("tools", "List one MCP server's tools")
+                .with_usage("<name>")
+                .with_details(
+                    "Lists the tools of the named server from the connection the session already \
+                     holds.",
+                ),
+            CommandDoc::new("add", "Add an MCP server to config")
+                .with_usage("<name> [flags]")
+                .with_details(
+                    "Adds an MCP server to config; it applies after `/reload`. Takes the flags \
+                     `servo mcp add` does: `--scope user|project`, `--description`, \
+                     `--env KEY=VALUE`, `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, \
+                     `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
+                     flags. A stdio server's program follows `--`, as in `/mcp add github \
+                     --env-secret GITHUB_TOKEN=github-pat -- github-mcp-server stdio`. No flag \
+                     takes a secret value: store it with `servo secret set` and name it.",
+                ),
+            CommandDoc::new("rm", "Remove an MCP server from config")
+                .with_usage("<name>")
+                .with_aliases(vec!["remove".to_owned(), "delete".to_owned()])
+                .with_details(
+                    "Removes the server from config; it stops after `/reload`. Takes \
+                     `--scope user|project`. Forgets its login when that was its last \
+                     definition.",
+                ),
+            CommandDoc::new("login", "Log in to a remote MCP server")
+                .with_usage("<name>")
+                .with_details("Runs the OAuth flow for a remote server and waits for the browser."),
+        ]
     }
 
     async fn run(
@@ -2245,6 +2284,30 @@ mod tests {
         for word in ["`/reload`", "--scope", "`--`", "login"] {
             assert!(details.contains(word), "{word} missing: {details}");
         }
+    }
+
+    #[test]
+    fn the_command_documents_each_form_as_a_subcommand() {
+        let slash = serving(&[]);
+        let forms: Vec<String> = slash
+            .subcommands()
+            .iter()
+            .map(|doc| doc.spelled())
+            .collect();
+        assert_eq!(
+            forms,
+            [
+                "/ls",
+                "/tools <name>",
+                "/add <name> [flags]",
+                "/rm <name>",
+                "/login <name>",
+            ]
+        );
+        let listing = &slash.subcommands()[0];
+        assert_eq!(listing.aliases, ["list"]);
+        let removing = &slash.subcommands()[3];
+        assert_eq!(removing.aliases, ["remove", "delete"]);
     }
 
     #[test]

@@ -1,14 +1,14 @@
 //! `/<skill-name> [args]`: a person invoking a skill by name. What it takes after
 //! the name is the skill's `argument-hint`, and nothing when the skill gives none.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand};
 
 use crate::catalog::Skill;
-use crate::command;
 use crate::skill::one_line;
+use crate::{command, load};
 
 /// What kind of command a skill is, which a list of commands marks it with.
 const KIND: &str = "Skill";
@@ -24,13 +24,14 @@ const USAGE_MAX: usize = 30;
 #[derive(Debug)]
 pub(crate) struct SkillSlash {
     skill: Skill,
+    summary: String,
     usage: String,
-    details: String,
+    details: OnceLock<String>,
 }
 
 impl SkillSlash {
     pub(crate) fn new(skill: Skill) -> Self {
-        let details = one_line(&skill.description);
+        let summary = one_line(&skill.description);
         let usage = skill
             .argument_hint
             .as_deref()
@@ -38,10 +39,50 @@ impl SkillSlash {
             .unwrap_or_default();
         Self {
             skill,
+            summary,
             usage,
-            details,
+            details: OnceLock::new(),
         }
     }
+}
+
+/// What `/help <skill>` shows besides the summary it already prints: the skill's
+/// metadata and the reference files it carries, so the description is not said
+/// twice and the files it can point the model at can be reached from help.
+fn help_details(skill: &Skill) -> String {
+    let invocation = match (skill.user_invocable, skill.model_invocable) {
+        (true, true) => "you and the model",
+        (true, false) => "you only; the model cannot invoke it",
+        (false, true) => "the model only",
+        (false, false) => "neither",
+    };
+    let hint = skill
+        .argument_hint
+        .as_deref()
+        .map(|hint| format!("`{hint}`"))
+        .unwrap_or_else(|| "none".to_owned());
+    let mut text = format!(
+        "- Scope: {}\n- Path: `{}`\n- Argument hint: {hint}\n- Invocation: {invocation}",
+        skill.scope.as_str(),
+        skill.dir.display()
+    );
+    text.push_str("\n\n**Reference files**\n\n");
+    let listing = load::reference_files(&skill.dir);
+    if listing.files.is_empty() && !listing.stopped {
+        text.push_str("None.");
+        return text;
+    }
+    for file in &listing.files {
+        text.push_str(&format!("- `./{file}`\n"));
+    }
+    match (listing.more, listing.stopped) {
+        (0, false) => {}
+        (0, true) => text.push_str("- ... and more, not counted\n"),
+        (more, false) => text.push_str(&format!("- ... and {more} more\n")),
+        (more, true) => text.push_str(&format!("- ... and at least {more} more\n")),
+    }
+    text.truncate(text.trim_end().len());
+    text
 }
 
 /// An `argument-hint` as `/help` has room for it: whole, or cut with `…` after the
@@ -87,7 +128,7 @@ impl SlashCommand for SkillSlash {
     }
 
     fn summary(&self) -> &str {
-        &self.details
+        &self.summary
     }
 
     fn usage(&self) -> &str {
@@ -95,7 +136,7 @@ impl SlashCommand for SkillSlash {
     }
 
     fn details(&self) -> &str {
-        &self.details
+        self.details.get_or_init(|| help_details(&self.skill))
     }
 
     async fn run(
@@ -307,7 +348,17 @@ mod tests {
         assert_eq!(command.usage(), "");
         assert_eq!(command.summary(), "Reviews code.");
         assert_eq!(command.kind(), Some("Skill"));
-        assert_eq!(command.details(), "Reviews code.");
+        let details = command.details();
+        assert!(!details.contains("Reviews code."), "{details}");
+        assert!(details.contains("- Scope: project"), "{details}");
+        assert!(details.contains("- Path: `/x/review`"), "{details}");
+        assert!(details.contains("- Argument hint: none"), "{details}");
+        assert!(
+            details.contains("- Invocation: you and the model"),
+            "{details}"
+        );
+        assert!(details.contains("**Reference files**"), "{details}");
+        assert!(details.contains("None."), "{details}");
         assert!(command.aliases().is_empty());
     }
 
@@ -316,7 +367,8 @@ mod tests {
         let long = "word ".repeat(40);
         let command = SkillSlash::new(Skill::new("long", long.clone(), Scope::Global, "/x/long"));
         assert_eq!(command.summary(), long.trim());
-        assert_eq!(command.details(), long.trim());
+        assert!(!command.details().contains(long.trim()));
+        assert!(command.details().contains("- Scope: global"));
     }
 
     #[test]
@@ -349,5 +401,35 @@ mod tests {
             exact,
             "at the limit is whole"
         );
+    }
+
+    #[test]
+    fn help_shows_metadata_and_reference_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skill = skill_on_disk(tmp.path(), "Does the demo.");
+        let dir = skill.dir.clone();
+        fs::create_dir_all(dir.join("scripts")).unwrap();
+        fs::write(dir.join("guide.md"), "guide").unwrap();
+        fs::write(dir.join("scripts").join("check.sh"), "check").unwrap();
+        let skill = Skill {
+            argument_hint: Some("[issue-number] [branch-name] [reviewer-handle]".to_owned()),
+            model_invocable: false,
+            ..skill
+        };
+        let details = SkillSlash::new(skill).details().to_owned();
+        assert!(
+            details.contains("- Argument hint: `[issue-number] [branch-name] [reviewer-handle]`"),
+            "the whole hint is shown: {details}"
+        );
+        assert!(
+            details.contains("- Invocation: you only; the model cannot invoke it"),
+            "{details}"
+        );
+        assert!(details.contains("- `./guide.md`"), "{details}");
+        assert!(details.contains("- `./scripts/check.sh`"), "{details}");
+        let guide = details.find("guide.md").unwrap();
+        let script = details.find("scripts/check.sh").unwrap();
+        assert!(guide < script, "reference files stay sorted: {details}");
+        assert!(!details.contains("Does the demo."), "{details}");
     }
 }
