@@ -1753,10 +1753,7 @@ pub fn edit_plugin_setting(
             ));
         }
     };
-    Ok(SettingEditReport {
-        file: edited.path,
-        changed: edited.changed,
-    })
+    Ok(SettingEditReport::new(edited.path).with_changed(edited.changed))
 }
 
 /// The user config file an edit for `sources` writes.

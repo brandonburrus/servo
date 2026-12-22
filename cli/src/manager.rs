@@ -169,7 +169,9 @@ fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
         .iter()
         .map(sessions::skipped_message)
         .collect();
-    Listing { entries, warnings }
+    Listing::default()
+        .with_entries(entries)
+        .with_warnings(warnings)
 }
 
 /// What an opener settled before the session itself is built.
@@ -566,12 +568,11 @@ impl Manager {
                 next_stored_key,
             ),
         };
-        let runtime = PluginRuntimeView {
-            active_frontend: frontend,
-            provider_api,
-            executor,
-            context_policy: Some(context_policy),
-        };
+        let runtime = PluginRuntimeView::default()
+            .with_active_frontend(frontend)
+            .with_provider_api(provider_api)
+            .with_executor(executor)
+            .with_context_policy(Some(context_policy));
         let reload_sources = sources.clone();
         servo_agent_core::admin::set_enabled(
             servo_agent_core::admin::ToggleRequest {
@@ -785,6 +786,7 @@ impl Manager {
             model,
             worktree,
             open,
+            ..
         } = opts;
         // A new worktree branches from the directory asked for, or else from the
         // one this surface started in.
@@ -949,6 +951,7 @@ impl Sessions for Manager {
             cwd,
             model,
             open,
+            ..
         } = opts;
         let request = match target {
             ResumeTarget::Latest => Resume::Latest,
@@ -1036,14 +1039,12 @@ impl SessionControl for Manager {
             .policy
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = policy;
-        let answer = StartupAnswer {
-            proceed: true,
-            warnings: warning.into_iter().collect(),
-            commands: Some(plugins::commands(&plugins)),
-            prompt_adornments: Some(plugins::adornments(&plugins)),
-            statuses: Some(plugins::statuses(&plugins)),
-            presentation: Some(presentation_of(&setup.tui)),
-        };
+        let answer = StartupAnswer::proceed()
+            .with_warnings(warning.into_iter().collect())
+            .with_commands(Some(plugins::commands(&plugins)))
+            .with_prompt_adornments(Some(plugins::adornments(&plugins)))
+            .with_statuses(Some(plugins::statuses(&plugins)))
+            .with_presentation(Some(presentation_of(&setup.tui)));
         *self
             .startup_load
             .lock()
@@ -1327,11 +1328,10 @@ fn holder_of(
 
 /// How a surface presents a workspace whose terminal settings are `tui`.
 pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
-    Presentation {
-        commands: tui.bash_verbosity,
-        transcript: tui.transcript_verbosity,
-        submit_while_running: tui.submit_while_running,
-    }
+    Presentation::default()
+        .with_commands(tui.bash_verbosity)
+        .with_transcript(tui.transcript_verbosity)
+        .with_submit_while_running(tui.submit_while_running)
 }
 
 /// The session that takes the place of one moving into the worktree at `path`:

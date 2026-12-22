@@ -163,6 +163,7 @@ impl Frontend for Interactive {
         let Opened {
             session: opened,
             mut warnings,
+            ..
         } = open(&*caps.sessions, &start, &here).await?;
         // Waiting here lets the warm-up overlap the session open without ever
         // leaving the first fenced block to build the set on a frame's path.

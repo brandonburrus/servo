@@ -425,42 +425,33 @@ fn a_plugin_is_listed_with_the_commands_it_registered() {
 
 #[test]
 fn a_listing_row_json_carries_every_contribution_kind() {
-    let listing = PluginListing {
-        id: "alpha".to_owned(),
-        version: "1.2.3".to_owned(),
-        description: "test plugin".to_owned(),
-        enabled: true,
-        required: false,
-        owns_frontend: false,
-        contributions: servo_agent_sdk::PluginContributionsListing {
-            commands: vec!["run".to_owned()],
-            hooks: vec![servo_agent_sdk::HookListing {
-                point: "session.start".to_owned(),
-                phase: "late".to_owned(),
-            }],
-            prompts: vec![servo_agent_sdk::PluginPromptListing {
-                id: "block".to_owned(),
-                order: 10,
-            }],
-            frontends: vec!["tui".to_owned()],
-            slash_commands: vec!["thing".to_owned()],
-            prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
-                id: "jobs".to_owned(),
-                slot: servo_agent_sdk::PromptAdornmentSlot::AboveRight,
-                order: 5,
-            }],
-            statuses: vec![servo_agent_sdk::PluginStatusListing {
-                id: "waiting".to_owned(),
-                priority: 2,
-            }],
-            secret_stores: vec!["store".to_owned()],
-            redactors: vec!["redactor".to_owned()],
-            executors: vec!["mode".to_owned()],
-            providers: vec!["api".to_owned()],
-            context_policies: vec!["policy".to_owned()],
-            external_commands: vec!["ext".to_owned()],
-        },
-    };
+    let listing = PluginListing::new("alpha", "1.2.3", "test plugin")
+        .with_enabled(true)
+        .with_contributions(
+            servo_agent_sdk::PluginContributionsListing::default()
+                .with_commands(vec!["run".to_owned()])
+                .with_hooks(vec![servo_agent_sdk::HookListing::new(
+                    "session.start",
+                    "late",
+                )])
+                .with_prompts(vec![servo_agent_sdk::PluginPromptListing::new("block", 10)])
+                .with_frontends(vec!["tui".to_owned()])
+                .with_slash_commands(vec!["thing".to_owned()])
+                .with_prompt_adornments(vec![servo_agent_sdk::PluginAdornmentListing::new(
+                    "jobs",
+                    servo_agent_sdk::PromptAdornmentSlot::AboveRight,
+                    5,
+                )])
+                .with_statuses(vec![servo_agent_sdk::PluginStatusListing::new(
+                    "waiting", 2,
+                )])
+                .with_secret_stores(vec!["store".to_owned()])
+                .with_redactors(vec!["redactor".to_owned()])
+                .with_executors(vec!["mode".to_owned()])
+                .with_providers(vec!["api".to_owned()])
+                .with_context_policies(vec!["policy".to_owned()])
+                .with_external_commands(vec!["ext".to_owned()]),
+        );
     let row = Row::from(listing.clone());
     let value: serde_json::Value = serde_json::from_str(&row.json()).expect("a JSON object");
     assert_eq!(value["id"], "alpha");
@@ -495,43 +486,23 @@ fn a_listing_row_json_carries_every_contribution_kind() {
 
 #[test]
 fn a_toggle_reports_what_changed_where_and_when_it_applies() {
-    let listing = PluginListing {
-        id: "alpha".to_owned(),
-        version: "1.2.3".to_owned(),
-        description: "test".to_owned(),
-        enabled: false,
-        required: false,
-        owns_frontend: false,
-        contributions: servo_agent_sdk::PluginContributionsListing::default(),
-    };
-    let toggle = PluginToggle {
-        plugin: listing,
-        config_path: Some("/home/me/.servo/config.json".to_owned()),
-        changed: true,
-        apply: servo_agent_sdk::PluginApply::Reload,
-    };
+    let listing = PluginListing::new("alpha", "1.2.3", "test");
+    let toggle = PluginToggle::new(listing, servo_agent_sdk::PluginApply::Reload)
+        .with_config_path(Some("/home/me/.servo/config.json".to_owned()))
+        .with_changed(true);
     let text = render_toggle(&toggle, false);
     assert!(text.contains("disabled `alpha`"), "{text}");
     assert!(text.contains("/home/me/.servo/config.json"), "{text}");
     assert!(text.contains("after /reload"), "{text}");
     assert!(text.contains("ID"), "the resulting row is printed: {text}");
 
-    let unchanged = PluginToggle {
-        changed: false,
-        ..toggle.clone()
-    };
+    let unchanged = toggle.clone().with_changed(false);
     let text = render_toggle(&unchanged, false);
     assert!(text.contains("already disabled"), "{text}");
     assert!(!text.contains("ID"), "no row is repeated: {text}");
     let text = render_toggle(
-        &PluginToggle {
-            plugin: PluginListing {
-                enabled: true,
-                ..unchanged.plugin.clone()
-            },
-            changed: false,
-            ..unchanged
-        },
+        &PluginToggle::new(unchanged.plugin.clone().with_enabled(true), unchanged.apply)
+            .with_config_path(unchanged.config_path),
         true,
     );
     assert!(text.contains("already enabled"), "{text}");

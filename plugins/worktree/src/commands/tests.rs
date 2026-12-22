@@ -164,24 +164,19 @@ impl Sessions for Manager {
             }
             _ => cwd,
         };
-        Ok(Opened {
-            session: Session::at("new", &cwd),
-            warnings: vec!["heads up".to_owned()],
-        })
+        Ok(Opened::new(Session::at("new", &cwd)).with_warnings(vec!["heads up".to_owned()]))
     }
     async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
         Err(Error::Invalid("not here".to_owned()))
     }
     async fn list(&self, filter: ListFilter) -> Result<Listing> {
-        Ok(Listing {
-            entries: self
-                .sessions
+        Ok(Listing::default().with_entries(
+            self.sessions
                 .iter()
                 .filter(|(_, cwd)| filter.cwd.as_deref().is_none_or(|dir| *cwd == dir))
                 .map(|(id, cwd)| meta(id, cwd))
                 .collect(),
-            warnings: Vec::new(),
-        })
+        ))
     }
     fn models(&self) -> Vec<String> {
         Vec::new()
@@ -214,12 +209,10 @@ impl WorktreeAdmin for Manager {
                 .map_err(|refusal| Error::Invalid(refusal.problem))?,
             None => None,
         };
-        Ok(WorktreeRemoved {
-            path: path.to_path_buf(),
-            branch_deleted: branch.is_some() && kept_because.is_none(),
-            branch,
-            kept_because,
-        })
+        Ok(WorktreeRemoved::new(path.to_path_buf())
+            .with_branch_deleted(branch.is_some() && kept_because.is_none())
+            .with_branch(branch)
+            .with_kept_because(kept_because))
     }
 }
 

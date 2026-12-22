@@ -32,6 +32,7 @@ use async_trait::async_trait;
 
 /// A session that was opened, and anything worth saying about how.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Opened {
     /// The handle that drives it.
     pub session: Arc<dyn SessionHandle>,
@@ -41,6 +42,19 @@ pub struct Opened {
     /// manager itself, because the surface that asked is the one that knows where
     /// a warning can be seen without wrecking its layout.
     pub warnings: Vec<String>,
+}
+
+impl Opened {
+    /// An opened session with nothing to warn about.
+    #[must_use]
+    pub fn new(session: Arc<dyn SessionHandle>) -> Self {
+        Self {
+            session,
+            warnings: Vec::new(),
+        }
+    }
+
+    with_fields!(with_warnings => warnings: Vec<String>);
 }
 
 impl fmt::Debug for Opened {
@@ -54,6 +68,7 @@ impl fmt::Debug for Opened {
 
 /// What a listing found, and anything that had to be left out of it.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Listing {
     /// The sessions that could be read, newest activity first.
     pub entries: Vec<SessionMeta>,
@@ -63,6 +78,13 @@ pub struct Listing {
     /// than a failed listing or a session that silently disappeared from the
     /// frontend's history. Shown the same way as [`Opened::warnings`].
     pub warnings: Vec<String>,
+}
+
+impl Listing {
+    with_fields!(
+        with_entries => entries: Vec<SessionMeta>,
+        with_warnings => warnings: Vec<String>,
+    );
 }
 
 /// Whether a new session works in a git worktree of its own.
@@ -89,6 +111,7 @@ pub enum WorktreeChoice {
 /// [`headless`](OpenOptions::headless) and passes the turn's parameters here
 /// rather than after the session exists.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct OpenOptions {
     /// Whether the session asks a person to approve tool calls.
     pub asks: bool,
@@ -185,10 +208,16 @@ impl OpenOptions {
         self.forward = Some(forward);
         self
     }
+
+    with_fields!(
+        with_asks => asks: bool,
+        with_owner_questions => owner_questions: bool,
+    );
 }
 
 /// What a caller wants a new session to be.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct CreateOpts {
     /// The directory the session works in; `None` is the manager's own.
     pub cwd: Option<PathBuf>,
@@ -267,6 +296,7 @@ pub enum Placed {
 
 /// What removing a worktree did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WorktreeRemoved {
     /// The worktree that was removed.
     pub path: PathBuf,
@@ -276,6 +306,25 @@ pub struct WorktreeRemoved {
     pub branch_deleted: bool,
     /// Why the branch was kept, when it was.
     pub kept_because: Option<String>,
+}
+
+impl WorktreeRemoved {
+    /// A removed worktree that had no branch.
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            branch: None,
+            branch_deleted: false,
+            kept_because: None,
+        }
+    }
+
+    with_fields!(
+        with_branch => branch: Option<String>,
+        with_branch_deleted => branch_deleted: bool,
+        with_kept_because => kept_because: Option<String>,
+    );
 }
 
 /// Which stored session to bring back.
@@ -309,6 +358,7 @@ impl ResumeTarget {
 /// its key fails the resume before a frontend could switch it. Naming the model
 /// here is what lets the replacement be the one the session is opened on.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ResumeOpts {
     /// Which stored session to bring back.
     pub target: ResumeTarget,
@@ -349,6 +399,7 @@ impl ResumeOpts {
 
 /// Which stored sessions to list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ListFilter {
     /// Only sessions started in this directory.
     pub cwd: Option<PathBuf>,
@@ -386,6 +437,7 @@ impl ListFilter {
 /// presentation settings of that workspace rather than those of the directory the
 /// resume was typed in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Presentation {
     /// How much of a command the surface shows by default.
     pub commands: CommandLevel,
@@ -395,12 +447,21 @@ pub struct Presentation {
     pub submit_while_running: SubmitWhileRunning,
 }
 
+impl Presentation {
+    with_fields!(
+        with_commands => commands: CommandLevel,
+        with_transcript => transcript: TranscriptVerbosity,
+        with_submit_while_running => submit_while_running: SubmitWhileRunning,
+    );
+}
+
 /// A question the manager needs a frontend to ask before it can open a session.
 ///
 /// The frontend owns how it asks: the manager supplies the words and the
 /// choices, and receives the choice back through
 /// [`SessionControl::answer_startup`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StartupQuestion {
     /// What is being decided, usually naming the project.
     pub detail: String,
@@ -428,6 +489,7 @@ impl StartupQuestion {
 
 /// What the manager says after the startup question is answered.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct StartupAnswer {
     /// Whether a session may be opened.
     pub proceed: bool,
@@ -485,10 +547,19 @@ impl StartupAnswer {
             presentation: None,
         }
     }
+
+    with_fields!(
+        with_warnings => warnings: Vec<String>,
+        with_commands => commands: Option<Vec<Arc<SlashCommandEntry>>>,
+        with_prompt_adornments => prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
+        with_statuses => statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+        with_presentation => presentation: Option<Presentation>,
+    );
 }
 
 /// Which session to fork, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ForkOpts {
     /// The session to copy: an id, or a prefix long enough to name it alone.
     pub source: String,
@@ -517,6 +588,7 @@ impl ForkOpts {
 
 /// A session copied from another one at a finished turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Forked {
     /// The new session, which resumes like any other.
     pub id: SessionId,
@@ -524,6 +596,14 @@ pub struct Forked {
     pub from: ForkedFrom,
     /// How the turn it ends on finished.
     pub reason: TurnReason,
+}
+
+impl Forked {
+    /// The session `id` copied from `from`.
+    #[must_use]
+    pub fn new(id: SessionId, from: ForkedFrom, reason: TurnReason) -> Self {
+        Self { id, from, reason }
+    }
 }
 
 /// What a frontend opens sessions through.

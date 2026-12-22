@@ -288,13 +288,12 @@ fn adding_a_new_name_is_a_set_of_its_entry_under_servers() {
 
         assert_eq!(
             edit,
-            SettingEdit {
-                plugin: "mcp".to_owned(),
-                path: vec!["servers".to_owned(), "github".to_owned()],
-                change: SettingChange::Set(def.to_json()),
-                scope,
-                file: None,
-            }
+            SettingEdit::new(
+                "mcp",
+                vec!["servers".to_owned(), "github".to_owned()],
+                SettingChange::Set(def.to_json()),
+                scope
+            )
         );
     }
 }
@@ -364,13 +363,12 @@ fn removing_from_user_scope_edits_the_user_file_without_naming_one() {
 
     assert_eq!(
         edit,
-        SettingEdit {
-            plugin: "mcp".to_owned(),
-            path: vec!["servers".to_owned(), "github".to_owned()],
-            change: SettingChange::Remove,
-            scope: ConfigScope::User,
-            file: None,
-        }
+        SettingEdit::new(
+            "mcp",
+            vec!["servers".to_owned(), "github".to_owned()],
+            SettingChange::Remove,
+            ConfigScope::User
+        )
     );
 }
 

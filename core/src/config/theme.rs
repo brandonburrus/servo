@@ -50,11 +50,9 @@ pub(super) fn find(
 /// named like a built-in is listed and never read, because the built-in wins.
 #[must_use]
 pub fn list_themes(sources: &Sources) -> ThemeList {
-    let built_ins = Theme::BUILTIN.iter().map(|name| ThemeEntry {
-        name: (*name).to_owned(),
-        path: None,
-        error: None,
-    });
+    let built_ins = Theme::BUILTIN
+        .iter()
+        .map(|name| ThemeEntry::new((*name).to_owned()));
     let files = user_files(&sources.env).into_iter().map(|(name, path)| {
         let error = if Theme::builtin(&name).is_some() {
             Some("shadowed by the built-in theme of the same name".to_owned())
@@ -63,16 +61,13 @@ pub fn list_themes(sources: &Sources) -> ThemeList {
                 .err()
                 .map(|error| error.problem().to_owned())
         };
-        ThemeEntry {
-            name,
-            path: Some(path),
-            error,
-        }
+        ThemeEntry::new(name)
+            .with_path(Some(path))
+            .with_error(error)
     });
-    ThemeList {
-        entries: built_ins.chain(files).collect(),
-        overridden_by: overridden_by(sources),
-    }
+    ThemeList::default()
+        .with_entries(built_ins.chain(files).collect())
+        .with_overridden_by(overridden_by(sources))
 }
 
 /// What decides the theme above the user config file: the last `-c theme`, else

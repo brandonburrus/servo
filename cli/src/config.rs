@@ -85,10 +85,7 @@ pub(crate) fn entries(sources: &Sources) -> Result<Vec<ConfigEntry>, Fail> {
     Ok(user
         .entries()
         .into_iter()
-        .map(|(key, value)| ConfigEntry {
-            key: servo_agent_core::config_key_text(&key),
-            value,
-        })
+        .map(|(key, value)| ConfigEntry::new(servo_agent_core::config_key_text(&key), value))
         .collect())
 }
 
@@ -370,21 +367,18 @@ fn user_path(sources: &Sources) -> Result<PathBuf, Fail> {
 }
 
 fn change(key: &[String], edit: servo_agent_core::ConfigEdit) -> ConfigChange {
-    ConfigChange {
-        key: servo_agent_core::config_key_text(key),
-        config_path: Some(edit.path.display().to_string()),
-        changed: edit.changed,
-        apply: servo_agent_core::config_applies(key),
-    }
+    ConfigChange::new(
+        servo_agent_core::config_key_text(key),
+        servo_agent_core::config_applies(key),
+    )
+    .with_config_path(Some(edit.path.display().to_string()))
+    .with_changed(edit.changed)
 }
 
 fn switched(key: &[String], toggle: PluginToggle) -> ConfigChange {
-    ConfigChange {
-        key: servo_agent_core::config_key_text(key),
-        config_path: toggle.config_path,
-        changed: toggle.changed,
-        apply: toggle.apply.into(),
-    }
+    ConfigChange::new(servo_agent_core::config_key_text(key), toggle.apply.into())
+        .with_config_path(toggle.config_path)
+        .with_changed(toggle.changed)
 }
 
 /// What `set` or `unset` did, in two lines: the change, and when it applies.

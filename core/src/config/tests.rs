@@ -5662,13 +5662,13 @@ fn setting_edit(
     change: SettingChange,
     file: Option<PathBuf>,
 ) -> SettingEdit {
-    SettingEdit {
-        plugin: "hello".to_owned(),
-        path: path.iter().map(|key| (*key).to_owned()).collect(),
+    SettingEdit::new(
+        "hello",
+        path.iter().map(|key| (*key).to_owned()).collect(),
         change,
         scope,
-        file,
-    }
+    )
+    .with_file(file)
 }
 
 fn set_to(value: Value) -> SettingChange {

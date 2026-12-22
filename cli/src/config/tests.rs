@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use servo_agent_sdk::{PluginApply, PluginContributionsListing, PluginListing};
+use servo_agent_sdk::{PluginApply, PluginListing};
 use std::cell::RefCell;
 use std::fs;
 
@@ -21,20 +21,12 @@ fn no_toggle(_: &str, _: bool) -> Result<PluginToggle, Fail> {
 }
 
 fn toggled(id: &str, changed: bool, apply: PluginApply) -> PluginToggle {
-    PluginToggle {
-        plugin: PluginListing {
-            id: id.to_owned(),
-            version: "1".to_owned(),
-            description: String::new(),
-            enabled: true,
-            required: false,
-            owns_frontend: false,
-            contributions: PluginContributionsListing::default(),
-        },
-        config_path: Some("/home/config.json".to_owned()),
-        changed,
+    PluginToggle::new(
+        PluginListing::new(id.to_owned(), "1", "").with_enabled(true),
         apply,
-    }
+    )
+    .with_config_path(Some("/home/config.json".to_owned()))
+    .with_changed(changed)
 }
 
 #[test]
@@ -90,14 +82,11 @@ fn entries_list_every_leaf_with_a_dotted_id_quoted() {
     assert_eq!(
         listed,
         vec![
-            ConfigEntry {
-                key: "bash".to_owned(),
-                value: json!({})
-            },
-            ConfigEntry {
-                key: r#"providers.o.models."gpt-4.1".context_window"#.to_owned(),
-                value: json!(9)
-            },
+            ConfigEntry::new("bash", json!({})),
+            ConfigEntry::new(
+                r#"providers.o.models."gpt-4.1".context_window"#.to_owned(),
+                json!(9)
+            ),
         ]
     );
     assert!(table(&listed).contains("KEY"));
@@ -295,11 +284,10 @@ fn unset_removes_a_key_this_build_no_longer_reads() {
 
 #[test]
 fn a_change_reports_what_it_did_and_when_it_applies() {
-    let change = |changed| ConfigChange {
-        key: "bash.default_timeout_s".to_owned(),
-        config_path: Some("/h/config.json".to_owned()),
-        changed,
-        apply: ConfigApply::Reload,
+    let change = |changed| {
+        ConfigChange::new("bash.default_timeout_s", ConfigApply::Reload)
+            .with_config_path(Some("/h/config.json".to_owned()))
+            .with_changed(changed)
     };
     assert_eq!(
         report(&change(true), true),

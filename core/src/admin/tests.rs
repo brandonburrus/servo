@@ -251,12 +251,11 @@ fn runtime(
     executor: Option<&str>,
     policy: Option<&str>,
 ) -> PluginRuntimeView {
-    PluginRuntimeView {
-        active_frontend: active_frontend.map(str::to_owned),
-        provider_api: provider.map(str::to_owned),
-        executor: executor.map(str::to_owned),
-        context_policy: policy.map(str::to_owned),
-    }
+    PluginRuntimeView::default()
+        .with_active_frontend(active_frontend.map(str::to_owned))
+        .with_provider_api(provider.map(str::to_owned))
+        .with_executor(executor.map(str::to_owned))
+        .with_context_policy(policy.map(str::to_owned))
 }
 
 #[test]

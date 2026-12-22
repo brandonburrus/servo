@@ -162,10 +162,7 @@ impl PluginAdmin for Edits {
             ConfigScope::Project => "/repo/.servo.json",
             _ => "/unknown/.servo/config.json",
         };
-        Ok(SettingEditReport {
-            file: PathBuf::from(file),
-            changed: true,
-        })
+        Ok(SettingEditReport::new(PathBuf::from(file)).with_changed(true))
     }
 }
 
@@ -586,13 +583,12 @@ async fn tools_of_a_server_that_will_not_start_is_the_failure_not_an_empty_list(
 }
 
 fn set_edit(name: &str, scope: ConfigScope, entry: Value) -> SettingEdit {
-    SettingEdit {
-        plugin: "mcp".to_owned(),
-        path: vec!["servers".to_owned(), name.to_owned()],
-        change: SettingChange::Set(entry),
+    SettingEdit::new(
+        "mcp",
+        vec!["servers".to_owned(), name.to_owned()],
+        SettingChange::Set(entry),
         scope,
-        file: None,
-    }
+    )
 }
 
 #[tokio::test]
@@ -771,13 +767,13 @@ async fn another_name_can_still_be_added_before_the_reload() {
 }
 
 fn remove_edit(name: &str, scope: ConfigScope, file: Option<&str>) -> SettingEdit {
-    SettingEdit {
-        plugin: "mcp".to_owned(),
-        path: vec!["servers".to_owned(), name.to_owned()],
-        change: SettingChange::Remove,
+    SettingEdit::new(
+        "mcp",
+        vec!["servers".to_owned(), name.to_owned()],
+        SettingChange::Remove,
         scope,
-        file: file.map(PathBuf::from),
-    }
+    )
+    .with_file(file.map(PathBuf::from))
 }
 
 /// A secret handle backed by a store that holds the stored logins named in `held`.

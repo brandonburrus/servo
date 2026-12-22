@@ -458,10 +458,11 @@ impl Manager {
     fn listing(entries: Vec<SessionMeta>, warnings: &[&str]) -> Self {
         Self {
             opened: Mutex::new(Some(Answer::Opens(Fake::ready(), Vec::new()))),
-            listing: Mutex::new(servo_agent_sdk::Listing {
-                entries,
-                warnings: warnings.iter().map(|said| (*said).to_owned()).collect(),
-            }),
+            listing: Mutex::new(
+                servo_agent_sdk::Listing::default()
+                    .with_entries(entries)
+                    .with_warnings(warnings.iter().map(|said| (*said).to_owned()).collect()),
+            ),
             ..Self::empty()
         }
     }
@@ -513,7 +514,7 @@ impl Manager {
             .take()
         {
             Some(Answer::Opens(session, warnings)) => {
-                Ok(servo_agent_sdk::Opened { session, warnings })
+                Ok(servo_agent_sdk::Opened::new(session).with_warnings(warnings))
             }
             Some(Answer::Fails(error)) => Err(error),
             None => Err(Error::Other("this manager was asked twice".into())),
@@ -541,10 +542,9 @@ impl Sessions for Manager {
 
     async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
         let listing = self.listing.lock().expect("the record is not poisoned");
-        Ok(servo_agent_sdk::Listing {
-            entries: listing.entries.clone(),
-            warnings: listing.warnings.clone(),
-        })
+        Ok(servo_agent_sdk::Listing::default()
+            .with_entries(listing.entries.clone())
+            .with_warnings(listing.warnings.clone()))
     }
 
     fn models(&self) -> Vec<String> {
@@ -559,19 +559,19 @@ impl Sessions for Manager {
         if let Some(error) = &self.fork_fails {
             return Err(Error::Other(error.clone()));
         }
-        Ok(servo_agent_sdk::Forked {
-            id: SessionId::new("forked"),
-            from: servo_agent_sdk::ForkedFrom::new(
+        Ok(servo_agent_sdk::Forked::new(
+            SessionId::new("forked"),
+            servo_agent_sdk::ForkedFrom::new(
                 SessionId::new(opts.source),
                 opts.turn.unwrap_or(2),
                 9,
             ),
-            reason: if opts.turn == Some(1) {
+            if opts.turn == Some(1) {
                 TurnReason::Interrupted
             } else {
                 TurnReason::Completed
             },
-        })
+        ))
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
@@ -3188,12 +3188,10 @@ impl PluginAdmin for PluginManager {
             .cloned()
             .ok_or_else(|| Error::Invalid(format!("no plugin named `{name}`")))?;
         row.enabled = enabled;
-        Ok(PluginToggle {
-            apply: row.apply(),
-            plugin: row,
-            config_path: Some("/home/me/.servo/config.json".into()),
-            changed: true,
-        })
+        let apply = row.apply();
+        Ok(PluginToggle::new(row, apply)
+            .with_config_path(Some("/home/me/.servo/config.json".into()))
+            .with_changed(true))
     }
 
     async fn set_plugin_enabled_for_session(
@@ -3216,15 +3214,9 @@ impl PluginAdmin for PluginManager {
 }
 
 fn plugin_row(id: &str, enabled: bool, contributions: PluginContributionsListing) -> PluginListing {
-    PluginListing {
-        id: id.to_owned(),
-        version: "1.2.3".to_owned(),
-        description: "a test plugin".to_owned(),
-        enabled,
-        required: false,
-        owns_frontend: false,
-        contributions,
-    }
+    PluginListing::new(id.to_owned(), "1.2.3", "a test plugin")
+        .with_enabled(enabled)
+        .with_contributions(contributions)
 }
 
 struct LiveStatus;
@@ -3381,34 +3373,29 @@ async fn reload_reports_a_failure_and_keeps_the_session_and_rejects_arguments() 
 
 #[tokio::test]
 async fn plugin_lists_contributions_and_toggles_through_the_manager() {
-    let contributions = PluginContributionsListing {
-        commands: vec!["run".into()],
-        hooks: vec![servo_agent_sdk::HookListing {
-            point: "session.start".into(),
-            phase: "normal".into(),
-        }],
-        prompts: vec![servo_agent_sdk::PluginPromptListing {
-            id: "base".into(),
-            order: 0,
-        }],
-        slash_commands: vec!["slash".into()],
-        prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
-            id: "banner".into(),
-            slot: servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
-            order: 0,
-        }],
-        statuses: vec![servo_agent_sdk::PluginStatusListing {
-            id: "waiting".into(),
-            priority: 3,
-        }],
-        frontends: vec!["tui".into()],
-        secret_stores: vec!["store".into()],
-        redactors: vec!["redactor".into()],
-        executors: vec!["mode".into()],
-        providers: vec!["api".into()],
-        context_policies: vec!["policy".into()],
-        external_commands: vec!["ext".into()],
-    };
+    let contributions = PluginContributionsListing::default()
+        .with_commands(vec!["run".into()])
+        .with_hooks(vec![servo_agent_sdk::HookListing::new(
+            "session.start",
+            "normal",
+        )])
+        .with_prompts(vec![servo_agent_sdk::PluginPromptListing::new("base", 0)])
+        .with_slash_commands(vec!["slash".into()])
+        .with_prompt_adornments(vec![servo_agent_sdk::PluginAdornmentListing::new(
+            "banner",
+            servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
+            0,
+        )])
+        .with_statuses(vec![servo_agent_sdk::PluginStatusListing::new(
+            "waiting", 3,
+        )])
+        .with_frontends(vec!["tui".into()])
+        .with_secret_stores(vec!["store".into()])
+        .with_redactors(vec!["redactor".into()])
+        .with_executors(vec!["mode".into()])
+        .with_providers(vec!["api".into()])
+        .with_context_policies(vec!["policy".into()])
+        .with_external_commands(vec!["ext".into()]);
     let manager = Arc::new(PluginManager {
         rows: vec![
             plugin_row("alpha", true, contributions.clone()),
@@ -3543,10 +3530,9 @@ impl ConfigManager {
     }
 
     fn changed(&self, key: &str) -> ConfigChange {
-        ConfigChange {
-            key: key.to_owned(),
-            ..self.change.clone()
-        }
+        let mut change = self.change.clone();
+        change.key = key.to_owned();
+        change
     }
 }
 
@@ -3633,19 +3619,13 @@ impl ConfigAdmin for ConfigManager {
 
 /// A write that changed the user config at its usual path.
 fn written(apply: ConfigApply) -> ConfigChange {
-    ConfigChange {
-        key: String::new(),
-        config_path: Some("/home/me/.servo/config.json".to_owned()),
-        changed: true,
-        apply,
-    }
+    ConfigChange::new("", apply)
+        .with_config_path(Some("/home/me/.servo/config.json".to_owned()))
+        .with_changed(true)
 }
 
 fn entry(key: &str, value: serde_json::Value) -> ConfigEntry {
-    ConfigEntry {
-        key: key.to_owned(),
-        value,
-    }
+    ConfigEntry::new(key.to_owned(), value)
 }
 
 /// `/help config` says how the command is typed, that it touches the user
@@ -4049,10 +4029,7 @@ async fn a_set_that_applies_after_a_restart_says_to_restart() {
 #[tokio::test]
 async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
     let surface = Said::config(Arc::new(ConfigManager {
-        change: ConfigChange {
-            changed: false,
-            ..written(ConfigApply::Reload)
-        },
+        change: written(ConfigApply::Reload).with_changed(false),
         ..ConfigManager::new()
     }));
     let commands = builtins();
@@ -4074,10 +4051,7 @@ async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
 #[tokio::test]
 async fn a_set_with_no_reported_path_says_none_was_reported() {
     let surface = Said::config(Arc::new(ConfigManager {
-        change: ConfigChange {
-            config_path: None,
-            ..written(ConfigApply::Reload)
-        },
+        change: written(ConfigApply::Reload).with_config_path(None),
         ..ConfigManager::new()
     }));
     let commands = builtins();
@@ -4155,10 +4129,7 @@ async fn config_unset_removes_the_key_and_says_when_that_applies() {
 #[tokio::test]
 async fn config_unset_of_a_key_that_was_not_set_says_so() {
     let surface = Said::config(Arc::new(ConfigManager {
-        change: ConfigChange {
-            changed: false,
-            ..written(ConfigApply::NextSession)
-        },
+        change: written(ConfigApply::NextSession).with_changed(false),
         ..ConfigManager::new()
     }));
     let commands = builtins();
@@ -4336,28 +4307,25 @@ struct ThemeManager {
 impl ThemeManager {
     fn new() -> Self {
         Self {
-            list: ThemeList {
-                entries: Theme::BUILTIN
+            list: ThemeList::default().with_entries(
+                Theme::BUILTIN
                     .iter()
-                    .map(|name| servo_agent_sdk::ThemeEntry {
-                        name: (*name).to_owned(),
-                        path: None,
-                        error: None,
-                    })
+                    .map(|name| servo_agent_sdk::ThemeEntry::new((*name).to_owned()))
                     .collect(),
-                overridden_by: None,
-            },
+            ),
             refusal: None,
             writes: Mutex::new(Vec::new()),
         }
     }
 
     fn with_user(mut self, name: &str, error: Option<&str>) -> Self {
-        self.list.entries.push(servo_agent_sdk::ThemeEntry {
-            name: name.to_owned(),
-            path: Some(std::path::PathBuf::from(format!("/themes/{name}.json"))),
-            error: error.map(str::to_owned),
-        });
+        self.list.entries.push(
+            servo_agent_sdk::ThemeEntry::new(name.to_owned())
+                .with_path(Some(std::path::PathBuf::from(format!(
+                    "/themes/{name}.json"
+                ))))
+                .with_error(error.map(str::to_owned)),
+        );
         self
     }
 

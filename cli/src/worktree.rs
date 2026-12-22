@@ -245,12 +245,10 @@ impl Worktrees {
                 error.hint(),
             )
         })?;
-        Ok(WorktreeRemoved {
-            branch_deleted: branch.is_some() && kept_because.is_none(),
-            path,
-            branch,
-            kept_because,
-        })
+        Ok(WorktreeRemoved::new(path)
+            .with_branch_deleted(branch.is_some() && kept_because.is_none())
+            .with_branch(branch)
+            .with_kept_because(kept_because))
     }
 
     /// Where a session `worktree.auto` applies to works: a new worktree, unless

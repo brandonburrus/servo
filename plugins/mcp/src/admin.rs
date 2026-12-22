@@ -225,13 +225,12 @@ pub fn add_edit(
             ),
         ));
     }
-    Ok(SettingEdit {
-        plugin: "mcp".to_owned(),
-        path: vec!["servers".to_owned(), def.name.clone()],
-        change: SettingChange::Set(def.to_json()),
+    Ok(SettingEdit::new(
+        "mcp",
+        vec!["servers".to_owned(), def.name.clone()],
+        SettingChange::Set(def.to_json()),
         scope,
-        file: None,
-    })
+    ))
 }
 
 /// The config edit that removes the server called `name` from a file of `scope`.
@@ -283,13 +282,13 @@ pub fn remove_edit(
             hint,
         ));
     };
-    Ok(SettingEdit {
-        plugin: "mcp".to_owned(),
-        path: vec!["servers".to_owned(), name.to_owned()],
-        change: SettingChange::Remove,
+    Ok(SettingEdit::new(
+        "mcp",
+        vec!["servers".to_owned(), name.to_owned()],
+        SettingChange::Remove,
         scope,
-        file: (scope == ConfigScope::Project).then_some(file),
-    })
+    )
+    .with_file((scope == ConfigScope::Project).then_some(file)))
 }
 
 /// Run the OAuth login for the server called `name` and return the scopes granted.

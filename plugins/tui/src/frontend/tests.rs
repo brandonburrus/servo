@@ -858,11 +858,12 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
     *manager
         .presentation
         .lock()
-        .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
-        commands: servo_agent_sdk::CommandLevel::Output,
-        transcript: servo_agent_sdk::TranscriptVerbosity::Full,
-        submit_while_running: servo_agent_sdk::SubmitWhileRunning::Queue,
-    });
+        .expect("the record is not poisoned") = Some(
+        servo_agent_sdk::Presentation::default()
+            .with_commands(servo_agent_sdk::CommandLevel::Output)
+            .with_transcript(servo_agent_sdk::TranscriptVerbosity::Full)
+            .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::Queue),
+    );
     let info = Finished::on("a/model").info.expect("the session has info");
     let mut app = App::new(String::new(), History::at(None));
     app.commands = servo_agent_sdk::CommandLevel::Description;
@@ -942,10 +943,7 @@ impl Sessions for Where {
             .lock()
             .expect("the record is not poisoned")
             .push(opts);
-        Ok(Opened {
-            session: Arc::new(Finished::quiet()),
-            warnings: Vec::new(),
-        })
+        Ok(Opened::new(Arc::new(Finished::quiet())))
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
@@ -953,17 +951,12 @@ impl Sessions for Where {
             .lock()
             .expect("the record is not poisoned")
             .push(opts);
-        Ok(Opened {
-            session: Arc::new(Finished::quiet()),
-            warnings: vec!["the session was started by a newer build".to_owned()],
-        })
+        Ok(Opened::new(Arc::new(Finished::quiet()))
+            .with_warnings(vec!["the session was started by a newer build".to_owned()]))
     }
 
     async fn list(&self, _filter: ListFilter) -> Result<Listing> {
-        Ok(Listing {
-            entries: Vec::new(),
-            warnings: Vec::new(),
-        })
+        Ok(Listing::default())
     }
 
     fn models(&self) -> Vec<String> {
@@ -1129,10 +1122,8 @@ fn an_opened_session_replaces_the_handoff_surface_data() {
 /// worktree, with `note` to show and `warnings` to say.
 fn moved(session: Arc<Taking>, note: &str, warnings: &[&str]) -> Result<Placed> {
     Ok(Placed::Moved {
-        opened: Opened {
-            session,
-            warnings: warnings.iter().map(|said| (*said).to_owned()).collect(),
-        },
+        opened: Opened::new(session)
+            .with_warnings(warnings.iter().map(|said| (*said).to_owned()).collect()),
         note: note.to_owned(),
     })
 }
@@ -1793,11 +1784,12 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
     *manager
         .presentation
         .lock()
-        .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
-        commands: servo_agent_sdk::CommandLevel::Output,
-        transcript: servo_agent_sdk::TranscriptVerbosity::Full,
-        submit_while_running: servo_agent_sdk::SubmitWhileRunning::default(),
-    });
+        .expect("the record is not poisoned") = Some(
+        servo_agent_sdk::Presentation::default()
+            .with_commands(servo_agent_sdk::CommandLevel::Output)
+            .with_transcript(servo_agent_sdk::TranscriptVerbosity::Full)
+            .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::default()),
+    );
     let shared = surface(&manager, Some(&main));
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let fresh = Taking::working_in("fresh", Some(worktree.clone()));

@@ -14,6 +14,7 @@ use crate::plugin::ConfigScope;
 
 /// One hook contribution: its point and chain phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HookListing {
     /// The hook point name, e.g. `session.start`.
     pub point: String,
@@ -21,8 +22,20 @@ pub struct HookListing {
     pub phase: String,
 }
 
+impl HookListing {
+    /// A hook at `point`, running in `phase`.
+    #[must_use]
+    pub fn new(point: impl Into<String>, phase: impl Into<String>) -> Self {
+        Self {
+            point: point.into(),
+            phase: phase.into(),
+        }
+    }
+}
+
 /// One prompt-block contribution: its id and order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginPromptListing {
     /// The block id inside its plugin.
     pub id: String,
@@ -30,8 +43,20 @@ pub struct PluginPromptListing {
     pub order: i32,
 }
 
+impl PluginPromptListing {
+    /// The prompt block `id`, drawn at `order`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, order: i32) -> Self {
+        Self {
+            id: id.into(),
+            order,
+        }
+    }
+}
+
 /// One prompt-adornment contribution: its id, slot, and order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginAdornmentListing {
     /// The adornment id inside its plugin.
     pub id: String,
@@ -41,8 +66,21 @@ pub struct PluginAdornmentListing {
     pub order: i32,
 }
 
+impl PluginAdornmentListing {
+    /// The adornment `id`, drawn in `slot` at `order`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, slot: PromptAdornmentSlot, order: i32) -> Self {
+        Self {
+            id: id.into(),
+            slot,
+            order,
+        }
+    }
+}
+
 /// One live status contribution: its id and plugin priority.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginStatusListing {
     /// The status id inside its plugin.
     pub id: String,
@@ -50,8 +88,20 @@ pub struct PluginStatusListing {
     pub priority: i32,
 }
 
+impl PluginStatusListing {
+    /// The status `id` at `priority`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, priority: i32) -> Self {
+        Self {
+            id: id.into(),
+            priority,
+        }
+    }
+}
+
 /// Every kind of contribution one plugin made, in registration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginContributionsListing {
     /// Model-facing command names.
     pub commands: Vec<String>,
@@ -81,8 +131,27 @@ pub struct PluginContributionsListing {
     pub external_commands: Vec<String>,
 }
 
+impl PluginContributionsListing {
+    with_fields!(
+        with_commands => commands: Vec<String>,
+        with_hooks => hooks: Vec<HookListing>,
+        with_prompts => prompts: Vec<PluginPromptListing>,
+        with_frontends => frontends: Vec<String>,
+        with_slash_commands => slash_commands: Vec<String>,
+        with_prompt_adornments => prompt_adornments: Vec<PluginAdornmentListing>,
+        with_statuses => statuses: Vec<PluginStatusListing>,
+        with_secret_stores => secret_stores: Vec<String>,
+        with_redactors => redactors: Vec<String>,
+        with_executors => executors: Vec<String>,
+        with_providers => providers: Vec<String>,
+        with_context_policies => context_policies: Vec<String>,
+        with_external_commands => external_commands: Vec<String>,
+    );
+}
+
 /// One installed plugin as an administration listing shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginListing {
     /// The plugin id from its manifest.
     pub id: String,
@@ -118,6 +187,31 @@ impl PluginListing {
             PluginApply::Reload
         }
     }
+
+    /// A disabled, optional plugin with no contributions yet.
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        version: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            version: version.into(),
+            description: description.into(),
+            enabled: false,
+            required: false,
+            owns_frontend: false,
+            contributions: PluginContributionsListing::default(),
+        }
+    }
+
+    with_fields!(
+        with_enabled => enabled: bool,
+        with_required => required: bool,
+        with_owns_frontend => owns_frontend: bool,
+        with_contributions => contributions: PluginContributionsListing,
+    );
 }
 
 /// When a plugin state change reaches the running session.
@@ -143,6 +237,7 @@ impl PluginApply {
 
 /// What the running session currently depends on, for refusal and applicability.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginRuntimeView {
     /// The frontend id this surface started.
     pub active_frontend: Option<String>,
@@ -152,6 +247,15 @@ pub struct PluginRuntimeView {
     pub executor: Option<String>,
     /// The context policy id the session uses.
     pub context_policy: Option<String>,
+}
+
+impl PluginRuntimeView {
+    with_fields!(
+        with_active_frontend => active_frontend: Option<String>,
+        with_provider_api => provider_api: Option<String>,
+        with_executor => executor: Option<String>,
+        with_context_policy => context_policy: Option<String>,
+    );
 }
 
 /// When a change to one user-config key reaches a running `servo`.
@@ -192,6 +296,7 @@ impl From<PluginApply> for ConfigApply {
 
 /// One leaf of the user config, as a listing reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigEntry {
     /// The key path as it is typed, with a segment holding a dot quoted.
     pub key: String,
@@ -199,8 +304,20 @@ pub struct ConfigEntry {
     pub value: serde_json::Value,
 }
 
+impl ConfigEntry {
+    /// The value stored under `key`.
+    #[must_use]
+    pub fn new(key: impl Into<String>, value: serde_json::Value) -> Self {
+        Self {
+            key: key.into(),
+            value,
+        }
+    }
+}
+
 /// The result of setting or removing one user-config key.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigChange {
     /// The key path as it is typed.
     pub key: String,
@@ -212,8 +329,27 @@ pub struct ConfigChange {
     pub apply: ConfigApply,
 }
 
+impl ConfigChange {
+    /// A write to `key` that changed nothing and names no file.
+    #[must_use]
+    pub fn new(key: impl Into<String>, apply: ConfigApply) -> Self {
+        Self {
+            key: key.into(),
+            config_path: None,
+            changed: false,
+            apply,
+        }
+    }
+
+    with_fields!(
+        with_config_path => config_path: Option<String>,
+        with_changed => changed: bool,
+    );
+}
+
 /// One theme a person can select, as a listing reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ThemeEntry {
     /// The name it is selected by: a built-in's own, or the stem of its file.
     pub name: String,
@@ -224,8 +360,26 @@ pub struct ThemeEntry {
     pub error: Option<String>,
 }
 
+impl ThemeEntry {
+    /// A theme with no file of its own.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            path: None,
+            error: None,
+        }
+    }
+
+    with_fields!(
+        with_path => path: Option<PathBuf>,
+        with_error => error: Option<String>,
+    );
+}
+
 /// The themes a person can select.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ThemeList {
     /// The built-ins in their own order, then the user files by name.
     pub entries: Vec<ThemeEntry>,
@@ -235,8 +389,16 @@ pub struct ThemeList {
     pub overridden_by: Option<String>,
 }
 
+impl ThemeList {
+    with_fields!(
+        with_entries => entries: Vec<ThemeEntry>,
+        with_overridden_by => overridden_by: Option<String>,
+    );
+}
+
 /// The result of enabling or disabling one plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginToggle {
     /// The plugin's resulting row after the config write.
     pub plugin: PluginListing,
@@ -246,6 +408,24 @@ pub struct PluginToggle {
     pub changed: bool,
     /// When the change reaches the running session.
     pub apply: PluginApply,
+}
+
+impl PluginToggle {
+    /// A toggle that changed nothing and names no file.
+    #[must_use]
+    pub fn new(plugin: PluginListing, apply: PluginApply) -> Self {
+        Self {
+            plugin,
+            config_path: None,
+            changed: false,
+            apply,
+        }
+    }
+
+    with_fields!(
+        with_config_path => config_path: Option<String>,
+        with_changed => changed: bool,
+    );
 }
 
 /// A change to one key below a plugin's block in a config file.
@@ -263,6 +443,7 @@ pub enum SettingChange {
 /// The host owns the write because it knows where each file is, which project is
 /// trusted, and how to edit a file without disturbing its comments.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SettingEdit {
     /// The plugin whose block changes.
     pub plugin: String,
@@ -279,13 +460,48 @@ pub struct SettingEdit {
     pub file: Option<PathBuf>,
 }
 
+impl SettingEdit {
+    /// An edit to the file `scope` names by default.
+    #[must_use]
+    pub fn new(
+        plugin: impl Into<String>,
+        path: Vec<String>,
+        change: SettingChange,
+        scope: ConfigScope,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            path,
+            change,
+            scope,
+            file: None,
+        }
+    }
+
+    with_fields!(with_file => file: Option<PathBuf>);
+}
+
 /// What an edit did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SettingEditReport {
     /// The file that was written, or would have been.
     pub file: PathBuf,
     /// Whether its content changed.
     pub changed: bool,
+}
+
+impl SettingEditReport {
+    /// A report that `file` was left as it was.
+    #[must_use]
+    pub fn new(file: impl Into<PathBuf>) -> Self {
+        Self {
+            file: file.into(),
+            changed: false,
+        }
+    }
+
+    with_fields!(with_changed => changed: bool);
 }
 
 #[cfg(test)]

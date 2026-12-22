@@ -21,6 +21,20 @@
 //! through a [`Sessions`], drives it through its [`SessionHandle`], and routes
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
+/// `with_<field>` builders for the fields a `#[non_exhaustive]` type's `new` or
+/// `Default` leaves unset. Declared first so every module below can use it.
+macro_rules! with_fields {
+    ($($(#[$meta:meta])* $name:ident => $field:ident: $ty:ty),+ $(,)?) => {$(
+        #[doc = concat!("The same value with `", stringify!($field), "` set.")]
+        $(#[$meta])*
+        #[must_use]
+        pub fn $name(mut self, $field: $ty) -> Self {
+            self.$field = $field;
+            self
+        }
+    )+};
+}
+
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]

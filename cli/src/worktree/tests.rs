@@ -500,12 +500,9 @@ fn a_clean_worktree_is_removed_with_its_merged_branch_and_its_trust() {
     let removed = worktrees.remove(&path, unheld).expect("removed");
     assert_eq!(
         removed,
-        WorktreeRemoved {
-            path: path.clone(),
-            branch: Some("servo/fix".to_owned()),
-            branch_deleted: true,
-            kept_because: None,
-        }
+        WorktreeRemoved::new(path.clone())
+            .with_branch(Some("servo/fix".to_owned()))
+            .with_branch_deleted(true)
     );
     assert!(!path.exists());
     assert!(

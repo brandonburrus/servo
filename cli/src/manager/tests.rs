@@ -447,10 +447,7 @@ async fn a_listing_is_the_sessions_stored_for_the_directory_asked_about() {
     // listing this test is about.
     let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let listed = sessions
-        .list(ListFilter {
-            cwd: Some(tempdir()),
-            limit: None,
-        })
+        .list(ListFilter::in_dir(tempdir()))
         .await
         .expect("a directory no session was ever started in");
     assert!(listed.entries.is_empty(), "{:?}", listed.entries);

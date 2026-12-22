@@ -255,11 +255,7 @@ impl SessionStore {
         // after it, as it does for every handle.
         drop(discard);
         drop(lock);
-        Ok(Forked {
-            id,
-            from,
-            reason: cut.reason,
-        })
+        Ok(Forked::new(id, from, cut.reason))
     }
 }
 

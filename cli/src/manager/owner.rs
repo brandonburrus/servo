@@ -32,10 +32,7 @@ impl From<Assembled> for Opened {
     fn from(assembled: Assembled) -> Self {
         let mut warnings = assembled.warnings;
         warnings.extend(assembled.shadowed);
-        Self {
-            session: assembled.session,
-            warnings,
-        }
+        Self::new(assembled.session).with_warnings(warnings)
     }
 }
 

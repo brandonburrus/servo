@@ -6,8 +6,8 @@
 //! those answers here is what stops the two surfaces from drifting.
 
 use servo_agent_sdk::{
-    HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
-    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle,
+    HookListing, PluginAdornmentListing, PluginApply, PluginListing, PluginPromptListing,
+    PluginRuntimeView, PluginStatusListing, PluginToggle,
 };
 
 use crate::config::{self, Sources, StoredKey};
@@ -22,14 +22,15 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
     let mut rows: Vec<PluginListing> = set
         .installed()
         .iter()
-        .map(|installed| PluginListing {
-            id: installed.manifest.id.to_string(),
-            version: installed.manifest.version.to_string(),
-            description: installed.manifest.description.to_string(),
-            enabled: installed.enabled,
-            required: required.contains(&&*installed.manifest.id),
-            owns_frontend: set.owns_frontend(&installed.manifest.id),
-            contributions: PluginContributionsListing::default(),
+        .map(|installed| {
+            PluginListing::new(
+                installed.manifest.id.to_string(),
+                installed.manifest.version.to_string(),
+                installed.manifest.description.to_string(),
+            )
+            .with_enabled(installed.enabled)
+            .with_required(required.contains(&&*installed.manifest.id))
+            .with_owns_frontend(set.owns_frontend(&installed.manifest.id))
         })
         .collect();
     let row_for = |rows: &mut Vec<PluginListing>, plugin: &str| -> Option<usize> {
@@ -46,18 +47,21 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
     }
     for hook in contributions.hooks() {
         if let Some(index) = row_for(&mut rows, hook.plugin()) {
-            rows[index].contributions.hooks.push(HookListing {
-                point: hook.point().as_str().to_owned(),
-                phase: hook.phase().as_str().to_owned(),
-            });
+            rows[index].contributions.hooks.push(HookListing::new(
+                hook.point().as_str().to_owned(),
+                hook.phase().as_str().to_owned(),
+            ));
         }
     }
     for prompt in contributions.prompts() {
         if let Some(index) = row_for(&mut rows, prompt.plugin()) {
-            rows[index].contributions.prompts.push(PluginPromptListing {
-                id: prompt.item().id().to_owned(),
-                order: prompt.item().order(),
-            });
+            rows[index]
+                .contributions
+                .prompts
+                .push(PluginPromptListing::new(
+                    prompt.item().id().to_owned(),
+                    prompt.item().order(),
+                ));
         }
     }
     for frontend in contributions.frontends() {
@@ -81,11 +85,11 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .prompt_adornments
-                .push(PluginAdornmentListing {
-                    id: adornment.item().id().to_owned(),
-                    slot: adornment.item().slot(),
-                    order: adornment.item().order(),
-                });
+                .push(PluginAdornmentListing::new(
+                    adornment.item().id().to_owned(),
+                    adornment.item().slot(),
+                    adornment.item().order(),
+                ));
         }
     }
     for store in contributions.secret_stores() {
@@ -133,10 +137,10 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .statuses
-                .push(PluginStatusListing {
-                    id: status.item().id().to_owned(),
-                    priority: status.priority(),
-                });
+                .push(PluginStatusListing::new(
+                    status.item().id().to_owned(),
+                    status.priority(),
+                ));
         }
     }
     for external in contributions.external_commands() {
@@ -332,12 +336,9 @@ where
     } else {
         PluginApply::Reload
     };
-    Ok(PluginToggle {
-        plugin,
-        config_path: Some(edit.path.display().to_string()),
-        changed: edit.changed,
-        apply,
-    })
+    Ok(PluginToggle::new(plugin, apply)
+        .with_config_path(Some(edit.path.display().to_string()))
+        .with_changed(edit.changed))
 }
 
 /// The runtime view from a loaded config and plugin set.
@@ -364,12 +365,11 @@ pub fn runtime_view_parts(
     set: &PluginSet,
     active_frontend: Option<&str>,
 ) -> PluginRuntimeView {
-    PluginRuntimeView {
-        active_frontend: active_frontend.map(str::to_owned),
-        provider_api: provider_api.map(str::to_owned),
-        executor: executor.map(str::to_owned),
-        context_policy: Some(set.context_policy().id().to_owned()),
-    }
+    PluginRuntimeView::default()
+        .with_active_frontend(active_frontend.map(str::to_owned))
+        .with_provider_api(provider_api.map(str::to_owned))
+        .with_executor(executor.map(str::to_owned))
+        .with_context_policy(Some(set.context_policy().id().to_owned()))
 }
 #[cfg(test)]
 mod tests;
